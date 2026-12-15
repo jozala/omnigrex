@@ -163,8 +163,9 @@ The comment appends the explanation, the quoted detail, and the agent output aft
 A summary is appended as Markdown quoted line by line: an `@` that would mention a person or a team is broken with a zero-width space, a line that would read as an `/omnigrex` command is escaped, `&` and `<` are escaped, so the text forms no HTML, and control characters are removed.
 A Stage output is appended whole as ordinary Markdown, not quoted, so its headings, lists, and code blocks render.
 Its text is neutralized like a summary's: mentions are broken, `/omnigrex` lines escaped, and `&` escaped, so no HTML entity becomes an `@`; HTML comments are removed, an unterminated one to the end of the output, so no text forges an Omnigrex marker; and control characters are removed.
-Code, a fenced code block or a code span, keeps its text as written, since GitHub mentions nobody in code and shows it literally; only an HTML comment in it that would read as an Omnigrex marker is removed.
-Where GitHub might not render a block as code, such as beside raw HTML or in a table, Omnigrex neutralizes it as text.
+Code, a fenced code block or a code span, keeps its text as written, since GitHub mentions nobody in code and shows it literally; only an HTML comment in it that would read as an Omnigrex marker is removed, and a line that would read as an `/omnigrex` command is escaped.
+Omnigrex recognizes a fenced code block only when its fence starts the line, outside any list item or block quote, and a code span only when it closes on its line.
+Wherever GitHub might not render text as code, Omnigrex neutralizes it as text: beside raw HTML, in a table, in an indented code block, and after a fence in a list item, in a block quote, or indented, to the end of the output.
 An `@` after a letter or digit, as in an email address, is left as written, since GitHub mentions nobody there.
 An output that renders empty, such as one made only of an HTML comment, is replaced by the summary.
 A comment with a Stage output is never cut: `complete_stage` rejects an output that would not fit, and an action whose output still does not fit fails.

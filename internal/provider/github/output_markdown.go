@@ -9,25 +9,33 @@ import (
 // plan reads as a document. Its text mentions nobody, since a mention
 // breaks with a zero-width space after its @; forms no HTML entity, since
 // its & is escaped, so no &#64; becomes a mention; holds no HTML comment,
-// terminated or not, so it can forge no Omnigrex marker; and no line of it
-// reads as an /omnigrex command, since such a line escapes its slash.
-// Code, a fenced code block or a code span, keeps its text, since GitHub
-// shows it literally and mentions nobody in it; only an HTML comment that
-// would read as an Omnigrex marker is left out of it, since Omnigrex finds
-// its markers in the raw body. No line of a fenced code block is the first
-// line of a body, the only line a command reads from, so code needs no
-// command escape. Code is recognized conservatively: where GitHub might
-// render the text as other than code, such as beside raw HTML or in a
-// table, it is rendered as text. Control characters but line feeds and
-// tabs are left out. An output that renders empty, such as one made only
-// of an HTML comment, renders "".
+// terminated or not, so it can forge no Omnigrex marker; and no line of it,
+// code included, reads as an /omnigrex command, since such a line escapes
+// its slash. Code, a fenced code block or a code span, otherwise keeps its
+// text, since GitHub shows it literally and mentions nobody in it; only an
+// HTML comment that would read as an Omnigrex marker is left out of it,
+// since Omnigrex finds its markers in the raw body.
+//
+// Code is recognized conservatively, so that anything GitHub might not
+// render as code is rendered as text, losing its exact text but never
+// mentioning anybody: a fenced code block counts only when its opening
+// fence starts its line, at the top level, where no list item, block
+// quote, or HTML block can hold it; a code span only on a line without a
+// table's |, beside no raw HTML, and closed on its line. A fence after a
+// list marker, in a block quote, or indented renders as text, and so does
+// everything after it, since GitHub may hold a code block there whose end
+// the renderer cannot follow; an indented code block renders as text too.
+// Whatever the rendering, the result holds nothing that reads as an
+// Omnigrex marker. Control characters but line feeds and tabs are left
+// out. An output that renders empty, such as one made only of an HTML
+// comment, renders "".
 func markdown(text string) string {
 	lines := strings.Split(strings.TrimSpace(withoutControlCharacters(text)), "\n")
-	renderer := outputRenderer{blank: true}
+	var renderer outputRenderer
 	for index, line := range lines {
-		lines[index] = renderer.line(line)
+		lines[index] = escapeCommand(renderer.line(line))
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	return withoutMarkers(strings.TrimSpace(strings.Join(lines, "\n")))
 }
 
 // rawHTML is how far raw HTML in an output keeps the renderer from
@@ -37,21 +45,21 @@ type rawHTML int
 
 const (
 	noHTML rawHTML = iota
-	// htmlUntilBlank is an HTML tag or a block that ends at a blank line.
+	// htmlUntilBlank is an HTML tag or a block that ends at a blank line,
+	// or a link reference definition, whose destination may be the next
+	// line.
 	htmlUntilBlank
 	// htmlForever is HTML whose end the renderer does not track, such as a
-	// <pre> block or a processing instruction, or a fenced code block whose
-	// end it is unsure of: no code is recognized after it.
+	// <pre> block or a processing instruction: no code is recognized after
+	// it.
 	htmlForever
 )
 
 // outputRenderer renders the lines of a Stage output in order.
 type outputRenderer struct {
-	// fence is the fence of the open fenced code block, "" outside one,
-	// and indent its opener's indentation in columns.
-	fence  string
-	indent int
-	html   rawHTML
+	// fence is the fence of the open fenced code block, "" outside one.
+	fence string
+	html  rawHTML
 	// comment is an HTML comment that a previous line opened and no line
 	// closed yet.
 	comment bool
@@ -59,15 +67,15 @@ type outputRenderer struct {
 	// after a backtick run without a closing run in its line, which GitHub
 	// may close in a later line.
 	spansOff bool
-	// blank is whether the previous line was blank.
-	blank bool
 }
+
+// linkDefinition is the start of a link reference definition, whose
+// destination or title may follow on the next lines.
+var linkDefinition = regexp.MustCompile(`^ {0,3}\[[^\]]*\]:`)
 
 func (renderer *outputRenderer) line(line string) string {
 	if renderer.fence != "" {
-		if rendered, inside := renderer.fenced(line); inside {
-			return rendered
-		}
+		return renderer.fenced(line)
 	}
 	if renderer.comment {
 		end := strings.Index(line, "-->")
@@ -77,83 +85,67 @@ func (renderer *outputRenderer) line(line string) string {
 			line, renderer.comment = line[end+len("-->"):], false
 		}
 	}
-	if strings.TrimSpace(line) == "" {
+	// Only spaces and tabs make a line blank for GitHub.
+	if strings.Trim(line, " \t") == "" {
 		if renderer.html == htmlUntilBlank {
 			renderer.html = noHTML
 		}
-		renderer.spansOff, renderer.blank = false, true
-		return ""
+		renderer.spansOff = false
+		return line
 	}
-	previousBlank := renderer.blank
-	renderer.blank = false
 	if renderer.html == noHTML {
-		if fence, indent, opens := fenceOpener(line); opens && (indent <= 3 || previousBlank) {
-			renderer.fence, renderer.indent = fence, indent
+		if fence, opens := fenceOpener(line); opens {
+			renderer.fence = fence
 			return withoutMarkerComments(line)
 		}
-	}
-	return escapeCommand(renderer.text(line))
-}
-
-// fenced renders line inside the open fenced code block: unchanged but for
-// a marker comment, or as the closing fence. It reports false when the
-// line falls out of the block, since its indentation is less than the
-// opener's, so the block of a list item may have ended; the renderer then
-// recognizes no further code, being unsure where GitHub's block ended.
-func (renderer *outputRenderer) fenced(line string) (string, bool) {
-	indent, rest := indentation(line)
-	if strings.TrimSpace(line) != "" && indent < renderer.indent {
-		renderer.fence, renderer.html = "", htmlForever
-		return "", false
-	}
-	run := strings.TrimLeft(rest, renderer.fence[:1])
-	if strings.HasPrefix(rest, renderer.fence) && strings.TrimSpace(run) == "" && indent <= renderer.indent+3 {
-		// GitHub closes the block at the opener's indentation for sure;
-		// elsewhere it might not, and an indented opener might have been an
-		// indented code block, which ends otherwise.
-		if renderer.indent >= 4 || (renderer.indent > 0 && indent != renderer.indent) {
-			renderer.html = htmlForever
+		if linkDefinition.MatchString(line) {
+			renderer.html = htmlUntilBlank
 		}
-		renderer.fence, renderer.blank = "", false
 	}
-	return withoutMarkerComments(line), true
+	// A fence that the renderer does not open, such as one after a list
+	// marker or indented, may open a fenced code block on GitHub, which the
+	// renderer cannot follow: no code is recognized after it.
+	if fenceLike.MatchString(line) {
+		renderer.html = htmlForever
+	}
+	return renderer.text(line)
 }
 
-// fenceOpener reports whether line opens a fenced code block: after its
-// indentation, a run of at least three backticks or tildes, followed for
-// backticks by an info string without a backtick. It returns the run and
-// the indentation in columns. A line indented by a tab is not one.
-func fenceOpener(line string) (string, int, bool) {
-	trimmed := strings.TrimLeft(line, " ")
-	indent := len(line) - len(trimmed)
+// fenceLike is a line that may open or close a fenced code block on
+// GitHub: a run of three backticks or tildes after nothing but whitespace
+// and the markers of list items and block quotes.
+var fenceLike = regexp.MustCompile("^[\\s\\p{Z}>*+\\-0-9.)]*(?:```|~~~)")
+
+// fenced renders line inside the open top-level fenced code block:
+// unchanged but for a marker comment. A closing fence, indented by at most
+// three spaces and followed by nothing but spaces and tabs, closes it, as
+// it does on GitHub.
+func (renderer *outputRenderer) fenced(line string) string {
+	rest := strings.TrimLeft(line, " ")
+	if indent := len(line) - len(rest); indent <= 3 && strings.HasPrefix(rest, renderer.fence) &&
+		strings.Trim(strings.TrimLeft(rest, renderer.fence[:1]), " \t") == "" {
+		renderer.fence = ""
+	}
+	return withoutMarkerComments(line)
+}
+
+// fenceOpener reports whether line opens a top-level fenced code block: it
+// starts with a run of at least three backticks or tildes, followed for
+// backticks by an info string without a backtick. It returns the run. A
+// fence that does not start its line may belong to a list item or another
+// container, whose end the renderer does not track, so it opens none.
+func fenceOpener(line string) (string, bool) {
 	for _, character := range []string{"`", "~"} {
-		run := trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, character))]
+		run := line[:len(line)-len(strings.TrimLeft(line, character))]
 		if len(run) < 3 {
 			continue
 		}
-		if character == "`" && strings.Contains(trimmed[len(run):], "`") {
-			return "", 0, false
+		if character == "`" && strings.Contains(line[len(run):], "`") {
+			return "", false
 		}
-		return run, indent, true
+		return run, true
 	}
-	return "", 0, false
-}
-
-// indentation returns the columns of line's leading spaces and tabs, a tab
-// reaching the next multiple of four, and the rest of the line.
-func indentation(line string) (int, string) {
-	columns := 0
-	for index, character := range line {
-		switch character {
-		case ' ':
-			columns++
-		case '\t':
-			columns += 4 - columns%4
-		default:
-			return columns, line[index:]
-		}
-	}
-	return columns, ""
+	return "", false
 }
 
 // text renders a line of text, its code spans kept as written.
@@ -170,6 +162,13 @@ func (renderer *outputRenderer) text(line string) string {
 			if line[index+1] == '@' {
 				rendered.WriteByte('\\')
 				index++
+				continue
+			}
+			// An escaped < renders the same as &lt;, which leaves no raw <
+			// to open a comment or a marker.
+			if line[index+1] == '<' {
+				rendered.WriteString("&lt;")
+				index += 2
 				continue
 			}
 			rendered.WriteString(line[index : index+2])
@@ -264,7 +263,18 @@ func htmlWithoutBlankEnd(text string) bool {
 
 // markerComment is an HTML comment that may read as an Omnigrex marker, up
 // to its end or the end of its line.
-var markerComment = regexp.MustCompile(`(?i)<!--[ \t]*omnigrex.*?(?:-->|$)`)
+var markerComment = regexp.MustCompile(`(?i)<!--[\s\p{Z}]*omnigrex.*?(?:-->|$)`)
+
+// markerOpener is the opening of an HTML comment that may read as an
+// Omnigrex marker.
+var markerOpener = regexp.MustCompile(`(?i)<!--[\s\p{Z}]*omnigrex`)
+
+// withoutMarkers escapes the < of anything in rendered that may still read
+// as an Omnigrex marker, as a defense beside the rules that already leave
+// marker comments out of text and code.
+func withoutMarkers(rendered string) string {
+	return markerOpener.ReplaceAllStringFunc(rendered, func(opener string) string { return "&lt;" + opener[1:] })
+}
 
 // withoutMarkerComments returns code without the HTML comments that may
 // read as Omnigrex markers, which Omnigrex would find in the raw body

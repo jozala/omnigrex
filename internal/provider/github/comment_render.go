@@ -117,9 +117,10 @@ func withoutControlCharacters(text string) string {
 }
 
 // escapeCommand escapes the slash of a line that would read as an
-// /omnigrex command.
+// /omnigrex command after any leading whitespace, Unicode spaces included,
+// as the command parser and a trimmed body read it.
 func escapeCommand(line string) string {
-	if trimmed := strings.TrimLeft(line, " \t"); strings.HasPrefix(strings.ToLower(trimmed), "/omnigrex") {
+	if trimmed := strings.TrimLeftFunc(line, unicode.IsSpace); strings.HasPrefix(strings.ToLower(trimmed), "/omnigrex") {
 		return line[:len(line)-len(trimmed)] + `\` + trimmed
 	}
 	return line
