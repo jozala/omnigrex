@@ -2,7 +2,8 @@ Work on Stage development of Workflow x for Issue #1 of acme/widgets.
 
 Inputs:
 - Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  It has no comments by Users.
+  Its comments, oldest first:
+  - omnigrex-developer[bot] (Omnigrex) wrote: "A human needs to take over.\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=86abf48d-a925-5fcd-9619-49d35679b1e1.1.1:on_handoff:0 -->"
 
 This Stage resumes Attempt 1 of the Work Item, which moved to Human Handoff (NO_OUTCOME) with the reported detail "The Turn completed without an accepted outcome declaration.".
 No User commented on Issue #1 or Pull Request #2 since the Human Handoff.

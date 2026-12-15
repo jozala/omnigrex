@@ -2,7 +2,7 @@ Work on Stage human_fix of Workflow x for Issue #1 of acme/widgets.
 
 Inputs:
 - Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  It has no comments by Users.
+  It has no comments.
 - Change Proposal: the Work Item has no open Change Proposal; open one with open_pr if the Stage calls for one.
 
 This Stage resumes Attempt 1 of the Work Item, which moved to Human Handoff (NO_OUTCOME) with the reported detail "The Turn completed without an accepted outcome declaration.".
