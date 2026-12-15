@@ -13,7 +13,7 @@ It records the chosen options only.
 Section 3 states every clause of the approved answers; the decision index in section 2 is a summary and never the reference for a slice.
 A clause audit on 2026-12-10 found approved clauses that the first version of this plan had condensed away, so they were never built; section 3 restores them, slices V8-V11 implement them, and F2d removes the related debt.
 A legacy-behavior audit on 2026-12-11 found behaviors of `main` that the legacy removal dropped without any decision; Mariusz decided each of them (LL1-LL10), section 3.15 states them, and slices F2e, V8-V11, and V13 implement them.
-The Planner is deliberately not designed here; it is milestone M6 with its own design review.
+The Planner is deliberately not designed here; it is milestone M6 with its own design review, recorded in the [M6 plan](omnigrex-2.0-m6-planner.md).
 This file under `docs/plans/` is the authoritative copy of the phase-two plan.
 
 ## 1. Context and scope
