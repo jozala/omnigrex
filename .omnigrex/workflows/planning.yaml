@@ -1,0 +1,65 @@
+# The planning Workflow: planning that creates a new Issue (M6-Q16).
+#
+# A Planner investigates the Issue and writes an implementation plan. The
+# plan becomes a new Issue, with this Issue's title, the plan as its body,
+# and a "Planned in #N" line, and Omnigrex comments here with a link to it,
+# so the two Issues link both ways. Then the Attempt ends; this Issue stays
+# open.
+#
+# Adding the label omnigrex:workflow:planning to an Issue starts it. The
+# Stage runs the Agent Profile named planner of .omnigrex/team/. Nothing
+# runs on the new Issue until a human adds omnigrex:workflow:development to
+# it, which starts the development Workflow with the plan as the Issue it
+# implements; its agent Stages name the Issue description as the
+# requirement, also when Omnigrex wrote it.
+# docs/repository-owners/new-issue-planning.md explains how to adopt and
+# change it.
+#
+#   planning --planned--> new Issue, COMPLETED
+#
+# The planning Stage can ask the humans of the Issue a question or declare
+# itself blocked, and a stuck Work Item moves to Human Handoff.
+version: 1
+
+states:
+  human_handoff: {github_label: omnigrex:needs-human}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
+
+on_handoff:
+  - github_comment:
+      text: >-
+        Omnigrex stopped working on this Issue and needs a human.
+        Resolve the cause, then add the label omnigrex:run to resume.
+      include_handoff_cause: true
+      include_agent_output: true
+
+stages:
+  planning:
+    profile: planner
+    instructions: >-
+      Investigate the Issue and write an implementation plan for it.
+      The plan becomes the body of a new Issue, which a Developer implements
+      later without this Issue, so state every requirement it needs.
+    inputs: [issue]
+    status: {github_label: omnigrex:planning}
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      planned:
+        kind: plan_published
+        description: Declare when your output is the complete plan.
+        ends_attempt: true
+        actions:
+          # Add title_prefix: and labels: to mark the new Issue; a binding
+          # label omnigrex:workflow:<name> is refused, since only a human
+          # starts its Workflow.
+          - github_issue_create: {include_agent_output: true}
+          - github_comment: >-
+              To implement the plan, add the label omnigrex:workflow:development
+              to the new Issue that the comment above links.
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.

@@ -66,6 +66,8 @@ type Issue struct {
 	Labels  []Label `json:"labels"`
 	// Assignees are the accounts the Issue is assigned to.
 	Assignees []User `json:"assignees"`
+	// CreatedAt is when GitHub created the Issue.
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type IssueComment struct {

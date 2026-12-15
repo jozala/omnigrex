@@ -209,6 +209,18 @@ type ActionRequest struct {
 	// of Context instead of the redacted one (LL3), so the zero value takes
 	// the redacted text.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	// Options are the kind's own members of a Definition action's context
+	// form (definition.ContextForm.Members), such as the labels of a new
+	// Issue, as the action's canonical JSON object, or "" for none.
+	Options string
+	// Try is the number of this try of the effect that runs the action,
+	// counted from 1, and FirstTry when its first try was claimed, on the
+	// coordinator's clock; both are zero for an action that no effect runs,
+	// such as a trigger's consumption. Every try's claim is recorded before
+	// the try runs, so a Try of 1 means that no earlier try of the action
+	// ran, even one that a crash interrupted.
+	Try      int
+	FirstTry time.Time
 	// Context is the action context of a Definition action, which every
 	// such action receives whatever its kind; each kind decides what of it
 	// it uses (plan section 3.8). It is empty for a consumption.

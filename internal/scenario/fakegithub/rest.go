@@ -47,6 +47,8 @@ type request struct {
 	// path, when set, is the identity-free path a successful mutation
 	// records instead of the request path.
 	path string
+	// link, when set, is the Link header of a paginated answer.
+	link string
 }
 
 // serveAPI answers one REST call under the Server mutex.
@@ -117,6 +119,9 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 	if answer != nil {
 		writeJSON(response, answer.status, map[string]any{"message": answer.message})
 		return
+	}
+	if call.link != "" {
+		response.Header().Set("Link", call.link)
 	}
 	writeJSON(response, status, result)
 }
@@ -255,6 +260,10 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
 		return ok(map[string]any{"permission": string(legacyPermission(collaborator.permission)), "role_name": string(collaborator.permission), "user": accountPayload(collaborator)})
+	case len(rest) == 1 && rest[0] == "issues" && get:
+		return server.listIssues(call)
+	case len(rest) == 1 && rest[0] == "issues" && post:
+		return server.createIssueAsApp(call)
 	case len(rest) == 3 && rest[0] == "issues" && rest[1] == "comments":
 		return server.routeComment(call, rest[2])
 	case len(rest) >= 2 && rest[0] == "issues":
@@ -512,7 +521,7 @@ func (server *Server) openPullRequest(call *request) (int, any, *apiError) {
 	}
 	server.nextNumber++
 	opened := &item{
-		number: server.nextNumber, id: server.newID(itemIDs), title: input.Title, body: input.Body, state: "open", author: call.actor, createdAt: server.now(),
+		number: server.nextNumber, id: server.newID(itemIDs), title: input.Title, body: input.Body, state: "open", author: call.actor, createdAt: server.commentTime(),
 		pull: &pullRequest{headRef: input.Head, headSHA: headSHA, baseRef: input.Base, baseSHA: baseSHA},
 	}
 	server.items[opened.number] = opened

@@ -248,7 +248,9 @@ func TestParseDecidesEveryActionOnANeedsHumanInputOutcome(t *testing.T) {
 		"github_comment":      {"github_comment: Waiting for an answer.", true},
 		// M6 plan section 3.4: wherever github_comment may stand.
 		"github_issue_description_update": {"github_issue_description_update: Waiting for an answer.", true},
-		"omnigrex_event":                  {"omnigrex_event: input.requested", false},
+		// M6-Q26: no placement limit beyond github_comment's.
+		"github_issue_create": {"github_issue_create: A follow-up of the question.", true},
+		"omnigrex_event":      {"omnigrex_event: input.requested", false},
 	}
 	for _, kind := range definition.Registered().Actions {
 		sample, found := samples[kind]

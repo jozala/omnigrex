@@ -1430,6 +1430,16 @@ func (g *workflowQualificationGitHub) CreateIssueComment(_ context.Context, _ st
 	return g.comment("issues", number, request), nil
 }
 
+// The development Workflow creates no Issue (M6-Q10), so the qualification
+// GitHub refuses Issue creation and its lookup.
+func (g *workflowQualificationGitHub) CreateIssue(context.Context, string, string, string, githubapi.CreateIssueRequest) (githubapi.Issue, error) {
+	return githubapi.Issue{}, errors.New("unexpected Issue creation")
+}
+
+func (g *workflowQualificationGitHub) VisitNewestIssues(context.Context, string, string, string, func(githubapi.Issue) bool) error {
+	return errors.New("unexpected Issue listing")
+}
+
 // A pull request conversation comment is an issue comment on the pull
 // request's number, as on GitHub, so ListIssueComments of that number lists it.
 func (g *workflowQualificationGitHub) CreatePullRequestComment(_ context.Context, _ string, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {

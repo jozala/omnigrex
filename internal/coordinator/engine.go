@@ -129,6 +129,7 @@ func (engine *engine) enqueueAction(activation, list string, index int, action d
 	effect := &engine.item.Effects[len(engine.item.Effects)-1]
 	effect.IgnoreFailure = action.IgnoreFailure
 	effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted = action.IncludeAgentOutput, action.IncludeHandoffCause, action.Unredacted
+	effect.Options = action.Options
 	engine.target(effect, action.OnChangeProposal)
 }
 

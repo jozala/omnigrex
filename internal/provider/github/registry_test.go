@@ -36,6 +36,10 @@ package github_test
 // registers the github_issue_description_update action, and the schema
 // golden gains its action alternative only.
 //
+// M6 P5 (M6 plan section 3.4, M6-Q10, decision 0093): the provider registers
+// the github_issue_create action, and the schema golden gains its action
+// alternative only.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.
@@ -61,7 +65,7 @@ func TestGitHubProviderRegistersExactlyTodaysKinds(t *testing.T) {
 		StageKinds:   []string{"agent", "github_checks"},
 		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
-		Actions:      []string{"github_comment", "github_issue_description_update", "github_label_add", "github_label_remove", "omnigrex_event"},
+		Actions:      []string{"github_comment", "github_issue_create", "github_issue_description_update", "github_label_add", "github_label_remove", "omnigrex_event"},
 		// V12 (Q31): the GitHub provider's indicator kind, a label on the
 		// Issue that it presents level-based.
 		Indicators: []string{"github_label"},

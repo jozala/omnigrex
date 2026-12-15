@@ -583,7 +583,11 @@ const (
 // with ignore_failure: once FAILED it blocks nothing and hands nothing off,
 // and its record stays (Q14). IncludeAgentOutput, IncludeHandoffCause, and
 // Unredacted are the options of the action (definition.Action), which the
-// effect passes to its provider with the action context.
+// effect passes to its provider with the action context, and Options the
+// members of the action's kind (definition.Action.Options). FirstTry is
+// when the effect's first try was claimed, zero before it, and never
+// changes once set, so a provider can tell what an earlier try may have
+// done and since when.
 //
 // A stop of a Turn (EffectKindStopTurn) is the one exception to the queue
 // order: stops run in a lane of their own, ahead of the queue, so a Human
@@ -602,8 +606,10 @@ type Effect struct {
 	ClaimedUntil  time.Time
 	LastError     string
 	FinishedAt    time.Time
+	FirstTry      time.Time
 	// The options of the action, never changed once queued.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	Options                                             string
 	// OnChangeProposal marks an action on the Work Item's current Change
 	// Proposal instead of its subject (plan section 3.8), and
 	// ChangeProposal is the provider's opaque reference of that Change
@@ -1532,6 +1538,9 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
 		}
+		if effect.Options != "" && !jsonObject(json.RawMessage(effect.Options)) {
+			return invalid("an effect's options are a JSON object")
+		}
 		if len(effect.ChangeProposal) != 0 && (!effect.OnChangeProposal || !json.Valid(effect.ChangeProposal)) {
 			return invalid("only an action on the Change Proposal names one, in JSON")
 		}
@@ -1577,8 +1586,11 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
-			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || !sameTarget(after, before) {
+			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options || !sameTarget(after, before) {
 			return invalid("an effect's identity and order never change")
+		}
+		if !before.FirstTry.IsZero() && !after.FirstTry.Equal(before.FirstTry) {
+			return invalid("an effect's first try never changes once recorded")
 		}
 		if before.State != EffectPending && !sameEffect(after, before) {
 			return invalid("an ended effect never changes")
@@ -1606,9 +1618,10 @@ func validateProjection(stored *WorkItem, next WorkItem) error {
 
 func sameEffect(left, right Effect) bool {
 	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
-		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) && sameTarget(left, right) &&
+		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) && left.Options == right.Options && sameTarget(left, right) &&
 		left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
-		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
+		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt) &&
+		left.FirstTry.Equal(right.FirstTry)
 }
 
 // sameTarget reports whether two effects act on the same target.

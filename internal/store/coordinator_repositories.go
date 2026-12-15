@@ -493,16 +493,16 @@ ON CONFLICT (work_item_id, "position") DO UPDATE SET
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_effects (
     work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, last_error, finished_at,
-    ignore_failure, include_agent_output, include_handoff_cause, unredacted, on_change_proposal, change_proposal
+    ignore_failure, include_agent_output, include_handoff_cause, unredacted, on_change_proposal, change_proposal, options, first_try
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17, $18, $19)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17, $18, $19, NULLIF($20, ''), $21)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
     state = EXCLUDED.state, tries = EXCLUDED.tries, not_before = EXCLUDED.not_before, claimed_until = EXCLUDED.claimed_until,
-    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at`,
+    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at, first_try = EXCLUDED.first_try`,
 			next.ID, position, effect.ID, effect.Attempt, effect.Activation, effect.Kind, effect.Value, string(effect.State), effect.Tries,
 			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt),
 			effect.IgnoreFailure, effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted,
-			effect.OnChangeProposal, optionalJSON(effect.ChangeProposal)); err != nil {
+			effect.OnChangeProposal, optionalJSON(effect.ChangeProposal), effect.Options, optionalTime(effect.FirstTry)); err != nil {
 			return fmt.Errorf("store effect %s of Work Item %s: %w", effect.ID, next.ID, err)
 		}
 	}
@@ -512,7 +512,8 @@ ON CONFLICT (work_item_id, "position") DO UPDATE SET
 // sameStoredEffect reports whether an effect's stored row needs no write.
 func sameStoredEffect(stored, next repository.Effect) bool {
 	return stored.State == next.State && stored.Tries == next.Tries && stored.NotBefore.Equal(next.NotBefore) &&
-		stored.ClaimedUntil.Equal(next.ClaimedUntil) && stored.LastError == next.LastError && stored.FinishedAt.Equal(next.FinishedAt)
+		stored.ClaimedUntil.Equal(next.ClaimedUntil) && stored.LastError == next.LastError && stored.FinishedAt.Equal(next.FinishedAt) &&
+		stored.FirstTry.Equal(next.FirstTry)
 }
 
 // loadWorkItemTx reads one Work Item aggregate; lock is empty or a row lock
@@ -720,22 +721,23 @@ FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 func loadEffectsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Effect, error) {
 	rows, err := tx.Query(ctx, `
 SELECT id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, COALESCE(last_error, ''), finished_at, ignore_failure,
-       include_agent_output, include_handoff_cause, unredacted, on_change_proposal, change_proposal
+       include_agent_output, include_handoff_cause, unredacted, on_change_proposal, change_proposal, COALESCE(options, ''), first_try
 FROM coordinator_effects WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the effects of Work Item %s: %w", id, err)
 	}
 	effects, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Effect, error) {
 		var effect repository.Effect
-		var notBefore, claimedUntil, finishedAt *time.Time
+		var notBefore, claimedUntil, finishedAt, firstTry *time.Time
 		var changeProposal []byte
 		err := row.Scan(&effect.ID, &effect.Attempt, &effect.Activation, &effect.Kind, &effect.Value, &effect.State, &effect.Tries,
 			&notBefore, &claimedUntil, &effect.LastError, &finishedAt, &effect.IgnoreFailure,
-			&effect.IncludeAgentOutput, &effect.IncludeHandoffCause, &effect.Unredacted, &effect.OnChangeProposal, &changeProposal)
+			&effect.IncludeAgentOutput, &effect.IncludeHandoffCause, &effect.Unredacted, &effect.OnChangeProposal, &changeProposal, &effect.Options, &firstTry)
 		if changeProposal != nil {
 			effect.ChangeProposal = json.RawMessage(changeProposal)
 		}
 		effect.NotBefore, effect.ClaimedUntil, effect.FinishedAt = timeOrZero(notBefore), timeOrZero(claimedUntil), timeOrZero(finishedAt)
+		effect.FirstTry = timeOrZero(firstTry)
 		return effect, err
 	})
 	if err != nil {

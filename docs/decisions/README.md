@@ -164,3 +164,5 @@ Do not copy an existing ADR into a second record.
 - [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091.
 
 - [0095: Show an idle Attempt through its own indicator](0095-show-an-idle-attempt-through-its-own-indicator.md) - Accepted, 2026-12-15; amends 0083 and 0089.
+
+- [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083.

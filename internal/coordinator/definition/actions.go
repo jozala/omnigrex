@@ -1,8 +1,10 @@
 package definition
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Action is one action of an outcome or a hook (Q14): its registered kind
@@ -21,12 +23,16 @@ import (
 // carries the outcome's summary, takes redact. OnChangeProposal records
 // on: change_proposal: the action acts on the Work Item's current Change
 // Proposal instead of its Issue, which only an action of a kind that takes
-// a target does (plan section 3.8).
+// a target does (plan section 3.8). Options are the kind's own members of
+// its context form (ContextForm.Members), such as the labels of a new
+// Issue, as a canonical JSON object, or "" for none; only the kind's
+// provider reads them.
 type Action struct {
 	Kind, Value                                         string
 	IgnoreFailure                                       bool
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
 	OnChangeProposal                                    bool
+	Options                                             string
 	// redactStated records that the action states redact, which the
 	// Definition's validation allows only where the action takes agent
 	// text. It is no part of the action's canonical form, in which redact:
@@ -99,13 +105,10 @@ func actionSchema() map[string]any {
 
 // contextFormSchema is the member of an action kind with the context form:
 // its value, or an object of that value as its text with what of the action
-// context the action appends (Q14, LL3).
+// context the action appends (Q14, LL3), and the kind's own members. The
+// text is required unless the form makes it optional.
 func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
-	var required []string
-	if !form.TextOptional {
-		required = append(required, memberText)
-	}
-	object := ClosedObject(map[string]any{
+	properties := map[string]any{
 		memberText: value,
 		memberAgentOutput: map[string]any{
 			"description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
@@ -119,7 +122,15 @@ func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
 			"description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
 			"type":        "boolean",
 		},
-	}, required...)
+	}
+	for name, member := range form.Members {
+		properties[name] = member()
+	}
+	var required []string
+	if !form.TextOptional {
+		required = append(required, memberText)
+	}
+	object := ClosedObject(properties, required...)
 	if form.TextOptional {
 		object["minProperties"] = 1
 	}
@@ -151,11 +162,32 @@ func decodeActions(value any) []Action {
 				action.IncludeAgentOutput, _ = member[memberAgentOutput].(bool)
 				action.IncludeHandoffCause, _ = member[memberHandoffCause].(bool)
 				action.decodeRedact(member)
+				action.Options = encodeOptions(actionKinds[kind].context, member)
 			}
 		}
 		actions = append(actions, action)
 	}
 	return actions
+}
+
+// encodeOptions returns the members of an action's object form that are
+// the kind's own (ContextForm.Members) as a canonical JSON object, with its
+// members sorted by name, or "" when it has none.
+func encodeOptions(form *ContextForm, object map[string]any) string {
+	options := map[string]any{}
+	for name, value := range object {
+		if _, own := form.Members[name]; own {
+			options[name] = value
+		}
+	}
+	if len(options) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(options)
+	if err != nil {
+		panic(fmt.Sprintf("definition: encode the options of an action: %v", err))
+	}
+	return string(encoded)
 }
 
 // decodeRedact reads the redact member of members, if it is stated.
@@ -168,16 +200,23 @@ func (action *Action) decodeRedact(members map[string]any) {
 // encodeActions returns the canonical form of a list of actions: every
 // option only when it differs from its default, so ignore_failure: false,
 // include_agent_output: false, and redact: true are the same action as one
-// without the member, and the context form without an option is the value
-// alone; and the target of a kind that takes one always, so on: issue and
-// no member are the same action.
+// without the member, and the context form without an option or a member of
+// the kind's own is the value alone; and the target of a kind that takes one
+// always, so on: issue and no member are the same action.
 func encodeActions(actions []Action) []any {
 	encoded := make([]any, 0, len(actions))
 	for _, action := range actions {
 		kind := actionKinds[action.Kind]
 		var value any = action.Value
-		if kind.context != nil && (action.IncludeAgentOutput || action.IncludeHandoffCause || action.Unredacted) {
+		if kind.context != nil && (action.IncludeAgentOutput || action.IncludeHandoffCause || action.Unredacted || action.Options != "") {
 			object := map[string]any{}
+			if action.Options != "" {
+				decoder := json.NewDecoder(strings.NewReader(action.Options))
+				decoder.UseNumber()
+				if err := decoder.Decode(&object); err != nil {
+					panic(fmt.Sprintf("definition: decode the options of a %s action: %v", action.Kind, err))
+				}
+			}
 			if action.Value != "" {
 				object[memberText] = action.Value
 			}

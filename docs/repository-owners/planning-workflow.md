@@ -6,6 +6,7 @@ The planned-development Workflow plans and implements on the same Issue.
 A Planner investigates the Issue and writes an implementation plan, which replaces the Issue description, and a human authorizes the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
 The implementation then runs as in the [development Workflow](development-workflow.md).
 The [planning guide](../users/planning.md) describes it for the people who work on the Issues.
+To publish the plan as a new Issue instead, which a human then binds to the development Workflow, [adopt new-Issue planning](new-issue-planning.md).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/planned-development.yaml`](../../.omnigrex/workflows/planned-development.yaml).
 Its comments explain each Stage, and the test suite replays its flow on exactly that file.

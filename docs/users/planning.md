@@ -4,6 +4,7 @@
 
 A repository that adopts the [planned-development Workflow](../repository-owners/planning-workflow.md) lets a Planner write an implementation plan before any code is written.
 The plan replaces the Issue description, you read it and give feedback, and implementation starts only when you say so.
+A repository that adopts [new-Issue planning](../repository-owners/new-issue-planning.md) has the Planner publish the plan as a new Issue instead, as [Plan in a new Issue](#plan-in-a-new-issue) describes.
 The legacy planning command `omnigrex:plan`, its labels, and its tools were removed with the legacy coordinator.
 
 ## Start planning
@@ -43,3 +44,12 @@ If you comment `/omnigrex replan` and then `/omnigrex implement`, the Developer 
 Every agent of the Workflow reads the Issue, with its description and its comments, when its Turn starts.
 The agent's prompt says that Omnigrex last wrote the description, so agents treat the plan as the requirement only where their Stage instructions say so, as the Developer's do.
 If you replace the whole description with a text of your own, delete the hidden Omnigrex marker at its end too, so agents read it as your description.
+
+## Plan in a new Issue
+
+In a repository that adopted [new-Issue planning](../repository-owners/new-issue-planning.md), add the label `omnigrex:workflow:planning` to an Issue; you need repository write permission or higher.
+The Planner may ask you questions in the Issue; then it publishes the plan as a new Issue, which starts with "Planned in #N", and Omnigrex links the new Issue from yours.
+Read the plan, edit the new Issue if it needs a change, and add `omnigrex:workflow:development` to the new Issue to implement it; your Issue stays open until you close it.
+The agents of the development Workflow read the new Issue as opened by Omnigrex, and their Stage instructions name its description as the requirement, also when Omnigrex wrote it.
+
+A repository's own Workflow Definition can also give a `PLANNER` Agent Profile a Stage whose `plan_published` outcome publishes the plan elsewhere, as the [repository configuration reference](../reference/repository-configuration.md#other-definition-rules) describes.

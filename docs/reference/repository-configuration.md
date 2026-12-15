@@ -37,7 +37,7 @@ Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, and each Stage names one of them.
-A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md).
+A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md) or the `planning` Stage of the [new-Issue planning](../repository-owners/new-issue-planning.md) template.
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition with the rules of its labels and [state indicators](#state-indicators), and every Agent Profile, whether or not a Stage names it.
 A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
@@ -95,10 +95,11 @@ An Attempt shows the indicators of its own Definition snapshot, so a Definition 
 When a later Attempt's Definition renames an indicator, Omnigrex removes the label that an earlier Attempt showed under its old name, unless the latest Definition names it otherwise.
 The Change Proposal carries no indicator.
 
-No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, or in a `github_label_add` or `github_label_remove` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
+No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, in a `github_label_add` or `github_label_remove` action, or in the `labels` of a `github_issue_create` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
+Omnigrex cannot bind an Issue itself, since it ignores the events that it causes, so only a human adds a binding label.
 A state's indicator belongs to that state only: it is neither another state's indicator nor a Stage status.
 Several Stages may share one status, such as the Developer Stages of the development Workflow, since one Work Item has at most one active Stage.
-No label action or `github_label` trigger names an indicator of its Definition, since Omnigrex maintains indicators itself.
+No label action, `github_issue_create` label, or `github_label` trigger names an indicator of its Definition, since Omnigrex maintains indicators itself.
 Any other label, such as `omnigrex:completed`, is the repository's own label, which actions and triggers may use when no indicator declares it.
 
 ## Other Definition rules
@@ -140,7 +141,7 @@ Omnigrex also computes, when it accepts the summary, a copy without the deployme
 Omnigrex stores the summary as written only in PostgreSQL and its backups; logs show only the redacted copy.
 
 `complete_stage` also takes an optional `output`, the Stage output: a long text such as a plan or a report, which any outcome may carry and an outcome of kind `plan_published` needs.
-An output over 60,000 bytes of UTF-8 is rejected with the reason, and so is one that would not fit in a comment that an action of the declared outcome posts, so the agent shortens it and declares again in the same Turn; Omnigrex never cuts an output.
+An output over 60,000 bytes of UTF-8 is rejected with the reason, and so is one that would not fit in a comment or a new Issue's body that an action of the declared outcome posts, so the agent shortens it and declares again in the same Turn; Omnigrex never cuts an output.
 Omnigrex removes the output's control characters except line feeds and tabs, records it with the declaration, which never changes, and computes its redacted copy as it does the summary's.
 An output of only whitespace counts as no output.
 Declaring the recorded outcome again returns the recorded declaration, but a new declaration of it with another summary or output is refused, since nothing would record or publish the new text.
@@ -186,6 +187,14 @@ It never compares the description with an earlier read, so it overwrites a human
 A retry whose earlier try GitHub applied finds that try's marker in the description and writes nothing, so a human edit made since stays.
 `complete_stage` sizes a Stage output under it as under a comment, and rejects one that would not fit.
 
+`github_issue_create` creates a new Issue in the Work Item's repository through the Developer App and then comments on the Work Item's Issue with a link to it, so the two Issues link both ways.
+It takes the members of `github_comment` except `on`, may stand wherever `github_comment` may, and, like `github_issue_description_update`, its `text` is optional but it must write something.
+It also takes `title_prefix`, literal text of 1 to 64 characters before the Work Item Issue's title, and `labels`, the new Issue's labels.
+The new Issue's body is a "Planned in #N" line that names the Work Item's Issue, the action's text, and the appended agent output, rendered as a comment's, with the action's hidden Omnigrex marker; a body with a Stage output is never cut either, and a mention in it stays live only for the human participants of the Work Item's Issue.
+A retry finds the Issue that an earlier try created among the Issues created since the effect's first try, by its marker and the Developer App as its author, so a lost response does not create a second Issue; deleting or transferring the created Issue, or removing its marker, before a retry can lead to a second one.
+The retry looks back to the effect's first try less one hour, so a coordinator clock more than an hour ahead of GitHub's can also lead to a second Issue.
+The action starts no Workflow; see [Adopt new-Issue planning](../repository-owners/new-issue-planning.md).
+
 ## Stage inputs
 
 An agent Stage lists its `inputs`, which its Turn's prompt renders in that order under `Inputs:`, after the Stage and before the outcomes.
@@ -201,7 +210,7 @@ inputs:
 
 | Source | What the prompt carries | Supplied by |
 | --- | --- | --- |
-| `issue` | The Issue's title and author, its whole body, whether Omnigrex last wrote the body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
+| `issue` | The Issue's title and author, the author's kind when it is not a human, its whole body, whether Omnigrex last wrote the body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
 | `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
@@ -220,6 +229,7 @@ The Role guidance on Omnigrex-authored text then applies, so a Stage whose agent
 A description that a human rewrote without that marker is reported as the opener's description again, and so is one with any other marker, such as one copied from a comment or from another Issue.
 The older comments that do not fit their bound are left out whole, and a line says how many and names `list_issue_comments`.
 Every comment is inlined whatever its author, and attributed as human for a GitHub User, Omnigrex for either of the deployment's Omnigrex Apps, and bot for any other App or bot.
+An Issue opener who is not a GitHub User is named with the same kind, so an Issue that `github_issue_create` opened, a Planned Issue, reads as opened by Omnigrex.
 The built-in Role guidance tells the agent that requirements come from the Issue description that the Issue's opener wrote and from human comments, that bot and Omnigrex comments are context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
 A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 

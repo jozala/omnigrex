@@ -51,7 +51,7 @@ func (server *Server) OpenPullRequest(user User, head, base, title, body string)
 	}
 	server.nextNumber++
 	opened := &item{
-		number: server.nextNumber, id: server.newID(itemIDs), title: title, body: body, state: "open", author: author, createdAt: server.now(),
+		number: server.nextNumber, id: server.newID(itemIDs), title: title, body: body, state: "open", author: author, createdAt: server.commentTime(),
 		pull: &pullRequest{headRef: head, headSHA: headSHA, baseRef: base, baseSHA: baseSHA},
 	}
 	server.items[opened.number] = opened
