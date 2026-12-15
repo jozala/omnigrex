@@ -182,7 +182,8 @@ actions:
 It takes the members of `github_comment` and renders the same body, with a hidden Omnigrex marker and no header, but its `text` is optional, so `{include_agent_output: true}` makes the description the Stage output alone, or, when the declaration has no output, the summary quoted as a comment quotes it.
 It must write something: an object without `text` sets `include_agent_output` or `include_handoff_cause`, and a description that renders empty, such as the agent output in `on_handoff` after a Human Handoff that no declaration caused, leaves the description as it is.
 It may stand wherever `github_comment` may, with the same rules for `include_agent_output`, `include_handoff_cause`, `redact`, and `ignore_failure`, but it takes no `on`, since it acts on the Issue only.
-It never compares the description with an earlier read, so it overwrites a human edit made meanwhile, and a retry writes the same description.
+It never compares the description with an earlier read, so it overwrites a human edit made while the agent worked, or one that removed the marker of its earlier try.
+A retry whose earlier try GitHub applied finds that try's marker in the description and writes nothing, so a human edit made since stays.
 `complete_stage` sizes a Stage output under it as under a comment, and rejects one that would not fit.
 
 ## Stage inputs

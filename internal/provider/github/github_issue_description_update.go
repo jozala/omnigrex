@@ -19,11 +19,12 @@ const ActionDescriptionUpdate = "github_issue_description_update"
 // Item's Issue, through the Developer App, with its text and what of the
 // action context it includes, rendered as github_comment renders a comment
 // (renderComment), and a hidden Omnigrex marker of a description, with no
-// header. Its object
-// form may leave the text out, so that the description is the agent's
-// output alone. It never compares the body with an earlier read, so a human
-// edit made meanwhile is overwritten (M6-Q4), and a retry writes the same
-// body.
+// header. Its object form may leave the text out, so that the description
+// is the agent's output alone. It never compares the body with an earlier
+// read, so a description that a human edited while the agent worked, or
+// whose marker was removed, is overwritten (M6-Q4); a retry whose earlier
+// try was applied finds that try's marker and writes nothing, so a human
+// edit made since stays (replaceBody).
 func init() {
 	definition.RegisterActionKind(definition.ActionKind{
 		Name:      ActionDescriptionUpdate,

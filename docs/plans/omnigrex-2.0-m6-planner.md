@@ -23,7 +23,7 @@ M6 adds the Planner as configuration on top of generic primitives:
 - Actions that show a Stage output as an Issue comment, as the Issue description, or as a new Issue.
 - A generic `idle` state with its own indicator, for an ACTIVE Attempt that waits for a human trigger.
 - An `issue` input that inlines every comment with its author and kind.
-- Two templates: planning and implementation on the same Issue, and planning that creates a new Issue for the unchanged `development` Workflow.
+- Two templates: planning and implementation on the same Issue, and planning that creates a new Issue for the `development` Workflow, whose behavior stays unchanged (M6-Q16 as amended 2026-12-15).
 
 A Definition without planning behaves as today, apart from the `issue` input, whose change applies to every Stage that takes it (M6-Q14).
 
@@ -154,6 +154,7 @@ M6 ships two new templates and keeps `development.yaml` unchanged, so the phase-
 
 Each template is the acceptance test of its new action.
 The comment-only variant is a documented snippet.
+Amended 2026-12-15: Mariusz decided after the review of slice P4 that `development.yaml` stays behaviorally unchanged except that the instructions of its `development`, `ci_fix`, `review`, and `review_fix` Stages name the Issue description, also when Omnigrex wrote it, such as a published plan, as the requirement, so a plan is the requirement in later Stages and on Issues that Omnigrex creates; the phase-two parity goldens are unchanged.
 
 ### M6-Q17 A generic `idle` state
 

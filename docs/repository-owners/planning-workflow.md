@@ -58,7 +58,8 @@ A human edit after the plan is part of the current Issue, which a replan reads.
 The plan renders as Markdown as a Stage output comment does: a mention stays live only for the Issue's human participants, `/omnigrex` lines are escaped, and HTML comments are removed; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 `complete_stage` refuses a plan that would not fit in the description, so the Planner shortens it; a plan is never cut.
 
-The description update runs as an ordered action with bounded retries, like a comment, and a retry writes the same description.
+The description update runs as an ordered action with bounded retries, like a comment.
+A retry whose earlier try GitHub applied finds that try's marker in the description and writes nothing, so a human edit made since stays; a description that a human edited during planning, or whose marker was removed, is overwritten.
 When its retries are exhausted, the Work Item moves to Human Handoff with the cause `EFFECT_FAILED` and the continue comment after it is not posted.
 `omnigrex:run` then resumes the Work Item as [resume and reactivation](../reference/repository-configuration.md#resume-and-reactivation) describes: it runs `planning` again, unless a `/omnigrex implement` was queued during planning, in which case it starts `development` on the description as it stands, without the plan that failed to publish.
 Add `ignore_failure: true` to the action to keep going without the description instead.
