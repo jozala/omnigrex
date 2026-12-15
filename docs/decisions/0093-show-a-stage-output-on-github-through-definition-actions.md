@@ -43,6 +43,7 @@ A top-level fenced code block that an output leaves open is closed so the marker
 
 ## Amendments
 2026-12-15: after reviewing the first implementation (M6 slice P1), Mariusz decided that an output keeps live the mentions of the Issue's human participants and breaks every other mention wherever it stands, instead of breaking the mentions that a Markdown parser finds outside code.
+2026-12-15: after reviewing slice P4, Mariusz decided that `development.yaml` stays behaviorally unchanged except that the instructions of its `development`, `ci_fix`, `review`, and `review_fix` Stages name the Issue description as the requirement, also when Omnigrex wrote it, such as a published plan, so a plan is the requirement in later Stages and on a Planned Issue (M6-Q16 as amended); the phase-two parity goldens are unchanged.
 
 ## Links
 [M6 plan](../plans/omnigrex-2.0-m6-planner.md), [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md).

@@ -96,7 +96,7 @@ None is dropped silently.
 
 | Assertion | Legacy | Re-established by |
 | --- | --- | --- |
-| Planner Workflow: planning Turns, `complete_planning`, `publish_plan_checkpoint`, plan checkpoints, their non-publication reasons (`late_input`, `historical_decisions_unresolved`), and the five-question Planner limit | P, and the `planning` subtest of W | Legacy-only, removed by design: the Planner Stage was deleted (phase-two plan, Q26); the clarification-tool assertions of P (`question_limit_exceeded` at the Store's admission, `question_identity_content_changed`, `response_not_valid_for_question`, no invented interpretation origin, `corrects` provenance) are kept in W `clarification`, listed above |
+| Planner Workflow: planning Turns, `complete_planning`, `publish_plan_checkpoint`, plan checkpoints, their non-publication reasons (`late_input`, `historical_decisions_unresolved`), and the five-question Planner limit | P, and the `planning` subtest of W | Legacy-only, removed by design: the Planner Stage was deleted (phase-two plan, Q26); the clarification-tool assertions of P (`question_limit_exceeded` at the Store's admission, `question_identity_content_changed`, `response_not_valid_for_question`, no invented interpretation origin, `corrects` provenance) are kept in W `clarification`, listed above; milestone M6 adds a configured planning Stage back, whose gate case is listed in "M6 P6: a real Pi planning Turn" |
 | Mutation reconciliation exhaustion leads to NeedsHuman with exactly one `PUBLISH_HUMAN_HANDOFF` job whose reason is `agent_turn_mutation_reconciliation_exhausted` | R `interrupted-publication-capture` | V3: R `interrupted-publication-capture` requires the Human Handoff itself (`requireStageHandoff` with cause `MUTATIONS_UNRECONCILED`, see "V3: Human Handoff in the gates"); the platform evidence (`MutationReconciliationExhausted`) stays in R |
 | Step-budget exhaustion (limits 1 and 3) settles with `step_budget_exhausted`, moves the Workflow to NeedsHuman, and is not retried, while limit 5 reaches Reviewing | W `step-budget-*` | V3: W `step-budget-*` requires the Human Handoff of limits 1 and 3 (`requireStageHandoff` with cause `STEP_BUDGET_EXHAUSTED`) and the completed walking skeleton of limit 5 (`requireStageCompleted`); the budget evidence and the absence of an unrequested Turn stay in W |
 | CI repair usage is 1 during repair and resets to 0 after a successful repair | W `ci-repair` | V4 `ci-fail-repair-limit` scenario |
@@ -319,3 +319,26 @@ Branches that only a test-only coordinator Turn could take are gone from the gat
 `requireSecretFreeHistory` checks the bearer token of every registration issued to a launched Turn, which `applications` observes, and of every request that reached the gateway (`observedBearers`), and fails if no registration was issued; this replaces the test-only coordinator's own registration list, which held no registration since V7 because that coordinator no longer submitted any Turn.
 F2 also deleted the non-Stage branches of `agent/pi/qualification/turn.mjs`: the JSON envelope, `request_review`, the envelope cross-checks in the table above, and the envelope's inline collaboration projection retrieval.
 Every gate prompt is now required to be a Stage prompt (`not a Stage prompt` fails the Turn), so no gate Turn can silently take a removed branch.
+
+## M6 P6: a real Pi planning Turn
+
+M6 plan section 6.1, slice P6: the W case `planning-publishes-plan` runs a real Pi Turn of the `PLANNER` Role through the production execution worker, Pi adapter, backend, and MCP gateway (`pi_gate_planning_integration_test.go`).
+Its Issue is bound to `piGatePlanningWorkflow` (`piGatePlanningDefinition`), one `planning` Stage of the `planner` Profile whose `planned` outcome, of kind `plan_published`, comments with the plan through `github_comment` with `include_agent_output` and ends the Attempt.
+The gate repository holds the `planner` Profile alone.
+No earlier assertion moves or is removed.
+
+| Assertion | Where it is asserted |
+| --- | --- |
+| The binding requests a Turn of the first Stage in a Participant of the `PLANNER` Role on `coordinator.ResultRoute` | W `planning-publishes-plan`, `bindFirstStage` in `pi_gate_coordinator_integration_test.go` |
+| Real Pi declares `planned` through `complete_stage`, which succeeds exactly once, and the Attempt completes | W `planning-publishes-plan`, `requireCompleted` and `requireStageOutcome` |
+| The activation records the declared output and summary as written, as plan revision P1 of the default-branch commit the Turn investigated | W `planning-publishes-plan`, `declaredActivation` |
+| The Issue gets one comment with the action's text and every line of the plan as a whole line, so the output renders as Markdown and is not quoted | W `planning-publishes-plan` |
+| The Issue shows the `completed` indicator and not the `human_handoff` one | W `planning-publishes-plan` |
+| The planning Turn opens no Pull Request, and the execution worker runs nothing after the plan ended the Attempt | W `planning-publishes-plan` |
+| The Planner workspace is discarded, no Runtime Process is kept, and the retained Session holds no provider key, repository credential, or MCP token | W `planning-publishes-plan`, `requireRuntimeRemoved` and `requireSecretFreeHistory` |
+
+### `turn.mjs` in a planning Stage Turn
+
+`turn.mjs` takes the Role `PLANNER` when the Stage prompt lists an outcome of kind `plan_published`.
+It fails the Turn when the Planner's tools lack `complete_stage` or include `publish_changes`, `open_pr`, or `submit_review`.
+The Turn reads `README.md` with `bash`, then declares the prompt's `plan_published` outcome through `complete_stage` with the gate's plan as its `output`, and retains no long transcript.

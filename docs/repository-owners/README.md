@@ -8,7 +8,7 @@ You may perform both responsibilities yourself.
 
 1. [Connect a repository](connect-a-repository.md).
 2. [Configure its agents](configure-agents.md).
-3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow, and optionally [new-Issue planning](new-issue-planning.md), which turns an Issue into a plan in a new Issue.
+3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow, and optionally a planning template, as [planning and implementation consent](#planning-and-implementation-consent) describes.
 4. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
 
 ## Customize the project
@@ -23,10 +23,10 @@ You may perform both responsibilities yourself.
 Several Profiles may share a Role, and each agent Stage names the one it runs.
 Creating another Profile does not add a new Role.
 
-[Documentation hub](../README.md)
-
 ## Planning and implementation consent
 
 [Adopt the planned-development Workflow](planning-workflow.md) to let a Planner write a plan into the Issue description before a human authorizes the implementation with `/omnigrex implement`.
 [Adopt new-Issue planning](new-issue-planning.md) to let a Planner publish its plan as a new Issue instead, which a human then binds to the development Workflow, so implementation waits for a human's consent there too.
-A `PLANNER` Profile can also serve a planning Stage of your own Workflow Definition, as the [planning guide](../users/planning.md) says.
+A `PLANNER` Profile can also serve a planning Stage of your own Workflow Definition, as the [repository configuration reference](../reference/repository-configuration.md#other-definition-rules) describes.
+
+[Documentation hub](../README.md)

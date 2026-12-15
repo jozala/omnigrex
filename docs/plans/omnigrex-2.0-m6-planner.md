@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: accepted plan, authorized for implementation on 2026-12-15; no slice is implemented yet.**
+**Status: delivered on main through slices P1 to P6: P1 in #292, P2 in #291, P3 in #290, P4 in #293, P5 in #294, and P6, the Pi gate case `planning-publishes-plan` and the documentation review, last.**
 Mariusz settled the design in a design review on 2026-12-14 and 2026-12-15; this document cites those decisions as "(M6-Q7)" to keep them apart from the phase-two decisions Q1-Q34.
 Section 2 records every approved clause, and section 3 turns them into design; section 3 never narrows a clause of section 2.
 Eight points that the plan's own audits raised after the design review were decided by Mariusz on 2026-12-15 (M6-Q19 to Q26, section 4).
