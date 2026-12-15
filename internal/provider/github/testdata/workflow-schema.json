@@ -720,6 +720,10 @@
           "$ref": "#/$defs/indicator",
           "description": "The indicator shown while the latest Attempt is in Human Handoff (Q12, Q31)."
         },
+        "idle": {
+          "$ref": "#/$defs/indicator",
+          "description": "The indicator shown while the latest Attempt is ACTIVE and no activation is active or queued (M6-Q17)."
+        },
         "waiting_for_input": {
           "$ref": "#/$defs/indicator",
           "description": "The indicator shown while an active activation waits for a human answer (Q13, Q31)."

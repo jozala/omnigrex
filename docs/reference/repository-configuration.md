@@ -69,6 +69,7 @@ states:
   completed: {github_label: omnigrex:pr-ready}
   human_handoff: {github_label: omnigrex:needs-human}
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
+  idle: {github_label: omnigrex:idle}
 stages:
   review:
     status: {github_label: omnigrex:reviewing}
@@ -80,9 +81,13 @@ stages:
 | `completed` | The latest Attempt is completed |
 | `human_handoff` | The latest Attempt is in Human Handoff |
 | `waiting_for_input` | An active activation of the latest Attempt waits for a human answer |
+| `idle` | The latest Attempt is active, no Stage activation of it is active or queued, and no ending outcome is completing it |
 | A Stage's `status` | The Stage's activation is active |
 
 Every member is optional, and a state without an indicator shows nothing: Omnigrex has no default labels.
+An Attempt is idle after an outcome that neither emits an `omnigrex_event` nor ends the Attempt, until a human trigger, such as a `github_command`, starts a Stage of it.
+The `idle` state presents an active Attempt that waits for a person to start its next Stage; it is not an Attempt state of its own.
+A Stage activation that waits for a human answer stays active, so its Attempt shows `waiting_for_input` and not `idle`.
 Omnigrex presents the states again whenever they change and whenever a person removes an indicator that the Issue currently shows: it adds each `github_label` indicator whose state holds and removes each one whose state does not, whoever added it.
 So a label that a person removes while its state lasts comes back, one that someone adds at the wrong time leaves with the next change, and the Issue shows at most one Stage status and never the completed and Human Handoff labels together.
 Removing any other label, including an indicator whose state does not hold, presents nothing again.
@@ -180,7 +185,7 @@ inputs:
 
 | Source | What the prompt carries | Supplied by |
 | --- | --- | --- |
-| `issue` | The Issue's title and author, its body of at most 8000 characters, and the comments of GitHub Users, oldest first: the newest whole comments that fit in 16000 characters | Every trigger |
+| `issue` | The Issue's title and author, its whole body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
 | `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
@@ -192,9 +197,12 @@ A literal, `{literal: <text>}`, renders its text as the Definition writes it, 1 
 A source appears at most once in a Stage's inputs.
 
 Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
-A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `get_issue` for the body, `list_issue_comments` for comments and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
-Comments of GitHub Apps and bots, Omnigrex's own included, are never inlined.
-A User's comment that starts with `/omnigrex` is inlined like any other User comment, as reported text that is never parsed; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
+A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_issue_comments` for comments and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
+The Issue body has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
+The older comments that do not fit their bound are left out whole, and a line says how many and names `list_issue_comments`.
+Every comment is inlined whatever its author, and attributed as human for a GitHub User, Omnigrex for either of the deployment's Omnigrex Apps, and bot for any other App or bot.
+The built-in Role guidance tells the agent that requirements come from the Issue description that the Issue's opener wrote and from human comments, that bot and Omnigrex comments are context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
+A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
 Omnigrex reads the Issue with its comments, and the review with its inline comments, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts; a Stage that takes neither reads nothing more.
 The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.

@@ -17,7 +17,9 @@ import (
 // Definition, whoever added it, though several Stages may share one; with
 // no active Stage it has none; it has the waiting_for_input label only while an active
 // activation of the ACTIVE Attempt waits for a human answer (decision
-// 0069); and it has the completed label (Q28) only once the Attempt is
+// 0069); it has the idle label only while the ACTIVE Attempt has no
+// activation active or queued and no ending outcome completing it
+// (decision 0095); and it has the completed label (Q28) only once the Attempt is
 // COMPLETED and the human_handoff label (Q12) only once it is in Human
 // Handoff. Every presentation writes the current states again, so a label
 // that someone removed while its state lasts is restored, and one added

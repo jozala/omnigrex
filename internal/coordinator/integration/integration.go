@@ -271,6 +271,10 @@ type PresentedAttempt struct {
 	// waits for a human answer (decision 0069).
 	Active  []string
 	Waiting bool
+	// Idle reports that the Attempt is ACTIVE, no activation of it is
+	// active or queued, and no ending outcome is completing it (M6-Q17,
+	// decision 0095).
+	Idle bool
 	// Completed and HumanHandoff report the Attempt's ending state.
 	Completed, HumanHandoff bool
 }
@@ -279,7 +283,8 @@ type PresentedAttempt struct {
 // that present its states now, level-based (plan section 3.11, Q19, Q31,
 // decision 0069): the status of every active Stage, once each, since
 // several Stages may share one; the waiting_for_input indicator while an
-// active activation waits for a human answer; and the completed or
+// active activation waits for a human answer; the idle indicator while the
+// ACTIVE Attempt is idle (decision 0095); and the completed or
 // human_handoff indicator once the Attempt is COMPLETED or in Human
 // Handoff. A state without a declared indicator shows nothing (Q32), and an
 // Attempt whose snapshot was not restored shows none.
@@ -300,6 +305,9 @@ func (attempt PresentedAttempt) Shown() []definition.Indicator {
 	}
 	if attempt.Waiting {
 		add(attempt.Definition.StateIndicator(definition.StateWaitingForInput))
+	}
+	if attempt.Idle {
+		add(attempt.Definition.StateIndicator(definition.StateIdle))
 	}
 	switch {
 	case attempt.Completed:

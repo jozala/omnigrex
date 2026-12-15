@@ -475,6 +475,35 @@ func TestBlockedTransportCloseIsBounded(t *testing.T) {
 	}
 }
 
+// A prompt whose record would exceed the Pi protocol's 1 MiB record limit
+// is never sent: the Turn fails with a readable reason that names the
+// sizes, which is no protocol failure of the runtime, and the connection
+// stays usable for the next prompt.
+func TestOversizedPromptFailsReadablyWithoutSending(t *testing.T) {
+	var prompts atomic.Int32
+	c, ctx := fixture(t, pi.Options{}, func(runtime net.Conn, id string) {
+		prompts.Add(1)
+		admit(runtime, id)
+		settle(runtime, "stop")
+	})
+	got, err := c.Prompt(ctx, strings.Repeat("x", 1<<20), nil)
+	if err == nil || errors.Is(err, agent.ErrProtocol) || got.Status != agent.Rejected || got.Admitted {
+		t.Fatalf("oversized prompt = %+v, %v; want a rejected prompt that is no protocol failure", got, err)
+	}
+	if message := err.Error(); !strings.Contains(message, "too large") || !strings.Contains(message, "1048576-byte limit") {
+		t.Fatalf("oversized prompt error = %q, want it to say the prompt is too large and name the limit", message)
+	}
+	if prompts.Load() != 0 {
+		t.Fatalf("the runtime received %d prompts, want none", prompts.Load())
+	}
+	if got, err := c.Prompt(ctx, "work", nil); err != nil || got.Status != agent.Completed {
+		t.Fatalf("prompt after the oversized one = %+v, %v; want it completed", got, err)
+	}
+	if prompts.Load() != 1 {
+		t.Fatalf("the runtime received %d prompts, want the one that fits", prompts.Load())
+	}
+}
+
 func TestMismatchedResponseFailsWithoutLeakingSourceError(t *testing.T) {
 	c, ctx := fixture(t, pi.Options{}, func(runtime net.Conn, id string) {
 		writeRecord(runtime, map[string]any{"type": "response", "id": id, "command": "abort", "success": false, "error": "credential-sentinel"})

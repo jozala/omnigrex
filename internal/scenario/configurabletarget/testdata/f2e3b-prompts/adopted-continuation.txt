@@ -2,8 +2,10 @@ Work on Stage development of Workflow x for Issue #1 of acme/widgets.
 
 Inputs:
 - Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  Its comments by Users, oldest first:
-  - alice wrote: "/omnigrex answer R1\nUse English."
+  Its comments, oldest first:
+  - omnigrex-developer[bot] (Omnigrex) wrote: "## Questions · R1\n\n1. Should the greeting be in English or in Polish?\n\nReply with `/omnigrex answer R1`, followed by your answer. You can agree with the recommendations, answer just part, or tell me what you would change.\n\n_By Omnigrex: `developer` [Developer]_\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 assignment=ee68963c-d35f-547d-86fe-d7ff543723df operation=memory-mutation-3 -->"
+  - alice (human) wrote: "/omnigrex answer R1\nUse English."
+  - omnigrex-developer[bot] (Omnigrex) wrote: "Thanks, queued as A1 for the agent to consider.\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=b9456d0c-df6a-5d41-871d-6655024ed438 -->"
 
 This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head 7179980dbd6a56b7997c67897e6e3b2aae387b8e.
 
