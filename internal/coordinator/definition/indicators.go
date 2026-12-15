@@ -11,7 +11,18 @@ const (
 	// StateWaitingForInput is the state of an ACTIVE Attempt whose active
 	// activation waits for a human answer (decision 0069).
 	StateWaitingForInput = "waiting_for_input"
+	// StateIdle is the state of an ACTIVE Attempt with no activation
+	// active or queued, such as after an outcome that neither emits an
+	// event nor ends the Attempt (M6-Q17, decision 0095). It presents an
+	// ACTIVE Attempt and is no Attempt state of its own.
+	StateIdle = "idle"
 )
+
+// States returns the states that a Definition's states member may map to
+// indicators, in their declaration order (Q31, decision 0095).
+func States() []string {
+	return []string{StateCompleted, StateHumanHandoff, StateWaitingForInput, StateIdle}
+}
 
 // The Definition and Stage members that declare indicators (Q31).
 const (
@@ -74,6 +85,7 @@ func statesSchema() map[string]any {
 		StateCompleted:       indicatorReference("The indicator shown while the latest Attempt is COMPLETED (Q28, Q31)."),
 		StateHumanHandoff:    indicatorReference("The indicator shown while the latest Attempt is in Human Handoff (Q12, Q31)."),
 		StateWaitingForInput: indicatorReference("The indicator shown while an active activation waits for a human answer (Q13, Q31)."),
+		StateIdle:            indicatorReference("The indicator shown while the latest Attempt is ACTIVE and no activation is active or queued (M6-Q17)."),
 	})
 	schema["description"] = "The indicators that present the Workflow's states; a state without one shows nothing (Q31, Q32)."
 	return schema
@@ -104,9 +116,8 @@ func (indicator Indicator) encode() map[string]any {
 // declared reports whether the indicator is one, rather than none.
 func (indicator Indicator) declared() bool { return indicator.Kind != "" }
 
-// StateIndicator returns the indicator the Definition declares for a state:
-// StateCompleted, StateHumanHandoff, or StateWaitingForInput. A state
-// without one shows nothing (Q32).
+// StateIndicator returns the indicator the Definition declares for a state,
+// one of States. A state without one shows nothing (Q32).
 func (definition Definition) StateIndicator(state string) (Indicator, bool) {
 	indicator, declared := definition.states[state]
 	return indicator, declared
