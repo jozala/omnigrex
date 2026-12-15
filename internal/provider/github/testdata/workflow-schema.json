@@ -80,6 +80,7 @@
                 {
                   "additionalProperties": false,
                   "description": "The new Issue's body text, what of the action context it appends, the literal prefix of its title, and its labels.",
+                  "minProperties": 1,
                   "properties": {
                     "include_agent_output": {
                       "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
@@ -129,6 +130,57 @@
           },
           "required": [
             "github_issue_create"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A github_issue_description_update action.",
+          "properties": {
+            "github_issue_description_update": {
+              "description": "The new description of the Work Item's Issue, which replaces the whole body: its text, or its text, if any, with what of the action context it appends (M6-Q4, Q20).",
+              "oneOf": [
+                {
+                  "description": "The text of the description.",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The text of the description, if any, and what of the action context it appends; it must write something.",
+                  "minProperties": 1,
+                  "properties": {
+                    "include_agent_output": {
+                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
+                      "type": "boolean"
+                    },
+                    "include_handoff_cause": {
+                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
+                      "type": "boolean"
+                    },
+                    "redact": {
+                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "The text of the description.",
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "ignore_failure": {
+              "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "github_issue_description_update"
           ],
           "type": "object"
         },

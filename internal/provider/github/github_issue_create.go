@@ -36,7 +36,7 @@ func init() {
 		Context: &definition.ContextForm{
 			Description:  "A new Issue created from the Work Item's Issue, linked from it both ways: its body text, or its body text and what of the action context it appends, its title prefix, and its labels (M6-Q10).",
 			Object:       "The new Issue's body text, what of the action context it appends, the literal prefix of its title, and its labels.",
-			OptionalText: true,
+			TextOptional: true,
 			Members: map[string]func() map[string]any{
 				memberTitlePrefix: func() map[string]any {
 					return map[string]any{

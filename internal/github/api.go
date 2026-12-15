@@ -2006,6 +2006,35 @@ func parseRateLimitReset(value string) time.Time {
 	return time.Unix(seconds, 0)
 }
 
+// UpdateIssueBody replaces the body of an Issue with the body and the
+// Omnigrex marker of input, whatever the body was: the Issue description
+// that a Workflow action writes (M6-Q4).
+func (client *APIClient) UpdateIssueBody(ctx context.Context, token, owner, repository string, number int, input CommentRequest) (Issue, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return Issue{}, err
+	}
+	if number <= 0 {
+		return Issue{}, &ConfigurationError{Cause: ErrInvalidIssueNumber}
+	}
+	// The marker is required: it tells a reader that Omnigrex wrote the
+	// body.
+	if strings.TrimSpace(input.Body) == "" || input.Marker == "" || !validMarker(input.Marker) {
+		return Issue{}, &ConfigurationError{Cause: ErrInvalidComment}
+	}
+	body := JoinBodyParts(input.Body, input.Marker)
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), number)
+	var issue Issue
+	if err := client.doJSON(ctx, http.MethodPatch, path, token, struct {
+		Body string `json:"body"`
+	}{body}, &issue); err != nil {
+		return Issue{}, err
+	}
+	if issue.Number != number || issue.Body != body {
+		return Issue{}, fmt.Errorf("%w: updated Issue response is incomplete or does not match request", ErrInvalidAPIResponse)
+	}
+	return issue, nil
+}
+
 // UpdateIssueComment edits an orchestrator-owned progress comment at a verified
 // Issue/PR location. It is not exposed as an Agent mutation capability.
 func (client *APIClient) UpdateIssueComment(ctx context.Context, token, owner, repository string, number int, id int64, input CommentRequest) (IssueComment, error) {

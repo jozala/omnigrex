@@ -3,8 +3,9 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 The planning Workflow lets a Planner turn an Issue into an implementation plan and publish the plan as a new Issue.
-The new Issue, a [Planned Issue](../../CONTEXT.md), is what a Developer later implements with the unchanged [development Workflow](development-workflow.md).
+The new Issue, a [Planned Issue](../../CONTEXT.md), is what a Developer later implements with the [development Workflow](development-workflow.md).
 Planning and implementation are two Workflows on two Issues: the Issue you planned never moves, and nothing implements the plan until a human decides to.
+To plan and implement on the same Issue instead, with the plan in its description, [adopt the planned-development Workflow](planning-workflow.md).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/planning.yaml`](../../.omnigrex/workflows/planning.yaml).
 Its comments explain the Stage.
@@ -33,6 +34,8 @@ Close it yourself when the new Issue makes it redundant.
 Read the new Issue and edit its body if the plan needs a change.
 Then add the label `omnigrex:workflow:development` to the new Issue; you need at least repository write permission.
 The development Workflow starts on the new Issue, and its Developer reads the whole plan from the Issue body through the `issue` input.
+The input names the new Issue as opened by Omnigrex, and the development Workflow's agent Stages name the Issue description as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
+A Workflow of your own that you bind to a Planned Issue needs the same instruction, since the Role guidance otherwise treats text that Omnigrex wrote as context.
 
 Omnigrex cannot add a binding label itself, since it ignores the events that it causes, so a Definition that names `omnigrex:workflow:<name>` in the `labels` of a `github_issue_create` action or in a label action fails to load.
 

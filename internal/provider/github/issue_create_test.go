@@ -68,7 +68,7 @@ func TestIssueCreateOptionsAreCanonicalAndSurviveTheSnapshot(t *testing.T) {
 // is refused, and so are members the kind does not have.
 func TestIssueCreateWithoutABodyOrWithAnUnknownMemberIsRefused(t *testing.T) {
 	for action, reason := range map[string]string{
-		`github_issue_create: {title_prefix: "Plan: "}`:                     "appends nothing",
+		`github_issue_create: {title_prefix: "Plan: "}`:                     "writes nothing",
 		`github_issue_create: {include_agent_output: true, assignees: [a]}`: "assignees",
 		`github_issue_create: {include_agent_output: true, labels: []}`:     "labels",
 	} {

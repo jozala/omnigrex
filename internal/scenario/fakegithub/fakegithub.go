@@ -593,6 +593,25 @@ func (server *Server) ReopenIssue(user User, number int) error {
 	return server.changeIssueState(user, number, "open")
 }
 
+// EditIssueBody replaces the description of the Issue number as user, as a
+// human edits it on GitHub. The mutation's Details carry the marker class of
+// the new body, never its text.
+func (server *Server) EditIssueBody(user User, number int, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull != nil {
+		return fmt.Errorf("fakegithub: no Issue #%d", number)
+	}
+	server.setBody(actor, target, body)
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/issues/%d", number)), map[string]string{"class": string(classify(body))})
+	return nil
+}
+
 func (server *Server) changeIssueState(user User, number int, state string) error {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
@@ -887,6 +906,18 @@ func (server *Server) setState(actor *account, target *item, state string) {
 		action = "reopened"
 	}
 	server.emitItem(target, action, actor, map[string]any{})
+}
+
+// setBody replaces the body of target and emits edited with the former
+// body as its changes. A body that does not change emits nothing. Callers
+// hold the mutex.
+func (server *Server) setBody(actor *account, target *item, body string) {
+	if target.body == body {
+		return
+	}
+	from := target.body
+	target.body = body
+	server.emitItem(target, "edited", actor, map[string]any{"changes": map[string]any{"body": map[string]any{"from": from}}})
 }
 
 // removeLabel removes label from target. Callers hold the mutex.

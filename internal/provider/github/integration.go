@@ -28,6 +28,9 @@ type GitHub interface {
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
 	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+	// UpdateIssueBody replaces the body of an Issue with the body and the
+	// marker of description (M6-Q4).
+	UpdateIssueBody(ctx context.Context, credential, owner, repository string, issue int, description githubapi.CommentRequest) (githubapi.Issue, error)
 	// CreateIssue and VisitNewestIssues create an Issue and find the one a
 	// github_issue_create action created (createIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)

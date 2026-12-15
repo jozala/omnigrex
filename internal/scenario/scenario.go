@@ -383,6 +383,14 @@ func (run *Run) Comment(user fakegithub.User, number int, body string) {
 	}
 }
 
+// EditIssueBody replaces the description of the Issue number as user.
+func (run *Run) EditIssueBody(user fakegithub.User, number int, body string) {
+	run.t.Helper()
+	if err := run.github.EditIssueBody(user, number, body); err != nil {
+		run.t.Fatalf("scenario: edit the Issue body: %v", err)
+	}
+}
+
 // CommitDefaultBranch pushes a commit that writes files onto the default
 // branch as user, such as a Workflow Definition change, and returns its SHA.
 func (run *Run) CommitDefaultBranch(user fakegithub.User, files map[string]string) string {

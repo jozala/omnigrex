@@ -9,9 +9,11 @@
 # Adding the label omnigrex:workflow:planning to an Issue starts it. The
 # Stage runs the Agent Profile named planner of .omnigrex/team/. Nothing
 # runs on the new Issue until a human adds omnigrex:workflow:development to
-# it, which starts the unchanged development Workflow with the plan as the
-# Issue it implements. docs/repository-owners/new-issue-planning.md explains
-# how to adopt and change it.
+# it, which starts the development Workflow with the plan as the Issue it
+# implements; its agent Stages name the Issue description as the
+# requirement, also when Omnigrex wrote it.
+# docs/repository-owners/new-issue-planning.md explains how to adopt and
+# change it.
 #
 #   planning --planned--> new Issue, COMPLETED
 #

@@ -117,6 +117,8 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 			}
 			return body, nil
 		})
+	case ActionDescriptionUpdate:
+		return issue.replaceBody(ctx, request)
 	case ActionIssueCreate:
 		return issue.createIssue(ctx, request)
 	case integration.ActionSafetyReport:

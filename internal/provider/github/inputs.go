@@ -139,16 +139,22 @@ func userComments(comments []githubapi.IssueComment) []inlinedComment {
 func attributedComments(comments []githubapi.IssueComment, apps []string) []inlinedComment {
 	attributed := make([]inlinedComment, 0, len(comments))
 	for _, comment := range comments {
-		login, kind := comment.User.Login, authorBot
-		switch {
-		case humanAuthor(comment.User):
-			kind = authorHuman
-		case slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, login) }):
-			kind = authorOmnigrex
-		}
-		attributed = append(attributed, inlinedComment{author: fmt.Sprintf("%s (%s)", login, kind), body: comment.Body, created: comment.CreatedAt})
+		attributed = append(attributed, inlinedComment{author: fmt.Sprintf("%s (%s)", comment.User.Login, authorKind(comment.User, apps)), body: comment.Body, created: comment.CreatedAt})
 	}
 	return attributed
+}
+
+// authorKind is the kind of the author user (decision 0094): human for a
+// GitHub User, Omnigrex for one of apps, the Omnigrex Apps' bot logins,
+// and bot for any other author.
+func authorKind(user githubapi.User, apps []string) string {
+	switch {
+	case humanAuthor(user):
+		return authorHuman
+	case slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, user.Login) }):
+		return authorOmnigrex
+	}
+	return authorBot
 }
 
 // humanAuthor reports whether user is a human, a GitHub User, and not an
@@ -194,8 +200,10 @@ func renderComments(text *strings.Builder, comments []inlinedComment, limit int)
 // credential, resolved when first needed, and the Issue's comments, read
 // at most once for the issue input and the resume context together.
 type turnReads struct {
-	provider      *Integration
-	subject       Subject
+	provider *Integration
+	subject  Subject
+	// workItem is the ID of the Turn's Work Item.
+	workItem      string
 	credential    string
 	issueComments []githubapi.IssueComment
 	commentsRead  bool
@@ -237,7 +245,17 @@ func (reads *turnReads) comments(ctx context.Context, number int64) ([]githubapi
 // issueEntry renders the issue input: the Issue's title and its whole
 // body, by its author, and the newest of its comments that fit
 // MaxIssueComments, oldest first, each attributed with its author's kind
-// (decision 0094).
+// (decision 0094). An opener that is not a human is attributed with its
+// kind too, so a Planned Issue, which a github_issue_create action opened
+// through the Developer App, reads as opened by Omnigrex, and the Role
+// guidance on Omnigrex-authored text applies to its body. A body that
+// Omnigrex wrote, such as a plan that a github_issue_description_update
+// action published, is not attributed to the Issue's opener: a line says
+// that Omnigrex last wrote it, so the same guidance applies. GitHub does not
+// report who edited a body last, so the line also says that a human may have
+// edited it since; a human who removes Omnigrex's marker makes it a human
+// description again, and any other marker, such as one copied from a
+// comment, counts as none.
 func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	token, err := reads.token(ctx)
 	if err != nil {
@@ -252,26 +270,44 @@ func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var apps []string
+	if !humanAuthor(issue.User) || slices.ContainsFunc(comments, func(comment githubapi.IssueComment) bool { return !humanAuthor(comment.User) }) {
+		if apps, err = reads.provider.apps(ctx); err != nil {
+			return "", err
+		}
+	}
+	opener := issue.User.Login
+	if !humanAuthor(issue.User) {
+		opener = fmt.Sprintf("%s (%s)", opener, authorKind(issue.User, apps))
+	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "- Issue #%d %s, opened by %s", number, strconv.Quote(issue.Title), issue.User.Login)
+	fmt.Fprintf(&text, "- Issue #%d %s, opened by %s", number, strconv.Quote(issue.Title), opener)
 	if strings.TrimSpace(issue.Body) == "" {
 		text.WriteString(", without a body.\n")
 	} else {
 		fmt.Fprintf(&text, ", with the body %s.\n", strconv.Quote(issue.Body))
 	}
+	if omnigrexWrote(issue.Body, reads.workItem) {
+		text.WriteString("  Omnigrex, not necessarily the Issue's opener, last wrote this description through a Workflow action, such as a published plan; a human may have edited it since.\n")
+	}
 	if len(comments) == 0 {
 		text.WriteString("  It has no comments.\n")
 		return text.String(), nil
 	}
-	var apps []string
-	if slices.ContainsFunc(comments, func(comment githubapi.IssueComment) bool { return comment.User.Type != "User" }) {
-		if apps, err = reads.provider.apps(ctx); err != nil {
-			return "", err
-		}
-	}
 	text.WriteString("  Its comments, oldest first:\n")
 	renderComments(&text, attributedComments(comments, apps), MaxIssueComments)
 	return text.String(), nil
+}
+
+// omnigrexWrote reports whether body carries the marker of a description
+// that github_issue_description_update wrote for the Work Item workItem
+// (descriptionMarker). A marker of another Work Item, or of a comment, such
+// as one a human copied into the request, does not count, and nor does a
+// malformed one.
+func omnigrexWrote(body, workItem string) bool {
+	return slices.ContainsFunc(githubapi.ParseMarkers(body), func(marker githubapi.Marker) bool {
+		return marker.WorkflowID == workItem && strings.HasPrefix(marker.OperationID, descriptionOperation)
+	})
 }
 
 // commandEntry renders the comment input: the text after the triggering

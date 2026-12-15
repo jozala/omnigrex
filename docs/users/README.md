@@ -10,7 +10,7 @@ The guides below follow the [development Workflow](../repository-owners/developm
 
 1. [Your first Work Item](first-work-item.md): prepare an Issue, start work, and review the result.
 2. [Workflow and labels](workflow-and-labels.md): understand state, review budgets, and closing or reopening work.
-3. [Planning](planning.md): not part of this release; the Planner is a later milestone.
+3. [Planning](planning.md): let a Planner write a plan into the Issue, give feedback, and start the implementation.
 4. [Human handoffs](human-handoffs.md): resolve blockers and explicitly reactivate automation.
 
 If the repository is not ready, ask its owner to follow [Connect a repository](../repository-owners/connect-a-repository.md).

@@ -140,14 +140,15 @@ type ActionKind struct {
 // without options. Description describes the kind's member in either form,
 // and Object the object form.
 //
-// OptionalText lets the object form leave out text, so that the action
-// publishes only what of its action context it includes; it must then
-// include something. Members are the JSON Schemas of the kind's own members
-// of the object form, such as the labels of a new Issue, which the action
-// records as its Options for its provider; the core never reads them.
+// TextOptional lets the object form leave out its text, so the action writes
+// only what it appends, such as a Stage output that replaces a whole
+// description; it must then append something. Members are the JSON Schemas
+// of the kind's own members of the object form, such as the labels of a new
+// Issue, which the action records as its Options for its provider; the core
+// never reads them.
 type ContextForm struct {
 	Description, Object string
-	OptionalText        bool
+	TextOptional        bool
 	Members             map[string]func() map[string]any
 }
 

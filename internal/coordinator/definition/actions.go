@@ -127,10 +127,13 @@ func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
 		properties[name] = member()
 	}
 	var required []string
-	if !form.OptionalText {
+	if !form.TextOptional {
 		required = append(required, memberText)
 	}
 	object := ClosedObject(properties, required...)
+	if form.TextOptional {
+		object["minProperties"] = 1
+	}
 	object["description"] = form.Object
 	return map[string]any{"description": form.Description, "oneOf": []any{value, object}}
 }
@@ -153,6 +156,8 @@ func decodeActions(value any) []Action {
 			case string:
 				action.Value = member
 			case map[string]any:
+				// The text of a kind whose context form makes it optional
+				// may be left out.
 				action.Value, _ = member[memberText].(string)
 				action.IncludeAgentOutput, _ = member[memberAgentOutput].(bool)
 				action.IncludeHandoffCause, _ = member[memberHandoffCause].(bool)
@@ -275,8 +280,8 @@ type actionPlace struct {
 // include_handoff_cause only in on_handoff, redact on an action of the
 // context form only beside one of them, and redact on an action that
 // carries its outcome's summary, omnigrex_event, only in an agent Stage's
-// outcome actions. An action of the context form without text appends
-// something.
+// outcome actions. An action of the context form without its text must
+// append something.
 func (place actionPlace) validate(actions []Action) error {
 	for _, action := range actions {
 		kind := actionKinds[action.Kind]
@@ -285,10 +290,10 @@ func (place actionPlace) validate(actions []Action) error {
 			return fmt.Errorf("%s: the %s action sets %s, but an agent's output exists only in an agent Stage's outcome actions and in on_handoff", place.name, action.Kind, memberAgentOutput)
 		case action.IncludeHandoffCause && !place.handoff:
 			return fmt.Errorf("%s: the %s action sets %s, but a Human Handoff's cause exists only in on_handoff", place.name, action.Kind, memberHandoffCause)
+		case kind.context != nil && action.Value == "" && !action.IncludeAgentOutput && !action.IncludeHandoffCause:
+			return fmt.Errorf("%s: the %s action writes nothing; set its %s, %s, or %s", place.name, action.Kind, memberText, memberAgentOutput, memberHandoffCause)
 		case action.redactStated && kind.context != nil && !action.IncludeAgentOutput && !action.IncludeHandoffCause:
 			return fmt.Errorf("%s: the %s action sets %s but appends no agent text to redact; %s applies beside %s or %s", place.name, action.Kind, memberRedact, memberRedact, memberAgentOutput, memberHandoffCause)
-		case kind.context != nil && action.Value == "" && !action.IncludeAgentOutput && !action.IncludeHandoffCause:
-			return fmt.Errorf("%s: the %s action has no %s and appends nothing; it needs %s, %s, or %s", place.name, action.Kind, memberText, memberText, memberAgentOutput, memberHandoffCause)
 		case action.redactStated && kind.redact != "" && !place.outcome:
 			return fmt.Errorf("%s: the %s action sets %s, but only the event of an agent Stage's outcome carries an agent's summary", place.name, action.Kind, memberRedact)
 		}

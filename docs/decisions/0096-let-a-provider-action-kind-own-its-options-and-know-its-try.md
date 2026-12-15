@@ -7,12 +7,12 @@ decision-makers: [Mariusz]
 
 ## Context
 Decision 0083 gave a provider's action kinds a value and, through the context form, the options `text` and `include_agent_output`, and decision 0080 (LL3) added `include_handoff_cause` and `redact`; the core records them with each effect and passes them to the provider.
-`github_issue_create` (M6-Q10, decision 0093) also needs a title prefix and labels, which mean nothing to the core, and it publishes only the agent's output, so its `text` must be optional.
+`github_issue_create` (M6-Q10, decision 0093) also needs a title prefix and labels, which mean nothing to the core, and it publishes only the agent's output, so its `text` must be optional, as slice P4 made it for `github_issue_description_update` with the context form's `TextOptional`.
 Its effect must create one Issue across retries without reading every Issue of a busy repository on each try, so the provider needs to know whether an earlier try can have run and since when.
 The core stays provider-neutral (decision 0087).
 
 ## Decision
-An action kind's context form may make `text` optional, and may then declare that an action without text must append something.
+`github_issue_create` makes `text` optional through the same `TextOptional`, so an action of either kind without text must append something.
 An action kind's context form may declare members of its own, each with its JSON Schema; the Definition records them as the action's options, a canonical JSON object that the core stores with the effect, never reads, and passes to the provider unchanged.
 Every effect records when its first try was claimed, and every action request carries its try number, counted from 1, and that time.
 Since each claim is recorded before its try runs, a try number of 1 means that no earlier try ran.
@@ -26,7 +26,7 @@ The try number and first try time let a provider skip a recovery lookup on the f
 ## Consequences
 The effect queue gains two columns, the options and the first try, in a forward migration.
 A provider that needs more configuration of an action adds members without changing the core.
-Slice P4 makes `text` optional for its own action kind; the two slices' mechanisms for optional text are to be unified when both are on main.
+`github_issue_description_update` and `github_issue_create` share one mechanism for optional text, the context form's `TextOptional`, with one rule that an action must write something.
 This qualifies decision 0093's idempotent creation across retries: a lost response creates no second Issue, but deleting or transferring the created Issue, or removing its marker, before a retry can lead to a second one, and so can a coordinator clock more than an hour ahead of GitHub's, since a retry looks back only to the first try less one hour.
 
 ## Links
