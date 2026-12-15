@@ -68,6 +68,7 @@ states:
   completed: {github_label: omnigrex:pr-ready}
   human_handoff: {github_label: omnigrex:needs-human}
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
+  idle: {github_label: omnigrex:plan-ready}
 stages:
   review:
     status: {github_label: omnigrex:reviewing}
@@ -79,9 +80,13 @@ stages:
 | `completed` | The latest Attempt is completed |
 | `human_handoff` | The latest Attempt is in Human Handoff |
 | `waiting_for_input` | An active activation of the latest Attempt waits for a human answer |
+| `idle` | The latest Attempt is active, and no Stage activation of it is active or queued |
 | A Stage's `status` | The Stage's activation is active |
 
 Every member is optional, and a state without an indicator shows nothing: Omnigrex has no default labels.
+An Attempt is idle after an outcome that neither emits an `omnigrex_event` nor ends the Attempt, until a human trigger, such as a `github_command`, starts a Stage of it.
+The `idle` state presents an active Attempt that waits for a person to start its next Stage; it is not an Attempt state of its own.
+A Stage activation that waits for a human answer stays active, so its Attempt shows `waiting_for_input` and not `idle`.
 Omnigrex presents the states again whenever they change and whenever a person removes an indicator that the Issue currently shows: it adds each `github_label` indicator whose state holds and removes each one whose state does not, whoever added it.
 So a label that a person removes while its state lasts comes back, one that someone adds at the wrong time leaves with the next change, and the Issue shows at most one Stage status and never the completed and Human Handoff labels together.
 Removing any other label, including an indicator whose state does not hold, presents nothing again.

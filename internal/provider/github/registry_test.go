@@ -29,6 +29,9 @@ package github_test
 // descriptions of github_label, github_command, and those actions name the
 // Change Proposal target.
 //
+// M6 P3 (M6 plan section 3.5, M6-Q17, decision 0095): the schema golden
+// gains the idle member of states only.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.

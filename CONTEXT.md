@@ -43,6 +43,11 @@ A named Workflow event that an outcome or hook action emits, or the built-in `wo
 It carries its source activation and Stage as provenance.
 _Avoid_: Transition, successor, webhook event
 
+**Idle Attempt**:
+An ACTIVE Workflow Attempt with no Stage activation active or queued, such as after an outcome that neither emits an `omnigrex_event` nor ends the Attempt, until a human trigger starts its next Stage.
+Idle is a presentation of ACTIVE that the Definition's `idle` state indicator shows, not an Attempt state of its own; an Attempt that waits for a human answer is not idle.
+_Avoid_: Paused, waiting, IDLE state
+
 **COMPLETED**:
 The built-in final state of a Workflow Attempt that an outcome with `ends_attempt: true` reached.
 _Avoid_: Merged, done
