@@ -92,3 +92,18 @@ func TestPlannedTemplateWordsTheContinueCommentAndTheRequirement(t *testing.T) {
 		}
 	}
 }
+
+// Every agent Stage of development.yaml names the Issue description as the
+// requirement also when Omnigrex wrote it (M6-Q13, Q14, plan section 3.6),
+// so its agents follow a plan that a planning Workflow published, on the
+// same Issue or on one it created. planned-development.yaml runs the same
+// ci_fix, review, and review_fix (TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate).
+func TestDevelopmentTemplateNamesTheDescriptionAsTheRequirement(t *testing.T) {
+	document := templateDocument(t, templatePath)
+	for _, stage := range []string{"development", "ci_fix", "review", "review_fix"} {
+		instructions, _ := member(t, document, "stages."+stage)["instructions"].(string)
+		if !strings.Contains(instructions, "The requirement is the Issue description - also when Omnigrex wrote it") {
+			t.Errorf("Stage %s instructions %q do not name the Issue description as the requirement also when Omnigrex wrote it", stage, instructions)
+		}
+	}
+}

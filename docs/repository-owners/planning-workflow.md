@@ -48,7 +48,7 @@ The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnig
 The `development` Stage takes the `issue` input, so its prompt quotes the Issue description with the plan.
 The `issue` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
 Keep that rule, or one like it, when you change the instructions.
-The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions do not name the plan, so their agents read it as context beside the human comments.
+The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions name the Issue description as the requirement also when Omnigrex wrote it, so their agents read the current plan as the requirement, together with the human comments.
 
 ## The Issue description
 
