@@ -1,0 +1,39 @@
+---
+status: proposed
+date: 2026-12-15
+decision-makers: [Mariusz]
+---
+# Show a Stage output on GitHub through Definition actions
+
+## Context
+A plan must be readable where people look for it, and repositories differ: some want it as a comment, some as the Issue description, and some want planning and implementation on separate Issues.
+The 2.0 idea asked for this to be configurable, and the phase-two plan had kept Issue description updates out of scope.
+Agent text was published only as quoted Markdown, which would turn a whole plan in a description into a quote.
+Mariusz settled it in the M6 design review (M6-Q4, Q10, Q11, Q16, Q19, Q20, Q24, and Q26).
+
+## Decision
+Omnigrex records each Stage output, and Definition actions decide where it shows on GitHub.
+`include_agent_output` shows the output when the declaration has one, and the summary otherwise.
+An output renders as Markdown with mentions broken, `/omnigrex` lines escaped, and HTML comments stripped; summaries stay quoted.
+An output is never cut: `complete_stage` rejects one that would exceed GitHub's body limit once rendered under the declared outcome's actions, so the agent shortens it in the same Turn.
+`github_comment` shows an output as a comment; `github_issue_description_update` replaces the Issue description without checking for human edits made meanwhile.
+`github_issue_create` creates a new Issue with the source title and an optional prefix, the output with a "Planned in #N" line, and configured labels; it links both Issues, is idempotent across retries, and starts no Workflow.
+Both new actions may appear wherever `github_comment` may, and publish the summary when a declaration has no output.
+A human starts the new Issue's Workflow by adding its binding label, and Definition validation rejects a binding label in any label action.
+A Work Item never moves to another Issue, and the source Issue stays open.
+M6 ships `planned-development.yaml` and `planning.yaml` and keeps `development.yaml` unchanged.
+
+## Rationale
+Separating the record from its presentation keeps the plan authoritative in Omnigrex while each repository chooses where it shows.
+Quoting a whole plan would make it unreadable, and stripping HTML comments blocks marker forgery without escaping every `<`.
+Overwriting the description is accepted because the plan replaces the request once it exists.
+Rejecting an oversized output while the agent can still shorten it beats cutting it or handing off after the Turn; GitHub's API has no Issue attachments for a file fallback.
+A new Issue instead of a moved Work Item keeps Work Item identity fixed, and Omnigrex ignores its own events, so it cannot start a Workflow by labelling.
+
+## Consequences
+This amends [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md), whose agent text was always quoted and truncated visibly, and [decision 0083](0083-own-workflow-states-and-project-them-on-github.md), whose action context and `include_agent_output` carried only the summary.
+Once the description is overwritten, the original request survives only in GitHub's edit history, a loss the phase-two plan had named and Mariusz accepted (M6-Q4, Q9).
+Auto-starting a Workflow on a created Issue and a `close_source` option are possible later additions.
+
+## Links
+[M6 plan](../plans/omnigrex-2.0-m6-planner.md), [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md).

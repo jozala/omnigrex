@@ -133,26 +133,34 @@ Do not copy an existing ADR into a second record.
 
 - [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10.
 
-- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10.
+- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amendment proposed in [0092](0092-build-the-planner-from-generic-stage-primitives.md) and [0093](0093-show-a-stage-output-on-github-through-definition-actions.md).
 
 - [0081: Bind agent Stages to named Agent Profiles](0081-bind-agent-stages-to-named-agent-profiles.md) - Accepted, 2026-12-10.
 
 - [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10; supersedes 0048.
 
-- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md).
+- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amendment proposed in [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md).
 
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10; supersedes 0052, 0058, 0059, and 0067.
 
 - [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10.
 
-- [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004.
+- [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004; amendment proposed in [0092](0092-build-the-planner-from-generic-stage-primitives.md).
 
 - [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11.
 
 - [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
 
-- [0089: Declare state indicators in the Workflow Definition](0089-declare-state-indicators-in-the-workflow-definition.md) - Accepted, 2026-12-11; supersedes the settings-file part of 0083.
+- [0089: Declare state indicators in the Workflow Definition](0089-declare-state-indicators-in-the-workflow-definition.md) - Accepted, 2026-12-11; supersedes the settings-file part of 0083; amendment proposed in [0095](0095-show-an-idle-attempt-through-its-own-indicator.md).
 
 - [0090: Record the Agent Profile content hash per Turn instead of its canonical configuration](0090-record-the-agent-profile-content-hash-per-turn.md) - Accepted, 2026-12-11; amends ADR 0011 and 0081.
 
-- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003.
+- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; replacement of the comment filter clause and Issue body bound proposed in [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md).
+
+- [0092: Build the Planner from generic Stage primitives](0092-build-the-planner-from-generic-stage-primitives.md) - Proposed, 2026-12-15; amends 0080 and 0086.
+
+- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Proposed, 2026-12-15; amends 0080 and 0083.
+
+- [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Proposed, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091.
+
+- [0095: Show an idle Attempt through its own indicator](0095-show-an-idle-attempt-through-its-own-indicator.md) - Proposed, 2026-12-15; amends 0083 and 0089.
