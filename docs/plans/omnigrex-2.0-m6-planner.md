@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: slices P1 to P5 are on main (P1 in #292, P2 in #291, P3 in #290, P4 in #293, P5 in #294), and so are P6's Pi gate case `planning-publishes-plan` and documentation review; the full qualification gates of P6, including Microsandbox on the KVM host, have not run yet.**
+**Status: delivered on main through slices P1 to P6 (P1 in #292, P2 in #291, P3 in #290, P4 in #293, P5 in #294, P6 in #295) and qualified at 196a53c0: CI passed on every slice pull request, the Docker Pi gates passed locally, and `mise run test-microsandbox` and the Docker upgrade gate passed on a Linux/KVM host on 2026-12-15.**
 Mariusz settled the design in a design review on 2026-12-14 and 2026-12-15; this document cites those decisions as "(M6-Q7)" to keep them apart from the phase-two decisions Q1-Q34.
 Section 2 records every approved clause, and section 3 turns them into design; section 3 never narrows a clause of section 2.
 Eight points that the plan's own audits raised after the design review were decided by Mariusz on 2026-12-15 (M6-Q19 to Q26, section 4).
