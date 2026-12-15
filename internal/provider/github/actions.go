@@ -114,6 +114,8 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 			}
 			return body, nil
 		})
+	case ActionDescriptionUpdate:
+		return issue.replaceBody(ctx, request)
 	case integration.ActionSafetyReport:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(turnexecution.ExhaustedJobKind(request.Value))))
 	}

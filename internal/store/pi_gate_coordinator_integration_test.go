@@ -594,6 +594,12 @@ func (g *workflowQualificationGitHub) AddIssueLabels(ctx context.Context, creden
 	return g.ListIssueLabels(ctx, credential, owner, repository, issue)
 }
 
+// UpdateIssueBody is not modeled: the Pi gate's Definitions replace no
+// Issue description.
+func (g *workflowQualificationGitHub) UpdateIssueBody(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.Issue, error) {
+	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue description updates")
+}
+
 func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {
 	if credential != "developer-token" || int64(issue) != g.issueNumber {
 		return errors.New("wrong label authority or Issue")

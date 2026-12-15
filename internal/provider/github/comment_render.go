@@ -87,14 +87,15 @@ func longestMarker(workItem string) (string, error) {
 }
 
 // FitOutput implements integration.Provider (M6-Q24): a github_comment
-// that appends a Stage output must publish it whole in one comment, with
-// its own text and its marker, within GitHub's body limit. It sizes the
-// output with every mention broken, its largest rendering, so an output
-// that fits here fits whatever mentions it keeps live when it is published.
-// No other action of the provider publishes agent text.
+// or a github_issue_description_update that appends a Stage output must
+// publish it whole in one body, with its own text and its marker, within
+// GitHub's body limit. It sizes the output with every mention broken, its
+// largest rendering, so an output that fits here fits whatever mentions it
+// keeps live when it is published. No other action of the provider
+// publishes agent text.
 func (*Integration) FitOutput(requests []integration.ActionRequest) error {
 	for _, request := range requests {
-		if request.Kind != ActionComment {
+		if request.Kind != ActionComment && request.Kind != ActionDescriptionUpdate {
 			continue
 		}
 		marker, err := longestMarker(request.WorkItem.ID)

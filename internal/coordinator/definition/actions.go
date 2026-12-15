@@ -101,6 +101,10 @@ func actionSchema() map[string]any {
 // its value, or an object of that value as its text with what of the action
 // context the action appends (Q14, LL3).
 func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
+	var required []string
+	if !form.TextOptional {
+		required = append(required, memberText)
+	}
 	object := ClosedObject(map[string]any{
 		memberText: value,
 		memberAgentOutput: map[string]any{
@@ -115,7 +119,10 @@ func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
 			"description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
 			"type":        "boolean",
 		},
-	}, memberText)
+	}, required...)
+	if form.TextOptional {
+		object["minProperties"] = 1
+	}
 	object["description"] = form.Object
 	return map[string]any{"description": form.Description, "oneOf": []any{value, object}}
 }
@@ -138,7 +145,9 @@ func decodeActions(value any) []Action {
 			case string:
 				action.Value = member
 			case map[string]any:
-				action.Value = member[memberText].(string)
+				// The text of a kind whose context form makes it optional
+				// may be left out.
+				action.Value, _ = member[memberText].(string)
 				action.IncludeAgentOutput, _ = member[memberAgentOutput].(bool)
 				action.IncludeHandoffCause, _ = member[memberHandoffCause].(bool)
 				action.decodeRedact(member)
@@ -168,7 +177,10 @@ func encodeActions(actions []Action) []any {
 		kind := actionKinds[action.Kind]
 		var value any = action.Value
 		if kind.context != nil && (action.IncludeAgentOutput || action.IncludeHandoffCause || action.Unredacted) {
-			object := map[string]any{memberText: action.Value}
+			object := map[string]any{}
+			if action.Value != "" {
+				object[memberText] = action.Value
+			}
 			if action.IncludeAgentOutput {
 				object[memberAgentOutput] = true
 			}
@@ -229,7 +241,8 @@ type actionPlace struct {
 // include_handoff_cause only in on_handoff, redact on an action of the
 // context form only beside one of them, and redact on an action that
 // carries its outcome's summary, omnigrex_event, only in an agent Stage's
-// outcome actions.
+// outcome actions. An action of the context form without its text must
+// append something.
 func (place actionPlace) validate(actions []Action) error {
 	for _, action := range actions {
 		kind := actionKinds[action.Kind]
@@ -238,6 +251,8 @@ func (place actionPlace) validate(actions []Action) error {
 			return fmt.Errorf("%s: the %s action sets %s, but an agent's output exists only in an agent Stage's outcome actions and in on_handoff", place.name, action.Kind, memberAgentOutput)
 		case action.IncludeHandoffCause && !place.handoff:
 			return fmt.Errorf("%s: the %s action sets %s, but a Human Handoff's cause exists only in on_handoff", place.name, action.Kind, memberHandoffCause)
+		case kind.context != nil && action.Value == "" && !action.IncludeAgentOutput && !action.IncludeHandoffCause:
+			return fmt.Errorf("%s: the %s action writes nothing; set its %s, %s, or %s", place.name, action.Kind, memberText, memberAgentOutput, memberHandoffCause)
 		case action.redactStated && kind.context != nil && !action.IncludeAgentOutput && !action.IncludeHandoffCause:
 			return fmt.Errorf("%s: the %s action sets %s but appends no agent text to redact; %s applies beside %s or %s", place.name, action.Kind, memberRedact, memberRedact, memberAgentOutput, memberHandoffCause)
 		case action.redactStated && kind.redact != "" && !place.outcome:

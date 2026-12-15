@@ -246,7 +246,9 @@ func TestParseDecidesEveryActionOnANeedsHumanInputOutcome(t *testing.T) {
 		"github_label_add":    {"github_label_add: omnigrex:asked", true},
 		"github_label_remove": {"github_label_remove: omnigrex:developing", true},
 		"github_comment":      {"github_comment: Waiting for an answer.", true},
-		"omnigrex_event":      {"omnigrex_event: input.requested", false},
+		// M6 plan section 3.4: wherever github_comment may stand.
+		"github_issue_description_update": {"github_issue_description_update: Waiting for an answer.", true},
+		"omnigrex_event":                  {"omnigrex_event: input.requested", false},
 	}
 	for _, kind := range definition.Registered().Actions {
 		sample, found := samples[kind]

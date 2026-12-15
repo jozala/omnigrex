@@ -138,9 +138,12 @@ type ActionKind struct {
 // object holds the value as text, and the options include_agent_output,
 // include_handoff_cause, and redact. The value alone stays the action
 // without options. Description describes the kind's member in either form,
-// and Object the object form.
+// and Object the object form. TextOptional lets the object form leave out
+// its text, so the action writes only what it appends, such as a Stage
+// output that replaces a whole description; it must then append something.
 type ContextForm struct {
 	Description, Object string
+	TextOptional        bool
 }
 
 // RegisterStageKind registers a provider's Stage kind. A Stage of it holds

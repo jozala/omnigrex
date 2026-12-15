@@ -27,4 +27,4 @@ Creating another Profile does not add a new Role.
 
 ## Planning and implementation consent
 
-Omnigrex ships no planning Workflow yet; a `PLANNER` Profile serves only a planning Stage of your own Workflow Definition, as the [planning guide](../users/planning.md) says.
+[Adopt the planned-development Workflow](planning-workflow.md) to let a Planner write a plan into the Issue description before a human authorizes the implementation with `/omnigrex implement`.

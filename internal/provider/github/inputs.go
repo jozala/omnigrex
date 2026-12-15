@@ -194,8 +194,10 @@ func renderComments(text *strings.Builder, comments []inlinedComment, limit int)
 // credential, resolved when first needed, and the Issue's comments, read
 // at most once for the issue input and the resume context together.
 type turnReads struct {
-	provider      *Integration
-	subject       Subject
+	provider *Integration
+	subject  Subject
+	// workItem is the ID of the Turn's Work Item.
+	workItem      string
 	credential    string
 	issueComments []githubapi.IssueComment
 	commentsRead  bool
@@ -237,7 +239,14 @@ func (reads *turnReads) comments(ctx context.Context, number int64) ([]githubapi
 // issueEntry renders the issue input: the Issue's title and its whole
 // body, by its author, and the newest of its comments that fit
 // MaxIssueComments, oldest first, each attributed with its author's kind
-// (decision 0094).
+// (decision 0094). A body that Omnigrex wrote, such as a plan that a
+// github_issue_description_update action published, is not attributed to
+// the Issue's opener: a line says that Omnigrex last wrote it, so the Role
+// guidance on Omnigrex-authored text applies. GitHub does not report who
+// edited a body last, so the line also says that a human may have edited it
+// since; a human who removes Omnigrex's marker makes it a human description
+// again, and any other marker, such as one copied from a comment, counts as
+// none.
 func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	token, err := reads.token(ctx)
 	if err != nil {
@@ -259,6 +268,9 @@ func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	} else {
 		fmt.Fprintf(&text, ", with the body %s.\n", strconv.Quote(issue.Body))
 	}
+	if omnigrexWrote(issue.Body, reads.workItem) {
+		text.WriteString("  Omnigrex, not necessarily the Issue's opener, last wrote this description through a Workflow action, such as a published plan; a human may have edited it since.\n")
+	}
 	if len(comments) == 0 {
 		text.WriteString("  It has no comments.\n")
 		return text.String(), nil
@@ -272,6 +284,17 @@ func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	text.WriteString("  Its comments, oldest first:\n")
 	renderComments(&text, attributedComments(comments, apps), MaxIssueComments)
 	return text.String(), nil
+}
+
+// omnigrexWrote reports whether body carries the marker of a description
+// that github_issue_description_update wrote for the Work Item workItem
+// (descriptionMarker). A marker of another Work Item, or of a comment, such
+// as one a human copied into the request, does not count, and nor does a
+// malformed one.
+func omnigrexWrote(body, workItem string) bool {
+	return slices.ContainsFunc(githubapi.ParseMarkers(body), func(marker githubapi.Marker) bool {
+		return marker.WorkflowID == workItem && strings.HasPrefix(marker.OperationID, descriptionOperation)
+	})
 }
 
 // commandEntry renders the comment input: the text after the triggering

@@ -23,7 +23,7 @@ M6 adds the Planner as configuration on top of generic primitives:
 - Actions that show a Stage output as an Issue comment, as the Issue description, or as a new Issue.
 - A generic `idle` state with its own indicator, for an ACTIVE Attempt that waits for a human trigger.
 - An `issue` input that inlines every comment with its author and kind.
-- Two templates: planning and implementation on the same Issue, and planning that creates a new Issue for the unchanged `development` Workflow.
+- Two templates: planning and implementation on the same Issue, and planning that creates a new Issue for the `development` Workflow, whose behavior stays unchanged (M6-Q16 as amended 2026-12-15).
 
 A Definition without planning behaves as today, apart from the `issue` input, whose change applies to every Stage that takes it (M6-Q14).
 
@@ -154,6 +154,7 @@ M6 ships two new templates and keeps `development.yaml` unchanged, so the phase-
 
 Each template is the acceptance test of its new action.
 The comment-only variant is a documented snippet.
+Amended 2026-12-15: Mariusz decided after the review of slice P4 that `development.yaml` stays behaviorally unchanged except that the instructions of its `development`, `ci_fix`, `review`, and `review_fix` Stages name the Issue description, also when Omnigrex wrote it, such as a published plan, as the requirement, so a plan is the requirement in later Stages and on Issues that Omnigrex creates; the phase-two parity goldens are unchanged.
 
 ### M6-Q17 A generic `idle` state
 
@@ -251,7 +252,7 @@ With `include_agent_output` on a declaration without an output they publish the 
 - `github_comment` already appends agent text up to GitHub's 65,536-byte body limit; only the Definition's own comment text is capped at 4096 characters, so M6-Q4's raised cap needs no change to that cap.
   With an output, it publishes the whole output in one comment, never cut, as section 3.1 states (M6-Q4).
 - `github_issue_description_update` replaces the Issue body with the rendered output and a hidden Omnigrex marker, with no header (M6-Q4).
-  It is idempotent by nature: a retry writes the same body.
+  It is idempotent: a retry whose earlier try was applied finds its own marker in the body and writes nothing.
   It does not compare the body with an earlier read.
 - `github_issue_create` (M6-Q10):
   - Creates an Issue in the Work Item's repository, through the same Omnigrex App that runs the Definition's other GitHub actions, with the source title, an optional literal `title_prefix`, a body of the rendered output, a "Planned in #N" line, and a hidden Omnigrex marker, and the configured `labels`.
