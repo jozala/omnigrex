@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-15
-decision-makers: [M6 slice P5 implementation, under Mariusz's authorization of M6 delivery; for Mariusz's review]
+decision-makers: [Mariusz]
 ---
 # Let a provider action kind own its options and know its try
 
