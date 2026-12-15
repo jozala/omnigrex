@@ -179,7 +179,7 @@ A text over its bound is cut from its end, and a line of the prompt says that it
 The Issue body has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
 The older comments that do not fit their bound are left out whole, and a line says how many and names `list_issue_comments`.
 Every comment is inlined whatever its author, and attributed as human for a GitHub User, Omnigrex for either of the deployment's Omnigrex Apps, and bot for any other App or bot.
-The built-in Role guidance tells the agent that requirements come from the Issue description and human comments, and that bot and Omnigrex comments are context, unless the Stage instructions name an Omnigrex-authored text, such as a plan, as the requirement.
+The built-in Role guidance tells the agent that requirements come from the Issue description that the Issue's opener wrote and from human comments, that bot and Omnigrex comments are context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
 A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
 Omnigrex reads the Issue with its comments, and the review with its inline comments, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts; a Stage that takes neither reads nothing more.

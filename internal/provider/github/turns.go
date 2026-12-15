@@ -71,8 +71,9 @@ func (provider *Integration) RepositoryCredential(ctx context.Context, workItem 
 
 // TurnContent implements integration.Provider: the prompt names the Issue
 // in its repository and renders the inputs of the Turn's Stage (Q17). The
-// issue input inlines the Issue's title and body and its Users' comments,
-// read now, bounded, and the review input the triggering review with its
+// issue input inlines the Issue's title and whole body and its comments,
+// each attributed with its author's kind, read now, the comments bounded
+// (decision 0094), and the review input the triggering review with its
 // inline comments, read now, bounded; the comment input is the text after
 // the triggering command's line, frozen with the activation's request; and
 // the change_proposal input names the Pull Request at its head. A resumed

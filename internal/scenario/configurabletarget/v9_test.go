@@ -370,7 +370,7 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 			wantNoClaimOfNoUserComments(t, "the issue input", prompt)
 		})
 	})
-	t.Run("over the bounds", func(t *testing.T) {
+	t.Run("comments over the budget", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			body := sizedWith("BODY-START ", " BODY-END", bodyFiller, 9000)
 			run, maintainer, issue := v9Run(t, target, workflowFile(walkingSkeleton), body)
