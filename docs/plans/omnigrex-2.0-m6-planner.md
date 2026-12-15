@@ -252,7 +252,7 @@ With `include_agent_output` on a declaration without an output they publish the 
 - `github_comment` already appends agent text up to GitHub's 65,536-byte body limit; only the Definition's own comment text is capped at 4096 characters, so M6-Q4's raised cap needs no change to that cap.
   With an output, it publishes the whole output in one comment, never cut, as section 3.1 states (M6-Q4).
 - `github_issue_description_update` replaces the Issue body with the rendered output and a hidden Omnigrex marker, with no header (M6-Q4).
-  It is idempotent by nature: a retry writes the same body.
+  It is idempotent: a retry whose earlier try was applied finds its own marker in the body and writes nothing.
   It does not compare the body with an earlier read.
 - `github_issue_create` (M6-Q10):
   - Creates an Issue in the Work Item's repository, through the same Omnigrex App that runs the Definition's other GitHub actions, with the source title, an optional literal `title_prefix`, a body of the rendered output, a "Planned in #N" line, and a hidden Omnigrex marker, and the configured `labels`.
