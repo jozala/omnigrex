@@ -16,7 +16,7 @@ GitHub Issue -> Developer -> Pull Request -> Reviewer -> Human review
 Omnigrex 2.0 replaces the legacy code-defined Workflow with configurable Workflows that each repository defines.
 A repository commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, and adding the label `omnigrex:workflow:<name>` to an Issue starts it.
 The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions on the Issue, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
-Planning is not part of this release; the Planner is a later milestone.
+The [planned-development Workflow](docs/repository-owners/planning-workflow.md) adds a Planner whose plan replaces the Issue description, and a human starts the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
 Moving from a legacy installation is a [fresh installation](docs/operators/omnigrex-2-cutover.md).
 See the [current status](docs/README.md#current-status) for details.
 

@@ -237,7 +237,13 @@ func (reads *turnReads) comments(ctx context.Context, number int64) ([]githubapi
 // issueEntry renders the issue input: the Issue's title and its whole
 // body, by its author, and the newest of its comments that fit
 // MaxIssueComments, oldest first, each attributed with its author's kind
-// (decision 0094).
+// (decision 0094). A body that Omnigrex wrote, such as a plan that a
+// github_issue_description_update action published, is not attributed to
+// the Issue's opener: a line says that Omnigrex last wrote it, so the Role
+// guidance on Omnigrex-authored text applies. GitHub does not report who
+// edited a body last, so the line also says that a human may have edited it
+// since; a human who removes Omnigrex's marker makes it a human description
+// again.
 func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	token, err := reads.token(ctx)
 	if err != nil {
@@ -259,6 +265,9 @@ func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	} else {
 		fmt.Fprintf(&text, ", with the body %s.\n", strconv.Quote(issue.Body))
 	}
+	if omnigrexWrote(issue.Body) {
+		text.WriteString("  Omnigrex, not necessarily the Issue's opener, last wrote this description through a Workflow action, such as a published plan; a human may have edited it since.\n")
+	}
 	if len(comments) == 0 {
 		text.WriteString("  It has no comments.\n")
 		return text.String(), nil
@@ -272,6 +281,14 @@ func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	text.WriteString("  Its comments, oldest first:\n")
 	renderComments(&text, attributedComments(comments, apps), MaxIssueComments)
 	return text.String(), nil
+}
+
+// omnigrexWrote reports whether body carries a valid Omnigrex marker, as a
+// body that Omnigrex wrote does. Rendering leaves every marker out of the
+// agent text Omnigrex publishes, so a marker stands there only as Omnigrex
+// wrote it or as a human copied it; a malformed marker counts as none.
+func omnigrexWrote(body string) bool {
+	return len(githubapi.ParseMarkers(body)) != 0
 }
 
 // commandEntry renders the comment input: the text after the triggering

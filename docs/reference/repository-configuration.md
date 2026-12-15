@@ -37,7 +37,7 @@ Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, and each Stage names one of them.
-A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`; Omnigrex ships no planning Workflow yet, see [planning](../users/planning.md).
+A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md).
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition with the rules of its labels and [state indicators](#state-indicators), and every Agent Profile, whether or not a Stage names it.
 A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
@@ -172,6 +172,19 @@ An output that renders empty, such as one made only of an HTML comment, is repla
 A comment with a Stage output is never cut: `complete_stage` rejects an output that would not fit, and an action whose output still does not fit fails.
 Any other comment whose body with its hidden Omnigrex marker would exceed 65536 bytes, which keeps it within GitHub's limit of 65536 characters, is cut and ends with a notice that Omnigrex truncated it.
 
+`github_issue_description_update` replaces the whole description of the Work Item's Issue, through the Developer App, as in the [planned-development Workflow](../repository-owners/planning-workflow.md).
+
+```yaml
+actions:
+  - github_issue_description_update: {include_agent_output: true}
+```
+
+It takes the members of `github_comment` and renders the same body, with a hidden Omnigrex marker and no header, but its `text` is optional, so `{include_agent_output: true}` makes the description the Stage output alone, or, when the declaration has no output, the summary quoted as a comment quotes it.
+It must write something: an object without `text` sets `include_agent_output` or `include_handoff_cause`, and a description that renders empty, such as the agent output in `on_handoff` after a Human Handoff that no declaration caused, leaves the description as it is.
+It may stand wherever `github_comment` may, with the same rules for `include_agent_output`, `include_handoff_cause`, `redact`, and `ignore_failure`, but it takes no `on`, since it acts on the Issue only.
+It never compares the description with an earlier read, so it overwrites a human edit made meanwhile, and a retry writes the same description.
+`complete_stage` sizes a Stage output under it as under a comment, and rejects one that would not fit.
+
 ## Stage inputs
 
 An agent Stage lists its `inputs`, which its Turn's prompt renders in that order under `Inputs:`, after the Stage and before the outcomes.
@@ -187,7 +200,7 @@ inputs:
 
 | Source | What the prompt carries | Supplied by |
 | --- | --- | --- |
-| `issue` | The Issue's title and author, its whole body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
+| `issue` | The Issue's title and author, its whole body, whether Omnigrex last wrote the body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
 | `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
@@ -201,6 +214,9 @@ A source appears at most once in a Stage's inputs.
 Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
 A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_issue_comments` for comments and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
 The Issue body has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
+An Issue body that carries a valid Omnigrex marker, such as a plan that `github_issue_description_update` wrote, is not attributed to the Issue's opener: the prompt still names the opener and adds a line saying that Omnigrex last wrote the description through a Workflow action and that a human may have edited it since, since GitHub does not report who edited a description last.
+The Role guidance on Omnigrex-authored text then applies, so a Stage whose agent should follow such a description names it as the requirement in its instructions.
+A description that a human rewrote without the marker is reported as the opener's description again.
 The older comments that do not fit their bound are left out whole, and a line says how many and names `list_issue_comments`.
 Every comment is inlined whatever its author, and attributed as human for a GitHub User, Omnigrex for either of the deployment's Omnigrex Apps, and bot for any other App or bot.
 The built-in Role guidance tells the agent that requirements come from the Issue description that the Issue's opener wrote and from human comments, that bot and Omnigrex comments are context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.

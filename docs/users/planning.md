@@ -2,10 +2,42 @@
 
 [User guide](README.md) · [Clarification and steering](clarification.md)
 
-Omnigrex 2.0 ships no planning Workflow yet.
-The Planner, which turns an idea into a confirmed plan before implementation, arrives with milestone M6; see the [M6 plan](../plans/omnigrex-2.0-m6-planner.md).
-So far a repository's own Workflow Definition can give a `PLANNER` Agent Profile a Stage whose `plan_published` outcome publishes the plan, as the [repository configuration reference](../reference/repository-configuration.md#other-definition-rules) describes.
+A repository that adopts the [planned-development Workflow](../repository-owners/planning-workflow.md) lets a Planner write an implementation plan before any code is written.
+The plan replaces the Issue description, you read it and give feedback, and implementation starts only when you say so.
 The legacy planning command `omnigrex:plan`, its labels, and its tools were removed with the legacy coordinator.
 
-Until then, resolve product questions in the Issue before you start work, and write the Issue as [Your first Work Item](first-work-item.md) describes.
-A Developer or Reviewer whose Stage allows it can still ask you questions during the work; see [clarification and steering](clarification.md).
+## Start planning
+
+Write the Issue as [Your first Work Item](first-work-item.md) describes, then add the label `omnigrex:workflow:planned-development`; you need repository write permission or higher.
+The Planner investigates the Issue and the repository while the Issue shows `omnigrex:planning`.
+It may ask you a question on the Issue, as [clarification](clarification.md) describes, and continue with your answer.
+
+When the plan is ready, Omnigrex replaces the Issue description with it and comments how to continue.
+The Issue then shows `omnigrex:plan-ready`: nothing runs until you comment.
+Your original description is gone from the Issue; GitHub keeps it in the description's edit history.
+
+## Give feedback and replan
+
+Write your feedback as a comment, or edit the plan in the description, then comment `/omnigrex replan`.
+You can also put the feedback in the same comment, on the lines after `/omnigrex replan`.
+The Planner reads the current Issue, its description and every comment, and replaces the description with its new plan.
+A new plan overwrites the description, including any edit you made to it while the Planner worked.
+The Planner may plan five times per Attempt, the first plan and four replans; the next `/omnigrex replan` moves the Work Item to [Human Handoff](human-handoffs.md).
+
+Replan only before `/omnigrex implement`.
+A `/omnigrex replan` after implementation started does not stop the Developer: it waits until the current Stage ends, runs between Stages, and updates the plan, which the later Stages, such as CI repairs and review, then read.
+
+## Implement the plan
+
+Comment `/omnigrex implement` to start the implementation; you need repository write permission or higher, and a command from anyone else, or from an App or bot, is ignored.
+The Developer implements the plan in the Issue description and opens a pull request, and the work continues as in the [development Workflow](workflow-and-labels.md): CI, review, and repairs, with the same labels.
+
+A command waits while a Stage runs.
+If you comment `/omnigrex implement` while the Planner is still working, implementation starts once the plan is published and implements that plan, and `omnigrex:plan-ready` never shows.
+If you comment `/omnigrex replan` and then `/omnigrex implement`, the Developer implements the new plan without anyone reading it first.
+
+## Agents and the plan
+
+Every agent of the Workflow reads the Issue, with its description and its comments, when its Turn starts.
+The agent's prompt says that Omnigrex last wrote the description, so agents treat the plan as the requirement only where their Stage instructions say so, as the Developer's do.
+If you replace the whole description with a text of your own, delete the hidden Omnigrex marker at its end too, so agents read it as your description.

@@ -1,0 +1,79 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+)
+
+// ActionDescriptionUpdate replaces the description of the Work Item's
+// Issue (M6-Q4, plan section 3.4).
+const ActionDescriptionUpdate = "github_issue_description_update"
+
+// The github_issue_description_update action replaces the body of the Work
+// Item's Issue, through the Developer App, with its text and what of the
+// action context it includes, rendered as github_comment renders a comment
+// (renderComment), and a hidden Omnigrex marker, with no header. Its object
+// form may leave the text out, so that the description is the agent's
+// output alone. It never compares the body with an earlier read, so a human
+// edit made meanwhile is overwritten (M6-Q4), and a retry writes the same
+// body.
+func init() {
+	definition.RegisterActionKind(definition.ActionKind{
+		Name:      ActionDescriptionUpdate,
+		Ignorable: true,
+		Context: &definition.ContextForm{
+			Description:  "The new description of the Work Item's Issue, which replaces the whole body: its text, or its text, if any, with what of the action context it appends (M6-Q4, Q20).",
+			Object:       "The text of the description, if any, and what of the action context it appends; it must write something.",
+			TextOptional: true,
+		},
+		Value: func() map[string]any {
+			return map[string]any{
+				"description": "The text of the description.",
+				"type":        "string", "minLength": 1, "maxLength": MaxCommentLength,
+			}
+		},
+	})
+}
+
+// replaceBody replaces the body of the Work Item's Issue with the rendered
+// description of request and the Omnigrex marker of the Work Item and the
+// request's key. A description that renders empty, such as the agent
+// output of an on_handoff hook whose Human Handoff no declaration caused,
+// leaves the body as it is.
+func (issue issueOf) replaceBody(ctx context.Context, request integration.ActionRequest) error {
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
+	if err != nil {
+		return err
+	}
+	repository, github := issue.repository, issue.provider.config.GitHub
+	// Only a Stage output keeps the mentions of the Issue's human
+	// participants (decision 0093); any other text mentions nobody.
+	var live mentionable
+	if request.IncludeAgentOutput && strings.TrimSpace(request.Context.Output) != "" {
+		comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+		if err != nil {
+			return fmt.Errorf("read the %s comments: %w", issue.noun, err)
+		}
+		if live, err = issue.participants(ctx, comments); err != nil {
+			return err
+		}
+	}
+	body, err := renderComment(request, marker, live)
+	if err != nil {
+		// complete_stage refused an output that would not fit (M6-Q24), so
+		// no retry publishes it; it is never cut.
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	if _, err := github.UpdateIssueBody(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), githubapi.CommentRequest{Body: body, Marker: marker}); err != nil {
+		return fmt.Errorf("replace the %s description: %w", issue.noun, err)
+	}
+	return nil
+}

@@ -16,9 +16,12 @@ The labels and loops below are those of the [development Workflow](../repository
 | `omnigrex:waiting-for-input` | An agent waits for your answer to its question |
 | `omnigrex:pr-ready` | The Attempt completed: the Reviewer approved the current head |
 | `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff |
+| `omnigrex:workflow:planned-development` | Binding label of the [planned-development Workflow](planning.md), which plans before it implements |
+| `omnigrex:planning` | In the planned-development Workflow: the Planner is writing the plan |
+| `omnigrex:plan-ready` | In the planned-development Workflow: the plan is in the Issue description, and nothing runs until you comment `/omnigrex implement` or `/omnigrex replan` |
 
 Omnigrex shows every label on the Issue only, not on the Pull Request.
-The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it, and adds back one that you remove while its state lasts.
+The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:plan-ready`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it, and adds back one that you remove while its state lasts.
 The Workflow Definition declares these labels as its [state indicators](../reference/repository-configuration.md#state-indicators).
 GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 

@@ -1,0 +1,115 @@
+# Adopt the planned-development Workflow
+
+[Repository-owner guide](README.md) · [Documentation hub](../README.md)
+
+The planned-development Workflow plans and implements on the same Issue.
+A Planner investigates the Issue and writes an implementation plan, which replaces the Issue description, and a human authorizes the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
+The implementation then runs as in the [development Workflow](development-workflow.md).
+The [planning guide](../users/planning.md) describes it for the people who work on the Issues.
+
+The template is this repository's own Workflow Definition, [`.omnigrex/workflows/planned-development.yaml`](../../.omnigrex/workflows/planned-development.yaml).
+Its comments explain each Stage, and the test suite replays its flow on exactly that file.
+
+## Copy the Definition
+
+Copy [`.omnigrex/workflows/planned-development.yaml`](../../.omnigrex/workflows/planned-development.yaml) to the same path on your default branch, beside or instead of `development.yaml`.
+Its binding label is `omnigrex:workflow:planned-development`.
+A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
+
+The Definition declares the development Workflow's labels as its [state indicators](../reference/repository-configuration.md#state-indicators), and two more: `omnigrex:planning`, the status of the `planning` Stage, and `omnigrex:plan-ready`, the indicator of the `idle` state, which shows while the plan waits for a human's command.
+
+## Provide the Agent Profiles
+
+The Stage `planning` runs the Agent Profile named `planner`, which must have the Role `PLANNER`.
+The other Stages run `developer` and `reviewer`, as in the [development Workflow](development-workflow.md#provide-the-agent-profiles).
+The Planner's Profile shapes the plan: this repository's [`.omnigrex/team/planner.md`](../../.omnigrex/team/planner.md) suggests sections such as requirements, approach, assumptions, and acceptance criteria; see [Configure Agent Profiles](configure-agents.md).
+
+## What the Workflow does
+
+| Stage | Runs | Starts when | Budget per Attempt |
+| --- | --- | --- | --- |
+| `planning` | `planner` | The Attempt starts, or a human comments `/omnigrex replan` | 5 |
+| `development` | `developer` | A human comments `/omnigrex implement` | 1 |
+| `ci`, `ci_fix`, `review`, `review_fix` | As in the [development Workflow](development-workflow.md#what-the-workflow-does) | As there | As there |
+
+The `planning` Stage's `planned` outcome, of kind `plan_published`, carries the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+Its first action, `github_issue_description_update` with `include_agent_output: true`, replaces the Issue description with the plan, and its second, a `github_comment`, says that the plan is in the description and how to continue.
+The outcome neither emits an event nor ends the Attempt, so the Attempt is idle and the Issue shows `omnigrex:plan-ready` until a human comments.
+The Planner can also ask a question on the Issue and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
+
+`/omnigrex implement` and `/omnigrex replan` keep the default actor policy, so only a human with repository write permission or higher can run them; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+A command waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
+Omnigrex does not enforce when a replan may run, so tell the people who work on your Issues to replan only before `/omnigrex implement`.
+After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
+The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
+
+The `development` Stage takes the `issue` input, so its prompt quotes the Issue description with the plan.
+The `issue` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: "Implement the plan in the Issue description, which is the requirement".
+Keep that sentence, or one like it, when you change the instructions.
+
+## The Issue description
+
+Each plan replaces the whole Issue description, with a hidden Omnigrex marker at its end and no header.
+Omnigrex does not compare the description with what it read before, so a human edit made while the Planner works is overwritten by the next plan; GitHub keeps every earlier description in its edit history.
+A human edit after the plan is part of the current Issue, which a replan reads.
+The plan renders as Markdown as a Stage output comment does: a mention stays live only for the Issue's human participants, `/omnigrex` lines are escaped, and HTML comments are removed; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+`complete_stage` refuses a plan that would not fit in the description, so the Planner shortens it; a plan is never cut.
+
+The description update runs as an ordered action with bounded retries, like a comment, and a retry writes the same description.
+When its retries are exhausted, the Work Item moves to Human Handoff with the cause `EFFECT_FAILED` and the continue comment after it is not posted; `omnigrex:run` then runs `planning` again, as [resume and reactivation](../reference/repository-configuration.md#resume-and-reactivation) describes.
+Add `ignore_failure: true` to the action to keep going without the description instead.
+
+The action needs no GitHub App permission beyond those of the [GitHub Apps guide](../operators/github-apps.md): the Developer App already has Issues read and write, with which it labels and comments on Issues and edits their descriptions.
+
+## Let the plan start the implementation
+
+The template keeps a human gate.
+To start the implementation as soon as the plan is published, give the `planned` outcome an `omnigrex_event` action instead of the continue comment, and let `development` start on that event instead of the command:
+
+```yaml
+stages:
+  planning:
+    # ...
+    outcomes:
+      planned:
+        kind: plan_published
+        actions:
+          - github_issue_description_update: {include_agent_output: true}
+          - omnigrex_event: plan.published
+  development:
+    # ...
+    triggers:
+      - omnigrex_event: plan.published
+```
+
+The Attempt is then never idle, so a later `/omnigrex replan` waits in the queue like any command.
+
+## Keep the plan in a comment
+
+To keep the Issue description as the human wrote it, publish the plan as a comment instead.
+Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan comment:
+
+```yaml
+stages:
+  planning:
+    # ...
+    outcomes:
+      planned:
+        kind: plan_published
+        description: Declare when your output is the complete plan.
+        actions:
+          - github_comment:
+              text: >-
+                The plan is below.
+                Comment /omnigrex implement to start the implementation,
+                or write your feedback and comment /omnigrex replan for a new plan.
+              include_agent_output: true
+  development:
+    profile: developer
+    instructions: Implement the plan in the latest plan comment of Omnigrex on the Issue, which is the requirement, and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - github_command: implement
+```
+
+The `issue` input inlines the newest comments that fit 16,000 characters, attributed to Omnigrex for a plan comment; a longer plan is left out of the prompt, and the Developer reads it with `list_issue_comments`.

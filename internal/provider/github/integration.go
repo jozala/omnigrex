@@ -28,6 +28,9 @@ type GitHub interface {
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
 	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+	// UpdateIssueBody replaces the body of an Issue with the body and the
+	// marker of description (M6-Q4).
+	UpdateIssueBody(ctx context.Context, credential, owner, repository string, issue int, description githubapi.CommentRequest) (githubapi.Issue, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core
