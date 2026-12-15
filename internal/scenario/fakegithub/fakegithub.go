@@ -21,6 +21,7 @@
 package fakegithub
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -549,11 +550,16 @@ func (server *Server) Assign(user, assignee User, number int) error {
 	if target == nil {
 		return fmt.Errorf("fakegithub: no Issue or Pull Request #%d", number)
 	}
+	// The request body names its assignees as an array.
+	body, err := json.Marshal([]string{assigned.login})
+	if err != nil {
+		return err
+	}
 	if !slices.Contains(target.assignees, assigned) {
 		target.assignees = append(target.assignees, assigned)
 		server.emitItem(target, "assigned", actor, map[string]any{"assignee": accountPayload(assigned)})
 	}
-	server.logMutation(actor, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/assignees", number)), map[string]string{"assignees": assigned.login})
+	server.logMutation(actor, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/assignees", number)), map[string]string{"assignees": string(body)})
 	return nil
 }
 

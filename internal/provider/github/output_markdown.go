@@ -23,8 +23,8 @@ type mentionable map[string]bool
 // last breaks every mention but those of live, the Issue's human
 // participants (breakMentions). A later pass only escapes or inserts what
 // forms nothing that an earlier pass left out, so none undoes another.
-// Control characters but line feeds and tabs are left out, and a fenced
-// code block that the output leaves open is closed (closeFence). An output
+// Control characters but line feeds and tabs are left out, and a top-level
+// fenced code block that the output leaves open is closed (closeFence). An output
 // that renders empty, such as one made only of an HTML comment, renders "".
 func markdown(text string, live mentionable) string {
 	rendered := withoutMarkers(readable(withoutMarkers(strings.TrimSpace(withoutControlCharacters(text)))))
@@ -52,9 +52,11 @@ func readable(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// closeFence closes the fenced code block that text leaves open, with its
-// own fence and indentation, so that what GitHub shows after text, such as
-// a comment's hidden marker, stays out of it.
+// closeFence closes the top-level fenced code block that text leaves open,
+// with its own fence and indentation, so that what GitHub shows after text,
+// such as a comment's hidden marker, normally stays out of it. It follows
+// no list item or HTML block, so GitHub may still show the marker after
+// some outputs; that is cosmetic, since no safety rests on it.
 func closeFence(text string) string {
 	var fences fenceTracker
 	for line := range strings.SplitSeq(text, "\n") {
@@ -198,8 +200,9 @@ func withoutMarkers(rendered string) string {
 // after it can undo, but a mention of a login of live. An @ is the
 // character, or an HTML character reference that GitHub would decode into
 // one (atSignAt). An @ of an email address mentions nobody and is left as
-// written (emailAt), and so is one before whitespace or at the end. Any other @ is broken unless a login of
-// live follows it (mentioned).
+// written (emailAt), and so is one before what cannot start a login
+// (startsLogin), as in @@ -1,3 +1,4 @@, @{u}, or @(x). Any other @ is
+// broken unless a login of live follows it (mentioned).
 func breakMentions(text string, live mentionable) string {
 	var broken strings.Builder
 	for index := 0; index < len(text); {
@@ -213,13 +216,21 @@ func breakMentions(text string, live mentionable) string {
 		email := emailAt(text, index)
 		index += length
 		rest := text[index:]
-		next, _ := utf8.DecodeRuneInString(rest)
-		if email || rest == "" || unicode.IsSpace(next) || live.mentioned(rest) {
+		if email || !startsLogin(rest) || live.mentioned(rest) {
 			continue
 		}
 		broken.WriteString(zeroWidthSpace)
 	}
 	return broken.String()
+}
+
+// startsLogin reports whether text, the text after an @, may start a login
+// once GitHub decodes it, conservatively: it starts with a letter or digit,
+// an invisible format character, or what may decode into one, an HTML
+// character reference, a backslash escape, or a tag or comment.
+func startsLogin(text string) bool {
+	next, _ := utf8.DecodeRuneInString(text)
+	return text != "" && (unicode.IsLetter(next) || unicode.IsDigit(next) || unicode.Is(unicode.Cf, next) || strings.ContainsRune(`&\<`, next))
 }
 
 // emailAt reports whether the @ at index of text follows an ASCII letter or

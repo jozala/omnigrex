@@ -39,6 +39,7 @@ This amends [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.m
 Once the description is overwritten, the original request survives only in GitHub's edit history, a loss the phase-two plan had named and Mariusz accepted (M6-Q4, Q9).
 Auto-starting a Workflow on a created Issue and a `close_source` option are possible later additions.
 Publishing an output reads the Issue and its comments to find its participants, while `complete_stage` sizes the output with every mention broken, its largest rendering, so an output that it accepts always fits.
+A top-level fenced code block that an output leaves open is closed so the marker after it normally stays hidden; a marker that GitHub still shows is cosmetic, since no safety depends on how GitHub parses the output.
 
 ## Amendments
 2026-12-15: after reviewing the first implementation (M6 slice P1), Mariusz decided that an output keeps live the mentions of the Issue's human participants and breaks every other mention wherever it stands, instead of breaking the mentions that a Markdown parser finds outside code.

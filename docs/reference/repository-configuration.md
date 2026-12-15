@@ -166,7 +166,8 @@ A mention in it stays live only for the Issue's human participants, in whatever 
 Every other `@` that might mention a person, a team, or a bot is broken with a zero-width space wherever it stands, code included, and so is a team mention that starts with a participant's login, or a login that GitHub might read as longer, as in `@alice&#45;x`.
 An `@` written as an HTML character reference, such as `&#64;`, counts as an `@`, and an `@` after a letter or digit, as in an email address, is left as written, since GitHub mentions nobody there.
 Every line of the output, code included, that would read as an `/omnigrex` command is escaped, every HTML comment that would read as an Omnigrex marker is removed, and control characters are removed.
-Other HTML comments are removed outside code, an unterminated one to the end of the output, and a fenced code block that the output leaves open is closed.
+Other HTML comments are removed outside code, an unterminated one to the end of the output.
+Omnigrex closes a top-level fenced code block that the output leaves open, so the comment's hidden marker normally stays hidden; after some outputs that mix code with HTML or lists GitHub may still show it, which is cosmetic, since no safety depends on it.
 An output that renders empty, such as one made only of an HTML comment, is replaced by the summary.
 A comment with a Stage output is never cut: `complete_stage` rejects an output that would not fit, and an action whose output still does not fit fails.
 Any other comment whose body with its hidden Omnigrex marker would exceed 65536 bytes, which keeps it within GitHub's limit of 65536 characters, is cut and ends with a notice that Omnigrex truncated it.

@@ -45,15 +45,16 @@ func TestMarkdownKeepsCodeAndBreaksMentionsEverywhere(t *testing.T) {
 			"Call `@decorator(a & b)` then ping @c.",
 			"Call `@" + zwsp + "decorator(a & b)` then ping @" + zwsp + "c.",
 		},
-		"comment opener in a code span":     {"Use `<!--` to open a comment.\nMore.", "Use `<!--` to open a comment.\nMore."},
-		"backtick in a link (round 3)":      {"[a](`) @octocat ` x", "[a](`) @" + zwsp + "octocat ` x"},
-		"backtick in a URL (round 3)":       {"https://example.com/` @octocat ` x", "https://example.com/` @" + zwsp + "octocat ` x"},
-		"team":                              {"Ask @acme/reviewers.", "Ask @" + zwsp + "acme/reviewers."},
-		"email":                             {"Write to user@example.com or @d.", "Write to user@example.com or @" + zwsp + "d."},
-		"underscore before @":               {"_a_@e", "_a_@" + zwsp + "e"},
-		"escaped @":                         {`\@f`, `\@` + zwsp + "f"},
-		"@ before a character reference":    {"@&#111;ctocat", "@" + zwsp + "&#111;ctocat"},
-		"@ before whitespace or at the end": {"a @ b @", "a @ b @"},
+		"comment opener in a code span":   {"Use `<!--` to open a comment.\nMore.", "Use `<!--` to open a comment.\nMore."},
+		"backtick in a link (round 3)":    {"[a](`) @octocat ` x", "[a](`) @" + zwsp + "octocat ` x"},
+		"backtick in a URL (round 3)":     {"https://example.com/` @octocat ` x", "https://example.com/` @" + zwsp + "octocat ` x"},
+		"team":                            {"Ask @acme/reviewers.", "Ask @" + zwsp + "acme/reviewers."},
+		"email":                           {"Write to user@example.com or @d.", "Write to user@example.com or @" + zwsp + "d."},
+		"underscore before @":             {"_a_@e", "_a_@" + zwsp + "e"},
+		"escaped @":                       {`\@f`, `\@` + zwsp + "f"},
+		"@ before a character reference":  {"@&#111;ctocat", "@" + zwsp + "&#111;ctocat"},
+		"@ before what starts no login":   {"a @ b @@ -1,3 +1,4 @@ @{u} @(x) @-x @_x @*x* @", "a @ b @@ -1,3 +1,4 @@ @{u} @(x) @-x @_x @*x* @"},
+		"@ before what may start a login": {"@é @١ @\u2060x @<b>x @\\x", "@" + zwsp + "é @" + zwsp + "١ @" + zwsp + "\u2060x @" + zwsp + "<b>x @" + zwsp + "\\x"},
 		"character references of an @": {
 			"&#64;g &#x40;h &#X0040;i &commat;j &#0064k &amp;#64;l &#640;m &#x40a;n",
 			"&#64;" + zwsp + "g &#x40;" + zwsp + "h &#X0040;" + zwsp + "i &commat;" + zwsp + "j &#0064" + zwsp + "k &amp;#64;l &#640;m &#x40a;n",
@@ -153,8 +154,8 @@ func TestCommentWithAnEmptyRenderedOutputShowsTheSummary(t *testing.T) {
 	}
 }
 
-// A comment whose output leaves a fenced code block open closes it, so its
-// marker is not shown as code.
+// A comment whose output leaves a top-level fenced code block open closes
+// it, so its marker is normally not shown as code.
 func TestCommentClosesAnOutputsOpenFence(t *testing.T) {
 	request := integration.ActionRequest{
 		Kind: ActionComment, Value: "The report.", IncludeAgentOutput: true, Unredacted: true,

@@ -34,7 +34,7 @@ func (provider *Integration) Refuse(ctx context.Context, refusal integration.Ref
 	if err != nil {
 		return err
 	}
-	return issue.comment(ctx, refusal.WorkItem.ID, refusal.Key, body)
+	return issue.comment(ctx, refusal.WorkItem.ID, refusal.Key, fixedText(body))
 }
 
 // bindingReason is why a binding did not bind.
