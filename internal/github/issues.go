@@ -59,7 +59,9 @@ func (client *APIClient) CreateIssue(ctx context.Context, installationToken, own
 // VisitNewestIssues visits the repository's Issues and Pull Requests, open
 // and closed, newest first by creation, until visit returns false or none
 // is left: GitHub lists them with state=all, sort=created, and
-// direction=desc, in pages of 100 that follow the Link header.
+// direction=desc, in pages of 100 that follow the Link header. An Issue
+// that GitHub lists again on a later page, as a page boundary moves while
+// Issues are created, is visited once.
 func (client *APIClient) VisitNewestIssues(ctx context.Context, installationToken, owner, repository string, visit func(Issue) bool) error {
 	if err := validateRepository(owner, repository); err != nil {
 		return err
@@ -81,9 +83,12 @@ func (client *APIClient) VisitNewestIssues(ctx context.Context, installationToke
 		for _, issue := range page {
 			issuePath := fmt.Sprintf("/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issue.Number)
 			pullPath := fmt.Sprintf("/%s/%s/pull/%d", url.PathEscape(owner), url.PathEscape(repository), issue.Number)
-			if issue.ID <= 0 || issue.NodeID == "" || issue.Number <= 0 || seenNumbers[issue.Number] ||
+			if issue.ID <= 0 || issue.NodeID == "" || issue.Number <= 0 || issue.CreatedAt.IsZero() ||
 				!resourcePathMatches(issue.HTMLURL, issuePath) && !resourcePathMatches(issue.HTMLURL, pullPath) {
-				return fmt.Errorf("%w: listed Issue response is incomplete, repeated, or does not match request", ErrInvalidAPIResponse)
+				return fmt.Errorf("%w: listed Issue response is incomplete or does not match request", ErrInvalidAPIResponse)
+			}
+			if seenNumbers[issue.Number] {
+				continue
 			}
 			seenNumbers[issue.Number] = true
 			if !visit(issue) {

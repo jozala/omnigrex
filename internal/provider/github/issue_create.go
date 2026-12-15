@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -14,6 +15,11 @@ import (
 
 // maxTitleLength is GitHub's limit of an Issue title, in characters.
 const maxTitleLength = 256
+
+// clockSkew bounds how far the coordinator's clock, which times an
+// effect's first try, may run ahead of GitHub's, which times an Issue's
+// creation, for the lookup of a created Issue to stop early (createdIssue).
+const clockSkew = time.Hour
 
 // issueCreateOptions are the members of a github_issue_create action that
 // are its kind's own (definition.Action.Options).
@@ -38,13 +44,16 @@ func decodeIssueCreateOptions(options string) (issueCreateOptions, error) {
 // createIssue runs a github_issue_create action on the Work Item's Issue
 // (M6-Q10, plan section 3.4): it creates the new Issue once, with the
 // Omnigrex marker of the Work Item and the request's key, and then comments
-// on the Work Item's Issue with a link to it, once (comment). A try whose
-// creation's response was lost, or that stopped before the coordinator
-// recorded it, finds the Issue it created among the repository's Issues
-// created after the Work Item's Issue, newest first, by the marker and the
+// on the Work Item's Issue with a link to it, once (comment). The first try
+// of the effect looks for no Issue, since no earlier try can have created
+// one. A retry after a creation whose response was lost, or that stopped
+// before the coordinator recorded it, finds the Issue it created among the
+// repository's newest Issues (createdIssue), by the marker and the
 // Developer App as its author, since anyone can copy a marker into an Issue
 // of their own; it relies on no search index, which lags, and on no filter
-// whose handling of App authors GitHub does not document.
+// whose handling of App authors GitHub does not document. An Issue that was
+// deleted, transferred, or stripped of its marker before a retry is not
+// found, so the retry creates another.
 func (issue issueOf) createIssue(ctx context.Context, request integration.ActionRequest) error {
 	options, err := decodeIssueCreateOptions(request.Options)
 	if err != nil {
@@ -54,9 +63,11 @@ func (issue issueOf) createIssue(ctx context.Context, request integration.Action
 	if err != nil {
 		return err
 	}
-	number, found, err := issue.createdIssue(ctx, request.WorkItem.ID, request.Key)
-	if err != nil {
-		return err
+	number, found := 0, false
+	if request.Try != 1 {
+		if number, found, err = issue.createdIssue(ctx, request.WorkItem.ID, request.Key, request.FirstTry); err != nil {
+			return err
+		}
 	}
 	if !found {
 		if number, err = issue.create(ctx, request, options, marker); err != nil {
@@ -67,11 +78,14 @@ func (issue issueOf) createIssue(ctx context.Context, request integration.Action
 }
 
 // createdIssue returns the number of the Issue that the Developer App
-// created with the marker of the Work Item and the operation, if any.
-// GitHub numbers a repository's Issues and Pull Requests in the order of
-// their creation, so the new Issue, created after the Work Item's Issue,
-// is listed before it among the newest; the listing stops there.
-func (issue issueOf) createdIssue(ctx context.Context, workItem, operation string) (int, bool, error) {
+// created with the marker of the Work Item and the operation, if any. It
+// lists the repository's Issues newest first by creation and stops at the
+// first that no try of the effect can have created: one created before the
+// effect's first try, less the clock skew, when that is known, or the Work
+// Item's Issue itself or an older one, since GitHub numbers a repository's
+// Issues and Pull Requests in the order of their creation. So a retry reads
+// only the Issues created since the effect first ran.
+func (issue issueOf) createdIssue(ctx context.Context, workItem, operation string, firstTry time.Time) (int, bool, error) {
 	developer, err := issue.provider.developerLogin(ctx)
 	if err != nil {
 		return 0, false, err
@@ -79,7 +93,7 @@ func (issue issueOf) createdIssue(ctx context.Context, workItem, operation strin
 	repository := issue.repository
 	number, found := 0, false
 	err = issue.provider.config.GitHub.VisitNewestIssues(ctx, issue.credential, repository.Owner, repository.Name, func(listed githubapi.Issue) bool {
-		if int64(listed.Number) <= issue.workItemIssue {
+		if int64(listed.Number) <= issue.workItemIssue || !firstTry.IsZero() && listed.CreatedAt.Before(firstTry.Add(-clockSkew)) {
 			return false
 		}
 		if strings.EqualFold(listed.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(listed.Body), func(marker githubapi.Marker) bool {

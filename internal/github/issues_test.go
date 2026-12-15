@@ -82,7 +82,7 @@ func listedIssue(number int, pull bool) string {
 	if pull {
 		kind = "pull"
 	}
-	return fmt.Sprintf(`{"id":%d,"node_id":"I_%d","number":%d,"title":"t","body":"b","state":"open","html_url":"https://github.test/acme/widgets/%s/%d","user":{"login":"octocat"}}`, number, number, number, kind, number)
+	return fmt.Sprintf(`{"id":%d,"node_id":"I_%d","number":%d,"title":"t","body":"b","state":"open","html_url":"https://github.test/acme/widgets/%s/%d","user":{"login":"octocat"},"created_at":"2026-12-15T10:00:00Z"}`, number, number, number, kind, number)
 }
 
 func TestAPIClientVisitsTheNewestIssuesAcrossPagesUntilTheVisitStops(t *testing.T) {
@@ -142,10 +142,36 @@ func TestAPIClientVisitsEveryPageOfTheNewestIssues(t *testing.T) {
 	}
 }
 
-func TestAPIClientRefusesAListedIssueOfAnotherRepositoryOrRepeated(t *testing.T) {
+// A page boundary that moves while Issues are created lists an Issue
+// again on the next page; it is visited once.
+func TestAPIClientVisitsARepeatedIssueOnce(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/repositories/1/issues" {
+			_, _ = fmt.Fprintf(writer, "[%s,%s]", listedIssue(2, false), listedIssue(1, false))
+			return
+		}
+		writer.Header().Set("Link", fmt.Sprintf(`<%s/repositories/1/issues?page=2>; rel="next"`, server.URL))
+		_, _ = fmt.Fprintf(writer, "[%s,%s]", listedIssue(3, false), listedIssue(2, false))
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var visited []int
+	if err := client.VisitNewestIssues(t.Context(), "token", "acme", "widgets", func(issue githubapi.Issue) bool {
+		visited = append(visited, issue.Number)
+		return true
+	}); err != nil || len(visited) != 3 || visited[0] != 3 || visited[1] != 2 || visited[2] != 1 {
+		t.Fatalf("VisitNewestIssues() visited %v, error %v; want 3, 2, and 1 once each", visited, err)
+	}
+}
+
+func TestAPIClientRefusesAListedIssueOfAnotherRepositoryOrWithoutItsCreation(t *testing.T) {
 	for name, page := range map[string]string{
-		"another repository": `[{"id":1,"node_id":"I_1","number":1,"html_url":"https://github.test/acme/other/issues/1"}]`,
-		"a repeated Issue":   fmt.Sprintf("[%s,%s]", listedIssue(1, false), listedIssue(1, false)),
+		"another repository": `[{"id":1,"node_id":"I_1","number":1,"html_url":"https://github.test/acme/other/issues/1","created_at":"2026-12-15T10:00:00Z"}]`,
+		"no creation time":   `[{"id":1,"node_id":"I_1","number":1,"html_url":"https://github.test/acme/widgets/issues/1"}]`,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprint(writer, page)

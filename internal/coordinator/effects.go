@@ -236,6 +236,9 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 			return repository.WorkItem{}, repository.Effect{}, false, nil
 		}
 		effect := &item.Effects[index]
+		if effect.Tries == 0 {
+			effect.FirstTry = now
+		}
 		effect.Tries++
 		effect.ClaimedUntil = now.Add(effectLease)
 		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
@@ -355,6 +358,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 			Key: effect.ID, WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
 			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
+			Try: effect.Tries, FirstTry: effect.FirstTry,
 		})
 	}
 	// The submission is one coordinator.submit_turn operation.

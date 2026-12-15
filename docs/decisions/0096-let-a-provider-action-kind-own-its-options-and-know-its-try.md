@@ -1,0 +1,35 @@
+---
+status: proposed
+date: 2026-12-15
+decision-makers: [M6 slice P5 implementation, under Mariusz's authorization of M6 delivery; for Mariusz's review]
+---
+# Let a provider action kind own its options and know its try
+
+## Context
+Decision 0083 gave a provider's action kinds a value and, through the context form, the options `text`, `include_agent_output`, `include_handoff_cause`, and `redact`, which the core records with each effect and passes to the provider.
+`github_issue_create` (M6-Q10, decision 0093) also needs a title prefix and labels, which mean nothing to the core, and it publishes only the agent's output, so its `text` must be optional.
+Its effect must create one Issue across retries without reading every Issue of a busy repository on each try, so the provider needs to know whether an earlier try can have run and since when.
+The core stays provider-neutral (decision 0087).
+
+## Decision
+An action kind's context form may make `text` optional, and may then declare that an action without text must append something.
+An action kind's context form may declare members of its own, each with its JSON Schema; the Definition records them as the action's options, a canonical JSON object that the core stores with the effect, never reads, and passes to the provider unchanged.
+Every effect records when its first try was claimed, and every action request carries its try number, counted from 1, and that time.
+Since each claim is recorded before its try runs, a try number of 1 means that no earlier try ran.
+
+## Rationale
+Provider members keep GitHub's vocabulary out of the core, which a core field per option, such as labels, would not.
+Encoding the options into the action's value would overload a field that the core and validation read as text.
+Reading the provider's state from the Definition snapshot at run time would tie a running effect to a later Definition.
+The try number and first try time let a provider skip a recovery lookup on the first try and bound it on a retry, instead of scanning history on every try within the effect's lease.
+
+## Consequences
+The effect queue gains two columns, the options and the first try, in a forward migration.
+A provider that needs more configuration of an action adds members without changing the core.
+Slice P4 makes `text` optional for its own action kind; the two slices' mechanisms for optional text are to be unified when both are on main.
+
+## Links
+- [M6 plan](../plans/omnigrex-2.0-m6-planner.md), section 3.4 and slice P5.
+- [0083: Own Workflow states and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md).
+- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md).
+- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md).

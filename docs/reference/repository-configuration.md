@@ -177,7 +177,7 @@ Any other comment whose body with its hidden Omnigrex marker would exceed 65536 
 It takes the same text and options as `github_comment`, may stand wherever `github_comment` may, and its `text` is optional when it appends something.
 It also takes `title_prefix`, literal text of 1 to 64 characters before the Work Item Issue's title, and `labels`, the new Issue's labels.
 The new Issue's body is a "Planned in #N" line that names the Work Item's Issue, the action's text, and the appended agent output, rendered as a comment's, with the action's hidden Omnigrex marker; a body with a Stage output is never cut either, and a mention in it stays live only for the human participants of the Work Item's Issue.
-A retry finds the Issue that an earlier try created among the Issues created after the Work Item's Issue, by its marker and the Developer App as its author, so it never creates a second one.
+A retry finds the Issue that an earlier try created among the Issues created since the effect's first try, by its marker and the Developer App as its author, so a lost response does not create a second Issue; deleting or transferring the created Issue, or removing its marker, before a retry can lead to a second one.
 The action starts no Workflow; see [Adopt new-Issue planning](../repository-owners/new-issue-planning.md).
 
 ## Stage inputs
