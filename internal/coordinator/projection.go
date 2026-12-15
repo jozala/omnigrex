@@ -136,9 +136,9 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // states, level-based (Q19, decision 0069): for every Attempt, its restored
 // Definition snapshot, whose indicators present its states (Q8, Q31), its
 // active Stages, whether an active activation of the ACTIVE Attempt waits
-// for a human answer, and its ending state. An earlier Attempt whose snapshot cannot
-// be restored is presented without it, so it never blocks the presentation
-// of the latest one.
+// for a human answer or the ACTIVE Attempt is idle, and its ending state.
+// An earlier Attempt whose snapshot cannot be restored is presented
+// without it, so it never blocks the presentation of the latest one.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	presentation := integration.Presentation{WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}}
 	latest := len(item.Attempts) - 1
@@ -158,15 +158,23 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 
 // presentedAttempt is the Work Item's Attempt at index as the provider
 // presents it: its active Stages, whether an active activation of the
-// ACTIVE Attempt waits for a human answer, its ending state, and its
-// restored Definition snapshot. When the snapshot cannot be restored, it
-// returns the Attempt without it, not Restored, with the error.
+// ACTIVE Attempt waits for a human answer, whether the ACTIVE Attempt is
+// idle, with no activation active or queued and no completion pending, its
+// ending state, and its restored Definition snapshot. When the snapshot
+// cannot be restored, it returns the Attempt without it, not Restored, with
+// the error.
 func (coordinator *Coordinator) presentedAttempt(ctx context.Context, item repository.WorkItem, index int) (integration.PresentedAttempt, error) {
 	attempt := item.Attempts[index]
 	presented := integration.PresentedAttempt{
 		Completed: attempt.State == repository.AttemptCompleted, HumanHandoff: attempt.State == repository.AttemptHumanHandoff,
+		// An Attempt whose ending outcome waits for its actions is
+		// completing, not idle (Q28).
+		Idle: attempt.State == repository.AttemptActive && !completing(item, attempt.Number),
 	}
 	for _, activation := range attempt.Activations {
+		if activation.State != repository.ActivationEnded {
+			presented.Idle = false
+		}
 		if activation.State != repository.ActivationActive {
 			continue
 		}

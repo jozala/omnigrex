@@ -100,7 +100,7 @@ func validateLabels(parsed definition.Definition) error {
 // order of the sorted Stage names.
 func indicatorLabels(parsed definition.Definition) []indicatorLabel {
 	var labels []indicatorLabel
-	for _, state := range []string{definition.StateCompleted, definition.StateHumanHandoff, definition.StateWaitingForInput} {
+	for _, state := range definition.States() {
 		if indicator, declared := parsed.StateIndicator(state); declared && indicator.Kind == IndicatorLabel {
 			labels = append(labels, indicatorLabel{owner: "states." + state, label: indicator.Value})
 		}
