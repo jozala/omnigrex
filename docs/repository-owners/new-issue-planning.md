@@ -52,5 +52,6 @@ An action without `text` needs `include_agent_output` or, in `on_handoff`, `incl
 The body holds the "Planned in #N" line, then the `text`, then what the action appends, and the hidden Omnigrex marker of the action.
 A retry after a failure finds the Issue that an earlier try created, by that marker and the Developer App as its author, so a lost response does not create a second Issue or a second link.
 Deleting or transferring the created Issue, or removing its marker, before a retry can lead to a second Issue.
+A retry looks back to the action's first try less one hour, so a coordinator clock more than an hour ahead of GitHub's can lead to a second Issue too.
 The action may stand wherever `github_comment` may, for example in an outcome of kind `done`, where it publishes the summary.
 See the [repository configuration reference](../reference/repository-configuration.md#outcome-guidance-and-published-output) for how the output is rendered and when `complete_stage` refuses one that would not fit.

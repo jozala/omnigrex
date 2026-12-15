@@ -60,8 +60,10 @@ func (client *APIClient) CreateIssue(ctx context.Context, installationToken, own
 // and closed, newest first by creation, until visit returns false or none
 // is left: GitHub lists them with state=all, sort=created, and
 // direction=desc, in pages of 100 that follow the Link header. An Issue
-// that GitHub lists again on a later page, as a page boundary moves while
-// Issues are created, is visited once.
+// that GitHub lists again on a later page, as page boundaries shift forward
+// while Issues are created, is visited once. An Issue deleted while the
+// pages are read shifts them back instead, which can, very rarely, skip an
+// Issue at a page boundary.
 func (client *APIClient) VisitNewestIssues(ctx context.Context, installationToken, owner, repository string, visit func(Issue) bool) error {
 	if err := validateRepository(owner, repository); err != nil {
 		return err

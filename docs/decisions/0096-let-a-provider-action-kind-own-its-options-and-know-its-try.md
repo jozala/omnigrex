@@ -6,7 +6,7 @@ decision-makers: [M6 slice P5 implementation, under Mariusz's authorization of M
 # Let a provider action kind own its options and know its try
 
 ## Context
-Decision 0083 gave a provider's action kinds a value and, through the context form, the options `text`, `include_agent_output`, `include_handoff_cause`, and `redact`, which the core records with each effect and passes to the provider.
+Decision 0083 gave a provider's action kinds a value and, through the context form, the options `text` and `include_agent_output`, and decision 0080 (LL3) added `include_handoff_cause` and `redact`; the core records them with each effect and passes them to the provider.
 `github_issue_create` (M6-Q10, decision 0093) also needs a title prefix and labels, which mean nothing to the core, and it publishes only the agent's output, so its `text` must be optional.
 Its effect must create one Issue across retries without reading every Issue of a busy repository on each try, so the provider needs to know whether an earlier try can have run and since when.
 The core stays provider-neutral (decision 0087).
@@ -27,9 +27,11 @@ The try number and first try time let a provider skip a recovery lookup on the f
 The effect queue gains two columns, the options and the first try, in a forward migration.
 A provider that needs more configuration of an action adds members without changing the core.
 Slice P4 makes `text` optional for its own action kind; the two slices' mechanisms for optional text are to be unified when both are on main.
+This qualifies decision 0093's idempotent creation across retries: a lost response creates no second Issue, but deleting or transferring the created Issue, or removing its marker, before a retry can lead to a second one, and so can a coordinator clock more than an hour ahead of GitHub's, since a retry looks back only to the first try less one hour.
 
 ## Links
 - [M6 plan](../plans/omnigrex-2.0-m6-planner.md), section 3.4 and slice P5.
+- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md).
 - [0083: Own Workflow states and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md).
 - [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md).
 - [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md).
