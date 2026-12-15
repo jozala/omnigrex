@@ -52,7 +52,7 @@ func (server *Server) createIssueAsApp(call *request) (int, any, *apiError) {
 		}
 	}
 	server.nextNumber++
-	created := &item{number: server.nextNumber, id: server.newID(itemIDs), title: input.Title, body: input.Body, state: "open", author: call.actor, createdAt: server.now()}
+	created := &item{number: server.nextNumber, id: server.newID(itemIDs), title: input.Title, body: input.Body, state: "open", author: call.actor, createdAt: server.commentTime()}
 	for _, requested := range input.Labels {
 		if label := server.repositoryLabel(requested); !slices.Contains(created.labels, label) {
 			created.labels = append(created.labels, label)

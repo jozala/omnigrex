@@ -841,7 +841,7 @@ func classify(body string) CommentClass {
 // createIssue records a new Issue. Callers hold the mutex.
 func (server *Server) createIssue(author *account, title, body string) *item {
 	server.nextNumber++
-	created := &item{number: server.nextNumber, id: server.newID(itemIDs), title: title, body: body, state: "open", author: author, createdAt: server.now()}
+	created := &item{number: server.nextNumber, id: server.newID(itemIDs), title: title, body: body, state: "open", author: author, createdAt: server.commentTime()}
 	server.items[created.number] = created
 	server.emit("issues", "opened", author, map[string]any{"issue": server.issuePayload(created)})
 	return created
@@ -900,7 +900,9 @@ func (server *Server) removeLabel(actor *account, target *item, label string) bo
 	return true
 }
 
-// commentTime is the time of a comment posted now. Callers hold the mutex.
+// commentTime is the time of a comment posted now, or of an Issue or Pull
+// Request created now, which GitHub stamps with the same clock. Callers
+// hold the mutex.
 func (server *Server) commentTime() time.Time {
 	if server.commentNow != nil {
 		return server.commentNow()
@@ -909,24 +911,28 @@ func (server *Server) commentTime() time.Time {
 }
 
 // UseCommentClock stamps every comment posted from now on, on an Issue or
-// Pull Request or inline in a review, with now instead of the scenario
-// clock. A target whose platform records times with a clock of its own,
+// Pull Request or inline in a review, and the creation of every Issue and
+// Pull Request from now on, with now instead of the scenario clock. A target whose platform records times with a clock of its own,
 // such as the PostgreSQL target's real-time coordinator, uses it so a
 // comment's time compares with the times the platform recorded (the V9
-// resume context compares them with handoff_at), and keeps both
-// consistent with ShiftCommentTimes when the scenario clock advances.
+// resume context compares them with handoff_at, and a github_issue_create
+// retry compares an Issue's creation with its effect's first try), and
+// keeps both consistent with ShiftCommentTimes when the scenario clock
+// advances.
 func (server *Server) UseCommentClock(now func() time.Time) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	server.commentNow = now
 }
 
-// ShiftCommentTimes moves the time of every comment back by d, as a target
-// that moves its persisted times back to advance its clock moves them.
+// ShiftCommentTimes moves the time of every comment, and the creation of
+// every Issue and Pull Request, back by d, as a target that moves its
+// persisted times back to advance its clock moves them.
 func (server *Server) ShiftCommentTimes(d time.Duration) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	for _, target := range server.items {
+		target.createdAt = target.createdAt.Add(-d)
 		for _, posted := range target.comments {
 			posted.createdAt, posted.updatedAt = posted.createdAt.Add(-d), posted.updatedAt.Add(-d)
 		}
