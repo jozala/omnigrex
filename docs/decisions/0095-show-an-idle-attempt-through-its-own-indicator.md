@@ -16,6 +16,7 @@ Mariusz settled it in the M6 design review (M6-Q17).
 A Definition's `states:` member accepts `idle`, shown while an Attempt is ACTIVE and no activation is active or queued.
 Its indicator is projected level-based like every other indicator and is distinct from every other state's indicator and every Stage status.
 `idle` is a presentation of an ACTIVE Attempt, not a new Attempt state.
+An Attempt whose ending outcome is still being completed is not idle, so the Issue never shows `idle` just before the completed indicator (decision 0083, Q28).
 
 ## Rationale
 A level-based indicator stays correct when someone removes the label or a Stage starts, where label actions on the plan outcome and on the next Stage's start would drift.

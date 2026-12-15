@@ -68,7 +68,7 @@ states:
   completed: {github_label: omnigrex:pr-ready}
   human_handoff: {github_label: omnigrex:needs-human}
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
-  idle: {github_label: omnigrex:plan-ready}
+  idle: {github_label: omnigrex:idle}
 stages:
   review:
     status: {github_label: omnigrex:reviewing}
@@ -80,7 +80,7 @@ stages:
 | `completed` | The latest Attempt is completed |
 | `human_handoff` | The latest Attempt is in Human Handoff |
 | `waiting_for_input` | An active activation of the latest Attempt waits for a human answer |
-| `idle` | The latest Attempt is active, and no Stage activation of it is active or queued |
+| `idle` | The latest Attempt is active, no Stage activation of it is active or queued, and no ending outcome is completing it |
 | A Stage's `status` | The Stage's activation is active |
 
 Every member is optional, and a state without an indicator shows nothing: Omnigrex has no default labels.
