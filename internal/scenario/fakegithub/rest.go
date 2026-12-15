@@ -295,14 +295,23 @@ func (server *Server) routeIssue(call *request, target *item, rest []string) (in
 	case len(rest) == 0 && call.method == http.MethodPatch:
 		var input struct {
 			State *string `json:"state"`
+			Body  *string `json:"body"`
 		}
 		decoder := json.NewDecoder(bytes.NewReader(call.body))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.State == nil || *input.State != "open" && *input.State != "closed" {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state of an Issue update")
+		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Body == nil ||
+			input.State != nil && *input.State != "open" && *input.State != "closed" {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state and the body of an Issue update")
 		}
-		server.setState(call.actor, target, *input.State)
-		call.details = map[string]string{"state": *input.State}
+		call.details = map[string]string{}
+		if input.Body != nil {
+			server.setBody(call.actor, target, *input.Body)
+			call.details["class"] = string(classify(*input.Body))
+		}
+		if input.State != nil {
+			server.setState(call.actor, target, *input.State)
+			call.details["state"] = *input.State
+		}
 		return ok(server.issuePayload(target))
 	case len(rest) == 1 && rest[0] == "comments" && call.method == http.MethodGet:
 		comments := make([]any, 0, len(target.comments))
