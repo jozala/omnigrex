@@ -172,6 +172,7 @@ Running the slices without per-PR approval needs a fresh go-ahead from Mariusz.
 
 An output is rendered on GitHub as normal Markdown, not quoted: mentions are broken, `/omnigrex` lines are escaped, and HTML comments are stripped so no Omnigrex marker can be forged.
 Summaries keep today's quoted rendering.
+Amended 2026-12-15: Mariusz decided after the review of slice P1 that an output keeps live the mentions of the Work Item Issue's human participants (its author, its assignees, and the Users who commented on it) and breaks every other mention and every team mention, code included, so its safety does not depend on parsing Markdown as GitHub does ([decision 0093](../decisions/0093-show-a-stage-output-on-github-through-definition-actions.md)).
 
 ### M6-Q20 `include_agent_output` shows the output
 
@@ -221,7 +222,8 @@ With `include_agent_output` on a declaration without an output they publish the 
 
 - `complete_stage(outcome, summary, output?)` accepts an optional `output` of at most 60,000 bytes of UTF-8 text, about 60K characters, so that the rendered output with its header and marker fits GitHub's 65,536-byte body; a longer output fails the call with a clear error and nothing is recorded (M6-Q5).
 - An output is never cut on GitHub: `complete_stage` asks the provider for the rendered size of the output under each action of the declared outcome, including the action's own text, and rejects the call with the reason when one would exceed GitHub's 65,536-byte body, so the agent shortens it in the same Turn (M6-Q24).
-- An output renders as Markdown with mentions broken, `/omnigrex` lines escaped, and HTML comments stripped, including an unterminated `<!--`, and with control characters other than line feeds and tabs removed as for summaries; summaries stay quoted (M6-Q19).
+- An output renders as Markdown with `/omnigrex` lines escaped and HTML comments stripped, including an unterminated `<!--`, and with control characters other than line feeds and tabs removed as for summaries; summaries stay quoted (M6-Q19).
+- An output keeps live the mentions of the Work Item Issue's human participants, its author, its assignees, and the Users who commented on it, and breaks every other mention and every team mention, code included, in passes over the whole output that parse no Markdown; the provider reads the participants when it publishes the output, and sizes it at `complete_stage` with every mention broken (M6-Q19 as amended 2026-12-15).
 - The output is stored with the accepted declaration, immutable, with a redacted copy computed like the summary's (decision 0080, LL3); logs never carry the unredacted copy.
 - An outcome kind declares whether it requires an output; `plan_published` does, and the other kinds accept one optionally.
 - A replayed `complete_stage` with the same operation returns the recorded result; a different output under the same operation is refused like any changed replay.

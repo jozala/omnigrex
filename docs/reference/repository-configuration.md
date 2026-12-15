@@ -161,12 +161,12 @@ An `omnigrex_event` action in an agent Stage's outcome actions carries the outco
 
 The comment appends the explanation, the quoted detail, and the agent output after its text.
 A summary is appended as Markdown quoted line by line: an `@` that would mention a person or a team is broken with a zero-width space, a line that would read as an `/omnigrex` command is escaped, `&` and `<` are escaped, so the text forms no HTML, and control characters are removed.
-A Stage output is appended whole as ordinary Markdown, not quoted, so its headings, lists, and code blocks render.
-Its text is neutralized like a summary's: mentions are broken, `/omnigrex` lines escaped, and `&` escaped, so no HTML entity becomes an `@`; HTML comments are removed, an unterminated one to the end of the output, so no text forges an Omnigrex marker; and control characters are removed.
-Code, a fenced code block or a code span, keeps its text as written, since GitHub mentions nobody in code and shows it literally; only an HTML comment in it that would read as an Omnigrex marker is removed, and a line that would read as an `/omnigrex` command is escaped.
-Omnigrex recognizes a fenced code block only when its fence starts the line, outside any list item or block quote, and a code span only when it closes on its line.
-Wherever GitHub might not render text as code, Omnigrex neutralizes it as text: beside raw HTML, in a table, in an indented code block, and after a fence in a list item, in a block quote, or indented, to the end of the output.
-An `@` after a letter or digit, as in an email address, is left as written, since GitHub mentions nobody there.
+A Stage output is appended whole as ordinary Markdown, not quoted, so its headings, lists, and code blocks render, and code keeps its text as written.
+A mention in it stays live only for the Issue's human participants, in whatever case it spells their login: the Issue's author, its assignees, and the GitHub Users who commented on it.
+Every other `@` that might mention a person, a team, or a bot is broken with a zero-width space wherever it stands, code included, and so is a team mention that starts with a participant's login, or a login that GitHub might read as longer, as in `@alice&#45;x`.
+An `@` written as an HTML character reference, such as `&#64;`, counts as an `@`, and an `@` after a letter or digit, as in an email address, is left as written, since GitHub mentions nobody there.
+Every line of the output, code included, that would read as an `/omnigrex` command is escaped, every HTML comment that would read as an Omnigrex marker is removed, and control characters are removed.
+Other HTML comments are removed outside code, an unterminated one to the end of the output, and a fenced code block that the output leaves open is closed.
 An output that renders empty, such as one made only of an HTML comment, is replaced by the summary.
 A comment with a Stage output is never cut: `complete_stage` rejects an output that would not fit, and an action whose output still does not fit fails.
 Any other comment whose body with its hidden Omnigrex marker would exceed 65536 bytes, which keeps it within GitHub's limit of 65536 characters, is cut and ends with a notice that Omnigrex truncated it.

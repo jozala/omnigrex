@@ -37,14 +37,15 @@ const fallbackExplanation = "Omnigrex stopped for a cause it could not resolve o
 // renderComment renders the body of a github_comment action (Q14): its text
 // and, as its options include them, the explanation of the Human Handoff's
 // cause with its detail, as quoted text, and the agent's output: the
-// declaration's Stage output as Markdown when it has one (M6-Q19, Q20), and
-// otherwise its summary as quoted text. The action takes the redacted agent
+// declaration's Stage output as Markdown when it has one, mentioning only
+// the logins of live (M6-Q19, Q20, decision 0093), and otherwise its
+// summary as quoted text, which mentions nobody. The action takes the redacted agent
 // text that the core computed unless it sets redact: false (LL3). A body
 // with a Stage output is published whole or not at all: it fails with a
 // definition.OutputTooLargeError when it would not fit GitHub's limit
 // beside the marker (M6-Q24). Any other body fits the limit, truncated with
 // a visible notice when it would not (Q18).
-func renderComment(request integration.ActionRequest, marker string) (string, error) {
+func renderComment(request integration.ActionRequest, marker string, live mentionable) (string, error) {
 	context := request.Context
 	parts := []string{request.Value}
 	detail, summary, output := context.RedactedHandoffDetail, context.RedactedAgentOutput, context.RedactedOutput
@@ -63,7 +64,7 @@ func renderComment(request integration.ActionRequest, marker string) (string, er
 	}
 	// An output that renders empty, such as one made only of an HTML
 	// comment, falls back to the summary (M6-Q20).
-	if rendered := markdown(output); request.IncludeAgentOutput && rendered != "" {
+	if rendered := markdown(output, live); request.IncludeAgentOutput && rendered != "" {
 		body := githubapi.JoinBodyParts(append(parts, rendered)...)
 		if size := len(githubapi.JoinBodyParts(body, marker)); size > githubapi.MaxPostedBodyLength {
 			return "", definition.OutputTooLargeError{Action: request.Kind, Size: size, Limit: githubapi.MaxPostedBodyLength}
@@ -87,8 +88,10 @@ func longestMarker(workItem string) (string, error) {
 
 // FitOutput implements integration.Provider (M6-Q24): a github_comment
 // that appends a Stage output must publish it whole in one comment, with
-// its own text and its marker, within GitHub's body limit. No other action
-// of the provider publishes agent text.
+// its own text and its marker, within GitHub's body limit. It sizes the
+// output with every mention broken, its largest rendering, so an output
+// that fits here fits whatever mentions it keeps live when it is published.
+// No other action of the provider publishes agent text.
 func (*Integration) FitOutput(requests []integration.ActionRequest) error {
 	for _, request := range requests {
 		if request.Kind != ActionComment {
@@ -98,7 +101,7 @@ func (*Integration) FitOutput(requests []integration.ActionRequest) error {
 		if err != nil {
 			return err
 		}
-		if _, err := renderComment(request, marker); err != nil {
+		if _, err := renderComment(request, marker, nil); err != nil {
 			return err
 		}
 	}
@@ -152,39 +155,13 @@ func quoted(text string) string {
 	for index, line := range lines {
 		line = withoutControlCharacters(line)
 		line = strings.NewReplacer("&", "&amp;", "<", "&lt;").Replace(line)
-		lines[index] = strings.TrimRight("> "+escapeCommand(neutralizeMentions(line)), " ")
+		lines[index] = strings.TrimRight("> "+escapeCommand(breakMentions(line, nil)), " ")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// neutralizeMentions breaks every GitHub mention of line with a zero-width
-// space after its @ (mentionAt).
-func neutralizeMentions(line string) string {
-	var neutral strings.Builder
-	for index, character := range line {
-		neutral.WriteRune(character)
-		if character == '@' && mentionAt(line, index) {
-			neutral.WriteString(zeroWidthSpace)
-		}
-	}
-	return neutral.String()
-}
-
 // zeroWidthSpace breaks a mention after its @.
 const zeroWidthSpace = "\u200b"
-
-// mentionAt reports whether the @ at index of text may start a GitHub
-// mention: a letter or digit follows it, and no ASCII letter or digit
-// precedes it, as in user@example.com, which GitHub never mentions. An
-// underscore before it does not keep it from mentioning, since it may
-// close an emphasis and start a new text, as in _a_@octocat.
-func mentionAt(text string, index int) bool {
-	next, _ := utf8.DecodeRuneInString(text[index+1:])
-	if !unicode.IsLetter(next) && !unicode.IsDigit(next) {
-		return false
-	}
-	return index == 0 || !asciiAlphanumeric(text[index-1])
-}
 
 func asciiAlphanumeric(character byte) bool {
 	return 'a' <= character && character <= 'z' || 'A' <= character && character <= 'Z' || '0' <= character && character <= '9'

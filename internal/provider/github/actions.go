@@ -95,7 +95,15 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 		if err != nil {
 			return err
 		}
-		body, err := renderComment(request, marker)
+		// Only a Stage output keeps the mentions of the Issue's human
+		// participants (decision 0093); any other text mentions nobody.
+		var live mentionable
+		if request.IncludeAgentOutput && strings.TrimSpace(request.Context.Output) != "" {
+			if live, err = issue.participants(ctx); err != nil {
+				return err
+			}
+		}
+		body, err := renderComment(request, marker, live)
 		if err != nil {
 			// complete_stage refused an output that would not fit (M6-Q24),
 			// so no retry publishes it; it is never cut.
@@ -135,7 +143,7 @@ func (provider *Integration) issue(ctx context.Context, delivery string, workIte
 	if err != nil {
 		return issueOf{}, err
 	}
-	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, noun: "Issue"}
+	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
 	if pullRequest != 0 {
 		target.number, target.noun = pullRequest, "Pull Request"
 	}
@@ -161,8 +169,40 @@ type issueOf struct {
 	credential string
 	repository Repository
 	number     int64
+	// workItemIssue is the number of the Work Item's Issue, whichever
+	// number names.
+	workItemIssue int64
 	// noun names the Issue or the Pull Request in errors.
 	noun string
+}
+
+// participants returns the logins of the human participants of the Work
+// Item's Issue, whose mentions a Stage output keeps live (decision 0093):
+// its author, its assignees, and the authors of its comments, each only
+// when GitHub reports a User, as the issue input attributes comments
+// (attributedComments), so no App or bot is ever mentioned.
+func (issue issueOf) participants(ctx context.Context) (mentionable, error) {
+	repository, number := issue.repository, int(issue.workItemIssue)
+	github := issue.provider.config.GitHub
+	read, err := github.GetIssue(ctx, issue.credential, repository.Owner, repository.Name, number)
+	if err != nil {
+		return nil, fmt.Errorf("read Issue #%d: %w", number, err)
+	}
+	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
+	}
+	users := append([]githubapi.User{read.User}, read.Assignees...)
+	for _, comment := range comments {
+		users = append(users, comment.User)
+	}
+	live := mentionable{}
+	for _, user := range users {
+		if humanAuthor(user) {
+			live[strings.ToLower(user.Login)] = true
+		}
+	}
+	return live, nil
 }
 
 // labels returns the Issue's labels, spelt as GitHub reports them.

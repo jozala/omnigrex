@@ -11,6 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -183,4 +184,35 @@ func TestEventInputQuotesTheOutputLineByLine(t *testing.T) {
 			t.Errorf("the output line %q is a line of the follow Stage's prompt:\n%s", line, follow)
 		}
 	}
+}
+
+// A published Stage output keeps live the mentions of the Issue's human
+// participants, its author, its assignees, and the Users who commented on
+// it, in any case, and breaks every other mention, a team's included, in
+// code too (decision 0093, amended 2026-12-15).
+func TestPublishedOutputMentionsOnlyTheIssuesHumanParticipants(t *testing.T) {
+	t.Parallel()
+	const output = "Thanks @alice, @Bob and @carol.\n\nNot @octocat, @dave, or @alice/reviewers.\n\n```\n@octocat\n```"
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, _ := m6Run(t, target, reportWorkflow())
+		bob, carol := run.User("bob", fakegithub.Read), run.User("carol", fakegithub.Write)
+		run.User("dave", fakegithub.Write)
+		run.Comment(bob, issue, "I would like this too.")
+		run.Assign(maintainer, carol, issue)
+		run.Script(baseline.Developer, scriptedagent.FinishWithOutput("reported", reportSummary, output))
+		bind(run, maintainer, issue)
+		wantBound(t, run)
+
+		body := onlyComment(t, run, reportComment)
+		for _, live := range []string{"@alice,", "@Bob ", "@carol."} {
+			if !strings.Contains(body, live) {
+				t.Errorf("the report comment lacks the live mention %q:\n%q", live, body)
+			}
+		}
+		for _, broken := range []string{"@\u200boctocat,", "@\u200bdave,", "@\u200balice/reviewers.", "```\n@\u200boctocat\n```"} {
+			if !strings.Contains(body, broken) {
+				t.Errorf("the report comment lacks the broken mention %q:\n%q", broken, body)
+			}
+		}
+	})
 }

@@ -367,6 +367,14 @@ func (run *Run) RemoveLabel(user fakegithub.User, number int, label string) {
 	}
 }
 
+// Assign assigns the Issue or Pull Request number to assignee as user.
+func (run *Run) Assign(user, assignee fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.Assign(user, assignee, number); err != nil {
+		run.t.Fatalf("scenario: assign: %v", err)
+	}
+}
+
 // Comment comments on the Issue or Pull Request number as user.
 func (run *Run) Comment(user fakegithub.User, number int, body string) {
 	run.t.Helper()

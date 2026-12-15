@@ -268,6 +268,7 @@ type item struct {
 	state     string
 	author    *account
 	labels    []string
+	assignees []*account
 	comments  []*comment
 	pull      *pullRequest
 	createdAt time.Time
@@ -529,6 +530,31 @@ func (server *Server) CreateLabel(user User, name string) error {
 // any case. Callers hold the mutex.
 func (server *Server) hasRepositoryLabel(name string) bool {
 	return slices.ContainsFunc(server.labels, func(label string) bool { return strings.EqualFold(label, name) })
+}
+
+// Assign assigns the Issue or Pull Request number to assignee as user, as
+// POST /repos/{owner}/{repo}/issues/{number}/assignees does.
+func (server *Server) Assign(user, assignee User, number int) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	assigned, err := server.human(assignee)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil {
+		return fmt.Errorf("fakegithub: no Issue or Pull Request #%d", number)
+	}
+	if !slices.Contains(target.assignees, assigned) {
+		target.assignees = append(target.assignees, assigned)
+		server.emitItem(target, "assigned", actor, map[string]any{"assignee": accountPayload(assigned)})
+	}
+	server.logMutation(actor, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/assignees", number)), map[string]string{"assignees": assigned.login})
+	return nil
 }
 
 // Comment comments on the Issue or Pull Request number as user.

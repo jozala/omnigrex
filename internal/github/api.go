@@ -64,6 +64,8 @@ type Issue struct {
 	HTMLURL string  `json:"html_url"`
 	User    User    `json:"user"`
 	Labels  []Label `json:"labels"`
+	// Assignees are the accounts the Issue is assigned to.
+	Assignees []User `json:"assignees"`
 }
 
 type IssueComment struct {

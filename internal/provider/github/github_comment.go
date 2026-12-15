@@ -14,8 +14,8 @@ const MaxCommentLength = 4096
 // Issue, or on its Pull Request, through the Developer App, with the
 // Omnigrex marker, once. Its object form appends what of the action context
 // it includes (Q14): the agent's output and the explained Human Handoff
-// cause, rendered as quoted text that the provider neutralizes and bounds
-// (renderComment).
+// cause, rendered so that the agent's text mentions nobody but the Issue's
+// human participants, forms no command or marker, and fits (renderComment).
 func init() {
 	definition.RegisterActionKind(definition.ActionKind{
 		Name:      ActionComment,

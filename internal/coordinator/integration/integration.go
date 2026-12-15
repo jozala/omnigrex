@@ -529,7 +529,8 @@ type Provider interface {
 	// declaration, so the agent shortens the output in the same Turn; the
 	// provider never cuts an output. The requests' keys are not the keys
 	// of the actions that later run, so the provider allows for the
-	// longest key it accepts.
+	// longest key it accepts, and a rendering that depends on what the
+	// provider reads only when it publishes is sized at its largest.
 	FitOutput(requests []ActionRequest) error
 	// Refuse reports a refused trigger on the Work Item's subject, once
 	// under its key.
