@@ -30,6 +30,9 @@ import (
 // that added no label, such as a command, a review, or a push, needs no
 // consumption, so it reads nothing.
 //
+// A github_issue_create action creates a new Issue once and links it from
+// the Work Item's Issue once (createIssue).
+//
 // The removal of a binding (integration.ActionUnbind) removes the earlier
 // Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
 // safety report (integration.ActionSafetyReport) is one Omnigrex comment
@@ -114,6 +117,8 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 			}
 			return body, nil
 		})
+	case ActionIssueCreate:
+		return issue.createIssue(ctx, request)
 	case integration.ActionSafetyReport:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(turnexecution.ExhaustedJobKind(request.Value))))
 	}

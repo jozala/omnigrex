@@ -48,6 +48,11 @@ The Stage output of one `plan_published` declaration with its summary, its numbe
 Omnigrex numbers revisions and records the commit itself; a later revision never changes an earlier one.
 _Avoid_: Plan version, checkpoint, requirements brief
 
+**Planned Issue**:
+A new Issue that a `github_issue_create` action created from a Work Item's Issue, with the Stage output, such as a plan, as its body; the two Issues link each other.
+It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the source Work Item never moves to it.
+_Avoid_: Child Issue, sub-issue, moved Work Item
+
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.

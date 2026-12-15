@@ -63,7 +63,7 @@ Repository doctor and binding share the validation of the repository configurati
 Binding also rejects labels for reasons doctor cannot see (no Definitions, an unknown Workflow name, a closed Issue), and doctor also qualifies runtimes and environments.
 Every Definition needs a Stage on `workflow.started`: one without it makes the whole set invalid, so doctor fails, the binding of every Workflow of the repository is rejected, and resumes and reactivations of its Work Items are refused.
 `.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
-Omnigrex ships no planning Workflow yet; a Planner Profile serves only a repository's own planning Stage, as the [planning guide](../users/planning.md) says.
+A Planner Profile serves a planning Stage, such as the one of the [new-Issue planning](../repository-owners/new-issue-planning.md) template, as the [planning guide](../users/planning.md) says.
 
 ## Legacy Issues and Pull Requests
 

@@ -354,7 +354,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.config.Provider.Act(ctx, integration.ActionRequest{
 			Key: effect.ID, WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
-			Context: actionContext, ChangeProposal: effect.ChangeProposal,
+			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
 		})
 	}
 	// The submission is one coordinator.submit_turn operation.

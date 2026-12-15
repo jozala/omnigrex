@@ -8,7 +8,7 @@ You may perform both responsibilities yourself.
 
 1. [Connect a repository](connect-a-repository.md).
 2. [Configure its agents](configure-agents.md).
-3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow.
+3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow, and optionally [new-Issue planning](new-issue-planning.md), which turns an Issue into a plan in a new Issue.
 4. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
 
 ## Customize the project
@@ -27,4 +27,5 @@ Creating another Profile does not add a new Role.
 
 ## Planning and implementation consent
 
-Omnigrex ships no planning Workflow yet; a `PLANNER` Profile serves only a planning Stage of your own Workflow Definition, as the [planning guide](../users/planning.md) says.
+The [new-Issue planning](new-issue-planning.md) template lets a `PLANNER` Profile publish a plan as a new Issue, which a human then binds to the development Workflow, so implementation always waits for a human's consent.
+A `PLANNER` Profile can also serve a planning Stage of your own Workflow Definition, as the [planning guide](../users/planning.md) says.

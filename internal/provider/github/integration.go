@@ -28,6 +28,10 @@ type GitHub interface {
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
 	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+	// CreateIssue and VisitNewestIssues create an Issue and find the one a
+	// github_issue_create action created (createIssue).
+	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
+	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
 }
 
 // Reader is the part of GitHub that the provider reads for the core

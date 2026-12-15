@@ -139,8 +139,16 @@ type ActionKind struct {
 // include_handoff_cause, and redact. The value alone stays the action
 // without options. Description describes the kind's member in either form,
 // and Object the object form.
+//
+// OptionalText lets the object form leave out text, so that the action
+// publishes only what of its action context it includes; it must then
+// include something. Members are the JSON Schemas of the kind's own members
+// of the object form, such as the labels of a new Issue, which the action
+// records as its Options for its provider; the core never reads them.
 type ContextForm struct {
 	Description, Object string
+	OptionalText        bool
+	Members             map[string]func() map[string]any
 }
 
 // RegisterStageKind registers a provider's Stage kind. A Stage of it holds
@@ -186,8 +194,16 @@ func TriggerProvidesChangeProposal(kind string) bool {
 	return triggerKinds[kind].providesChangeProposal
 }
 
-// RegisterActionKind registers a provider's action kind.
+// RegisterActionKind registers a provider's action kind. A member of its
+// context form is none of the core's members of an action.
 func RegisterActionKind(kind ActionKind) {
+	if kind.Context != nil {
+		for name := range kind.Context.Members {
+			if slices.Contains([]string{memberText, memberAgentOutput, memberHandoffCause, memberRedact, ignoreFailure, memberOn}, name) {
+				panic(fmt.Sprintf("definition: action kind %s declares the core's member %s", kind.Name, name))
+			}
+		}
+	}
 	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable, context: kind.Context, target: kind.Target})
 }
 

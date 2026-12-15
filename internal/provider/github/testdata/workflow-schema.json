@@ -66,6 +66,74 @@
         },
         {
           "additionalProperties": false,
+          "description": "A github_issue_create action.",
+          "properties": {
+            "github_issue_create": {
+              "description": "A new Issue created from the Work Item's Issue, linked from it both ways: its body text, or its body text and what of the action context it appends, its title prefix, and its labels (M6-Q10).",
+              "oneOf": [
+                {
+                  "description": "The body text of the new Issue.",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The new Issue's body text, what of the action context it appends, the literal prefix of its title, and its labels.",
+                  "properties": {
+                    "include_agent_output": {
+                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
+                      "type": "boolean"
+                    },
+                    "include_handoff_cause": {
+                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
+                      "type": "boolean"
+                    },
+                    "labels": {
+                      "description": "The labels of the new Issue. No binding label omnigrex:workflow:\u003cname\u003e: Omnigrex starts no Workflow itself; a human binds the new Issue.",
+                      "items": {
+                        "description": "A label of the new Issue.",
+                        "maxLength": 50,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    },
+                    "redact": {
+                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "The body text of the new Issue.",
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "title_prefix": {
+                      "description": "The literal text before the Work Item Issue's title in the new Issue's title.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "ignore_failure": {
+              "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "github_issue_create"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A github_label_add action.",
           "properties": {
             "github_label_add": {

@@ -94,6 +94,19 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 	runEventAndEffectInvariants(t, binding)
 	runDueEffects(t, binding)
 	runDueEffectsAfterAnIgnoredFailure(t, binding)
+	t.Run("SaveStoresTheOptionsOfAnEffect", func(t *testing.T) {
+		repositories := open(t)
+		item := withEventsAndEffects(repositories, t, create(t, repositories, "work-item-1"))
+		created := effect("effect-3", "github_issue_create", "", repository.EffectPending)
+		created.IncludeAgentOutput, created.Options = true, `{"labels":["planned"],"title_prefix":"Plan: "}`
+		item.Effects = append(item.Effects, created)
+		item = saved(t, repositories, item)
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEventsAndEffects(t, "Get() of an effect with options", got, item)
+	})
 }
 
 // runEventAndEffectInvariants checks that Save rejects every change that
@@ -221,6 +234,14 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 			item.Effects = append(item.Effects, onChangeProposal("effect-3", repository.EffectSkipped, changeProposalReference))
 		}},
 		{"EffectTargetIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Effects[1].OnChangeProposal = true }},
+		// M6-Q10: the options of an action's kind, such as a new Issue's
+		// labels, are a JSON object and never change once queued.
+		{"EffectOptionsAreImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Effects[1].Options = `{"labels":["a"]}` }},
+		{"EffectOptionsAreAJSONObject", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := effect("effect-3", "github_issue_create", "", repository.EffectPending)
+			added.Options = `["a"]`
+			item.Effects = append(item.Effects, added)
+		}},
 		{"EffectTriesAreNotNegative", withEventsAndEffects, func(item *repository.WorkItem) {
 			added := effect("effect-3", "github_comment", "Done.", repository.EffectPending)
 			added.Tries = -1

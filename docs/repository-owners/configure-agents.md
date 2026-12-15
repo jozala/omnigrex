@@ -6,7 +6,7 @@
 
 Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` child of `.omnigrex/team/` on the default branch.
 Development uses `DEVELOPER` and `REVIEWER`.
-A `PLANNER` Profile serves only a planning Stage of your own Workflow Definition, since Omnigrex ships no planning Workflow yet; see [planning](../users/planning.md).
+A `PLANNER` Profile serves a planning Stage, such as the one of the [new-Issue planning](new-issue-planning.md) template; see [planning](../users/planning.md).
 The filename is arbitrary; front matter defines Profile identity and Role.
 A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, for example a quick and a thorough Reviewer named by different Stages.

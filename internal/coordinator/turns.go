@@ -1564,7 +1564,7 @@ func actionRequests(reference integration.WorkItemReference, actions []definitio
 		requests = append(requests, integration.ActionRequest{
 			WorkItem: reference, Kind: action.Kind, Value: action.Value,
 			IncludeAgentOutput: action.IncludeAgentOutput, IncludeHandoffCause: action.IncludeHandoffCause, Unredacted: action.Unredacted,
-			Context: actionContext,
+			Options: action.Options, Context: actionContext,
 		})
 	}
 	return requests

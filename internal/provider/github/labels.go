@@ -123,15 +123,17 @@ func indicatorNamed(indicators []indicatorLabel, label string) (indicatorLabel, 
 	return indicators[index], true
 }
 
-// validateActionLabels checks the labels of a list of actions: none is a
-// label that Omnigrex owns or an indicator label, in any case.
+// validateActionLabels checks the labels of a list of actions, those of its
+// new Issues included: none is a label that Omnigrex owns, such as a
+// binding label, which Omnigrex cannot add itself since the events it
+// authors are ignored (M6-Q10), or an indicator label, in any case.
 func validateActionLabels(owner string, actions []definition.Action, indicators []indicatorLabel) error {
 	for _, label := range actionLabels(actions) {
 		if owned(label) {
 			return fmt.Errorf("%s: the label %s is one that Omnigrex owns", owner, label)
 		}
 		if indicator, found := indicatorNamed(indicators, label); found {
-			return fmt.Errorf("%s: a label action names the indicator label %s of %s, which Omnigrex presents", owner, label, indicator.owner)
+			return fmt.Errorf("%s: an action names the indicator label %s of %s, which Omnigrex presents", owner, label, indicator.owner)
 		}
 	}
 	return nil
@@ -147,12 +149,18 @@ func actionLists(stage definition.Stage) [][]definition.Action {
 	return append(lists, stage.OnLimitExhausted())
 }
 
-// actionLabels returns the labels of the label actions of a list.
+// actionLabels returns the labels of the label actions of a list and the
+// labels of its github_issue_create actions' new Issues.
 func actionLabels(actions []definition.Action) []string {
 	var labels []string
 	for _, action := range actions {
-		if action.Kind == ActionLabelAdd || action.Kind == ActionLabelRemove {
+		switch action.Kind {
+		case ActionLabelAdd, ActionLabelRemove:
 			labels = append(labels, action.Value)
+		case ActionIssueCreate:
+			// The Definition's schema validated the options.
+			options, _ := decodeIssueCreateOptions(action.Options)
+			labels = append(labels, options.Labels...)
 		}
 	}
 	return labels
