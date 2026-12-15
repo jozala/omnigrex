@@ -23,7 +23,7 @@ Configure these repository permissions:
 | Pull requests | Read and write |
 | Workflows | Read and write |
 
-Issues read and write also covers the Issue descriptions that a Workflow's `github_issue_description_update` action replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), so planning needs no new permission.
+Issues read and write also covers the Issue descriptions that a Workflow's `github_issue_description_update` action replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), and the Issues that a `github_issue_create` action opens, as in [new-Issue planning](../repository-owners/new-issue-planning.md), so planning needs no new permission.
 
 Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
 The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; an existing installation adds it to the Developer App at the Omnigrex 2.0 cutover.

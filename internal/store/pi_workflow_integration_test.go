@@ -157,6 +157,14 @@ func TestPiControlledWorkflow(t *testing.T) {
 		t.Log("PASS: on the configurable coordinator, the long-idle Developer Stage declared done and chained a new refresh activation in the same retained Participant and Session; it acquired the advanced default branch before its PR and after publication and merged it, and the review Stage verified the acquired ancestry read-only and declared approved")
 	})
 
+	// M6 P6 (M6 plan section 6.1, M6-Q16, Q18): a real Pi planning Turn of
+	// the PLANNER Role declares plan_published with an output, which the
+	// coordinator records as plan revision P1 and comments on the Issue
+	// (pi_gate_planning_integration_test.go).
+	t.Run("planning-publishes-plan", func(t *testing.T) {
+		newPiWorkflowFixture(t, "").testPlanningPublishesPlan(t)
+	})
+
 	// Phase-two V2 (plan 6.6): the main Reviewer path runs on the
 	// configurable coordinator. The Issue is bound to the development and
 	// review chain: the Developer's published outcome emits
@@ -1160,8 +1168,9 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 // development and review chain, piGateCIWorkflow for the V4 change loop
 // behind the CI gate that the main loop runs on the configurable
 // coordinator, piGateClarificationWorkflow for the V6 chain whose Stages
-// may wait for a human answer, or piGateRefreshWorkflow for the V7 chain of
-// the refresh gate.
+// may wait for a human answer, piGateRefreshWorkflow for the V7 chain of
+// the refresh gate, or piGatePlanningWorkflow for the M6 planning Stage,
+// whose repository holds the planner Profile alone.
 type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
 
 func (p workflowQualificationProfiles) workflowFile() (path, content string) {
@@ -1177,6 +1186,9 @@ func (p workflowQualificationProfiles) workflowFile() (path, content string) {
 	if p.workflow == piGateRefreshWorkflow {
 		return piGateRefreshWorkflowPath, piGateRefreshDefinition
 	}
+	if p.workflow == piGatePlanningWorkflow {
+		return piGatePlanningWorkflowPath, piGatePlanningDefinition
+	}
 	return piGateWorkflowPath, piGateDefinition
 }
 
@@ -1185,6 +1197,9 @@ func (p workflowQualificationProfiles) ResolveDefaultBranchCommit(context.Contex
 }
 func (p workflowQualificationProfiles) ListRepositoryDirectoryFiles(_ context.Context, _, _, _, directory, _ string) ([]string, error) {
 	if directory == ".omnigrex/team" {
+		if p.workflow == piGatePlanningWorkflow {
+			return []string{".omnigrex/team/planner.md"}, nil
+		}
 		return []string{".omnigrex/team/developer.md", ".omnigrex/team/reviewer.md"}, nil
 	}
 	if directory == ".omnigrex" {
@@ -1206,6 +1221,9 @@ func (p workflowQualificationProfiles) FetchRepositoryFile(_ context.Context, _,
 	agentRole := "DEVELOPER"
 	if strings.Contains(path, "reviewer") {
 		agentRole = "REVIEWER"
+	}
+	if strings.Contains(path, "planner") {
+		return []byte(piGatePlannerProfile), nil
 	}
 	limit := ""
 	if agentRole == "DEVELOPER" && p.maxSteps != "" {

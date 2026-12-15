@@ -111,7 +111,7 @@ See [clarification and steering](../users/clarification.md) for partial answers,
 
 ## Agent collaboration history
 
-Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
+Developer, Reviewer, and Planner can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
 The Turn's prompt states how many human inputs were delivered to it and lists each with the round and questions it answers.
 Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.

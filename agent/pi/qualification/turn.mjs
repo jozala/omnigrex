@@ -33,7 +33,10 @@ try {
     // The source Stage of the refresh gate (long-idle) offers a done
     // outcome instead, which needs no Change Proposal.
     const doneOutcome = /\n- (\S+) \(done\)\n/.exec(prompt)?.[1];
-    if (!reviewStage && !doneOutcome && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
+    // A planning Stage offers a plan_published outcome, which only the
+    // PLANNER Role may declare.
+    const planOutcome = /\n- (\S+) \(plan_published\)[:\n]/.exec(prompt)?.[1];
+    if (!reviewStage && !doneOutcome && !planOutcome && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
     // A Stage prompt names its Issue.
     const issueNumber = Number(/ for Issue #(\d+) of /.exec(prompt)?.[1]);
     if (!issueNumber) throw new Error('missing Issue');
@@ -48,9 +51,9 @@ try {
     for (const [name, path] of Object.entries(expectedPaths)) {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');
     }
-    // The configurable coordinator drives the Developer's development Stage
-    // and the Reviewer's review Stage.
-    const role = reviewStage ? 'REVIEWER' : 'DEVELOPER';
+    // The configurable coordinator drives the Developer's development Stage,
+    // the Reviewer's review Stage, and the Planner's planning Stage.
+    const role = reviewStage ? 'REVIEWER' : planOutcome ? 'PLANNER' : 'DEVELOPER';
     // A Stage ends by declaring its outcome.
     const complete = (operation_id, summary) => ['omnigrex_complete_stage', { operation_id, outcome: reviewStage ? 'approved' : 'published', summary }];
     if (['restart-during-prompt', 'lost-transport', 'lease-expiry', 'cleanup-failure'].includes(fault)) return;
@@ -67,6 +70,7 @@ try {
     const step = toolStep;
     const names = (data.tools ?? []).map(t => t.function.name);
     if (role === 'REVIEWER' && (names.includes('write') || names.includes('edit') || names.includes('omnigrex_publish_changes'))) throw new Error('Reviewer authority expanded');
+    if (role === 'PLANNER' && names.length && (!names.includes('omnigrex_complete_stage') || ['omnigrex_publish_changes', 'omnigrex_open_pr', 'omnigrex_submit_review'].some(n => names.includes(n)))) throw new Error('Planner authority mismatch');
     const result = index => JSON.parse(text(results[index].content));
     const failedResult = results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'));
     const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
@@ -264,6 +268,16 @@ try {
         if (step === 3) { if (!text(results[2].content).includes('SNAPSHOT_VERIFIED')) throw new Error('Reviewer local verification failed'); name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current default snapshot verified locally.', comments: [] }; }
         if (step === 4) { if (result(3).state !== 'APPROVED') throw new Error('native approval failed'); [name, args] = complete('controlled-approval', 'Current default snapshot verified locally.'); }
       }
+    } else if (role === 'PLANNER') {
+      // The planning Stage reads the repository and ends by declaring its
+      // plan_published outcome with the plan as its output. The plan is the
+      // gate's piGatePlan (internal/store/pi_gate_planning_integration_test.go).
+      const plan = '## Requirements\n\n- Keep the controlled Work Item described in `README.md`.\n\n## Approach\n\n1. Read `README.md`, which says Controlled Work Item.\n2. Change nothing else.\n\n## Acceptance criteria\n\n- A reviewer finds `README.md` unchanged.';
+      if (step === 0) { name = 'bash'; args = { command: 'cat README.md' }; }
+      if (step === 1) {
+        if (!text(results[0].content).includes('Controlled Work Item')) throw new Error('Planner did not read the repository');
+        name = 'omnigrex_complete_stage'; args = { operation_id: `plan-${turnID}`, outcome: planOutcome, summary: 'Planned the controlled Work Item.', output: plan };
+      }
     } else if (role === 'DEVELOPER' && prompt.startsWith('Work on Stage ci_fix ')) {
       // The CI repair Stage continues the Developer's Session with the
       // failing checks as its triggering event input: the
@@ -326,7 +340,9 @@ try {
       if (!fault) throw new Error('controlled capability failed');
       name = undefined; args = undefined;
     }
-    const longMessage = ['', 'long-idle'].includes(fault) && !name && paddingCalls.length < 6;
+    // The planning Stage retains no long transcript: its Turn ends after the
+    // declaration.
+    const longMessage = role !== 'PLANNER' && ['', 'long-idle'].includes(fault) && !name && paddingCalls.length < 6;
     if (longMessage) { name = 'read'; args = { path: longFile }; }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const tool = name ? { id: `controlled-${++requestCount}`, type: 'function', function: { name, arguments: JSON.stringify(args) } } : null;

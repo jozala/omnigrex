@@ -347,11 +347,20 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 	if f.developer != nil {
 		t.Fatal("the configurable coordinator already bound the gate's Issue")
 	}
+	turn := f.bindFirstStage(t, role.Developer)
+	f.developer = &turn
+	return turn
+}
+
+// bindFirstStage binds the gate's Issue and returns the Turn of the
+// Workflow's first Stage, which runs in a Participant of want's Role.
+func (f *piWorkflowFixture) bindFirstStage(t *testing.T, want role.ID) piGateTurn {
+	t.Helper()
 	f.postBinding(t, f.issue.ID, f.issue.Number)
 	var turnID string
 	var intent json.RawMessage
 	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute)).Scan(&turnID, &intent); err != nil {
-		t.Fatalf("read the coordinator's Developer Turn request: %v", err)
+		t.Fatalf("read the coordinator's %s Turn request: %v", want, err)
 	}
 	requested, err := coordinator.DecodeTurn(intent)
 	if err != nil {
@@ -362,15 +371,13 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 		t.Fatal(err)
 	}
 	participant, found := item.Participant(requested.Profile)
-	if !found || requested.Role != role.Developer {
-		t.Fatalf("Work Item %s has no Developer Participant %s: %+v", item.ID, requested.Profile, item.Participants)
+	if !found || requested.Role != want {
+		t.Fatalf("Work Item %s has no %s Participant %s: %+v", item.ID, want, requested.Profile, item.Participants)
 	}
-	turn := piGateTurn{
+	return piGateTurn{
 		participant: piGateParticipant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
 		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 	}
-	f.developer = &turn
-	return turn
 }
 
 // postBinding labels the Issue with the Workflow's binding label as its

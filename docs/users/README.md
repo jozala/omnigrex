@@ -4,7 +4,7 @@ Use this guide when your repository is already connected and you want agents to 
 You interact through GitHub Issues, Pull Requests, labels, and agent comments.
 You do not need deployment access or provider credentials.
 
-The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow; a repository with its own Workflow Definition may use other Stages and labels.
+The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow, and the planning guide follows the two planning templates; a repository with its own Workflow Definition may use other Stages and labels.
 
 ## Start here
 
@@ -19,6 +19,7 @@ If the repository is not ready, ask its owner to follow [Connect a repository](.
 
 An Issue represents a **Work Item**.
 Omnigrex coordinates its **Workflow** through Developer and Reviewer agents and publishes a **Change Proposal** as a Pull Request.
+A Workflow that plans first also runs a Planner agent.
 The agents have separate persistent Agent Sessions and separate GitHub App identities for development and native reviews.
 You remain responsible for assessing the result and deciding whether to merge it.
 

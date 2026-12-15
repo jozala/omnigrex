@@ -2,7 +2,7 @@
 
 [Reference](README.md) · [App setup and upgrade](../operators/github-apps.md)
 
-CI tools use orchestrator-owned Developer/Orchestrator credentials for both Roles.
+CI tools use orchestrator-owned Developer/Orchestrator credentials for every Role.
 They never expose GitHub credentials to an Agent and do not change Reviewer launch timing, Workflow transitions, approval policy, polling guidance or readiness requirements.
 These reads describe current GitHub policy, not policy at the PR's original baseline.
 They are diagnostics, not a reproduction of all GitHub mergeability, bypass or merge-queue rules.

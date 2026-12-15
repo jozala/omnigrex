@@ -17,6 +17,7 @@ Omnigrex 2.0 replaces the legacy code-defined Workflow with configurable Workflo
 A repository commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, and adding the label `omnigrex:workflow:<name>` to an Issue starts it.
 The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions on the Issue, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
 The [planned-development Workflow](docs/repository-owners/planning-workflow.md) adds a Planner whose plan replaces the Issue description, and a human starts the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
+[New-Issue planning](docs/repository-owners/new-issue-planning.md) publishes the plan as a new Issue instead, which a human then binds to the development Workflow.
 Moving from a legacy installation is a [fresh installation](docs/operators/omnigrex-2-cutover.md).
 See the [current status](docs/README.md#current-status) for details.
 
@@ -54,7 +55,7 @@ Work starts when a maintainer adds a Workflow's binding label to an Issue; `omni
 
 The [documentation hub](docs/README.md) provides audience-specific reading paths and reference material.
 
-- [Users](docs/users/README.md): start work, follow reviews, and handle human handoffs.
+- [Users](docs/users/README.md): start work, plan it, follow reviews, and handle human handoffs.
 - [Repository owners](docs/repository-owners/README.md): connect repositories and configure Agent Profiles, skills, and environments.
 - [Operators](docs/operators/README.md): install, monitor, back up, restore, and upgrade.
 - [Contributors](docs/contributors/README.md): development, architecture, testing, and runtime qualification.

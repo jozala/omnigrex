@@ -17,7 +17,8 @@ The labels and loops below are those of the [development Workflow](../repository
 | `omnigrex:pr-ready` | The Attempt completed: the Reviewer approved the current head |
 | `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff |
 | `omnigrex:workflow:planned-development` | Binding label of the [planned-development Workflow](planning.md), which plans before it implements |
-| `omnigrex:planning` | In the planned-development Workflow: the Planner is writing the plan |
+| `omnigrex:workflow:planning` | Binding label of the [new-Issue planning](planning.md#plan-in-a-new-issue) Workflow, which publishes the plan as a new Issue |
+| `omnigrex:planning` | In the planned-development and new-Issue planning Workflows: the Planner is writing the plan |
 | `omnigrex:plan-ready` | In the planned-development Workflow: the plan is in the Issue description, and nothing runs until you comment `/omnigrex implement` or `/omnigrex replan` |
 
 Omnigrex shows every label on the Issue only, not on the Pull Request.
@@ -83,7 +84,7 @@ Next: [Human handoffs](human-handoffs.md).
 ## Waiting for human input
 
 `omnigrex:waiting-for-input` appears alongside the Stage label on the Work Item Issue only, not its Change Proposal.
-It covers [clarification](clarification.md) from a Developer or Reviewer.
+It covers [clarification](clarification.md) from a Developer, a Reviewer, or a Planner.
 The latest published question round explains which response is needed; no separate progress comment is added.
 This is an observation, not an activation command or Human Handoff.
 

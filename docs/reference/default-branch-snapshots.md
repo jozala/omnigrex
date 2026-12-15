@@ -1,9 +1,9 @@
 # In-Turn default-branch snapshots
 
-`refresh_default_branch` is an orchestrator-mediated local Git-data mutation available to both Developer and Reviewer Roles, before or after a Pull Request exists.
+`refresh_default_branch` is an orchestrator-mediated local Git-data mutation available to the Developer, Reviewer, and Planner Roles, before or after a Pull Request exists.
 It does not publish, merge, reset, clean, replace a Session, reload repository guidance, or certify mergeability.
 Repository, branch, workspace, and execution identity come from verified Turn scope; the only argument is an idempotency `operation_id`.
-The orchestrator verifies repository identity and uses short-lived Developer/Orchestrator App authority for acquisition, including when a Reviewer calls it.
+The orchestrator verifies repository identity and uses short-lived Developer/Orchestrator App authority for acquisition, including when a Reviewer or Planner calls it.
 Credentials and repository configuration from acquisition never enter the Runtime Process.
 
 ## Use the returned snapshot

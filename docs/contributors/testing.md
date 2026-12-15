@@ -174,3 +174,4 @@ Dedicated release App setup and live historical-tag authorization, first publica
 
 The reusable clarification capability and the Work Item collaboration model keep their regressions beside their code in `internal/mcp/clarification`, `internal/collaboration`, and the GitHub conversation renderer in `internal/github`.
 Regressions of legacy Workflow policy, such as CI-qualified review admission, planning, terminal corroboration, and Human Handoff presentation, were removed with the legacy coordinator; the configurable coordinator's slices restore the behavior they keep with new acceptance tests.
+Planning returned in milestone M6 as a configured Stage, with scenario tests of the two planning templates and the Pi gate case `planning-publishes-plan` of `test-pi-workflow`.

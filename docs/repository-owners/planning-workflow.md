@@ -88,7 +88,10 @@ stages:
       - omnigrex_event: plan.published
 ```
 
-The Attempt is then never idle, so a later `/omnigrex replan` waits in the queue like any command.
+The Attempt is then never idle: `development` starts as soon as the first plan is published and uses its budget of one activation per Attempt.
+A later `/omnigrex replan` still runs `planning` and its new plan replaces the description, but the outcome's `plan.published` event is refused, since `development` has used up its budget, and the Work Item moves to Human Handoff with the cause `LIMIT_EXHAUSTED`.
+If each new plan should start the implementation again, raise `max_activations_per_attempt` of `development`.
+If a replan after the implementation started should only inform the later Stages, keep the template's human gate, whose plan outcome emits no event.
 
 ## Keep the plan in a comment
 
