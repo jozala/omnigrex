@@ -128,7 +128,7 @@ func (state *productionState) checkOpenAISubscription(ctx context.Context) error
 	if !state.profilesLoaded {
 		return errors.New("Agent Profile check did not pass")
 	}
-	if !slices.ContainsFunc(state.profiles.Profiles(), func(p agentprofile.Profile) bool { return strings.HasPrefix(p.Model(), "openai/") }) {
+	if !slices.ContainsFunc(state.profiles.Profiles(), agentprofile.Profile.ProviderAuthEntitled) {
 		return nil
 	}
 	status, err := providerauth.NewAdminClient(state.settings.ProviderAuthRoot).Status(ctx)

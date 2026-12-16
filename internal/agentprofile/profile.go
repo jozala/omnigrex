@@ -131,6 +131,13 @@ func (profile Profile) Model() string        { return profile.model }
 func (profile Profile) Thinking() string     { return profile.thinking }
 func (profile Profile) Instructions() string { return profile.instructions }
 func (profile Profile) ContentHash() string  { return hex.EncodeToString(profile.contentHash[:]) }
+
+// ProviderAuthEntitled reports whether the Profile's model may use the
+// deployment's runtime provider authentication, the ChatGPT subscription,
+// which serves only OpenAI models.
+func (profile Profile) ProviderAuthEntitled() bool {
+	return strings.HasPrefix(profile.model, "openai/")
+}
 func (profile Profile) Permissions() map[string]PermissionAction {
 	return clonePermissions(profile.permissions)
 }
