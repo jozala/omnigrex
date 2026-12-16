@@ -2,7 +2,7 @@
 name: reviewer
 role: REVIEWER
 runtime: pi-rpc/v2
-model: openai/gpt-6.1-sol
+model: anthropic/claude-opus-5-5
 thinking: high
 max_steps: 60
 permissions:
