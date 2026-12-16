@@ -1,6 +1,14 @@
 #!/bin/sh
 # Run on the Docker daemon's host: Compose secrets are host-side bind mounts.
 set -eu
+# Use static step names instead of tracing commands that can contain secrets.
+step='configuration'
+report_failure() {
+  if [ "$1" -ne 0 ]; then
+    printf 'FAIL Pi deployment step: %s (exit %s)\n' "$step" "$1" >&2
+  fi
+}
+trap 'report_failure "$?"' EXIT
 backend="${OMNIGREX_PI_BACKEND:-docker}"
 case "$backend" in docker|microsandbox) ;; *) exit 2 ;; esac
 recovery="${OMNIGREX_PI_DEPLOY_RECOVERY:-1}"
@@ -36,6 +44,7 @@ ensure_fixture_registry() {
 }
 cleanup() {
   status=$?
+  report_failure "$status"
   if [ -n "$cleanup_compose_file" ] && [ -f "$directory/.env" ]; then
     if [ "$status" -ne 0 ]; then
       (cd "$directory" && COMPOSE_FILE="$cleanup_compose_file" compose logs --no-color orchestrator) >&2 || true
@@ -52,6 +61,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
+step='image selection and preparation'
 orchestrator="${OMNIGREX_PI_DEPLOY_ORCHESTRATOR_IMAGE:-}"
 pi="${OMNIGREX_PI_DEPLOY_IMAGE:-}"
 if [ -z "$orchestrator" ] && [ -z "$pi" ]; then
@@ -80,6 +90,7 @@ else
   docker pull --platform linux/amd64 "$orchestrator"
   docker pull --platform linux/amd64 "$pi"
 fi
+step='fixture preparation'
 arch="$(docker image inspect "$pi" --format '{{.Architecture}}')"
 payload_deploy=${OMNIGREX_PI_DEPLOY_FILES:-deploy}
 cp "$payload_deploy/compose.pi.yaml" "$payload_deploy/compose.pi-$backend.yaml" "$directory/"
@@ -148,6 +159,7 @@ EOF
 cd "$directory"
 # Compose canonicalizes secret paths, including macOS's /var -> /private/var.
 directory="$(pwd -P)"
+step='native image preparation'
 if [ "$backend" = microsandbox ]; then
   cat > native-smoke.yaml <<EOF
 volumes:
@@ -179,12 +191,14 @@ EOF
   fi
 fi
 cleanup_compose_file="$COMPOSE_FILE"
+step='deployment startup'
 compose up --no-build --wait --wait-timeout 180
 port="$(compose port orchestrator 8080 | cut -d : -f 2)"
 curl -fsS "http://127.0.0.1:$port/healthz"
 curl -fsS "http://127.0.0.1:$port/readyz"
 # External GitHub fixture IDs intentionally fail. All independent operational
 # checks must pass, including disposable Pi/MCP initialization without prompts.
+step='doctor checks'
 compose exec -T orchestrator /usr/local/bin/omnigrex doctor --repository fixture/repository > doctor.txt 2>&1 || true
 cat doctor.txt
 for check in runtime-profile-contract runtime-profile-image pi-runtime postgres-connectivity postgres-schema protected-runtime-profiles pending-runtime-profile-compatibility mcp-endpoint; do
@@ -195,6 +209,7 @@ if [ "$backend" = docker ]; then
 else
   grep -q '^PASS microsandbox-kvm-resources$' doctor.txt
 fi
+step='runtime state cleanup'
 compose exec -T orchestrator /bin/sh -ec 'files="$(find /var/lib/omnigrex/runtime-state -type f -print)"; test -z "$files"'
 # Preserve the full-stack regression gates in this disposable Pi topology.
 psql() {
@@ -217,20 +232,25 @@ send_webhook() {
 webhook_secret="$(cat secrets/github-webhook-secret)"
 delivery=123e4567-e89b-42d3-a456-426614174000
 body='{"action":"closed","repository":{"id":9123,"name":"fixture","owner":{"login":"fixture"}},"issue":{"id":456,"number":12}}'
+step='authenticated webhook acceptance'
 test "$(send_webhook "$delivery" issues "$webhook_secret" "$body")" = 202
 test "$(send_webhook "$delivery" issues "$webhook_secret" "$body")" = 202
 # The configurable coordinator consumes every supported event: it accepts
 # the close of an Issue that no Workflow binds, with no effect, and
 # completes its delivery as processed; the redelivery is processed exactly
 # once. An unsupported event never reaches the coordinator and is ignored.
+step='webhook deduplication'
 await_sql "SELECT status || ':' || attempt_count::text FROM webhook_deliveries WHERE delivery_id = '$delivery'" PROCESSED:1
+step='unsupported webhook handling'
 ignored=323e4567-e89b-42d3-a456-426614174000
 test "$(send_webhook "$ignored" ping "$webhook_secret" 'not JSON')" = 202
 await_sql "SELECT status FROM webhook_deliveries WHERE delivery_id = '$ignored'" IGNORED
+step='invalid webhook signature rejection'
 invalid=223e4567-e89b-42d3-a456-426614174000
 test "$(send_webhook "$invalid" issues wrong-secret "$body")" = 401
 test "$(psql "SELECT count(*) FROM webhook_deliveries WHERE delivery_id = '$invalid'")" = 0
 unset webhook_secret
+step='runtime storage persistence'
 compose exec -T orchestrator /bin/sh -ec '
   for root in runtime-state workspaces mise; do
     printf persistent > "/var/lib/omnigrex/$root/.pi-deployment-marker"
@@ -242,11 +262,13 @@ compose exec -T orchestrator /bin/sh -ec '
     test "$(cat "/var/lib/omnigrex/$root/.pi-deployment-marker")" = persistent
     rm "/var/lib/omnigrex/$root/.pi-deployment-marker"
   done'
+step='database persistence'
 psql "CREATE TABLE deployment_marker (value text); INSERT INTO deployment_marker VALUES ('persistent-ledger')"
 compose up -d --force-recreate --no-deps --wait --wait-timeout 180 postgres
 test "$(psql 'SELECT value FROM deployment_marker')" = persistent-ledger
 test "$(psql "SELECT status FROM webhook_deliveries WHERE delivery_id = '$delivery'")" = PROCESSED
 test "$(psql "SELECT status FROM webhook_deliveries WHERE delivery_id = '$ignored'")" = IGNORED
+step='agent network isolation'
 postgres_id="$(compose ps --quiet postgres)"
 postgres_ip="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$namespace-backend\").IPAddress}}" "$postgres_id")"
 test -n "$postgres_ip"
@@ -257,17 +279,21 @@ docker run --rm --network "$namespace-agent" --user 10001:10001 --read-only \
     socket.on("error", () => process.exit(0));
     socket.setTimeout(2000, () => { socket.destroy(); process.exit(0); });
   ' "$postgres_ip"
+step='readiness during database outage'
 compose stop --timeout 10 postgres
 test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/healthz")" = 200
 test "$(curl --max-time 70 -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/readyz")" = 503
 test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/healthz")" = 200
+step='database recovery'
 compose start postgres
 compose up --no-build --wait --wait-timeout 180
 curl -fsS "http://127.0.0.1:$port/readyz"
 printf 'PASS durable authenticated webhooks, persistent storage, network isolation and readiness (%s)\n' "$backend"
+step='backup and restore'
 if [ "$recovery" = 1 ]; then
   verify_pi_recovery
 fi
+step='missing KVM startup rejection'
 if [ "$backend" = microsandbox ]; then
   cat > missing-kvm.yaml <<EOF
 services:
