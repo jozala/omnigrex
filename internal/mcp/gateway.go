@@ -746,7 +746,7 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 		return
 	}
 	arguments := params.Arguments
-	if withoutNUL, err := argumentsWithoutNUL(arguments); err == nil {
+	if withoutNUL, err := jsonStringsWithoutNUL(arguments); err == nil {
 		arguments = withoutNUL
 	}
 	if ValidateArguments(arguments, tool.InputSchema) != nil {
@@ -789,6 +789,11 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 	evidence := ReadEvidence{ToolName: invocation.Name, Request: append(json.RawMessage(nil), invocation.Arguments...)}
 	result, err := capability.Execute(request.Context(), invocation)
 	succeeded := err == nil && len(result) != 0 && json.Valid(result)
+	if succeeded {
+		var normalizationErr error
+		result, normalizationErr = jsonStringsWithoutNUL(result)
+		succeeded = normalizationErr == nil
+	}
 	if !succeeded {
 		operationErr = err
 		telemetry.SetOutcome(toolCtx, telemetry.Failure, "read_failed")
@@ -1282,13 +1287,13 @@ func CanonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(value)
 }
 
-// argumentsWithoutNUL returns tool call arguments without the NUL character
-// in any of their string values. The gateway removes it once, before it
-// validates, reserves, and executes a call, so the ledger records exactly the
-// request the tool executes on every store, PostgreSQL included, whose jsonb
-// cannot hold NUL; no tool takes NUL as meaningful text. Member names stay
-// as written, which the input schemas check.
-func argumentsWithoutNUL(raw json.RawMessage) (json.RawMessage, error) {
+// jsonStringsWithoutNUL removes NUL from JSON string values without changing
+// member names or numeric precision. The gateway uses it before validating and
+// executing arguments, and before recording and returning successful reads.
+// This keeps agent-visible values equal to evidence on every store, including
+// PostgreSQL, whose jsonb cannot hold NUL. Callers validate JSON first when the
+// no-NUL fast path would otherwise bypass decoding.
+func jsonStringsWithoutNUL(raw json.RawMessage) (json.RawMessage, error) {
 	if !bytes.Contains(raw, []byte(`\u0000`)) {
 		return raw, nil
 	}

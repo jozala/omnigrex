@@ -254,3 +254,15 @@ func validLease(duration time.Duration) bool {
 func validOwner(owner string) bool {
 	return owner != "" && strings.TrimSpace(owner) == owner
 }
+
+// Reads observes stored read evidence in Turn admission and call order. This
+// memory binding is test support; production uses the PostgreSQL bindings.
+func (platform *Platform) Reads() []mcp.ReadEvidence {
+	platform.mutex.Lock()
+	defer platform.mutex.Unlock()
+	var reads []mcp.ReadEvidence
+	for _, turn := range platform.turns {
+		reads = append(reads, platform.ledgers.Reads(turn.key)...)
+	}
+	return reads
+}

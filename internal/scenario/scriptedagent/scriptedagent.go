@@ -48,6 +48,7 @@ const (
 	KindRetry              Kind = "retry"
 	KindOutlastStop        Kind = "outlast_stop"
 	KindInvoke             Kind = "invoke"
+	KindRead               Kind = "read"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -136,6 +137,11 @@ func Retry() Intent { return Intent{Kind: KindRetry} }
 // under the same operation with the same or with changed arguments.
 func Invoke(tool string, arguments map[string]any) Intent {
 	return Intent{Kind: KindInvoke, Tool: tool, Arguments: maps.Clone(arguments)}
+}
+
+// Read invokes a read tool without a mutation operation identity.
+func Read(tool string, arguments map[string]any) Intent {
+	return Intent{Kind: KindRead, Tool: tool, Arguments: maps.Clone(arguments)}
 }
 
 // Hook runs action while the Turn is live, between the intents around it,
@@ -316,7 +322,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 		terminal := false
 		switch intent.Kind {
 		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
-		case KindInvoke:
+		case KindInvoke, KindRead:
 			if intent.Tool == "" {
 				return errors.New("scriptedagent: an invoke needs a tool")
 			}
