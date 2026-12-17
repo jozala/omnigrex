@@ -365,3 +365,6 @@ func (executions scriptedEndings) ProcessNext(ctx context.Context) (bool, error)
 	}
 	return processed, err
 }
+
+// Reads observes the real memory ledger, independently of gateway responses.
+func (target *target) Reads() []mcp.ReadEvidence { return target.platform.Reads() }

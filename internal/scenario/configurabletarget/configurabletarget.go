@@ -503,6 +503,12 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 				return nil, errors.New("no previous call to retry")
 			}
 			return []scriptedagent.ToolCall{adapter.last}, nil
+		case scriptedagent.KindRead:
+			call := scriptedagent.ToolCall{Name: intent.Tool, Arguments: maps.Clone(intent.Arguments)}
+			adapter.mutex.Lock()
+			adapter.last = call
+			adapter.mutex.Unlock()
+			return []scriptedagent.ToolCall{call}, nil
 		case scriptedagent.KindInvoke:
 			return []scriptedagent.ToolCall{adapter.invoke(intent.Tool, intent.Arguments)}, nil
 		case scriptedagent.KindDeclare:
