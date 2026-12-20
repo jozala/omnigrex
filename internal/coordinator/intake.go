@@ -181,10 +181,11 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 
 // startAttempt loads the first Attempt that a binding starts on Work Item
 // id: the Workflow's Definitions must load at the default branch for the
-// provider, with the provider's rules of a Definition (Q7), and every
-// Definition has a Stage that workflow.started activates. It stores
-// the Definition snapshot. A rejection is the reason the binding is
-// rejected for.
+// provider, with the provider's rules of a Definition (Q7), every
+// Definition has a Stage that workflow.started activates, and the
+// Workflow admits a human's binding label (M7-Q23). It stores the
+// Definition snapshot. A rejection is the reason the binding is rejected
+// for.
 func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integration.Reads, event bindingEvent, id string) (attemptStart, string, error) {
 	if !definition.ValidWorkflowName(event.workflow) {
 		return attemptStart{}, fmt.Sprintf("`%s` is not a Workflow name.", event.workflow), nil
@@ -200,22 +201,38 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 	if !found {
 		return attemptStart{}, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), event.workflow, definition.Directory), nil
 	}
+	if !loaded.AdmitsHumanBinding() {
+		return attemptStart{}, noHumanBinding(event.workflow), nil
+	}
+	start, err := coordinator.firstAttempt(ctx, set, loaded)
+	return start, "", err
+}
+
+// noHumanBinding is the reason a human's binding label of a Workflow whose
+// started_by lists no github_label is rejected for (M7-Q23).
+func noHumanBinding(workflow string) string {
+	return fmt.Sprintf("the Workflow `%s` admits no human binding label: its started_by lists no %s, so only the Workflows it names start it.", workflow, definition.StartedByHumanLabel)
+}
+
+// firstAttempt loads the first Attempt of the Workflow loaded, a
+// Definition of set, and stores its Definition snapshot.
+func (coordinator *Coordinator) firstAttempt(ctx context.Context, set definition.Set, loaded definition.Definition) (attemptStart, error) {
 	stage, found := loaded.Activated(definition.EventWorkflowStarted)
 	if !found {
-		return attemptStart{}, "", fmt.Errorf("the loaded Workflow `%s` has no Stage that %s activates", event.workflow, definition.EventWorkflowStarted)
+		return attemptStart{}, fmt.Errorf("the loaded Workflow `%s` has no Stage that %s activates", loaded.Name(), definition.EventWorkflowStarted)
 	}
 	profile, _ := set.Profile(stage.Profile())
 	snapshot, err := loaded.Snapshot(set.CommitSHA())
 	if err != nil {
-		return attemptStart{}, "", err
+		return attemptStart{}, err
 	}
 	if err := coordinator.config.Repositories.Snapshots.Put(ctx, repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical}); err != nil {
-		return attemptStart{}, "", fmt.Errorf("store the Definition snapshot: %w", err)
+		return attemptStart{}, fmt.Errorf("store the Definition snapshot: %w", err)
 	}
 	return attemptStart{
 		definition: loaded, snapshot: snapshot, stage: stage, profile: string(profile.Name()), stepBudget: coordinator.config.StepBudget,
 		stageRoles: stageRoles(set, loaded),
-	}, "", nil
+	}, nil
 }
 
 // rebind handles a binding of an already bound Work Item. A dormant Work

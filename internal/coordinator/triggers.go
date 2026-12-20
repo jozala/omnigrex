@@ -638,7 +638,9 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // as a binding that does not bind does. A binding of another Workflow binds
 // the dormant Work Item to it (rebound) in the write that starts the
 // Attempt, whose first effect removes the earlier Workflow's binding from
-// the subject.
+// the subject. A binding of a Workflow whose started_by admits no human
+// binding label is rejected, its label consumed, unless it restarts a
+// Started Work Item in the Workflow it was started into (M7-Q23, Q71, Q77).
 func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, stageName string, matched *definition.Set) (fired, error) {
 	unbound := ""
 	if event.kind == triggerBinding && event.value != item.Workflow {
@@ -662,6 +664,19 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		return coordinator.refuse(ctx, event, item, integration.Refusal{
 			Reason: fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory),
 		})
+	}
+	if event.kind == triggerBinding && !loaded.AdmitsHumanBinding() {
+		restarts, err := coordinator.restartsStarted(ctx, item.ID, item.Workflow)
+		if err != nil {
+			return ignored, err
+		}
+		if !restarts {
+			binding := bindingEvent{
+				deliveryID: event.delivery, workflow: event.value, permission: event.permission,
+				workItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject},
+			}
+			return consumed, coordinator.reject(ctx, binding, integration.Refusal{Reason: noHumanBinding(item.Workflow)})
+		}
 	}
 	var stage definition.Stage
 	if stageName == "" {
@@ -752,6 +767,22 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	coordinator.logChange(ctx, item, next)
 	return changed, nil
+}
+
+// restartsStarted reports whether a human's binding label of workflow on
+// the dormant Work Item id restarts a Started Work Item in the Workflow a
+// Dispatcher started it into, which admitted it then, so no started_by
+// check applies (M7-Q71); a binding of another Workflow is admitted like
+// any human binding (M7-Q77).
+func (coordinator *Coordinator) restartsStarted(ctx context.Context, id, workflow string) (bool, error) {
+	link, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the source of Work Item %s: %w", id, err)
+	}
+	return link.Workflow == workflow, nil
 }
 
 // restartedTriggerInput is the trigger input of the request that a resume
