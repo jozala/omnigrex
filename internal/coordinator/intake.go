@@ -208,10 +208,11 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 	return start, "", err
 }
 
-// noHumanBinding is the reason a human's binding label of a Workflow whose
-// started_by lists no github_label is rejected for (M7-Q23).
+// noHumanBinding is the reason a human's binding of a Workflow whose
+// started_by lists no human binding, such as github_label, is rejected for
+// (M7-Q23).
 func noHumanBinding(workflow string) string {
-	return fmt.Sprintf("the Workflow `%s` admits no human binding label: its started_by lists no %s, so only the Workflows it names start it.", workflow, definition.StartedByHumanLabel)
+	return fmt.Sprintf("the Workflow `%s` admits no human binding: its started_by lists none, so only the Workflows it names start it.", workflow)
 }
 
 // firstAttempt loads the first Attempt of the Workflow loaded, a
