@@ -43,7 +43,12 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 			request.Unread = integration.UnreadDefinitionSnapshot
 			return fmt.Errorf("read the Definition snapshot of the Attempt: %w", err)
 		}
-		request.Unread, request.Definition, request.Approved = 0, restored, approvedHead(*attempt, restored)
+		approved, err := coordinator.approvedHead(ctx, item)
+		if err != nil {
+			request.Unread = integration.UnreadDefinitionSnapshot
+			return err
+		}
+		request.Unread, request.Definition, request.Approved = 0, restored, approved
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
@@ -114,7 +119,11 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			return err
 		}
 		if request.Unread != 0 {
-			request.Definition, request.Approved = restored, approvedHead(*attempt, restored)
+			approved, err := coordinator.approvedHead(ctx, item)
+			if err != nil {
+				return err
+			}
+			request.Definition, request.Approved = restored, approved
 			evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		}
 		stage, _ := restored.Stage(activation.Stage)
@@ -146,6 +155,11 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			activation.OutcomeOperation = checksOperation(activation.ID)
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: checks.Head, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
+		if evaluation.SubjectClosed {
+			if _, err := coordinator.close(ctx, &item, false); err != nil {
+				return err
+			}
+		}
 		_, err = coordinator.saveChange(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
@@ -153,11 +167,13 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		if err != nil {
 			return fmt.Errorf("record the checks poll of activation %s: %w", claimed.ID, err)
 		}
+		if evaluation.SubjectClosed {
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended after the poll of its evaluated Stage",
+				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage, "state", string(item.Attempts[attempt.Number-1].State))
+		}
 		switch {
 		case evaluation.Verdict != "":
-			coordinator.config.Logger.InfoContext(ctx, "the coordinator decided the checks of a Work Item",
-				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage,
-				"verdict", evaluation.Verdict, "head", checks.Head, "failing_checks", evaluation.Failing)
+			coordinator.logDecided(ctx, workItem, attempt.Number, *activation, evaluation)
 		case evaluation.Handoff != nil:
 			coordinator.config.Logger.WarnContext(ctx, "the coordinator stopped reading the checks of a Work Item",
 				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage,
@@ -169,24 +185,56 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 	return fmt.Errorf("record the checks poll of activation %s: %w", claimed.ID, repository.ErrStale)
 }
 
-// approvedHead is the Change Proposal head that the Attempt's latest
-// review_approved declaration verified, by the outcome kinds of the
-// Attempt's Definition snapshot, or "" when the Attempt has none (M7-Q26).
-func approvedHead(attempt repository.Attempt, snapshot definition.Definition) string {
-	for index := len(attempt.Activations) - 1; index >= 0; index-- {
-		activation := attempt.Activations[index]
-		if activation.State != repository.ActivationEnded || activation.Outcome == "" {
-			continue
-		}
-		stage, found := snapshot.Stage(activation.Stage)
-		if !found {
-			continue
-		}
-		if outcome, defined := stageOutcome(stage, activation.Outcome); defined && outcome.Kind == definition.OutcomeKindReviewApproved {
-			return activation.OutcomeHead
+// logDecided logs the outcome that the provider decided for an evaluated
+// activation, and what the decision left undone (Evaluation.Warning).
+func (coordinator *Coordinator) logDecided(ctx context.Context, workItem string, attempt int, activation repository.Activation, evaluation integration.Evaluation) {
+	coordinator.config.Logger.InfoContext(ctx, "the coordinator decided the checks of a Work Item",
+		"work_item", workItem, "attempt", attempt, "activation", activation.ID, "stage", activation.Stage,
+		"verdict", evaluation.Verdict, "head", activation.Checks.Head, "failing_checks", evaluation.Failing)
+	if evaluation.Warning != "" {
+		coordinator.config.Logger.WarnContext(ctx, "the coordinator decided an evaluated Stage but left something undone",
+			"work_item", workItem, "attempt", attempt, "activation", activation.ID, "stage", activation.Stage, "warning", evaluation.Warning)
+	}
+}
+
+// approvedHead is the Change Proposal head that the Work Item's latest
+// review_approved declaration verified, in any of its Attempts, by the
+// outcome kinds of each Attempt's Definition snapshot (M7-Q26), or "" when
+// it has none, or when a later review declaration of another kind, such as
+// review_changes_requested, superseded it. So a github_merge Stage that a
+// resume or a human trigger starts in a new Attempt merges the head that
+// was approved before.
+func (coordinator *Coordinator) approvedHead(ctx context.Context, item repository.WorkItem) (string, error) {
+	for attempt := len(item.Attempts) - 1; attempt >= 0; attempt-- {
+		activations := item.Attempts[attempt].Activations
+		var snapshot *definition.Definition
+		for index := len(activations) - 1; index >= 0; index-- {
+			activation := activations[index]
+			if activation.State != repository.ActivationEnded || activation.Outcome == "" {
+				continue
+			}
+			if snapshot == nil {
+				restored, err := coordinator.restore(ctx, item.Attempts[attempt].Definition)
+				if err != nil {
+					return "", fmt.Errorf("read the Definition snapshot of Attempt %d: %w", item.Attempts[attempt].Number, err)
+				}
+				snapshot = &restored
+			}
+			stage, found := snapshot.Stage(activation.Stage)
+			if !found {
+				continue
+			}
+			outcome, defined := stageOutcome(stage, activation.Outcome)
+			switch {
+			case !defined:
+			case outcome.Kind == definition.OutcomeKindReviewApproved:
+				return activation.OutcomeHead, nil
+			case outcome.Kind == definition.OutcomeKindReviewChangesRequested:
+				return "", nil
+			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // stageOutcome returns the Stage's outcome of name, if the Stage defines

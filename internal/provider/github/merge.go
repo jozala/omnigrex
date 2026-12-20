@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -25,7 +26,7 @@ const mergeableBehind = "behind"
 
 // evaluateMerge evaluates an activation of the github_merge Stage stage
 // (M7-Q25, Q26): with the Developer App, it merges the head that the
-// Attempt's latest review_approved declaration verified, passing it to
+// Work Item's latest review_approved declaration verified, passing it to
 // GitHub as the expected head, and deletes the head branch.
 //
 // It first verifies the Change Proposal as a github_checks evaluation does:
@@ -37,7 +38,14 @@ const mergeableBehind = "behind"
 // mergeability; one that conflicts, or that is behind a base branch that
 // requires up-to-date branches, is conflicted. Otherwise it merges.
 //
-// An Attempt without a review_approved declaration, a merge that GitHub
+// It reads the Work Item's Issue first. For an Issue that is closed, which
+// the merge of a Change Proposal that references it closes, it merges
+// nothing and ends the Work Item (integration.Evaluation.SubjectClosed):
+// after merged, for a Pull Request already merged at the approved head,
+// whose head branch it deletes, and otherwise, once no read is left to
+// retry, without an outcome, so the Attempt is cancelled.
+//
+// A Work Item without a review_approved declaration, a merge that GitHub
 // refused or for which it denied the Developer App permission, and a merge
 // that can never be tried hand off with cause MERGE_REFUSED. A read or merge
 // that failed for now waits for the next poll, and a deadline that passes
@@ -51,13 +59,48 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 		}
 		return evaluation.wait(unread, nil)
 	}
-	if request.Approved == "" {
-		return evaluation.handOff(repository.HandoffMergeRefused,
-			fmt.Sprintf("The Attempt has no review_approved declaration whose approved head the Stage %s would merge.", stage.Name()))
-	}
 	subject, err := DecodeSubject(request.WorkItem.Subject)
 	if err != nil {
 		return evaluation.handOff(repository.HandoffMergeRefused, "The Subject of the Work Item is not a GitHub Issue.")
+	}
+	target := subject.Repository
+	credential, err := provider.credential(ctx, target)
+	if err != nil {
+		return evaluation.wait("the credential of the Developer App", err)
+	}
+	issue, err := provider.config.GitHub.GetIssue(ctx, credential, target.Owner, target.Name, int(subject.Issue.Number))
+	if err == nil && issue.ID != subject.Issue.ID {
+		err = fmt.Errorf("issue #%d is no longer the Issue %d", subject.Issue.Number, subject.Issue.ID)
+	}
+	if err != nil {
+		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
+	}
+	evaluation.closed = issue.State != "open"
+	decided := provider.merge(ctx, evaluation, target, credential)
+	if !evaluation.closed {
+		return decided
+	}
+	// The closed Issue ends the Work Item (Evaluation.SubjectClosed): after
+	// merged, which its merge may have caused, or, once nothing is left to
+	// wait for, without an outcome, so the Attempt is cancelled.
+	switch {
+	case decided.Outcome == mergeOutcomeMerged:
+		decided.SubjectClosed = true
+		return decided
+	case !decided.NextPoll.IsZero():
+		return decided
+	}
+	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
+}
+
+// merge is the evaluation of evaluateMerge once it read the Issue. For a
+// closed Issue, it merges nothing: it decides merged only for a Pull
+// Request already merged at the approved head, deleting its head branch.
+func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, target Repository, credential string) integration.Evaluation {
+	request, stage := evaluation.request, evaluation.stage
+	if request.Approved == "" {
+		return evaluation.handOff(repository.HandoffMergeRefused,
+			fmt.Sprintf("The Work Item has no review_approved declaration that a later review declaration did not supersede, so the Stage %s has no approved head to merge.", stage.Name()))
 	}
 	if len(request.ChangeProposal) == 0 {
 		return evaluation.handOff(repository.HandoffChangeProposalChanged, "The Work Item has no Change Proposal to merge.")
@@ -69,11 +112,7 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	if association.HeadRef == "" || association.BaseRef == "" || association.BaseRepositoryID <= 0 {
 		return evaluation.handOff(repository.HandoffMergeRefused, "The Change Proposal of the Work Item records no branches to verify it against.")
 	}
-	target, github := subject.Repository, provider.config.GitHub
-	credential, err := provider.credential(ctx, target)
-	if err != nil {
-		return evaluation.wait("the credential of the Developer App", err)
-	}
+	github := provider.config.GitHub
 	number := fmt.Sprintf("Pull Request #%d", association.Number)
 	pullRequest, err := readPullRequest(ctx, github, credential, target, association)
 	if err != nil {
@@ -98,6 +137,9 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 			fmt.Sprintf("The head of %s moved from %s, which the Reviewer approved, to %s.", number, approved, Sanitize(head)))
 	}
 	evaluation = evaluation.at(approved)
+	if evaluation.closed {
+		return evaluation.base()
+	}
 	switch {
 	case pullRequest.Mergeable == nil:
 		return evaluation.wait("", nil)
@@ -138,6 +180,9 @@ func (provider *Integration) deleteMerged(ctx context.Context, evaluation mergeE
 	default:
 		summary = fmt.Sprintf("Merged Pull Request #%d at %s into %s by %s; its head branch %s could not be deleted.",
 			association.Number, evaluation.head, Sanitize(association.BaseRef), Merge(evaluation.stage).Method, branch)
+		decided := evaluation.decide(mergeOutcomeMerged, summary)
+		decided.Warning = fmt.Sprintf("GitHub refused to delete the head branch %s of the merged Pull Request #%d: %v", branch, association.Number, err)
+		return decided
 	}
 	return evaluation.decide(mergeOutcomeMerged, summary)
 }
@@ -153,10 +198,27 @@ func retryable(err error) bool {
 	switch {
 	case errors.As(err, &permission):
 		return permission.APIError != nil && permission.StatusCode == http.StatusUnauthorized
+	case githubapi.ExtractSafeErrorMetadata(err).Transient:
+		return true
 	case errors.As(err, &apiError):
-		return apiError.StatusCode >= http.StatusInternalServerError
+		return false
 	}
 	return !githubapi.ExtractSafeErrorMetadata(err).Permanent
+}
+
+// mergeRaces are the messages of GitHub's 405 refusals of a merge that a
+// later read may explain: the Pull Request became unmergeable, or its head
+// fell behind, after the read that found it mergeable, or its base branch
+// moved during the merge.
+var mergeRaces = []string{"not mergeable", "head branch is out of date", "base branch was modified"}
+
+// raced reports a 405 refusal of a merge that a later read may explain
+// (mergeRaces): the next poll reads the mergeability again and decides
+// conflicted, or merges.
+func raced(apiError *githubapi.APIError) bool {
+	message := strings.ToLower(apiError.Message)
+	return apiError.StatusCode == http.StatusMethodNotAllowed &&
+		slices.ContainsFunc(mergeRaces, func(race string) bool { return strings.Contains(message, race) })
 }
 
 // mergeEvaluation builds the evaluation of a github_merge activation: on
@@ -166,6 +228,8 @@ type mergeEvaluation struct {
 	stage    definition.Stage
 	head     string
 	headRead bool
+	// closed marks an evaluation that read the Work Item's Issue closed.
+	closed bool
 }
 
 // at is the evaluation once a read found the Pull Request at the approved
@@ -221,9 +285,11 @@ func (evaluation mergeEvaluation) wait(unavailable string, failure error) integr
 // refused is the evaluation of a merge of the Pull Request number that
 // GitHub did not perform: a head that moved since the read hands off with
 // cause CHANGE_PROPOSAL_CHANGED; a denied permission or a refusal, with
-// cause MERGE_REFUSED and GitHub's message; a base branch that moved during
-// the merge, or any failure for now, waits for the next poll, which finds
-// the Pull Request merged if the merge happened after all.
+// cause MERGE_REFUSED and GitHub's message. A refusal that a later read may
+// explain (raced), such as a conflict or a head behind its base that arose
+// after the read, or any failure for now, waits for the next poll, which
+// decides conflicted, merges, or finds the Pull Request merged if the merge
+// happened after all.
 func (evaluation mergeEvaluation) refused(number string, err error) integration.Evaluation {
 	var permission *githubapi.PermissionError
 	var apiError *githubapi.APIError
@@ -231,8 +297,7 @@ func (evaluation mergeEvaluation) refused(number string, err error) integration.
 	case errors.As(err, &permission) && permission.APIError != nil && permission.StatusCode == http.StatusForbidden:
 		return evaluation.handOff(repository.HandoffMergeRefused,
 			fmt.Sprintf("GitHub denied the Developer App permission to merge %s: %s", number, Sanitize(permission.Message)))
-	case retryable(err), errors.As(err, &apiError) && apiError.StatusCode == http.StatusMethodNotAllowed &&
-		strings.Contains(strings.ToLower(apiError.Message), "base branch was modified"):
+	case retryable(err), errors.As(err, &apiError) && raced(apiError):
 		return evaluation.wait("the merge of "+number, err)
 	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusConflict:
 		return evaluation.handOff(repository.HandoffChangeProposalChanged,

@@ -586,6 +586,15 @@ func (stage Stage) Kind() string { return stage.kind }
 // (integration.Provider.Evaluate).
 func (stage Stage) Evaluated() bool { return stageKinds[stage.kind].evaluated }
 
+// Closes reports whether outcome is one of the Stage's outcomes that may
+// close the Work Item's subject, such as the merged outcome of a
+// github_merge Stage, whose Change Proposal closes the Issue it references
+// when it merges (M7-Q25): the subject's closure that follows such an
+// outcome does not cancel the Attempt.
+func (stage Stage) Closes(outcome string) bool {
+	return slices.Contains(stageKinds[stage.kind].closingOutcomes, outcome)
+}
+
 // Deadline is the deadline of an evaluated Stage's activation from its
 // start, and 0 for an agent Stage.
 func (stage Stage) Deadline() time.Duration {

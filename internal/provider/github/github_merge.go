@@ -32,7 +32,7 @@ func Merge(stage definition.Stage) MergeSettings {
 // the Developer App (M7-Q25, Q26). The provider evaluates it, as it does
 // github_checks, so it runs no Turn and holds no Participant: the
 // coordinator polls its evaluation, and the provider merges only the head
-// that the Attempt's latest review_approved declaration verified, passing
+// that the Work Item's latest review_approved declaration verified, passing
 // that head to GitHub as the expected head, once GitHub has computed the
 // Pull Request's mergeability, and deletes the head branch after the merge.
 // It decides merged, or conflicted for a Pull Request that conflicts or is
@@ -77,7 +77,11 @@ func init() {
 		},
 		OutcomesVerifyHead: true,
 		Evaluated:          true,
-		Deadline:           func(stage definition.Stage) time.Duration { return Merge(stage).Deadline },
+		// The merge of a Change Proposal into the default branch closes the
+		// Issue that its body references, which must not cancel the Attempt
+		// whose merged outcome is still running its actions (M7-Q25).
+		ClosingOutcomes: []string{mergeOutcomeMerged},
+		Deadline:        func(stage definition.Stage) time.Duration { return Merge(stage).Deadline },
 		Configure: func(members map[string]any) (any, error) {
 			deadline, err := time.ParseDuration(members["deadline"].(string))
 			if err != nil {

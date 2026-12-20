@@ -200,23 +200,28 @@ const (
 	// HandoffChecksTimedOut hands off a github_checks activation whose
 	// deadline passed when its Stage defines no timed_out outcome (Q10, Q12).
 	HandoffChecksTimedOut HandoffCause = "CHECKS_TIMED_OUT"
-	// HandoffChangeProposalChanged hands off a github_checks activation
-	// whose Change Proposal is no longer the one it started evaluating: it
-	// was replaced, closed, merged, or moved to another base repository, or
-	// its head or base branch changed (Q10, decision D1).
+	// HandoffChangeProposalChanged hands off a github_checks or github_merge
+	// activation whose Change Proposal is no longer the one it started
+	// evaluating: it was replaced, closed, merged, or moved to another base
+	// repository, or its head or base branch changed (Q10, decision D1); or
+	// a github_merge activation whose Change Proposal's head moved since the
+	// Reviewer approved it, or that was merged at another head (M7-Q26).
 	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
 	// HandoffChecksUnreadable hands off a github_checks activation whose
 	// checks the coordinator can never read: its Stage is missing from the
 	// Attempt's Definition snapshot, or the Work Item's Subject or Change
-	// Proposal reference does not decode (Q10).
+	// Proposal reference does not decode (Q10). An evaluated activation of
+	// any kind, github_merge included, whose Stage is missing from the
+	// snapshot hands off with it.
 	HandoffChecksUnreadable HandoffCause = "CHECKS_UNREADABLE"
 	// HandoffMergeRefused hands off a github_merge activation that cannot
-	// merge the Change Proposal (M7-Q25, Q26): the Attempt has no
-	// review_approved declaration whose head it would merge, GitHub refused
-	// the merge or denied the Developer App permission, or the merge can
-	// never be tried, because its Stage is missing from the Attempt's
-	// Definition snapshot or the Work Item's Subject or Change Proposal
-	// reference does not decode.
+	// merge the Change Proposal (M7-Q25, Q26): the Work Item has no
+	// review_approved declaration whose head it would merge, or a later
+	// review declaration of another kind superseded it, GitHub refused the
+	// merge or denied the Developer App permission, or the merge can never
+	// be tried, because the Work Item's Subject or Change Proposal reference
+	// does not decode. A Stage missing from the Attempt's Definition
+	// snapshot hands off with CHECKS_UNREADABLE, as for github_checks.
 	HandoffMergeRefused HandoffCause = "MERGE_REFUSED"
 	// HandoffMergeTimedOut hands off a github_merge activation whose
 	// deadline passed before it could merge or decide a conflict (M7-Q26).

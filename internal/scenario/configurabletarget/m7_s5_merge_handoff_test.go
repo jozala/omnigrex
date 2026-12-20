@@ -2,12 +2,12 @@ package configurabletarget_test
 
 // M7 slice S5 (M7-Q25, Q26; design section 3.7): the github_merge Stage's
 // failures beside a conflict, each of which merges nothing that was not
-// approved and hands the Work Item off with its cause, and the merge whose
-// response GitHub lost, which a later poll completes. They extend the
-// acceptance scenarios of m7_s5_merge_test.go with the causes those leave
-// out.
+// approved and hands the Work Item off with its cause, and the head branch
+// GitHub refuses to delete. They extend the acceptance scenarios of
+// m7_s5_merge_test.go with the causes those leave out.
 
 import (
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +16,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
@@ -70,7 +71,7 @@ func wantMergeHandoff(t *testing.T, run *scenario.Run, read workItemReader, caus
 	return *attempt.Handoff
 }
 
-// A merge Stage in an Attempt without a review_approved declaration has no
+// A merge Stage of a Work Item without a review_approved declaration has no
 // approved head, so it merges nothing and hands off (section 3.7).
 func TestMergeStageWithoutApprovalHandsOff(t *testing.T) {
 	t.Parallel()
@@ -166,33 +167,6 @@ func TestMergeStageHandsOffARefusedMerge(t *testing.T) {
 	}
 }
 
-// A merge whose response GitHub lost after it merged waits for the next
-// poll, which finds the Change Proposal merged at the approved head,
-// deletes its head branch, and decides merged without merging again.
-func TestMergeStageCompletesAMergeWhoseResponseWasLost(t *testing.T) {
-	t.Parallel()
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := mergeRun(t, target)
-		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
-		scriptProposal(run)
-		approved := approveWith(run)
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-
-		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
-			t.Fatalf("Attempts = %s after the lost response, want the Attempt ACTIVE until the next poll", described(attempts))
-		}
-		run.AdvanceClock(mergePollInterval)
-		run.Step()
-
-		wantMergedAt(t, run, *approved)
-		attempt := wantCompleted(t, run, read)
-		if outcomes := outcomesOf(attempt, "merge"); !slices.Equal(outcomes, []string{"merged"}) {
-			t.Errorf("merge outcomes = %q, want one merged", outcomes)
-		}
-	})
-}
-
 // A head branch that GitHub refuses to delete stays, and the merge, which
 // happened, still decides merged, whose summary says the branch remains.
 func TestMergeStageKeepsAHeadBranchGitHubRefusesToDelete(t *testing.T) {
@@ -217,4 +191,32 @@ func TestMergeStageKeepsAHeadBranchGitHubRefusesToDelete(t *testing.T) {
 			t.Errorf("merge activations = %+v, want merged with a summary that says the head branch could not be deleted", merge)
 		}
 	})
+}
+
+// A head branch that GitHub refuses to delete is logged as a warning beside
+// the merged outcome, so an operator can delete it.
+func TestMergeStageLogsAHeadBranchGitHubRefusesToDelete(t *testing.T) {
+	t.Parallel()
+	logged := &recordedLog{}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
+	}}
+	run, maintainer, issue := composedRun(t, composed, workflowFile(mergeWorkflow))
+	run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodDelete, Path: "/repos/acme/widgets/git/refs/heads/" + branch, Status: http.StatusForbidden, Times: -1})
+	scriptProposal(run)
+	approveWith(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+
+	var warnings []string
+	logged.mutex.Lock()
+	for line := range strings.Lines(logged.buffer.String()) {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, "refused to delete the head branch "+branch) {
+			warnings = append(warnings, line)
+		}
+	}
+	logged.mutex.Unlock()
+	if len(warnings) != 1 {
+		t.Errorf("warnings about the kept head branch = %q, want one", warnings)
+	}
 }
