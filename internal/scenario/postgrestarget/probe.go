@@ -41,6 +41,7 @@ type Probe struct {
 	loseReactivationResponse bool
 	retentionBusy            bool
 	declaration              *declarationFault
+	cutCreation              bool
 	saveFault                SaveFault
 
 	claims     []store.TurnExecution
@@ -108,6 +109,16 @@ func (probe *Probe) AmbiguousDeclaration(committed bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.declaration = &declarationFault{committed: committed}
+}
+
+// CutWorkItemCreation arms an unknown commit outcome of the next creation
+// of a coordinator Work Item, such as the binding of a Started Work Item:
+// the creation reports repository.ErrOutcomeUnknown, as the PostgreSQL
+// binding reports a connection lost during COMMIT, without storing it.
+func (probe *Probe) CutWorkItemCreation() {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.cutCreation = true
 }
 
 // SaveFault decides whether a write of the coordinator's Work Items fails:
@@ -205,6 +216,14 @@ func (probe *Probe) retentionHeldBusy() bool {
 	return probe.retentionBusy
 }
 
+func (probe *Probe) takeCreationFault() bool {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	armed := probe.cutCreation
+	probe.cutCreation = false
+	return armed
+}
+
 func (probe *Probe) takeDeclarationFault() (declarationFault, bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
@@ -285,11 +304,18 @@ func (retention faultyRetention) Reactivate(ctx context.Context, workItem string
 }
 
 // faultyWorkItems are the coordinator's PostgreSQL Work Items, whose next
-// fenced write reports an unknown commit outcome when armed, and whose
+// creation or fenced write reports an unknown commit outcome when armed, and whose
 // writes fail as FailWorkItemSaves says.
 type faultyWorkItems struct {
 	repository.WorkItems
 	probe *Probe
+}
+
+func (items faultyWorkItems) Create(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	if items.probe.takeCreationFault() {
+		return repository.WorkItem{}, fmt.Errorf("postgrestarget: commit Work Item %s: the connection was lost: %w", item.ID, repository.ErrOutcomeUnknown)
+	}
+	return items.WorkItems.Create(ctx, item)
 }
 
 func (items faultyWorkItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
