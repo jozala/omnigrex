@@ -828,6 +828,45 @@
       },
       "type": "object"
     },
+    "started_by": {
+      "description": "What may start the Workflow (M7-Q23): github_label admits a human's binding label, and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a human's binding label starts the Workflow.",
+      "items": {
+        "oneOf": [
+          {
+            "description": "A human's binding label starts the Workflow.",
+            "enum": [
+              "github_label"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "max_per_source": {
+                "description": "How many Work Items one Source Work Item may start into this Workflow, across all its Attempts.",
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "workflow": {
+                "description": "The Workflow, on the default branch, whose Dispatchers may start this Workflow.",
+                "maxLength": 32,
+                "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "max_per_source",
+              "workflow"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
     "states": {
       "additionalProperties": false,
       "description": "The indicators that present the Workflow's states; a state without one shows nothing (Q31, Q32).",

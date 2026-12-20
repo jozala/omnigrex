@@ -44,6 +44,7 @@ type Set struct {
 // Profile at that exact commit. Any invalid file, a Definition with no Stage that
 // workflow.started activates, which could never start (Q11), a Stage with
 // an outcome kind whose evidence the Loader's provider cannot verify, a
+// started_by that names a Workflow the commit does not define (M7-Q49), a
 // Stage whose Agent Profile the commit does not hold, a Stage whose
 // Profile's Role may not declare one of its outcome kinds, which could
 // never complete fails the whole load with ErrInvalidDefinition: no
@@ -91,6 +92,13 @@ func (loader *Loader) Load(ctx context.Context, content Content) (Set, error) {
 		}
 		set.definitions[definition.Name()] = definition
 		files[definition.Name()] = path
+	}
+	for _, name := range set.Names() {
+		for _, source := range set.definitions[name].StartedBy() {
+			if _, found := set.definitions[source]; !found {
+				return Set{}, fmt.Errorf("%w %s: started_by names the Workflow `%s`, which the default branch at %s does not define under %s", ErrInvalidDefinition, files[name], source, commitSHA, Directory)
+			}
+		}
 	}
 	profiles, err := loader.profiles.Profiles(ctx, content, commitSHA)
 	if err != nil {

@@ -81,6 +81,9 @@ func (definition Definition) canonical() ([]byte, error) {
 	if len(definition.onCancel) != 0 {
 		document["on_cancel"] = encodeActions(definition.onCancel)
 	}
+	if definition.startedBy.declared {
+		document[memberStartedBy] = definition.startedBy.encode()
+	}
 	if len(definition.states) != 0 {
 		states := map[string]any{}
 		for state, indicator := range definition.states {

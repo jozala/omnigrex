@@ -94,10 +94,11 @@ func buildSchema() map[string]any {
 	}
 	definitions["stage"] = map[string]any{"oneOf": alternatives}
 	members := map[string]any{
-		"version":    map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
-		"stages":     namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
-		"on_handoff": ActionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
-		"on_cancel":  ActionsSchema("The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19)."),
+		"version":       map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
+		"stages":        namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
+		"on_handoff":    ActionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
+		"on_cancel":     ActionsSchema("The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19)."),
+		memberStartedBy: startedBySchema(),
 	}
 	if indicators {
 		members[memberStates] = statesSchema()
