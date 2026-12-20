@@ -622,6 +622,12 @@ func (state *productionState) mergeBypassNotices(ctx context.Context, api *githu
 		if rule.Approvals > 1 {
 			reviews = fmt.Sprintf("%d approving reviews", rule.Approvals)
 		}
+		switch {
+		case rule.CodeOwners && rule.Approvals > 1:
+			reviews += ", one of them from a code owner"
+		case rule.CodeOwners:
+			reviews += " from a code owner"
+		}
 		notices = append(notices, fmt.Sprintf("%s merge with github_merge into %s, whose %s requires %s that the Developer App cannot bypass, so those merges will hand off: %s; "+
 			"the recommended setup keeps the approval requirement in a ruleset of its own whose bypass list holds the Developer App with bypass mode pull requests only",
 			workflows, branch.Name, source, reviews, remedy))

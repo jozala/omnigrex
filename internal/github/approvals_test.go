@@ -94,3 +94,31 @@ func TestAPIClientReadsTheApprovalRulesOfABranch(t *testing.T) {
 		t.Errorf("BranchApprovalRules(locked) error = %v, want the PermissionError of the protection read", err)
 	}
 }
+
+// A rule that requires only a code owner's approving review, with no count
+// of approving reviews, is an approval rule too, in classic protection and
+// in a ruleset.
+func TestAPIClientReadsACodeOwnerReviewAsAnApprovalRule(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/repos/acme/widgets/branches/main/protection":
+			_, _ = fmt.Fprint(writer, `{"required_pull_request_reviews":{"required_approving_review_count":0,"require_code_owner_reviews":true}}`)
+		case "/repos/acme/widgets/rules/branches/main":
+			_, _ = fmt.Fprint(writer, `[{"type":"pull_request","ruleset_id":12,"parameters":{"required_approving_review_count":0,"require_code_owner_review":true}}]`)
+		case "/repos/acme/widgets/rulesets/12":
+			_, _ = fmt.Fprint(writer, `{"id":12,"name":"Code owners","current_user_can_bypass":"never"}`)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatalf("NewAPIClient() error = %v", err)
+	}
+	got, err := client.BranchApprovalRules(context.Background(), "installation-token", "acme", "widgets", "main", 101)
+	want := []githubapi.ApprovalRule{{CodeOwners: true}, {Ruleset: "Code owners", RulesetID: 12, CodeOwners: true}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("BranchApprovalRules(main) = %+v, %v, want %+v", got, err, want)
+	}
+}

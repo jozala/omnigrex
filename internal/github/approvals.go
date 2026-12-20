@@ -12,17 +12,20 @@ import (
 // ApprovalRule is a rule of a branch that requires approving reviews before
 // a Pull Request merges into it: its classic branch protection, with an
 // empty Ruleset, or a ruleset, by name and ID. Approvals is the number of
-// approving reviews it requires, and Bypass whether the App that read it
-// may merge past it (M7-Q74, Q79).
+// approving reviews it requires, CodeOwners whether it requires an
+// approving review from a code owner, which a rule may require with no
+// count of its own, and Bypass whether the App that read it may merge past
+// it (M7-Q74, Q79).
 type ApprovalRule struct {
-	Ruleset   string
-	RulesetID int64
-	Approvals int
-	Bypass    bool
+	Ruleset    string
+	RulesetID  int64
+	Approvals  int
+	CodeOwners bool
+	Bypass     bool
 }
 
 // BranchApprovalRules reads the rules of branch that require at least one
-// approving review, with the installation token of the App appID: the
+// approving review, by count or from a code owner, with the installation token of the App appID: the
 // branch's classic protection, which that App may bypass when its
 // bypass_pull_request_allowances list it, and the pull_request rules of the
 // branch's effective rulesets, inherited ones included, each of which the
@@ -40,7 +43,8 @@ func (client *APIClient) BranchApprovalRules(ctx context.Context, installationTo
 	var rules []ApprovalRule
 	var protection struct {
 		Reviews *struct {
-			Approvals  int `json:"required_approving_review_count"`
+			Approvals  int  `json:"required_approving_review_count"`
+			CodeOwners bool `json:"require_code_owner_reviews"`
 			Allowances *struct {
 				Apps []struct {
 					ID int64 `json:"id"`
@@ -54,8 +58,8 @@ func (client *APIClient) BranchApprovalRules(ctx context.Context, installationTo
 	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound && strings.EqualFold(strings.TrimSpace(apiError.Message), "Branch not protected"):
 	case err != nil:
 		return nil, fmt.Errorf("read the branch protection of %s: %w", branch, err)
-	case protection.Reviews != nil && protection.Reviews.Approvals > 0:
-		rule := ApprovalRule{Approvals: protection.Reviews.Approvals}
+	case protection.Reviews != nil && (protection.Reviews.Approvals > 0 || protection.Reviews.CodeOwners):
+		rule := ApprovalRule{Approvals: protection.Reviews.Approvals, CodeOwners: protection.Reviews.CodeOwners}
 		if allowances := protection.Reviews.Allowances; allowances != nil {
 			for _, app := range allowances.Apps {
 				rule.Bypass = rule.Bypass || app.ID == appID
@@ -68,7 +72,8 @@ func (client *APIClient) BranchApprovalRules(ctx context.Context, installationTo
 		Type       string `json:"type"`
 		RulesetID  int64  `json:"ruleset_id"`
 		Parameters *struct {
-			Approvals int `json:"required_approving_review_count"`
+			Approvals  int  `json:"required_approving_review_count"`
+			CodeOwners bool `json:"require_code_owner_review"`
 		} `json:"parameters"`
 	}
 	effective, err := ciArray(client, ctx, installationToken, root+"/rules/branches/"+url.PathEscape(branch)+"?per_page=100", func(rule effectiveRule) error {
@@ -82,7 +87,7 @@ func (client *APIClient) BranchApprovalRules(ctx context.Context, installationTo
 	}
 	read := map[int64]bool{}
 	for _, rule := range effective {
-		if rule.Type != "pull_request" || rule.Parameters.Approvals <= 0 || read[rule.RulesetID] {
+		if rule.Type != "pull_request" || rule.Parameters.Approvals <= 0 && !rule.Parameters.CodeOwners || read[rule.RulesetID] {
 			continue
 		}
 		read[rule.RulesetID] = true
@@ -98,7 +103,9 @@ func (client *APIClient) BranchApprovalRules(ctx context.Context, installationTo
 			return nil, fmt.Errorf("%w: ruleset response does not match request", ErrInvalidAPIResponse)
 		}
 		bypass := ruleset.CanBypass == "always" || ruleset.CanBypass == "pull_requests_only" || ruleset.CanBypass == "exempt"
-		rules = append(rules, ApprovalRule{Ruleset: ruleset.Name, RulesetID: ruleset.ID, Approvals: rule.Parameters.Approvals, Bypass: bypass})
+		rules = append(rules, ApprovalRule{
+			Ruleset: ruleset.Name, RulesetID: ruleset.ID, Approvals: rule.Parameters.Approvals, CodeOwners: rule.Parameters.CodeOwners, Bypass: bypass,
+		})
 	}
 	return rules, nil
 }
