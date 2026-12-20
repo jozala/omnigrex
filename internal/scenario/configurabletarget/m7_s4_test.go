@@ -43,6 +43,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -246,11 +247,8 @@ func TestExhaustedBudgetRoutesToStageOnAHumanTriggerRefusal(t *testing.T) {
 		if want := sortedLabels([]string{bindingLabelX, completedLabel, developmentLimitLabel}); !slices.Equal(projected.Labels, want) {
 			t.Errorf("Issue labels = %q, want %q", projected.Labels, want)
 		}
-		for _, comment := range projected.Comments {
-			if comment.Author == developerBot {
-				t.Errorf("Issue comments = %+v, want no Omnigrex report by the Developer App", projected.Comments)
-				break
-			}
+		if want := []fakegithub.ProjectedComment{{Author: baseline.Maintainer, Class: fakegithub.CommentUnmarked}}; !slices.Equal(projected.Comments, want) {
+			t.Errorf("Issue comments = %+v, want only the maintainer's command and no Omnigrex report", projected.Comments)
 		}
 	})
 }
