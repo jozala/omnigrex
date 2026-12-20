@@ -105,7 +105,8 @@ Any other label, such as `omnigrex:completed`, is the repository's own label, wh
 ## Other Definition rules
 
 No `omnigrex_event` action emits the built-in `workflow.started`.
-The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
+The Workflow's `on_handoff` hook emits no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
+A Stage's `on_limit_exhausted` hook may emit one `omnigrex_event`, which routes the exhausted budget within the Work Item instead of handing it off, as [Routing an exhausted budget](#routing-an-exhausted-budget) describes.
 The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` either, since a cancelled Attempt activates no Stage.
 An outcome of kind `blocked`, which a Developer, a Reviewer, or a Planner may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done` needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
@@ -212,7 +213,7 @@ inputs:
 | --- | --- | --- |
 | `issue` | The Issue's title and author, the author's kind when it is not a human, its whole body, whether Omnigrex last wrote the body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
-| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line | An `omnigrex_event` trigger |
+| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line, or, for an event that routes an exhausted budget, why the budget refused the activation | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
 | `review` | The triggering review's body by its reviewer and its inline comments, each with its file and line, at most 16000 characters together | A `github_pull_request_review` trigger |
 
@@ -303,10 +304,27 @@ A trigger that fires while another activation is active or waiting for human inp
 A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
 A queued request whose revision is no longer the live Change Proposal head when it reaches the front ends dropped as `STALE_REVISION`, without running, whoever moved the head.
 After a CI gate, the live head is the one its last poll read from the Pull Request, also when other evidence was unavailable; a poll that could not read the Pull Request checks no queued request.
-A human trigger over its Stage's budget moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, naming the refused Stage and the activation that was running, if any, and a redelivery of the same event changes nothing more.
+A human trigger over its Stage's budget moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, naming the refused Stage and the activation that was running, if any, unless the Stage's `on_limit_exhausted` routes the exhaustion, and a redelivery of the same event changes nothing more.
 A Human Handoff stops the Turn that is running once the execution platform accepted its request, ahead of any effect still waiting to be retried, and after a submission still in flight, which the platform may yet accept, and Omnigrex refuses that Turn's GitHub mutations and clarification requests, such as publications, comments, reviews, and questions, from then on.
 A Turn whose submission failed for good leaves nothing to stop.
 A trigger that arrives while the Attempt is completing starts nothing.
+
+### Routing an exhausted budget
+
+A Stage's `on_limit_exhausted` may emit one `omnigrex_event` that a Stage of the same Workflow subscribes to, the handling Stage:
+
+```yaml
+    on_limit_exhausted:
+      - github_label_add: work:development-limit
+      - omnigrex_event: development.exhausted
+```
+
+When an event or a human trigger is refused by the Stage's used budget, the hook's actions run in order, but no Human Handoff happens: the event requests the handling Stage like any `omnigrex_event`, and the Workflow's `on_handoff` does not run.
+The handling Stage may be of any kind, but keeps its kind's trigger rules: the event carries no Change Proposal head, so it cannot activate a `github_checks` Stage or provide the `change_proposal` input.
+Its `event` input names the Stage whose budget was used up and why the budget refused the activation.
+A Stage's `on_limit_exhausted` routes at most once per Attempt: the Stage's next exhaustion in the same Attempt runs the hook's other actions and moves the Work Item to Human Handoff, as an `on_limit_exhausted` without an event does.
+The handling Stage's own budget applies, and its exhaustion moves the Work Item to Human Handoff, so its own `on_limit_exhausted` emits no event.
+A Definition whose `on_limit_exhausted` emits more than one event, an event that no Stage subscribes to, or an event whose handling Stage routes its own exhaustion is rejected.
 
 ### Resume and reactivation
 
