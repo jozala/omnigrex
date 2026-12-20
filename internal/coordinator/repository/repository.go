@@ -535,6 +535,10 @@ const (
 // the emitting outcome verified, if any; and Payload, a JSON object, is its
 // payload. Activation is the activation it created, or "" when no Stage
 // subscribes to it or its activation was refused, for the recorded Refusal.
+// Occurrence is the human trigger occurrence whose budget refusal the event
+// routed to its handling Stage (M7-Q39), such as its webhook delivery, or
+// "" for any other event; it is unique in the Work Item among events and
+// activations, so an occurrence delivered again requests nothing more.
 type Event struct {
 	ID               string
 	Attempt          int
@@ -545,6 +549,7 @@ type Event struct {
 	Payload          json.RawMessage
 	Activation       string
 	Refusal          Refusal
+	Occurrence       string
 }
 
 // EffectState is the state of one effect.
@@ -1409,15 +1414,29 @@ func validateHandoffs(next WorkItem) error {
 }
 
 // validateEvents checks that every event names an Attempt, has a unique ID,
-// a name, and its provenance, and activated an activation of its Attempt or
-// recorded why not, and that events are append-only.
+// a name, and its provenance, records a trigger occurrence that no other
+// event or activation records, if any, and activated an activation of its
+// Attempt or recorded why not, and that events are append-only.
 func validateEvents(stored *WorkItem, next WorkItem) error {
-	ids := map[string]bool{}
+	ids, occurrences := map[string]bool{}, map[string]bool{}
+	for _, attempt := range next.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.Occurrence != "" {
+				occurrences[activation.Occurrence] = true
+			}
+		}
+	}
 	for _, event := range next.Events {
 		if event.ID == "" || event.Name == "" || event.SourceActivation == "" || event.SourceStage == "" || ids[event.ID] {
 			return invalid("an event needs a unique ID, a name, and its source activation and Stage")
 		}
 		ids[event.ID] = true
+		if event.Occurrence != "" {
+			if occurrences[event.Occurrence] {
+				return invalid("a trigger occurrence requests at most one activation or routed event")
+			}
+			occurrences[event.Occurrence] = true
+		}
 		if event.Attempt < 1 || event.Attempt > len(next.Attempts) {
 			return invalid("an event names an Attempt of the Work Item")
 		}
@@ -1447,7 +1466,7 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		after := next.Events[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Name != before.Name || after.SourceActivation != before.SourceActivation ||
 			after.SourceStage != before.SourceStage || after.Revision != before.Revision || !sameOptionalJSON(after.Payload, before.Payload) ||
-			after.Activation != before.Activation || after.Refusal != before.Refusal {
+			after.Activation != before.Activation || after.Refusal != before.Refusal || after.Occurrence != before.Occurrence {
 			return invalid("an emitted event never changes")
 		}
 	}
