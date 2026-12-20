@@ -43,7 +43,7 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 			request.Unread = integration.UnreadDefinitionSnapshot
 			return fmt.Errorf("read the Definition snapshot of the Attempt: %w", err)
 		}
-		request.Unread, request.Definition = 0, restored
+		request.Unread, request.Definition, request.Approved = 0, restored, approvedHead(*attempt, restored)
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
@@ -114,7 +114,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			return err
 		}
 		if request.Unread != 0 {
-			request.Definition = restored
+			request.Definition, request.Approved = restored, approvedHead(*attempt, restored)
 			evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		}
 		stage, _ := restored.Stage(activation.Stage)
@@ -167,6 +167,26 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		return nil
 	}
 	return fmt.Errorf("record the checks poll of activation %s: %w", claimed.ID, repository.ErrStale)
+}
+
+// approvedHead is the Change Proposal head that the Attempt's latest
+// review_approved declaration verified, by the outcome kinds of the
+// Attempt's Definition snapshot, or "" when the Attempt has none (M7-Q26).
+func approvedHead(attempt repository.Attempt, snapshot definition.Definition) string {
+	for index := len(attempt.Activations) - 1; index >= 0; index-- {
+		activation := attempt.Activations[index]
+		if activation.State != repository.ActivationEnded || activation.Outcome == "" {
+			continue
+		}
+		stage, found := snapshot.Stage(activation.Stage)
+		if !found {
+			continue
+		}
+		if outcome, defined := stageOutcome(stage, activation.Outcome); defined && outcome.Kind == definition.OutcomeKindReviewApproved {
+			return activation.OutcomeHead
+		}
+	}
+	return ""
 }
 
 // stageOutcome returns the Stage's outcome of name, if the Stage defines

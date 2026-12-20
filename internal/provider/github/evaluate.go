@@ -65,6 +65,9 @@ type checksRead struct {
 // with cause CHECKS_TIMED_OUT (Q12).
 func (provider *Integration) Evaluate(ctx context.Context, request integration.EvaluationRequest) integration.Evaluation {
 	stage, found := request.Definition.Stage(request.Stage)
+	if found && stage.Kind() == StageKindMerge {
+		return provider.evaluateMerge(ctx, request, stage)
+	}
 	if !found || stage.Kind() != StageKindChecks {
 		return integration.Evaluation{Head: request.Head, Started: request.Started, State: request.State, Handoff: &integration.Handoff{
 			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", request.Stage),

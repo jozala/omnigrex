@@ -29,6 +29,8 @@ var causeExplanations = map[repository.HandoffCause]string{
 	repository.HandoffChecksTimedOut:        "The selected checks of the Change Proposal did not finish before the Stage's deadline.",
 	repository.HandoffChangeProposalChanged: "The Change Proposal was closed, merged, or replaced while Omnigrex worked on it.",
 	repository.HandoffChecksUnreadable:      "Omnigrex could not read the checks of the Change Proposal.",
+	repository.HandoffMergeRefused:          "Omnigrex could not merge the Change Proposal.",
+	repository.HandoffMergeTimedOut:         "GitHub did not report whether the Change Proposal can merge before the Stage's deadline.",
 }
 
 // fallbackExplanation explains a cause that causeExplanations does not know.

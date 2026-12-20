@@ -210,12 +210,23 @@ const (
 	// Attempt's Definition snapshot, or the Work Item's Subject or Change
 	// Proposal reference does not decode (Q10).
 	HandoffChecksUnreadable HandoffCause = "CHECKS_UNREADABLE"
+	// HandoffMergeRefused hands off a github_merge activation that cannot
+	// merge the Change Proposal (M7-Q25, Q26): the Attempt has no
+	// review_approved declaration whose head it would merge, GitHub refused
+	// the merge or denied the Developer App permission, or the merge can
+	// never be tried, because its Stage is missing from the Attempt's
+	// Definition snapshot or the Work Item's Subject or Change Proposal
+	// reference does not decode.
+	HandoffMergeRefused HandoffCause = "MERGE_REFUSED"
+	// HandoffMergeTimedOut hands off a github_merge activation whose
+	// deadline passed before it could merge or decide a conflict (M7-Q26).
+	HandoffMergeTimedOut HandoffCause = "MERGE_TIMED_OUT"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
 	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
-	HandoffChangeProposalChanged, HandoffChecksUnreadable,
+	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.

@@ -466,6 +466,10 @@ type EvaluationRequest struct {
 	Head              string
 	Started, Deadline time.Time
 	State             json.RawMessage
+	// Approved is the Change Proposal head that the Attempt's latest
+	// review_approved declaration verified, or "" when the Attempt has
+	// none, such as the head a github_merge Stage merges (M7-Q26).
+	Approved string
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,
 	// or times out at its deadline, which the provider reports naming it.

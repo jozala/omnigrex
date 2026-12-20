@@ -607,6 +607,16 @@ func (g *workflowQualificationGitHub) UpdateIssueBody(context.Context, string, s
 	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue description updates")
 }
 
+// MergePullRequest and DeleteBranch are not modeled: the Pi gate's
+// Definitions merge no Change Proposal.
+func (g *workflowQualificationGitHub) MergePullRequest(context.Context, string, string, string, int, string, string) (string, error) {
+	return "", errors.New("the Pi gate fake does not model merges")
+}
+
+func (g *workflowQualificationGitHub) DeleteBranch(context.Context, string, string, string, string) error {
+	return errors.New("the Pi gate fake does not model branch deletion")
+}
+
 func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {
 	if credential != "developer-token" || int64(issue) != g.issueNumber {
 		return errors.New("wrong label authority or Issue")
