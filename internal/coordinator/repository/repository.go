@@ -521,7 +521,7 @@ type Refusal string
 const (
 	// RefusalBudgetExhausted refuses an activation of a Stage that used up
 	// its activation budget in the Attempt (Q11); the Attempt moves to
-	// Human Handoff.
+	// Human Handoff unless the Stage's on_limit_exhausted routes it (M7-Q39).
 	RefusalBudgetExhausted Refusal = "BUDGET_EXHAUSTED"
 	// RefusalAttemptCompleted refuses the activation by an event that the
 	// outcome which completed its Attempt emitted.

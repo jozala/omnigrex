@@ -204,7 +204,8 @@ func (engine *engine) project() { requestProjection(engine.item) }
 // projected, its on_start hook queues in order, with its events emitted
 // now, and its Turn submission follows with the operator's step budget
 // fallback of now (Q19). An event of the hook that the budget refuses
-// hands the Attempt off instead of submitting the Turn (Q11). An activation
+// routes through on_limit_exhausted or hands the Attempt off instead of
+// submitting the Turn (Q11, M7-Q39). An activation
 // of an evaluated Stage, such as github_checks, submits no Turn: its
 // evaluation starts now, with its deadline from now and its first poll due
 // at once (Q10).
@@ -477,7 +478,8 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // activation, whose declaration records the reason (Q5, Q12), as the one
 // the Handoff interrupted, as an ending without an outcome does: a resume
 // redoes the blocked Stage, never a request queued behind it (V7 r3 P3).
-// An event that the budget refused hands the Attempt off (Q11); otherwise
+// An event that the budget refused routes through on_limit_exhausted or
+// hands the Attempt off (Q11, M7-Q39); otherwise
 // the next pending activation starts.
 func (engine *engine) end(index int, declaration *definition.Declaration, ending handoffEnding) {
 	attempt := engine.current()
