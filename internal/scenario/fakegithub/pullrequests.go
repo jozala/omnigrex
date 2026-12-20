@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -64,7 +66,10 @@ func (server *Server) ReopenPullRequest(user User, number int) error {
 
 // MergePullRequest squash-merges the open Pull Request number as user: its
 // base branch advances to one commit with the files of its head, and the
-// Pull Request is closed as merged.
+// Pull Request is closed as merged. Unlike a merge through the REST API, it
+// closes no Issue that the Pull Request's body references, so scenarios of
+// a merged Change Proposal on an open Issue need no reopening; a scenario
+// closes the Issue itself (CloseIssue) when it needs GitHub's closure.
 func (server *Server) MergePullRequest(user User, number int) error {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
@@ -77,21 +82,37 @@ func (server *Server) MergePullRequest(user User, number int) error {
 		return err
 	}
 	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/merge", number)), map[string]string{"sha": target.pull.headSHA})
-	server.merge(actor, target)
+	server.merge(actor, target, false)
 	return nil
 }
 
 // merge merges the open Pull Request target as actor: its base branch
 // advances to one commit with the files of its head, whatever the merge
 // method, since scenarios observe files, and the Pull Request is closed as
-// merged. Callers hold the mutex.
-func (server *Server) merge(actor *account, target *item) string {
+// merged. A merge into the default branch that closes references then
+// closes, as actor, every open Issue that the Pull Request's body
+// references with a closing keyword, such as "Closes #1", as GitHub does,
+// each with its issues closed webhook. Callers hold the mutex.
+func (server *Server) merge(actor *account, target *item, closesReferences bool) string {
 	merged := server.recordCommit(server.branches[target.pull.baseRef], server.commits[target.pull.headSHA].files)
 	server.advanceBranch(actor, target.pull.baseRef, merged)
 	target.pull.merged, target.pull.mergedAt = true, server.now()
 	server.setState(actor, target, "closed")
+	if closesReferences && target.pull.baseRef == server.defaultBranch {
+		for _, match := range closingKeyword.FindAllStringSubmatch(target.body, -1) {
+			number, _ := strconv.Atoi(match[1])
+			if issue := server.items[number]; issue != nil && issue.pull == nil && issue.state == "open" {
+				server.setState(actor, issue, "closed")
+			}
+		}
+	}
 	return merged
 }
+
+// closingKeyword is a reference of a Pull Request body to an Issue of the
+// same repository that the Pull Request closes when it merges into the
+// default branch, as GitHub's closing keywords are.
+var closingKeyword = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#([0-9]+)\b`)
 
 // mergeability is a mergeable state that a scenario set on a Pull Request
 // head.
@@ -176,7 +197,7 @@ func (server *Server) mergeAsApp(call *request, target *item) (int, any, *apiErr
 	case state == "behind" && server.upToDate[target.pull.baseRef]:
 		return 0, nil, failure(http.StatusMethodNotAllowed, "Head branch is out of date. Review and try the merge again.")
 	}
-	merged := server.merge(call.actor, target)
+	merged := server.merge(call.actor, target, true)
 	call.details = map[string]string{"sha": input.SHA, "merge_method": input.MergeMethod}
 	return ok(map[string]any{"sha": merged, "merged": true, "message": "Pull Request successfully merged"})
 }

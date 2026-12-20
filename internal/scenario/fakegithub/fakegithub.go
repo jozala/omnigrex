@@ -333,6 +333,7 @@ type Server struct {
 	delivered    int
 	receiver     http.Handler
 	faults       []*injectedFault
+	hooks        []callHook
 }
 
 // New validates config, records the initial default-branch commit, and starts

@@ -1,0 +1,82 @@
+package fakegithub_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+)
+
+// issueState is the state of Issue number in the projection.
+func issueState(fake *fakegithub.Server, number int) string {
+	for _, issue := range fake.Projection().Issues {
+		if issue.Number == number {
+			return issue.State
+		}
+	}
+	return ""
+}
+
+// closedDeliveries counts the issues closed webhook deliveries.
+func closedDeliveries(fake *fakegithub.Server) int {
+	return len(slices.DeleteFunc(fake.Deliveries(), func(delivery fakegithub.Delivery) bool {
+		return delivery.Event != "issues" || delivery.Action != "closed"
+	}))
+}
+
+// An App's merge of a Pull Request into the default branch closes the
+// Issue that its body references with a closing keyword, as GitHub does,
+// and delivers the Issue's closure.
+func TestAnAppsMergeIntoTheDefaultBranchClosesTheReferencedIssue(t *testing.T) {
+	fixture := newFixture(t)
+	opened, head := openPullRequest(fixture)
+	if issueState(fixture.fake, 1) != "open" {
+		t.Fatalf("Issue #1 is %s before the merge, want open", issueState(fixture.fake, 1))
+	}
+	if status, _ := fixture.call(http.MethodPut, path("/pulls/2/merge"), map[string]string{"sha": head, "merge_method": "squash"}, nil); status != http.StatusOK {
+		t.Fatalf("merge = HTTP %d, want 200", status)
+	}
+	if state := issueState(fixture.fake, 1); state != "closed" {
+		t.Errorf("Issue #1 after the merge of #%d, whose body says Closes #1, is %s, want closed", opened.Number, state)
+	}
+	if got := closedDeliveries(fixture.fake); got != 1 {
+		t.Errorf("issues closed deliveries = %d, want 1", got)
+	}
+}
+
+// A human merge through the fake's helper closes no Issue, so scenarios of
+// a merged Change Proposal on an open Issue keep the Issue open.
+func TestAHumanMergeThroughTheHelperClosesNoIssue(t *testing.T) {
+	fixture := newFixture(t)
+	opened, _ := openPullRequest(fixture)
+	bob := fixture.fake.AddUser("bob", fakegithub.Write)
+	fixture.must(fixture.fake.MergePullRequest(bob, opened.Number))
+	if state := issueState(fixture.fake, 1); state != "open" {
+		t.Errorf("Issue #1 after a human merge through the helper is %s, want open", state)
+	}
+}
+
+// A hook that a scenario sets runs once, before the matching call is
+// served.
+func TestAHookRunsOnceBeforeTheMatchingCall(t *testing.T) {
+	fixture := newFixture(t)
+	openPullRequest(fixture)
+	branch := path("/git/refs/heads/omnigrex/issue-1")
+	runs := 0
+	fixture.fake.BeforeCall(http.MethodDelete, branch, func() {
+		runs++
+		if _, found := fixture.fake.Branch("omnigrex/issue-1"); !found {
+			t.Error("the branch was deleted before the hook ran")
+		}
+	})
+	fixture.call(http.MethodGet, path("/pulls/2"), nil, nil)
+	if runs != 0 {
+		t.Errorf("hook runs after another call = %d, want 0", runs)
+	}
+	fixture.call(http.MethodDelete, branch, nil, nil)
+	fixture.call(http.MethodDelete, branch, nil, nil)
+	if runs != 1 {
+		t.Errorf("hook runs = %d, want 1", runs)
+	}
+}

@@ -69,6 +69,9 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 	}
 	call.body = body
 	credential, bearer := strings.CutPrefix(raw.Header.Get("Authorization"), "Bearer ")
+	if hook := server.takeHook(raw.Method, raw.URL.Path); hook != nil {
+		hook()
+	}
 
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
