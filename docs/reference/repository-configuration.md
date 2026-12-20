@@ -414,6 +414,62 @@ When a read was unavailable at the deadline, the summary of `timed_out` or the h
 The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
 Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks, each counted once even when it failed on the head and on the test merge, with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
 
+## Merge Stage (`github_merge` Stages)
+
+A Stage of `kind: github_merge` merges the Work Item's Change Proposal into its base branch with the Developer App.
+Like a CI gate, it runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status` indicator, and admits no Turn.
+
+```yaml
+merge:
+  kind: github_merge
+  method: squash
+  deadline: 2h
+  status: {github_label: omnigrex:merging}
+  triggers:
+    - omnigrex_event: review.approved
+  outcomes:
+    merged:
+      ends_attempt: true
+    conflicted:
+      actions:
+        - omnigrex_event: merge.conflicted
+```
+
+| Member | Contract |
+| --- | --- |
+| `method` | How the Change Proposal merges: `merge`, `squash`, or `rebase` |
+| `deadline` | How long after its activation starts the Stage waits for GitHub to compute whether the Change Proposal can merge, a duration of whole seconds from `1s` to `2h`, such as `2h` |
+| `outcomes` | `merged` and `conflicted`, each with optional `actions` and `ends_attempt` and no `kind` |
+
+A `github_merge` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
+The Stage has no activation budget, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
+
+The coordinator decides the outcome from its own read of GitHub, never from an agent.
+The Stage merges only the head that the Attempt's latest `review_approved` declaration verified, and passes that head to GitHub as the expected head, so GitHub refuses the merge if the head moved.
+It polls the Pull Request every 15 seconds until GitHub has computed whether it can merge.
+A Pull Request that conflicts with its base branch, or whose head branch is behind a base branch that requires branches to be up to date before merging, through branch protection or a ruleset, ends the Stage with `conflicted` and merges nothing.
+Behind a base branch without that requirement, the Stage merges.
+Otherwise it merges with `method` and deletes the head branch, and ends with `merged`.
+When GitHub refuses to delete the head branch, the branch stays and `merged` still follows, and its summary says the branch could not be deleted.
+The events of the outcome carry the head, so a Stage they activate may take the `change_proposal` and `event` inputs, and the summary of `conflicted` names the base branch to merge in.
+A `conflicted` event that activates a Developer Stage of the same Agent Profile as the Stage that implemented the Change Proposal continues that Stage's Agent Session, which merges the base branch in, resolves the conflicts, and publishes the resolution for CI and review again.
+
+Every other failure merges nothing and moves the Work Item to Human Handoff with its cause:
+
+- `MERGE_REFUSED` when the Attempt has no `review_approved` declaration, when GitHub refuses the merge, such as for a required check or review that branch protection still misses, or denies the Developer App permission, with GitHub's message, and when the merge can never be tried, because the Stage is missing from the Attempt's Definition snapshot or the Work Item's Issue or Change Proposal reference cannot be decoded;
+- `CHANGE_PROPOSAL_CHANGED` when the Work Item has no Change Proposal, or a poll finds the Pull Request closed, replaced, moved to another repository, retargeted, with another head branch, or with a head that moved since the approval;
+- `MERGE_TIMED_OUT` when the deadline passes while GitHub still computes whether the Pull Request can merge, or while a read fails.
+
+A GitHub read or merge that fails for now, such as a server error or a base branch that moved during the merge, only delays the decision to a later poll.
+A merge whose response was lost is found merged at the approved head by the next poll, which then deletes the head branch and ends with `merged`.
+
+On a base branch that requires approving reviews, GitHub refuses the Developer App's merge unless the Developer App may bypass that requirement; with the bypass, GitHub enforces no review for the merge, and the approved head that the Stage pins is the review gate.
+Doctor reports, as a notice that does not fail it, each rule of the default branch, classic branch protection or a ruleset, that requires approving reviews the Developer App cannot bypass when a Definition has a `github_merge` Stage, and it reports when it cannot read whether the Developer App can.
+Any bypass is accepted.
+The recommended setup keeps the approval requirement in a ruleset of its own, whose bypass list holds the Developer App with bypass mode pull requests only, so the Developer App can merge past the approvals but never push directly or skip the required checks of another ruleset.
+For classic branch protection, the Developer App goes on the list of apps allowed to bypass required pull requests.
+
+
 ## Environment
 
 | Field | Contract |

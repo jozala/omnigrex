@@ -36,7 +36,7 @@ The log also carries `ignore_failure`: the effect of an action that a Workflow D
 A Participant retention that the store cannot schedule yet, because a Turn of the Work Item has not finished, is retried every minute and never fails for good.
 An emitted event whose Stage used up its activation budget in the Attempt, or that an outcome completing the Attempt emits, logs a warning `an emitted event activated no Stage` with `work_item`, `event`, `name`, and `refusal` (`BUDGET_EXHAUSTED` or `ATTEMPT_COMPLETED`), and its `coordinator_events` row records the refusal.
 An Attempt that moves to Human Handoff logs a warning `a Work Item moved to Human Handoff; no Stage runs until a human resumes it` with `work_item`, `attempt`, `cause`, `activation`, `event`, `effect`, and `detail`, and its `coordinator_attempts` row records the same Handoff.
-The cause is `LIMIT_EXHAUSTED`, `EFFECT_FAILED`, `NO_OUTCOME`, `STEP_BUDGET_EXHAUSTED`, `PROMPT_FAILED`, `TURN_FAILED`, `MUTATIONS_UNRECONCILED`, `BLOCKED`, `CHECKS_TIMED_OUT`, `CHANGE_PROPOSAL_CHANGED`, or `CHECKS_UNREADABLE`; for a Turn that ended without a declared outcome it is classified from the Turn's technical result, which replaces the earlier no-outcome warning.
+The cause is `LIMIT_EXHAUSTED`, `EFFECT_FAILED`, `NO_OUTCOME`, `STEP_BUDGET_EXHAUSTED`, `PROMPT_FAILED`, `TURN_FAILED`, `MUTATIONS_UNRECONCILED`, `BLOCKED`, `CHECKS_TIMED_OUT`, `CHANGE_PROPOSAL_CHANGED`, `CHECKS_UNREADABLE`, `MERGE_REFUSED`, or `MERGE_TIMED_OUT`; for a Turn that ended without a declared outcome it is classified from the Turn's technical result, which replaces the earlier no-outcome warning.
 `BLOCKED` names the activation whose Turn declared an outcome of kind `blocked`, and its `detail` names the Stage, the outcome, and the declared reason.
 A Turn that ended without a declared outcome for an infrastructure cause (`TURN_FAILED`) is first retried in the same activation, up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times, and each retry logs a warning `a Turn failed for an infrastructure cause; its Turn request is retried` with `work_item`, `activation`, `turn_request`, `retry`, `limit`, and `cause`.
 The retry's Turn request is `<request>.r<n>` and records the Turn request it retries, so its operation lineage continues the failed Turn's; only the Human Handoff after the last retry carries `TURN_FAILED`.
@@ -45,9 +45,13 @@ Closing the Issue of a Work Item logs `an Issue was closed; its Work Item ended`
 Reopening it logs `an Issue was reopened; its Work Item is dormant until a binding or a human trigger starts its next Attempt` with `work_item`, and the row is `dormant`.
 `CHECKS_TIMED_OUT` names the `github_checks` activation whose deadline passed while its selected checks were incomplete, in a Stage without a `timed_out` outcome; when a read was unavailable at the deadline, its detail names that read instead of checks that did not finish.
 `CHANGE_PROPOSAL_CHANGED` names the `github_checks` activation whose Pull Request a poll found replaced, closed, merged, moved to another repository, retargeted, or with another head branch than the Change Proposal association recorded at publication; its detail says which.
+It also names the `github_merge` activation whose Work Item has no Change Proposal, or whose Pull Request a poll found changed in the same ways or with a head that moved since the Attempt's latest `review_approved` declaration.
 `CHECKS_UNREADABLE` names the `github_checks` activation whose checks the coordinator can never read: its Stage is missing from the Attempt's Definition snapshot, the Work Item has no Change Proposal, the Work Item's Subject or Change Proposal reference does not decode or records no branches, or the provider's recorded checks state of the activation does not decode.
-A `CHANGE_PROPOSAL_CHANGED` or `CHECKS_UNREADABLE` handoff is preceded by a warning `the coordinator stopped reading the checks of a Work Item` with `work_item`, `attempt`, `activation`, `stage`, and `cause`.
+`MERGE_REFUSED` names the `github_merge` activation that merged nothing because the Attempt has no `review_approved` declaration, GitHub refused the merge or denied the Developer App permission, whose message its detail quotes, or the merge can never be tried: its Stage is missing from the Attempt's Definition snapshot, or the Work Item's Subject or Change Proposal reference does not decode or records no branches.
+`MERGE_TIMED_OUT` names the `github_merge` activation whose deadline passed while GitHub still computed whether the Pull Request can merge, or while a read failed, which its detail then names.
+A `CHANGE_PROPOSAL_CHANGED`, `CHECKS_UNREADABLE`, `MERGE_REFUSED`, or `MERGE_TIMED_OUT` handoff of a polled activation is preceded by a warning `the coordinator stopped reading the checks of a Work Item` with `work_item`, `attempt`, `activation`, `stage`, and `cause`.
 When the coordinator decides the checks of a `github_checks` activation, it logs `the coordinator decided the checks of a Work Item` with `work_item`, `attempt`, `activation`, `stage`, `verdict` (`passed`, `failed`, or `timed_out`), `head`, and `failing_checks`, and the activation's `coordinator_activations` row records the outcome, its head, and its summary.
+A `github_merge` activation logs the same lines, with `verdict` `merged` or `conflicted` and no failing checks.
 A poll whose read of GitHub fails logs a warning `a read of the checks of a Work Item failed; the next poll reads them again` with `work_item`, `activation`, and `error`; the evaluation keeps waiting until its deadline.
 While an activation waits, its `checks_head`, `checks_started`, `checks_deadline`, and `checks_next_poll` columns show the head it evaluates, when that evaluation started, its deadline, and its next poll.
 Its `checks_state` column holds the provider's opaque evaluation state byte for byte as the provider wrote it, such as the GitHub provider's verified base and test merge commits and frozen required checks, and is NULL until the provider records one.
@@ -176,9 +180,9 @@ For one resource identity and classic histogram translation:
 | 6 pending categories × count and age | 12 |
 | Active turns and two unresolved-mutation gauges | 3 |
 | 4 Attempt states | 4 |
-| 11 Human Handoff causes × 5 roles | 55 |
+| 13 Human Handoff causes × 5 roles | 65 |
 | Observation failures | 1 |
-| **Application subtotal** | **237** |
+| **Application subtotal** | **247** |
 
 The calculation includes all possible outcome combinations even though attempt series appear only after observation.
 Durable categories and the observation-failure counter emit zeros when healthy and empty.
@@ -261,10 +265,10 @@ Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledg
 
 ### Extended series budget
 
-The 237-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series.
+The 247-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series and 237 before the `github_merge` Stage's two Human Handoff causes.
 This extension adds at most 476 classic series per resource: 140 coverage categories (4 Role categories × 7 mode/completeness combinations × 5 terminations), 208 usage series (16 combinations × 13), 52 finite-ceiling series (4 × 13), 72 ratio series (8 × 9), and 4 summary counters.
 The seven coverage combinations are finite/unlimited with complete/partial/unknown usage, plus unknown mode and unknown usage.
-The step-budget subtotal is **713** (237 + 476); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target below.
+The step-budget subtotal is **723** (247 + 476); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target below.
 The [prompt/tool/storage extension](#revised-bounded-series-budget) defines the current combined target.
 Termination is deliberately excluded from histogram dimensions; compare ending-category counts and correlated logs rather than individually joining aggregate histogram samples.
 Resource identity churn still multiplies retained backend series.
@@ -365,9 +369,9 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 
 ### Revised bounded series budget
 
-The existing 713 application series remain compatible.
+The existing 723 application series remain compatible.
 This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (24 MCP tools on the `mcp_server` and `mcp_client` layers, `complete_stage` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **1951** (713 + 1238), with the existing reviewed **2050 total target** allowing 99 backend metadata series, replacing the preceding 750 target.
+The combined application ceiling is **1961** (723 + 1238), with the existing reviewed **2050 total target** allowing 89 backend metadata series, replacing the preceding 750 target.
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 
