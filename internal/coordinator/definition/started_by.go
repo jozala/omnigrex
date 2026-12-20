@@ -11,8 +11,8 @@ import (
 const (
 	// memberStartedBy lists what may start a Workflow (M7-Q23).
 	memberStartedBy = "started_by"
-	// MaxPerSource bounds the max_per_source of a started_by entry.
-	MaxPerSource = 1000
+	// MaxPerSourceLimit bounds the max_per_source of a started_by entry.
+	MaxPerSourceLimit = 1000
 )
 
 // humanBindings are the started_by entries that integration providers
@@ -45,7 +45,7 @@ func startedBySchema() map[string]any {
 			},
 			"max_per_source": map[string]any{
 				"description": "How many Work Items one Source Work Item may start into this Workflow, across all its Attempts.",
-				"type":        "integer", "minimum": 1, "maximum": MaxPerSource,
+				"type":        "integer", "minimum": 1, "maximum": MaxPerSourceLimit,
 			},
 		}, "workflow", "max_per_source"),
 	}
