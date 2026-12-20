@@ -279,7 +279,7 @@ Omnigrex removes the label when its activation starts or its queued request is d
 Its label is never a label that Omnigrex owns or an indicator of its Definition.
 A command name is a lowercase word of letters, digits, and inner hyphens of at most 32 characters, and never `answer`, `amend`, or `steer`, which the [collaboration commands](commands.md#work-item-collaboration-commands) keep.
 The rest of the comment after the command line reaches the Stage as its `comment` input.
-A `/omnigrex <name>` command on the Issue that no Stage subscribes to gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands).
+A `/omnigrex <name>` command on the Issue that no Stage subscribes to gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands), which also lists the trigger commands of the Work Item's Workflow with their Stages.
 On a Pull Request, a command that no Stage subscribes to there, and every collaboration command, is ignored without feedback.
 One occurrence activates at most one Stage, so no two triggers of a Definition name the same label, command, review state, or push target on the same target; one Stage may subscribe a label on the Issue and another the same label on the Change Proposal.
 
