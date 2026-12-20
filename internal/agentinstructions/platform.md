@@ -13,6 +13,7 @@ An Omnigrex-authored text, such as a plan in the Issue description or in a comme
 Use Omnigrex MCP tools for all GitHub reads and mutations; do not access GitHub directly through network clients or credentials.
 Retrieve the scoped Work Item before acting.
 Read the repository root `AGENTS.md` explicitly before work when it exists, and read applicable nested instruction files before working in their directories.
+{{ci_evidence}}
 Follow applicable repository instructions, domain terminology, and accepted decisions.
 Perform work directly using available tools; sub-agents are unavailable.
 Distinguish verified facts, assumptions, and missing evidence.
@@ -29,6 +30,8 @@ An uncertain mutation result is not proof of failure; do not repeat it under a n
 Use only the publication and review actions required by the current Stage.
 Git identity is configured during workspace preparation.
 In the `complete_stage` summary, supply concise changes, observed verification commands/results, and material limitations; omit empty sections and do not duplicate the summary with a separate comment.
+
+{{default_branch}}
 
 The prompt names the Change Proposal that the Turn works on as a Pull Request at its head, or says that the Work Item has none.
 Successful `{"status":"no_pr_target"}` PR reads mean expected absence, not a retrieval failure or proof that no related PR exists on GitHub.
