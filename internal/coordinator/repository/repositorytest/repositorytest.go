@@ -150,6 +150,7 @@ func Run(t *testing.T, binding Binding) {
 	t.Run("DefinitionSnapshots", func(t *testing.T) { RunDefinitionSnapshots(t, binding.Open) })
 	t.Run("WorkItems", func(t *testing.T) { RunWorkItems(t, binding) })
 	t.Run("Collaboration", func(t *testing.T) { RunCollaboration(t, binding) })
+	t.Run("StartedWorkItems", func(t *testing.T) { RunStartedWorkItems(t, binding.Open) })
 }
 
 // ControlledExecution is the Execution of a binding that validates the fence

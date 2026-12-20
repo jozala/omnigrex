@@ -190,7 +190,7 @@ type Coordinator struct {
 // New validates config and returns the coordinator.
 func New(config Config) (*Coordinator, error) {
 	switch {
-	case config.Repositories.Snapshots == nil || config.Repositories.WorkItems == nil:
+	case config.Repositories.Snapshots == nil || config.Repositories.WorkItems == nil || config.Repositories.StartedWorkItems == nil:
 		return nil, errors.New("coordinator: repositories are required")
 	case len(config.Policies.Roles()) == 0 || len(config.Roles.IDs()) == 0:
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")

@@ -47,11 +47,14 @@ var (
 
 // Repositories are the coordinator's persistence ports. They share one
 // store: an Attempt may only name a Definition snapshot that Snapshots holds,
-// and WorkItems finds the waits that an answer in Collaboration ended.
+// WorkItems finds the waits that an answer in Collaboration ended, and
+// StartedWorkItems links the Work Items that a Dispatcher started to their
+// Source Work Items (M7-Q22).
 type Repositories struct {
-	Snapshots     DefinitionSnapshots
-	WorkItems     WorkItems
-	Collaboration Collaboration
+	Snapshots        DefinitionSnapshots
+	WorkItems        WorkItems
+	Collaboration    Collaboration
+	StartedWorkItems StartedWorkItems
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an

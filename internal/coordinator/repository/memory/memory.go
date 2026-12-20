@@ -19,7 +19,7 @@ import (
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
 	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, collaborations: map[string]*workItemCollaboration{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}}
+	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}}
 }
 
 type store struct {
@@ -28,6 +28,8 @@ type store struct {
 	workItems map[string]repository.WorkItem
 	// collaborations are the Work Items' collaborations by Work Item.
 	collaborations map[string]*workItemCollaboration
+	// started are the links of Started Work Items, in reservation order.
+	started []repository.StartedWorkItem
 }
 
 // snapshotStored reports whether hash is stored. Callers hold the mutex.

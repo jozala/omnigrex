@@ -33,6 +33,7 @@ import (
 func (store *Store) CoordinatorRepositories() repository.Repositories {
 	return repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
+		StartedWorkItems: coordinatorStarted{store: store},
 	}
 }
 
