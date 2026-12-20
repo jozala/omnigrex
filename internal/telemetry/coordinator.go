@@ -34,8 +34,8 @@ func (Coordinator) StartOperation(ctx context.Context, name string) (context.Con
 }
 
 // RecordHandoff counts one Human Handoff in omnigrex.coordinator.handoffs
-// by its cause and the Role of its activation: DEVELOPER, REVIEWER, or
-// PLANNER, none for an activation that runs no Turn, and unknown for any
+// by its cause and the Role of its activation: DEVELOPER, REVIEWER,
+// PLANNER, or DISPATCHER, none for an activation that runs no Turn, and unknown for any
 // other value. A cause outside the coordinator's vocabulary is no series.
 func (Coordinator) RecordHandoff(ctx context.Context, cause, role string) {
 	if !metricsActive.Load() || !slices.Contains(handoffCauses[:], cause) {

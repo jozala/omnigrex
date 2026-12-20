@@ -92,7 +92,7 @@ Each instrument exports its declared unit, such as `s` or `{attempt}`, which bac
 The Human Handoff `cause` is one of the causes the coordinator records on the Attempt, listed in the [application contract](#application-contract); the step budget is `STEP_BUDGET_EXHAUSTED`.
 The `role` is the Role bound to the Handoff's Stage: the Stage whose activation budget a `LIMIT_EXHAUSTED` Handoff names, and otherwise the Stage of the activation the Handoff names.
 An Attempt records the Role of each agent Stage's Agent Profile at its commit when it starts, so counting a Handoff reads nothing from GitHub.
-The value is `DEVELOPER`, `REVIEWER`, or `PLANNER`, `none` for a Stage that runs no Turn, such as a `github_checks` Stage, and `unknown` for any other Role.
+The value is `DEVELOPER`, `REVIEWER`, `PLANNER`, or `DISPATCHER`, `none` for a Stage that runs no Turn, such as a `github_checks` Stage, and `unknown` for any other Role.
 A duplicate delivery of a Turn result never counts a Handoff again, a write that failed counts nothing until its retry, and a write whose commit outcome is unknown may lose its count but never counts it twice.
 Workflow and Stage names, repositories, Issues, and Work Items are never metric attributes; the Human Handoff warning log names the Work Item and its activation.
 
@@ -227,7 +227,7 @@ The owned budget module remains the only iteration counter; failed/cancelled req
 | `omnigrex.agent_turn.budget_observations` | Counter / `{turn}` | Same plus `termination` | Usage coverage and runtime ending, including unknown usage. |
 | `omnigrex.agent_turn.budget_summary` | Counter / `{turn}` | `role` | Summary-only entry, independent of completion verdict. |
 
-Role is `DEVELOPER`, `REVIEWER`, `PLANNER`, or `unknown`, never a Profile name.
+Role is `DEVELOPER`, `REVIEWER`, `PLANNER`, `DISPATCHER`, or `unknown`, never a Profile name.
 Budget mode is `finite`, `unlimited`, or `unknown`; completeness is `complete`, `partial`, or `unknown`.
 Unknown usage produces a coverage counter but no synthetic zero usage or ratio; known finite configuration can still produce a ceiling value.
 Unlimited budgets expose actual usage without a fabricated ceiling or utilization.

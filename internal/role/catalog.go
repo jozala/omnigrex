@@ -18,6 +18,10 @@ const (
 	Developer ID = "DEVELOPER"
 	Reviewer  ID = "REVIEWER"
 	Planner   ID = "PLANNER"
+	// Dispatcher manages Work Items on the human's behalf (M7-Q18, Q19):
+	// in M7 it starts them through create_work_item and never writes to the
+	// repository.
+	Dispatcher ID = "DISPATCHER"
 )
 
 // Metadata describes a Role without owning subsystem-specific behavior.
@@ -61,6 +65,7 @@ func BuiltinCatalog() Catalog {
 		{ID: Developer, DisplayName: "Developer", Description: "Implements and revises the Change Proposal."},
 		{ID: Reviewer, DisplayName: "Reviewer", Description: "Evaluates the current Change Proposal."},
 		{ID: Planner, DisplayName: "Planner", Description: "Investigates and discusses requirements and technical plans without authorizing implementation."},
+		{ID: Dispatcher, DisplayName: "Dispatcher", Description: "Manages Work Items on the human's behalf."},
 	})
 	if err != nil {
 		panic(err)

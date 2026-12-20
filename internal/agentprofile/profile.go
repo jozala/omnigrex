@@ -264,8 +264,11 @@ func ValidatePiPermissions(policy role.Policy, permissions map[string]Permission
 		default:
 			return fmt.Errorf("%w: unsupported Pi local tool", ErrInvalidProfile)
 		}
-		if action != Allow && action != Deny || !policy.AllowFileEdits && action == Allow && (tool == "edit" || tool == "write") {
+		if action != Allow && action != Deny {
 			return fmt.Errorf("%w: invalid Pi Role permission", ErrInvalidProfile)
+		}
+		if !policy.AllowFileEdits && action == Allow && (tool == "edit" || tool == "write") {
+			return fmt.Errorf("%w: Role %s edits no files, so its Profile may not allow the Pi local tool %s", ErrInvalidProfile, policy.Role, tool)
 		}
 	}
 	return nil

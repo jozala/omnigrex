@@ -32,7 +32,7 @@ func NewAgentTurnObserver(role string, configured *stepbudget.Limit, downstream 
 }
 func budgetRole(role string) string {
 	switch role {
-	case "DEVELOPER", "REVIEWER", "PLANNER":
+	case "DEVELOPER", "REVIEWER", "PLANNER", "DISPATCHER":
 		return role
 	default:
 		return "unknown"
