@@ -1,0 +1,35 @@
+---
+status: accepted
+date: 2026-12-20
+decision-makers: [Mariusz]
+---
+# Merge Change Proposals through a `github_merge` Stage
+
+## Context
+An autonomous milestone stalls when a human must merge every slice, because later slices depend on earlier ones.
+Omnigrex had no merge capability, and a merge conflict needs an agent to resolve it, which an action cannot route to.
+Mariusz settled merging in the M7 design review (M7-Q5, Q25 to Q27, Q74, Q79), amending an earlier idea of a merge action (M7-Q3).
+
+## Decision
+A `github_merge` Stage kind, decided by the coordinator like `github_checks`, merges the Work Item's Change Proposal with the Developer App.
+It merges only the head that the Attempt's latest `review_approved` declaration verified and passes that SHA to GitHub as the expected head.
+It polls GitHub's mergeability within a `deadline`; a conflict, or a branch behind a base that requires up-to-date branches, gives the outcome `conflicted`, and a merge gives `merged`.
+Every other failure hands off with its cause.
+The merge method is a required member, and the head branch is deleted after the merge.
+In the `slice` template, `conflicted` starts a Developer Stage that continues the implementing Agent Session, and the resolved head goes through CI and both reviews again.
+
+## Rationale
+A Stage has outcomes, budgets, and events, so a conflict can return to an agent and the loop stays bounded; an action can only retry or hand off.
+Pinning the approved head means nothing unreviewed is merged, whatever was pushed after the approval.
+The Developer App already has the permissions to merge, so doctor's exact permission check is unchanged.
+A resolved conflict can change behavior or tests, so it is reviewed like any other new head.
+Giving the Reviewer App write access so GitHub counts its approval was rejected: it widens that App against [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md), App approvals counting is undocumented, and Side Pull Requests have no reviewer.
+
+## Consequences
+Branch protection still applies, and a merge it refuses hands off.
+Where approving reviews are required, the Developer App needs a bypass, so the pinned approved head, not GitHub, enforces review; doctor reports only a missing bypass, and the guide recommends a pull-requests-only bypass of an approvals-only ruleset.
+An orchestrator bug or a leaked Developer App key could then merge unreviewed work there, as already on branches without required approvals.
+The `CHANGE_PROPOSAL_CHANGED` and merged-work rules still end a Work Item whose Change Proposal merged.
+
+## Links
+[M7 plan](../plans/m7-dispatcher.md), [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md).
