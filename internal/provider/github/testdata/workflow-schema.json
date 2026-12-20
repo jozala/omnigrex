@@ -480,7 +480,7 @@
           "type": "integer"
         },
         "on_limit_exhausted": {
-          "description": "The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19).",
+          "description": "The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19); an omnigrex_event among them instead starts its subscribing Stage, once per Attempt, without a Human Handoff (M7-Q39).",
           "items": {
             "$ref": "#/$defs/action"
           },
