@@ -13,6 +13,7 @@ The new Attempt restarts the Stage that reported it was blocked, or that was run
 The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.
 If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
 A restarted CI gate evaluates the checks of the pull request's current head anew.
+A restarted merge Stage merges the head that the Reviewer approved, even when the approval came in an earlier Attempt, as long as no later review requested changes; see [Merge handoffs](#merge-handoffs).
 A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
 If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/issue-<number>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.
@@ -61,6 +62,8 @@ Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED
 | Review or CI-repair budget exhausted, incomplete CI evidence at deadline, or a Change Proposal requiring human judgment | Project maintainer |
 | Invalid Agent Profile, missing skill, or unsupported repository environment | [Repository owner](../repository-owners/troubleshooting.md) |
 | Provider access, GitHub App permissions, missing images, storage, or runtime failure | [Operator](../operators/troubleshooting.md) |
+| A merge Stage refused by branch protection or a ruleset, such as a missing approvals bypass of the Developer App | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
+| A merge Stage whose pull request moved, conflicted, or was closed after the review | Project maintainer |
 
 ## Reactivate after resolving the cause
 
@@ -89,3 +92,13 @@ Check the checks of the Pull Request's head and the repository's required checks
 A budget handoff after CI repairs means the Developer repaired failing checks as often as the Workflow allows in one Attempt.
 Inspect the failures before deciding whether to repair manually or resume with a fresh budget.
 Late CI completion alone does not resume the work.
+
+## Merge handoffs
+
+A merge Stage merges only the head that the Reviewer approved, so it hands off rather than merge anything else.
+`MERGE_REFUSED` quotes why: no approval to merge, or GitHub's message when it refused the merge or denied the Developer App permission.
+On a default branch that requires approving reviews, the usual fix is the Developer App's approvals bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes, which doctor also reports when it is missing.
+After the repository owner fixed it, `omnigrex:run` restarts the merge Stage, which merges the approved head without another review.
+`CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, retargeted, or merged at another head, or that its head moved since the approval, so a new review must approve the new head before anything merges.
+`MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read kept failing; check the pull request on GitHub, then resume.
+A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.
