@@ -57,6 +57,10 @@ A queued activation that ends without running logs `a queued activation ended wi
 When the coordinator records a declaration of kind `plan_published`, it logs `the coordinator recorded a plan revision of a Work Item` with `work_item`, `attempt`, `activation`, `stage`, `outcome`, `plan_revision` (`P1`, `P2`, and so on), and `investigated_commit`, the default-branch commit the Planner's Turn investigated.
 The activation's `coordinator_activations` row records the same values in `plan_revision`, as a number, and `investigated_commit`.
 This log and these columns are the only places the plan revision and the investigated commit appear, since no action shows them on GitHub.
+When a Dispatcher's `create_work_item` binds a Started Work Item, the coordinator logs `the coordinator started a Work Item from its Source Work Item` with `work_item`, `source_work_item`, `key`, and `workflow`.
+The `coordinator_started_work_items` table holds one row per Source Work Item and key, with the Workflow, the title, the SHA-256 of the call's content, and the reservation time.
+A reserved key whose Issue was not yet created and linked has NULL `work_item_id` and `subject`; the row records them once, when the call records its Started Work Item, and never changes after that.
+A row whose `work_item_id` names no row of `coordinator_work_items` is a Started Work Item whose binding a call has not finished yet; a `create_work_item` call again with the same key and content finishes it.
 A resume or reactivation logs `a Work Item started a new Attempt` with `work_item`, `attempt`, `stage`, and `activation`.
 A reactivating review or push whose revision is no longer the Change Proposal head logs `a reactivation by a stale revision started no Attempt` with `work_item`, `stage`, `revision`, and `head`.
 When the labels an earlier Attempt projected cannot be read, a warning `the labels an earlier Attempt projected were not read; the projection leaves them alone` names `attempt` and `error`, and the latest Attempt is projected regardless.
@@ -366,7 +370,7 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 ### Revised bounded series budget
 
 The existing 713 application series remain compatible.
-This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (24 MCP tools on the `mcp_server` and `mcp_client` layers, `complete_stage` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
+This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (at most 24 MCP tools on the `mcp_server` and `mcp_client` layers, of which the current vocabulary has 23, `complete_stage` and `create_work_item` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
 The combined application ceiling is **1951** (713 + 1238), with the existing reviewed **2050 total target** allowing 99 backend metadata series, replacing the preceding 750 target.
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.

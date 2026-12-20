@@ -37,7 +37,8 @@ The development Workflow starts on the new Issue, and its Developer reads the wh
 The input names the new Issue as opened by Omnigrex, and the development Workflow's agent Stages name the Issue description as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
 A Workflow of your own that you bind to a Planned Issue needs the same instruction, since the Role guidance otherwise treats text that Omnigrex wrote as context.
 
-Omnigrex cannot add a binding label itself, since it ignores the events that it causes, so a Definition that names `omnigrex:workflow:<name>` in the `labels` of a `github_issue_create` action or in a label action fails to load.
+A `github_issue_create` action or a label action cannot add a binding label, since Omnigrex ignores the events that it causes, so a Definition that names `omnigrex:workflow:<name>` in the `labels` of a `github_issue_create` action or in a label action fails to load.
+To create Issues that start a Workflow without a human's label, use a Dispatcher Stage and [Started Work Items](../reference/repository-configuration.md#started-work-items), which Omnigrex binds directly.
 
 ## Change the Definition
 

@@ -2,7 +2,7 @@
 
 Choose a guide by the responsibility you have right now.
 The same person may use several guides.
-These audiences are distinct from the Developer, Reviewer, and Planner agent [Roles](../CONTEXT.md#agents).
+These audiences are distinct from the Developer, Reviewer, Planner, and Dispatcher agent [Roles](../CONTEXT.md#agents).
 
 | Audience | You are here to… | First outcome |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ This revision is part of the Omnigrex 2.0 cutover from the legacy code-defined W
 The legacy coordinator has been removed: its Stage graph, label management, planning, and Workflow-specific MCP tools are gone.
 Planning returns as an ordinary configured Stage, as described below.
 The configurable coordinator runs the agent Stages of a repository Workflow.
-A Workflow Definition `.omnigrex/workflows/<name>.yaml` on the default branch, validated against the schema that [`omnigrex workflow-schema`](reference/commands.md#workflow-schema) writes, binds an Issue when a maintainer adds the label `omnigrex:workflow:<name>`.
+A Workflow Definition `.omnigrex/workflows/<name>.yaml` on the default branch, validated against the schema that [`omnigrex workflow-schema`](reference/commands.md#workflow-schema) writes, binds an Issue when a maintainer adds the label `omnigrex:workflow:<name>`, or when a Dispatcher Stage starts it as a [Started Work Item](reference/repository-configuration.md#started-work-items) and its `started_by` admits that.
 The coordinator then starts an Attempt on the Definition snapshot, runs the Stage that `workflow.started` activates as one Turn of its Agent Profile, and records the outcome the Turn declares through `complete_stage`.
 An outcome's `omnigrex_event` action activates the Stage that subscribes to the event, such as a Reviewer Stage that declares `review_approved` or `review_changes_requested` after its native review of the Change Proposal's current head, and a fix Stage of the Developer Profile that continues the Developer's Agent Session.
 Outcome and `on_start` actions add or remove Issue labels, post Issue comments, replace the Issue description, or create an Issue, in order, and the Definition's [state indicators](reference/repository-configuration.md#state-indicators) show the active Stage and the Attempt's state as Issue labels.
@@ -36,7 +36,7 @@ Each Stage activates at most `max_activations_per_attempt` times per Attempt, on
 A [`github_checks` Stage](reference/repository-configuration.md#ci-gate-github_checks-stages) gates the Workflow on the checks of the Change Proposal head: the coordinator polls the selected checks itself, runs no Turn while it waits, and decides the outcome `passed`, `failed`, or `timed_out`.
 An exhausted budget, an effect that fails for good, a Turn that ends without a declared outcome, a CI deadline without a `timed_out` outcome, a Change Proposal that changed under the CI gate, or checks that can never be read moves the Work Item to Human Handoff: no Stage runs any more, the Issue gets the Definition's `human_handoff` indicator, if it declares one, and the Workflow's `on_handoff` actions run once.
 A label that does not bind is removed with one explanatory comment.
-A Developer, Reviewer, or Planner Stage that defines a `needs_human_input` outcome can ask the humans of the Issue a question and wait for the answer in the same Stage; see [clarification and steering](users/clarification.md).
+A Developer, Reviewer, Planner, or Dispatcher Stage that defines a `needs_human_input` outcome can ask the humans of the Issue a question and wait for the answer in the same Stage; see [clarification and steering](users/clarification.md).
 A Stage can also subscribe to human triggers: an Issue label a person adds, an `/omnigrex <name>` Issue comment, a native review of the Change Proposal, or a push to it, each fired only by an actor whose repository role meets the trigger's policy; see [Workflow triggers](reference/repository-configuration.md#workflow-triggers).
 One activation runs at a time per Work Item, and later requests queue behind it in order.
 After an outcome that neither emits an event nor ends the Attempt, the Attempt is idle until a human trigger starts its next Stage, and the Definition's [`idle` indicator](reference/repository-configuration.md#state-indicators) shows it.

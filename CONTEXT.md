@@ -50,7 +50,7 @@ _Avoid_: Plan version, checkpoint, requirements brief
 
 **Planned Issue**:
 A new Issue that a `github_issue_create` action created from a Work Item's Issue, whose body holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text; the two Issues link each other.
-It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the source Work Item never moves to it.
+It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
 _Avoid_: Child Issue, sub-issue, moved Work Item
 
 **Source Work Item**:

@@ -7,6 +7,7 @@
 Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` child of `.omnigrex/team/` on the default branch.
 Development uses `DEVELOPER` and `REVIEWER`.
 Planning uses `PLANNER`, for the planning Stage of the [planned-development Workflow](planning-workflow.md), of the [new-Issue planning](new-issue-planning.md) template, or of your own Workflow Definition; see [planning](../users/planning.md).
+Starting Work Items from a Source Work Item uses `DISPATCHER`, for a Stage of your own Workflow Definition whose outcomes are of kind `done`, `needs_human_input`, or `blocked` and whose agent calls `create_work_item`; see [Started Work Items](../reference/repository-configuration.md#started-work-items).
 The filename is arbitrary; front matter defines Profile identity and Role.
 A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, for example a quick and a thorough Reviewer named by different Stages.
@@ -38,6 +39,7 @@ Explain blockers clearly and report the verification actually performed.
 Choose a provider/model supported by the selected Pi image and deployment credentials.
 The example is not a provider/model allowlist.
 For the Reviewer, use a distinct `name`, `role: REVIEWER`, and deny or omit `edit` and `write`.
+For the Dispatcher, use `role: DISPATCHER` and deny or omit `edit` and `write` too: discovery rejects a Reviewer or Dispatcher Profile that allows either.
 Give each Profile the reading, shell, and skill permissions its repository procedures need.
 
 See the [field reference](../reference/repository-configuration.md#agent-profiles) for validation, optional thinking levels, and supported local permissions.
