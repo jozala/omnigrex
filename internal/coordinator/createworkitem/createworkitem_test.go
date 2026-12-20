@@ -1,0 +1,158 @@
+package createworkitem_test
+
+// create_work_item checks a call's key and body before it reaches the
+// coordinator, renders a refusal again from its durable record, tells the
+// agent to call again after a failure past the reservation, and reconciles
+// a lost execution from the coordinator's links (M7-Q6, Q22).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+)
+
+type fakeProvider struct{}
+
+func (fakeProvider) ValidateInvocation(mcp.Invocation, mcp.ToolDefinition) error { return nil }
+func (fakeProvider) WorkItem(mcp.ToolScope) string                               { return "work-item-1" }
+
+// fakePorts answers CreateWorkItem with err, or else the Started Work Item
+// of the request, and StartedWorkItem from started.
+type fakePorts struct {
+	err      error
+	requests []createworkitem.Request
+	started  map[string]createworkitem.Started
+}
+
+func (ports *fakePorts) CreateWorkItem(_ context.Context, request createworkitem.Request) (createworkitem.Started, error) {
+	ports.requests = append(ports.requests, request)
+	if ports.err != nil {
+		return createworkitem.Started{}, ports.err
+	}
+	return createworkitem.Started{Key: request.Key, Workflow: request.Workflow, WorkItem: "Issue #2"}, nil
+}
+
+func (*fakePorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
+
+func (ports *fakePorts) StartedWorkItem(_ context.Context, key string) (createworkitem.Started, bool, error) {
+	started, found := ports.started[key]
+	return started, found, nil
+}
+
+func capability(t *testing.T) mcp.Capability {
+	t.Helper()
+	tool, err := createworkitem.New(fakeProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool
+}
+
+func invocation(t *testing.T, ports *fakePorts, arguments map[string]any) mcp.Invocation {
+	t.Helper()
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mcp.Invocation{
+		Name: createworkitem.ToolName, Arguments: encoded, Class: mcp.MutationTool, OperationID: "operation-1", Ports: ports,
+		Mutation: mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: "work-item-1"},
+	}
+}
+
+func arguments(key, body string) map[string]any {
+	return map[string]any{"operation_id": "operation-1", "key": key, "workflow": "slice", "title": "S1: Slice\u0007 one ", "body": body, "labels": []string{"slice-work"}}
+}
+
+func TestExecuteStripsControlCharactersAndReportsTheStartedWorkItem(t *testing.T) {
+	ports := &fakePorts{}
+	result, err := capability(t).Execute(t.Context(), invocation(t, ports, arguments("S1", "Line one\r\n\tLine two\u0000")))
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if want := `{"key":"S1","workflow":"slice","work_item":"Issue #2"}`; string(result) != want {
+		t.Errorf("Execute() = %s, want %s", result, want)
+	}
+	if request := ports.requests[0]; request.Title != "S1: Slice one" || request.Body != "Line one\n\tLine two" {
+		t.Errorf("the request's title and body = %q, %q, want them without control characters but line feeds and tabs", request.Title, request.Body)
+	}
+}
+
+func TestExecuteRejectsAKeyOutsideItsPattern(t *testing.T) {
+	for _, key := range []string{"-S1", "S 1", "S1/2", "Ś1", strings.Repeat("k", 65)} {
+		ports := &fakePorts{}
+		if _, err := capability(t).Execute(t.Context(), invocation(t, ports, arguments(key, "Body."))); !errors.Is(err, mcp.ErrInvalidInvocation) {
+			t.Errorf("Execute() with the key %q error = %v, want ErrInvalidInvocation", key, err)
+		}
+		if len(ports.requests) != 0 {
+			t.Errorf("Execute() with the key %q reached the coordinator", key)
+		}
+	}
+}
+
+// replayed returns the message that an identical retry renders from the
+// durable record of err.
+func replayed(t *testing.T, tool mcp.Capability, err error) string {
+	t.Helper()
+	message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(err.Error())
+	if !known {
+		t.Fatalf("FailureRecordMessage(%q) is unknown", err.Error())
+	}
+	return message
+}
+
+func TestExecuteRefusesALongBodyBeforeTheCoordinator(t *testing.T) {
+	ports := &fakePorts{}
+	tool := capability(t)
+	_, err := tool.Execute(t.Context(), invocation(t, ports, arguments("S1", strings.Repeat("a", createworkitem.MaxBodyLength+1))))
+	var failure mcp.MutationFailure
+	if !errors.As(err, &failure) || !strings.Contains(failure.ToolMessage(), "bytes") {
+		t.Fatalf("Execute() error = %v, want a refusal that names the limit in bytes", err)
+	}
+	if len(ports.requests) != 0 {
+		t.Error("a body over the limit reached the coordinator")
+	}
+	if message := replayed(t, tool, err); message != failure.ToolMessage() {
+		t.Errorf("the replayed message = %q, want %q", message, failure.ToolMessage())
+	}
+}
+
+func TestExecuteClassifiesTheCoordinatorsFailures(t *testing.T) {
+	tool := capability(t)
+	refused := createworkitem.Refusal{Reason: "the label omnigrex:run is one that Omnigrex owns"}
+	_, err := tool.Execute(t.Context(), invocation(t, &fakePorts{err: refused}, arguments("S1", "Body.")))
+	var failure mcp.MutationFailure
+	if !errors.As(err, &failure) || !strings.Contains(failure.ToolMessage(), refused.Reason) || replayed(t, tool, err) != failure.ToolMessage() {
+		t.Errorf("Execute() of a refusal error = %v, want the refusal with its reason, rendered again from its record", err)
+	}
+	_, err = tool.Execute(t.Context(), invocation(t, &fakePorts{err: errors.New("GitHub answered 502")}, arguments("S1", "Body.")))
+	if !errors.As(err, &failure) || strings.Contains(err.Error(), "502") || !strings.Contains(failure.ToolMessage(), "same key") || replayed(t, tool, err) != failure.ToolMessage() {
+		t.Errorf("Execute() of a failure error = %v, want the fixed message that tells the agent to call again with the same key", err)
+	}
+	_, err = tool.Execute(t.Context(), invocation(t, &fakePorts{err: context.Canceled}, arguments("S1", "Body.")))
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Execute() of a cancelled call error = %v, want the cancellation, which leaves the call unresolved", err)
+	}
+}
+
+func TestReconcileMutationReadsTheCoordinatorsLinks(t *testing.T) {
+	tool := capability(t).(mcp.MutationReconciler)
+	ports := &fakePorts{started: map[string]createworkitem.Started{"S1": {Key: "S1", Workflow: "slice", WorkItem: "Issue #2"}}}
+	call := invocation(t, ports, arguments("S1", "Body."))
+	reservation := mcp.MutationReservation{ID: call.OperationID, Metadata: call.Mutation}
+	reconciled, err := tool.ReconcileMutation(t.Context(), call, reservation)
+	if err != nil || reconciled.Disposition != mcp.ReconciliationFound || string(reconciled.Result) != `{"key":"S1","workflow":"slice","work_item":"Issue #2"}` {
+		t.Errorf("ReconcileMutation() of a started key = (%+v, %v), want FOUND with the result", reconciled, err)
+	}
+	call = invocation(t, ports, arguments("S2", "Body."))
+	reconciled, err = tool.ReconcileMutation(t.Context(), call, reservation)
+	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {
+		t.Errorf("ReconcileMutation() of a key without a Started Work Item = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
+	}
+}

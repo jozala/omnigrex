@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -29,7 +30,8 @@ func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 // Tools are the coordinator's own MCP tools beside the GitHub group of
 // github: complete_stage, through which every Turn declares its Stage
 // outcome (Q5) and which observes the Change Proposal evidence through
-// github, and the clarification group, through which a Stage asks a human
+// github, create_work_item, through which a Dispatcher starts Work Items
+// (M7-Q13), and the clarification group, through which a Stage asks a human
 // on the Work Item's Issue, reads what was asked and answered, assesses the
 // delivered answers, and resolves its rounds (decision 0055). The
 // clarification group publishes on GitHub through github, and its Turn
@@ -42,11 +44,15 @@ func Tools(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if err != nil {
 		return nil, err
 	}
+	create, err := createworkitem.New(stageEvidence{github: github})
+	if err != nil {
+		return nil, err
+	}
 	group, err := clarification.Capabilities(clarification.Config{Channel: github, BindRequestDefinition: clarification.BindQuestionLimit})
 	if err != nil {
 		return nil, err
 	}
-	tools := []mcp.Capability{stage}
+	tools := []mcp.Capability{stage, create}
 	for _, name := range []string{mcp.ToolRequestClarification, mcp.ToolGetCollaborationRecord, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification} {
 		tools = append(tools, group[name])
 	}
@@ -59,7 +65,10 @@ type stageEvidence struct {
 	github *mcpgithub.Provider
 }
 
-var _ completestage.Provider = stageEvidence{}
+var (
+	_ completestage.Provider  = stageEvidence{}
+	_ createworkitem.Provider = stageEvidence{}
+)
 
 func (evidence stageEvidence) ValidateInvocation(invocation mcp.Invocation, tool mcp.ToolDefinition) error {
 	return evidence.github.ValidateInvocation(invocation, tool)

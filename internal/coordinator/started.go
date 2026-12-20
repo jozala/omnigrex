@@ -1,0 +1,233 @@
+package coordinator
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// CreateWorkItem starts the Work Item of a create_work_item call of the
+// Turn, whose Work Item is its Source Work Item (M7-Q13, Q22): it admits
+// the call only while the Turn's activation runs it, and the Work Item is
+// started with the Turn's secrets left out of what it publishes (LL3).
+func (ports turnPorts) CreateWorkItem(ctx context.Context, request createworkitem.Request) (createworkitem.Started, error) {
+	if err := ports.AdmitTurnMutation(ctx); err != nil {
+		return createworkitem.Started{}, err
+	}
+	coordinator := ports.coordinator
+	source, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
+	if err != nil {
+		return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
+	}
+	return coordinator.startWorkItem(ctx, source, request, ports.turnSecrets())
+}
+
+// StartedWorkItem returns the Work Item that the Turn's Work Item started
+// under key.
+func (ports turnPorts) StartedWorkItem(ctx context.Context, key string) (createworkitem.Started, bool, error) {
+	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, key)
+}
+
+// StartedWorkItem returns the Work Item that the recovered Turn's Work Item
+// started under key.
+func (ports recoveryPorts) StartedWorkItem(ctx context.Context, key string) (createworkitem.Started, bool, error) {
+	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, key)
+}
+
+// startWorkItem starts the Work Item of request from source (M7 plan
+// section 3.2). The same key with the same content is the same Started
+// Work Item, and with other content the call is refused (M7-Q6). Before it
+// creates anything, it checks the target Workflow on the default branch:
+// one that is missing, whose started_by does not admit the source's
+// Workflow, whose max_per_source the source reached, or for which the
+// provider refuses the labels or the body is refused with the reason
+// (M7-Q22, Q23, Q49). It then reserves the key, has the provider create
+// and link the subject, records it on the link, and binds the Work Item
+// directly at the default-branch commit it checked, starting its first
+// Attempt at the Stage of workflow.started (M7-Q13). The binding passes
+// through no label event, so Omnigrex still ignores the events it causes
+// (M7-Q41). A call with a reserved key looks for the subject an earlier
+// call created and finishes its binding, so a crash or a lost response
+// leaves no unbound subject and never creates a second (M7-Q6). Only the
+// first call of a key is checked against started_by and max_per_source:
+// a call again finishes what was admitted.
+func (coordinator *Coordinator) startWorkItem(ctx context.Context, source repository.WorkItem, request createworkitem.Request, secrets []string) (createworkitem.Started, error) {
+	links := coordinator.config.Repositories.StartedWorkItems
+	content, err := startContent(request)
+	if err != nil {
+		return createworkitem.Started{}, err
+	}
+	link, err := links.Get(ctx, source.ID, request.Key)
+	reserved := err == nil
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return createworkitem.Started{}, err
+	}
+	if reserved && (link.Workflow != request.Workflow || link.Content != content) {
+		return createworkitem.Started{}, changedContent(link)
+	}
+	if link.Started() {
+		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
+			return coordinator.started(link)
+		} else if !errors.Is(err, repository.ErrNotFound) {
+			return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
+		}
+	}
+	reads, err := coordinator.reads(ctx, "", referenceOf(source))
+	if err != nil {
+		return createworkitem.Started{}, err
+	}
+	set, err := coordinator.definitions.Load(ctx, reads)
+	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
+		return createworkitem.Started{}, createworkitem.Refusal{Reason: definition.LoadFailure(err)}
+	}
+	if err != nil {
+		return createworkitem.Started{}, fmt.Errorf("load the Workflow Definitions: %w", err)
+	}
+	target, found := set.Definition(request.Workflow)
+	if !found {
+		return createworkitem.Started{}, createworkitem.Refusal{
+			Reason: fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s", set.CommitSHA(), request.Workflow, definition.Directory),
+		}
+	}
+	if !link.Started() {
+		start := integration.WorkItemStart{
+			Source: referenceOf(source), Key: request.Key, Definition: target, Labels: request.Labels,
+			Title: coordinator.redact(request.Title, secrets...), Body: coordinator.redact(request.Body, secrets...),
+		}
+		limit, admitted := target.MaxPerSource(source.Workflow)
+		if !reserved && !admitted {
+			return createworkitem.Started{}, createworkitem.Refusal{Reason: fmt.Sprintf(
+				"the started_by of the Workflow `%s` does not admit the Workflow `%s`, so a Dispatcher of `%s` may not start it", request.Workflow, source.Workflow, source.Workflow)}
+		}
+		if reason := coordinator.config.Provider.CheckStart(start); reason != "" {
+			return createworkitem.Started{}, createworkitem.Refusal{Reason: reason}
+		}
+		if !reserved {
+			stored, first, err := links.Reserve(ctx, repository.StartedWorkItem{
+				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: request.Title, Content: content, Reserved: coordinator.config.Now(),
+			}, limit)
+			if errors.Is(err, repository.ErrStartLimit) {
+				return createworkitem.Started{}, createworkitem.Refusal{Reason: fmt.Sprintf(
+					"this Work Item already started %d Work Items into the Workflow `%s`, the limit that max_per_source in its started_by sets", limit, request.Workflow)}
+			}
+			if err != nil {
+				return createworkitem.Started{}, fmt.Errorf("reserve the Started Work Item %s: %w", request.Key, err)
+			}
+			if !first {
+				// A concurrent call reserved the key first.
+				if stored.Workflow != request.Workflow || stored.Content != content {
+					return createworkitem.Started{}, changedContent(stored)
+				}
+				start.Reserved = stored.Reserved
+			}
+			link = stored
+		} else {
+			start.Reserved = link.Reserved
+		}
+		reference, err := coordinator.config.Provider.StartWorkItem(ctx, start)
+		if err != nil {
+			return createworkitem.Started{}, fmt.Errorf("start the Work Item %s: %w", request.Key, err)
+		}
+		if link, err = links.Start(ctx, source.ID, request.Key, string(reference.ID), reference.Subject); err != nil {
+			return createworkitem.Started{}, fmt.Errorf("record the Started Work Item %s: %w", request.Key, err)
+		}
+	}
+	if err := coordinator.bindStarted(ctx, set, target, link); err != nil {
+		return createworkitem.Started{}, err
+	}
+	return coordinator.started(link)
+}
+
+// startContent is the SHA-256 of the content of a Started Work Item, which
+// a call again under its key must repeat (M7-Q6): its Workflow, title,
+// body, and labels, in any order.
+func startContent(request createworkitem.Request) (string, error) {
+	labels := slices.Clone(request.Labels)
+	slices.Sort(labels)
+	encoded, err := json.Marshal(struct {
+		Workflow string   `json:"workflow"`
+		Title    string   `json:"title"`
+		Body     string   `json:"body"`
+		Labels   []string `json:"labels"`
+	}{request.Workflow, request.Title, request.Body, labels})
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// changedContent refuses a call whose key names a Started Work Item of other
+// content (M7-Q6).
+func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
+	return createworkitem.Refusal{Reason: fmt.Sprintf(
+		"the key `%s` already names the Work Item \"%s\" started into the Workflow `%s` with another Workflow, title, body, or labels; "+
+			"call again with its original content to get it, or start other work under a new key", link.Key, link.Title, link.Workflow)}
+}
+
+// bindStarted binds the Started Work Item of link to target, a Definition
+// of set, unless it is bound already, starting its first Attempt at the
+// Stage of workflow.started (M7-Q13). Its effects run with the effect
+// worker, as those of any Work Item that a change left due.
+func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) error {
+	workItems := coordinator.config.Repositories.WorkItems
+	if _, err := workItems.Get(ctx, link.WorkItem); err == nil {
+		return nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
+	}
+	start, err := coordinator.firstAttempt(ctx, set, target)
+	if err != nil {
+		return err
+	}
+	item := repository.WorkItem{ID: link.WorkItem, Subject: link.Subject, Workflow: target.Name()}
+	start.begin(&item, coordinator.config.Now())
+	skipped, err := coordinator.settleTargets(ctx, &item)
+	if err != nil {
+		return err
+	}
+	created, err := workItems.Create(ctx, item)
+	if errors.Is(err, repository.ErrExists) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create Work Item %s: %w", item.ID, err)
+	}
+	coordinator.config.Logger.InfoContext(ctx, "the coordinator started a Work Item from its Source Work Item",
+		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow)
+	coordinator.logSkipped(ctx, created.ID, skipped)
+	coordinator.logChange(ctx, repository.WorkItem{}, created)
+	return nil
+}
+
+// started reports the Started Work Item of link.
+func (coordinator *Coordinator) started(link repository.StartedWorkItem) (createworkitem.Started, error) {
+	name, err := coordinator.config.Provider.NameSubject(link.Subject)
+	if err != nil {
+		return createworkitem.Started{}, err
+	}
+	return createworkitem.Started{Key: link.Key, Workflow: link.Workflow, WorkItem: name}, nil
+}
+
+// startedWorkItem returns the Work Item that source started under key, once
+// the link records it.
+func (coordinator *Coordinator) startedWorkItem(ctx context.Context, source, key string) (createworkitem.Started, bool, error) {
+	link, err := coordinator.config.Repositories.StartedWorkItems.Get(ctx, source, key)
+	if errors.Is(err, repository.ErrNotFound) {
+		return createworkitem.Started{}, false, nil
+	}
+	if err != nil || !link.Started() {
+		return createworkitem.Started{}, false, err
+	}
+	started, err := coordinator.started(link)
+	return started, err == nil, err
+}

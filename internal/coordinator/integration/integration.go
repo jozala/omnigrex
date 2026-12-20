@@ -27,6 +27,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -617,6 +618,36 @@ type Provider interface {
 	// refuses a reservation of one of the provider's own tools that the
 	// recovered scope does not admit.
 	Recovery(turn TurnRecovery) (mcp.MutationRecovery, error)
+	// CheckStart returns why the provider refuses a Started Work Item
+	// before anything is created (M7-Q22): a label that Omnigrex owns or
+	// that is an indicator of the started Workflow's Definition, or a body
+	// that would not publish whole beside the subject's own text, sized at
+	// its largest; "" when it would publish.
+	CheckStart(start WorkItemStart) string
+	// StartWorkItem creates the subject of a Started Work Item once, with
+	// the started Workflow's binding shown on it, links it from the Source
+	// Work Item's subject once, and returns its reference. A start whose
+	// key an earlier call reserved first looks for the subject that call
+	// created, so a lost response never creates a second.
+	StartWorkItem(ctx context.Context, start WorkItemStart) (WorkItemReference, error)
+	// NameSubject names a Work Item's subject as an agent reads it, such
+	// as Issue #12.
+	NameSubject(subject json.RawMessage) (string, error)
+}
+
+// WorkItemStart is a Started Work Item that a Dispatcher's Turn starts
+// through create_work_item (M7-Q13, Q22): its Source Work Item, the key
+// that names it there, the started Workflow's Definition, and the title,
+// body, and labels of its subject, the title and body without the Turn's
+// secrets. Reserved is when an earlier call reserved the key, or zero when
+// this call reserved it, so no earlier call can have created its subject.
+type WorkItemStart struct {
+	Source      WorkItemReference
+	Key         string
+	Definition  definition.Definition
+	Title, Body string
+	Labels      []string
+	Reserved    time.Time
 }
 
 // ChangeProposalLoss is why a Turn request cannot work on its Change
@@ -726,6 +757,8 @@ type TurnPorts interface {
 	completestage.Ports
 	completestage.ReviewPorts
 	completestage.ClarificationPorts
+	createworkitem.Ports
+	createworkitem.RecordPorts
 	clarification.RequestPorts
 	clarification.TurnAdmissionPorts
 	clarification.ResolutionPorts
@@ -758,10 +791,12 @@ type TurnRecovery struct {
 
 // RecoveryPorts are the core's ports of a recovered Turn, which read what
 // the Turn recorded and never record: the recovered authority, the Stage
-// declaration it recorded, and the Work Item's collaboration ledger.
+// declaration it recorded, the Work Items it started, and the Work Item's
+// collaboration ledger.
 type RecoveryPorts interface {
 	mcp.TurnPorts
 	completestage.Ports
+	createworkitem.RecordPorts
 	clarification.RecoveryPorts
 }
 

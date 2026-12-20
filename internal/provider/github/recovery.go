@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
@@ -72,11 +73,11 @@ func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.Mutati
 }
 
 // coreReconciliation reports whether a tool reconciles its reservations
-// against the coordinator's own records rather than GitHub: complete_stage
-// and the mutations of the clarification group.
+// against the coordinator's own records rather than GitHub: complete_stage,
+// create_work_item, and the mutations of the clarification group.
 func coreReconciliation(tool string) bool {
 	switch tool {
-	case completestage.ToolName, mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput:
+	case completestage.ToolName, createworkitem.ToolName, mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput:
 		return true
 	}
 	return false
