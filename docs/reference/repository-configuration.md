@@ -23,7 +23,7 @@ The legacy-equivalent template is this repository's [`.omnigrex/workflows/develo
 | Field | Contract |
 | --- | --- |
 | `name` | Stable repository-local identity, lowercase letters/digits/hyphens/underscores |
-| `role` | Role ID, `DEVELOPER`, `REVIEWER`, or `PLANNER` |
+| `role` | Role ID, `DEVELOPER`, `REVIEWER`, `PLANNER`, or `DISPATCHER` |
 | `runtime` | `pi-rpc/v2` |
 | `model` | Exact `provider/model` supported by the image and supplied credentials |
 | `thinking` | Optional `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; vocabulary validity is distinct from model-specific support, verified against the actual Pi runtime |
@@ -31,17 +31,20 @@ The legacy-equivalent template is this repository's [`.omnigrex/workflows/develo
 | `permissions` | Nonempty map of supported local permission names to `allow` or `deny` |
 
 Supported local permissions are `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`, and `skill`.
-Omitted permissions default to deny; Reviewer `edit`/`write` cannot be allowed.
+Omitted permissions default to deny; Reviewer and Dispatcher `edit`/`write` cannot be allowed.
 MCP capabilities are authorized independently.
 Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, and each Stage names one of them.
 A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md) or the `planning` Stage of the [new-Issue planning](../repository-owners/new-issue-planning.md) template.
+A Dispatcher Profile serves a Stage whose outcomes are of kind `done`, `needs_human_input`, or `blocked`, and manages Work Items on the human's behalf by [starting Work Items](#started-work-items) with `create_work_item`.
+Its Role Policy holds `get_issue`, `list_issue_comments`, `comment_on_issue`, `create_work_item`, `complete_stage`, and the clarification tools, and no repository write or Change Proposal tool; it edits no files and discards its workspace.
+Only the Dispatcher holds `create_work_item`.
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition with the rules of its labels and [state indicators](#state-indicators), and every Agent Profile, whether or not a Stage names it.
 A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
-Binding also rejects a label for reasons doctor cannot see, since they depend on the label or the Issue: a repository without Workflow Definitions, a label that names no Workflow of the default branch, and a closed Issue.
+Binding also rejects a label for reasons doctor cannot see, since they depend on the label or the Issue: a repository without Workflow Definitions, a label that names no Workflow of the default branch, a Workflow whose [`started_by`](#started-work-items) admits no human binding, and a closed Issue.
 Doctor also qualifies each Profile's runtime and the repository's development environment, which binding does not check.
 Every Definition must have a Stage that `workflow.started` activates, since it could never start otherwise.
 A Definition without one makes the whole set of Definitions invalid, as any invalid Definition does: doctor fails, the binding of every Workflow of the repository is rejected, and a resume or reactivating trigger of any Work Item of the repository is refused.
@@ -96,7 +99,7 @@ When a later Attempt's Definition renames an indicator, Omnigrex removes the lab
 The Change Proposal carries no indicator.
 
 No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, in a `github_label_add` or `github_label_remove` action, or in the `labels` of a `github_issue_create` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
-Omnigrex cannot bind an Issue itself, since it ignores the events that it causes, so only a human adds a binding label.
+Omnigrex never binds an Issue through a label event, since it ignores the events that it causes: a human adds a binding label, or a Dispatcher's `create_work_item` binds the Issue it creates directly.
 A state's indicator belongs to that state only: it is neither another state's indicator nor a Stage status.
 Several Stages may share one status, such as the Developer Stages of the development Workflow, since one Work Item has at most one active Stage.
 No label action, `github_issue_create` label, or `github_label` trigger names an indicator of its Definition, since Omnigrex maintains indicators itself.
@@ -107,8 +110,8 @@ Any other label, such as `omnigrex:completed`, is the repository's own label, wh
 No `omnigrex_event` action emits the built-in `workflow.started`.
 The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
 The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` either, since a cancelled Attempt activates no Stage.
-An outcome of kind `blocked`, which a Developer, a Reviewer, or a Planner may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
-An outcome of kind `done` needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
+An outcome of kind `blocked`, which a Developer, a Reviewer, a Planner, or a Dispatcher may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
+An outcome of kind `done`, which a Developer, a Reviewer, or a Dispatcher may declare, needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
 An outcome of kind `plan_published`, which only a Planner declares, needs the plan as its [Stage output](#outcome-guidance-and-published-output) and may end the Attempt or emit an event.
 Omnigrex numbers its plan revisions per Work Item, P1, P2, and so on, and records with each the default-branch commit that the Planner's Turn investigated: the commit of its latest `refresh_default_branch`, or else the commit its workspace started from.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
@@ -118,6 +121,47 @@ An action queued while the Work Item has none is skipped and logged: it never ru
 The Issue's state indicators and every report stay on the Issue.
 An outcome of kind `needs_human_input` emits no `omnigrex_event`: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
+
+## Started Work Items
+
+A Dispatcher Stage starts Work Items with `create_work_item`: one call creates an Issue in the Work Item's repository and binds it to a Workflow.
+The new Work Item is a Started Work Item, and the Work Item whose Dispatcher started it is its Source Work Item.
+A Definition's optional top-level `started_by` lists what may start its Workflow:
+
+```yaml
+started_by:
+  - github_label
+  - workflow: milestone
+    max_per_source: 40
+```
+
+| Entry | Admits |
+| --- | --- |
+| `github_label` | A human's binding label `omnigrex:workflow:<name>` |
+| `workflow: <name>` | The Work Items that a Dispatcher of the Workflow `<name>` starts, at most `max_per_source`, from 1 to 1000, from one Source Work Item across all its Attempts |
+
+Without `started_by`, only a human's binding label starts the Workflow.
+Without `github_label`, a human's binding label is rejected with the reason, both on a new Issue and on a dormant Work Item, except that re-adding the binding label of the Workflow that a Dispatcher started a dormant Started Work Item into restarts it, since it was admitted when it was created.
+A human who rebinds a dormant Started Work Item to another Workflow keeps its link to its Source Work Item, and that Workflow admits the binding like any human binding.
+A `workflow` entry needs `max_per_source`, names a Workflow at most once, and must name a Workflow that the default branch defines, or the Definitions are invalid: doctor fails and binding is rejected.
+
+`create_work_item` takes these arguments besides its `operation_id`:
+
+| Argument | Contract |
+| --- | --- |
+| `key` | Required, 1 to 64 characters, letters, digits, `_`, `.`, `:`, and `-`, starting with a letter or digit: the work's name within the Source Work Item, such as `S3` |
+| `workflow` | Required: the Workflow to start |
+| `title` | Required, 1 to 256 characters: the new Issue's title |
+| `body` | Required: the new Issue's description, Markdown of at most 60,000 bytes of UTF-8 |
+| `labels` | Optional, at most 20 distinct labels of 1 to 50 characters |
+
+Before it creates anything, the call is checked against the default branch and refused with the reason when the Workflow is missing, its `started_by` does not admit the Source Work Item's Workflow, the Source Work Item already started `max_per_source` Work Items into it, a label is one that Omnigrex owns or an indicator of its Definition, or the body would not fit in the new Issue.
+The same key with the same Workflow, title, body, and labels returns the Started Work Item that the key already names, and with any of them changed the call is refused.
+The new Issue is created through the Developer App with a "Started from #N" line that names the Source Issue, the body rendered like a [Stage output](#outcome-guidance-and-published-output), so a mention stays live only for the Source Issue's human participants and nothing is cut, and a hidden Omnigrex marker of the Source Work Item and the key.
+It carries the labels and the Workflow's binding label, which shows the binding, and the Source Issue gets a comment that links it.
+Omnigrex records the link of the Started Work Item to its Source Work Item and binds it directly at the default-branch commit it checked, starting its first Attempt at the Stage of `workflow.started`; the label event that the binding label causes binds nothing, since Omnigrex ignores the events it causes.
+A Work Item has at most one Source Work Item, and the link never changes.
+A call that fails after its checks, such as on a GitHub failure, may leave the Work Item partly created: calling again with the same key and content finds the Issue by its marker and the Developer App as author, as a `github_issue_create` retry does, and finishes the binding, so it never creates a second Issue.
 
 ## Outcome guidance and published output
 

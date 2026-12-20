@@ -53,6 +53,14 @@ A new Issue that a `github_issue_create` action created from a Work Item's Issue
 It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the source Work Item never moves to it.
 _Avoid_: Child Issue, sub-issue, moved Work Item
 
+**Source Work Item**:
+The Work Item that started another one.
+_Avoid_: Parent
+
+**Started Work Item**:
+A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
+_Avoid_: Child, sub-issue, slice
+
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.
@@ -96,6 +104,10 @@ _Avoid_: Nit, suggestion
 **Role**:
 A named set of responsibilities, goals, permissions, and decision boundaries within a Workflow.
 _Avoid_: Job title, prompt
+
+**Dispatcher**:
+The Role that manages Work Items on the human's behalf.
+_Avoid_: Orchestrator, coordinator, lead
 
 **Agent Profile**:
 A repository-owned named, versioned set of instructions and configuration that declares the Role performed by an agent.
