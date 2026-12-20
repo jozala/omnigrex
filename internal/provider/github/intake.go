@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
@@ -89,6 +90,21 @@ func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event w
 // decides it.
 func (intake *Intake) SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error) {
 	return intake.core.Subscribes(ctx, workItemID, TriggerCommand, name)
+}
+
+// WorkflowTriggerCommands implements webhook.TriggerCommands: every
+// trigger command of the Work Item's Workflow with the Stage it runs, as
+// the core lists them (M7-Q61).
+func (intake *Intake) WorkflowTriggerCommands(ctx context.Context, workItemID string) ([]collaboration.TriggerCommand, error) {
+	subscriptions, err := intake.core.Subscriptions(ctx, workItemID, TriggerCommand)
+	if err != nil {
+		return nil, err
+	}
+	commands := make([]collaboration.TriggerCommand, 0, len(subscriptions))
+	for _, subscription := range subscriptions {
+		commands = append(commands, collaboration.TriggerCommand{Name: subscription.Trigger.Value, Stage: subscription.Stage, OnChangeProposal: subscription.Trigger.OnChangeProposal})
+	}
+	return commands, nil
 }
 
 // trigger decodes the trigger of a normalized event, if it has one.

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
 )
 
 // Phase-two slice V10 (plan section 3.5, Q16; orchestrator decision of
@@ -50,6 +52,11 @@ type subscriptions struct{ asked int }
 func (triggers *subscriptions) SubscribesTriggerCommand(context.Context, string, string) (bool, error) {
 	triggers.asked++
 	return true, nil
+}
+
+func (triggers *subscriptions) WorkflowTriggerCommands(context.Context, string) ([]collaboration.TriggerCommand, error) {
+	triggers.asked++
+	return nil, nil
 }
 
 // pullRequestCommentClaim is collaborationClaim's comment on Pull Request 3.
