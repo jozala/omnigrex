@@ -111,9 +111,10 @@ type Delivery struct {
 // Issue or Pull Request a comment is on) for comment edits and deletions,
 // which are PATCH and DELETE of the comments collection, "state" for reviews and for
 // Issue state changes, "head" and "base" for opened Pull Requests, "name",
-// "head_sha", "status", and "conclusion" for check runs, and "branch",
+// "head_sha", "status", and "conclusion" for check runs, "branch",
 // "before", and "after" for pushes, whose before is the zero SHA when the
-// push creates the branch; other mutations have no Details.
+// push creates the branch, "sha" and "merge_method" for merges, and
+// "branch" for branch deletions; other mutations have no Details.
 type Mutation struct {
 	Actor, Method, Path string
 	Details             map[string]string
@@ -156,6 +157,7 @@ type ProjectedIssue struct {
 type ProjectedPullRequest struct {
 	Number                             int
 	State, Author, Head, HeadSHA, Base string
+	Merged                             bool
 	Labels                             []string
 	Comments                           []ProjectedComment
 	Reviews                            []ProjectedReview
@@ -316,15 +318,21 @@ type Server struct {
 	// branches by name.
 	protections map[string][]RequiredCheck
 	// rules are the effective ruleset rules of branches by name.
-	rules      map[string][]RulesetRule
-	checkRuns  []*checkRun
-	statuses   []*commitStatus
-	mutations  []Mutation
-	requests   []Request
-	deliveries []Delivery
-	delivered  int
-	receiver   http.Handler
-	faults     []*injectedFault
+	rules map[string][]RulesetRule
+	// upToDate are the branches whose required status checks require
+	// head branches to be up to date with them before merging.
+	upToDate map[string]bool
+	// mergeability is the mergeable state a scenario set for an open Pull
+	// Request by number, for the head it was set on.
+	mergeability map[int]mergeability
+	checkRuns    []*checkRun
+	statuses     []*commitStatus
+	mutations    []Mutation
+	requests     []Request
+	deliveries   []Delivery
+	delivered    int
+	receiver     http.Handler
+	faults       []*injectedFault
 }
 
 // New validates config, records the initial default-branch commit, and starts
@@ -345,7 +353,7 @@ func New(config Config) (*Server, error) {
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 		protections: map[string][]RequiredCheck{},
-		rules:       map[string][]RulesetRule{},
+		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {
@@ -836,7 +844,7 @@ func (server *Server) Projection() Projection {
 		}
 		projection.PullRequests = append(projection.PullRequests, ProjectedPullRequest{
 			Number: number, State: found.state, Author: found.author.login, Head: found.pull.headRef, HeadSHA: found.pull.headSHA,
-			Base: found.pull.baseRef, Labels: labels, Comments: comments, Reviews: reviews,
+			Base: found.pull.baseRef, Merged: found.pull.merged, Labels: labels, Comments: comments, Reviews: reviews,
 		})
 	}
 	for _, run := range server.checkRuns {

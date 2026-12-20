@@ -227,6 +227,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return server.listCheckRuns(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
 		return server.listStatuses(rest[1])
+	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodDelete:
+		return server.deleteBranchAsApp(call, strings.Join(rest[3:], "/"))
 	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
 		object, found := server.gitCommit(rest[2])
 		if !found {
@@ -419,10 +421,15 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		payload := server.pullRequestPayload(target)
 		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
 		if target.state == "open" {
-			payload["mergeable"], payload["mergeable_state"] = true, "clean"
-			payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
+			state, mergeable := server.mergeableState(target)
+			payload["mergeable"], payload["mergeable_state"] = mergeable, state
+			if mergeable == true {
+				payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
+			}
 		}
 		return ok(payload)
+	case len(rest) == 1 && rest[0] == "merge" && call.method == http.MethodPut:
+		return server.mergeAsApp(call, target)
 	case len(rest) == 1 && rest[0] == "files" && call.method == http.MethodGet:
 		return ok(server.changedFiles(target))
 	case len(rest) == 1 && rest[0] == "reviews" && call.method == http.MethodGet:

@@ -1,6 +1,8 @@
 package fakegithub
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -74,12 +76,134 @@ func (server *Server) MergePullRequest(user User, number int) error {
 	if err != nil {
 		return err
 	}
-	merged := server.recordCommit(server.branches[target.pull.baseRef], server.commits[target.pull.headSHA].files)
 	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/merge", number)), map[string]string{"sha": target.pull.headSHA})
+	server.merge(actor, target)
+	return nil
+}
+
+// merge merges the open Pull Request target as actor: its base branch
+// advances to one commit with the files of its head, whatever the merge
+// method, since scenarios observe files, and the Pull Request is closed as
+// merged. Callers hold the mutex.
+func (server *Server) merge(actor *account, target *item) string {
+	merged := server.recordCommit(server.branches[target.pull.baseRef], server.commits[target.pull.headSHA].files)
 	server.advanceBranch(actor, target.pull.baseRef, merged)
 	target.pull.merged, target.pull.mergedAt = true, server.now()
 	server.setState(actor, target, "closed")
+	return merged
+}
+
+// mergeability is a mergeable state that a scenario set on a Pull Request
+// head.
+type mergeability struct {
+	head, state string
+}
+
+// SetMergeability sets the mergeable_state that GitHub reports for the
+// current head of the open Pull Request number: unknown while GitHub
+// computes it (mergeable null), dirty for a merge conflict (mergeable
+// false), and clean, behind, blocked, unstable, or has_hooks for a
+// mergeable head. Without one, an open Pull Request is clean. The state
+// holds until the head moves, when GitHub computes it again, so a pushed
+// resolution is clean. A merge through the REST API is refused while the
+// state is dirty, and while it is behind on a base that requires
+// up-to-date branches (RequireUpToDateBranches). Mergeability is GitHub's
+// computation: neither a mutation of the log nor a webhook.
+func (server *Server) SetMergeability(number int, state string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	target, err := server.openPull(number)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case "unknown", "dirty", "clean", "behind", "blocked", "unstable", "has_hooks":
+	default:
+		return fmt.Errorf("fakegithub: invalid mergeable state %q", state)
+	}
+	server.mergeability[number] = mergeability{head: target.pull.headSHA, state: state}
 	return nil
+}
+
+// mergeableState is the mergeable_state of the open Pull Request target and
+// its mergeable value, nil while GitHub computes it. Callers hold the mutex.
+func (server *Server) mergeableState(target *item) (string, any) {
+	state := "clean"
+	if set, found := server.mergeability[target.number]; found && set.head == target.pull.headSHA {
+		state = set.state
+	}
+	switch state {
+	case "unknown":
+		return state, nil
+	case "dirty":
+		return state, false
+	}
+	return state, true
+}
+
+// mergeAsApp answers PUT /pulls/{number}/merge the way GitHub does: the
+// merge method is merge, squash, or rebase, merge by default; a sha that is
+// not the head is refused with 409, and an unmergeable head, or one behind
+// a base that requires up-to-date branches, with 405. A merge records the
+// expected head sha it was given, empty without one, and the method.
+func (server *Server) mergeAsApp(call *request, target *item) (int, any, *apiError) {
+	var input struct {
+		SHA           string `json:"sha"`
+		MergeMethod   string `json:"merge_method"`
+		CommitTitle   string `json:"commit_title"`
+		CommitMessage string `json:"commit_message"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(call.body))
+	decoder.DisallowUnknownFields()
+	if len(call.body) != 0 && decoder.Decode(&input) != nil {
+		return 0, nil, failure(http.StatusUnprocessableEntity, "Invalid request")
+	}
+	if input.MergeMethod == "" {
+		input.MergeMethod = "merge"
+	}
+	if input.MergeMethod != "merge" && input.MergeMethod != "squash" && input.MergeMethod != "rebase" {
+		return 0, nil, failure(http.StatusUnprocessableEntity, "Invalid merge_method %q", input.MergeMethod)
+	}
+	if target.state != "open" {
+		return 0, nil, failure(http.StatusMethodNotAllowed, "Pull Request is not mergeable")
+	}
+	if input.SHA != "" && input.SHA != target.pull.headSHA {
+		return 0, nil, failure(http.StatusConflict, "Head branch was modified. Review and try the merge again.")
+	}
+	switch state, _ := server.mergeableState(target); {
+	case state == "dirty":
+		return 0, nil, failure(http.StatusMethodNotAllowed, "Pull Request is not mergeable")
+	case state == "behind" && server.upToDate[target.pull.baseRef]:
+		return 0, nil, failure(http.StatusMethodNotAllowed, "Head branch is out of date. Review and try the merge again.")
+	}
+	merged := server.merge(call.actor, target)
+	call.details = map[string]string{"sha": input.SHA, "merge_method": input.MergeMethod}
+	return ok(map[string]any{"sha": merged, "merged": true, "message": "Pull Request successfully merged"})
+}
+
+// Branch returns the head commit of branch, and whether it exists.
+func (server *Server) Branch(name string) (string, bool) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	head, found := server.branches[name]
+	return head, found
+}
+
+// deleteBranchAsApp answers DELETE /git/refs/heads/{branch} the way GitHub
+// does: the branch is deleted, and a missing branch is refused with 422. The
+// default branch is never deleted. It emits no webhook, since nothing in a
+// scenario reacts to the deletion of a branch by an Omnigrex App.
+func (server *Server) deleteBranchAsApp(call *request, name string) (int, any, *apiError) {
+	if _, found := server.branches[name]; !found {
+		return 0, nil, failure(http.StatusUnprocessableEntity, "Reference does not exist")
+	}
+	if name == server.defaultBranch {
+		return 0, nil, failure(http.StatusUnprocessableEntity, "Cannot delete the default branch")
+	}
+	delete(server.branches, name)
+	call.path = server.repositoryPath("/git/refs/heads/" + name)
+	call.details = map[string]string{"branch": name}
+	return http.StatusNoContent, nil, nil
 }
 
 // RetargetPullRequest changes the base branch of the open Pull Request
@@ -135,6 +259,10 @@ func (server *Server) RenameBranch(user User, from, to string) error {
 	if required, protected := server.protections[from]; protected {
 		delete(server.protections, from)
 		server.protections[to] = required
+	}
+	if server.upToDate[from] {
+		delete(server.upToDate, from)
+		server.upToDate[to] = true
 	}
 	for _, pull := range server.items {
 		if pull.pull == nil {
