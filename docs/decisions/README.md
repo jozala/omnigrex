@@ -166,3 +166,15 @@ Do not copy an existing ADR into a second record.
 - [0095: Show an idle Attempt through its own indicator](0095-show-an-idle-attempt-through-its-own-indicator.md) - Accepted, 2026-12-15; amends 0083 and 0089.
 
 - [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083.
+
+- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093.
+
+- [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
+
+- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20.
+
+- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20.
+
+- [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20.
+
+- [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
