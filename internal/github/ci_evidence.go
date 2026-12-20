@@ -57,6 +57,11 @@ type CIEvidenceFailure struct {
 	Operation string `json:"operation"`
 	Code      string `json:"code"`
 }
+
+// CIInventory is what a branch requires of the checks of a Pull Request
+// into it. UpToDate reports that a rule requiring status checks also
+// requires a head branch to be up to date with the branch before it merges
+// (GitHub's strict status checks).
 type CIInventory struct {
 	Repository   string              `json:"repository"`
 	BranchSHA    string              `json:"branch_sha,omitempty"`
@@ -66,6 +71,7 @@ type CIInventory struct {
 	Requirements []CIRequirement     `json:"requirements"`
 	Unresolved   []CIUnresolvedRule  `json:"unresolved"`
 	Failures     []CIEvidenceFailure `json:"failures"`
+	UpToDate     bool                `json:"up_to_date,omitempty"`
 }
 type CheckApp struct {
 	ID   int64  `json:"id"`
@@ -212,6 +218,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 			RequiredStatusChecks json.RawMessage `json:"required_status_checks"`
 		}
 		var classic struct {
+			Strict   bool     `json:"strict"`
 			Contexts []string `json:"contexts"`
 			Checks   []struct {
 				Context string `json:"context"`
@@ -234,6 +241,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 		} else if json.Unmarshal(protection.RequiredStatusChecks, &classic) != nil || classic.Contexts == nil || classic.Checks == nil {
 			fail("classic", ErrInvalidAPIResponse)
 		} else {
+			inventory.UpToDate = classic.Strict
 			names := map[string]bool{}
 			for _, check := range classic.Checks {
 				if strings.TrimSpace(check.Context) == "" || check.AppID != nil && *check.AppID < -1 {
@@ -271,6 +279,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 				Context       string `json:"context"`
 				IntegrationID *int64 `json:"integration_id"`
 			} `json:"required_status_checks"`
+			Strict bool `json:"strict_required_status_checks_policy"`
 		} `json:"parameters"`
 	}
 	rules, err := ciArray(client, ctx, token, root+"/rules/branches/"+url.PathEscape(branch)+"?per_page=100", func(item rule) error {
@@ -289,6 +298,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 					fail("effective_rules", ErrInvalidAPIResponse)
 					continue
 				}
+				inventory.UpToDate = inventory.UpToDate || rule.Parameters.Strict
 				for _, check := range rule.Parameters.RequiredStatusChecks {
 					if strings.TrimSpace(check.Context) == "" || check.IntegrationID != nil && *check.IntegrationID < 0 {
 						fail("effective_rules", ErrInvalidAPIResponse)
