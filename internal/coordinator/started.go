@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/mcp"
 )
 
 // CreateWorkItem starts the Work Item of a create_work_item call of the
@@ -32,15 +33,15 @@ func (ports turnPorts) CreateWorkItem(ctx context.Context, request createworkite
 }
 
 // StartedWorkItem returns the Work Item that the Turn's Work Item started
-// under key.
-func (ports turnPorts) StartedWorkItem(ctx context.Context, key string) (createworkitem.Started, bool, error) {
-	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, key)
+// and bound under the key of request.
+func (ports turnPorts) StartedWorkItem(ctx context.Context, request createworkitem.Request) (createworkitem.Started, bool, error) {
+	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, request)
 }
 
 // StartedWorkItem returns the Work Item that the recovered Turn's Work Item
-// started under key.
-func (ports recoveryPorts) StartedWorkItem(ctx context.Context, key string) (createworkitem.Started, bool, error) {
-	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, key)
+// started and bound under the key of request.
+func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createworkitem.Request) (createworkitem.Started, bool, error) {
+	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, request)
 }
 
 // startWorkItem starts the Work Item of request from source (M7 plan
@@ -59,7 +60,14 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, key string) (cre
 // call created and finishes its binding, so a crash or a lost response
 // leaves no unbound subject and never creates a second (M7-Q6). Only the
 // first call of a key is checked against started_by and max_per_source:
-// a call again finishes what was admitted.
+// a call again finishes what was admitted. A call of a reserved key that
+// cannot go on, such as one whose Workflow the default branch no longer
+// defines, is a pending refusal: an earlier call may have created the
+// subject, so the agent is told to call again with the same key once the
+// reason is resolved, never that nothing exists. A call that loses the
+// reservation of its key to a concurrent call creates nothing, since the
+// winner may be creating the subject, and is unavailable, so it is made
+// again.
 func (coordinator *Coordinator) startWorkItem(ctx context.Context, source repository.WorkItem, request createworkitem.Request, secrets []string) (createworkitem.Started, error) {
 	links := coordinator.config.Repositories.StartedWorkItems
 	content, err := startContent(request)
@@ -81,22 +89,23 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
 	}
+	refuse := func(reason string) createworkitem.Refusal {
+		return createworkitem.Refusal{Reason: reason, Pending: reserved}
+	}
 	reads, err := coordinator.reads(ctx, "", referenceOf(source))
 	if err != nil {
 		return createworkitem.Started{}, err
 	}
 	set, err := coordinator.definitions.Load(ctx, reads)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return createworkitem.Started{}, createworkitem.Refusal{Reason: definition.LoadFailure(err)}
+		return createworkitem.Started{}, refuse(definition.LoadFailure(err))
 	}
 	if err != nil {
 		return createworkitem.Started{}, fmt.Errorf("load the Workflow Definitions: %w", err)
 	}
 	target, found := set.Definition(request.Workflow)
 	if !found {
-		return createworkitem.Started{}, createworkitem.Refusal{
-			Reason: fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s", set.CommitSHA(), request.Workflow, definition.Directory),
-		}
+		return createworkitem.Started{}, refuse(fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s", set.CommitSHA(), request.Workflow, definition.Directory))
 	}
 	if !link.Started() {
 		start := integration.WorkItemStart{
@@ -109,7 +118,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 				"the started_by of the Workflow `%s` does not admit the Workflow `%s`, so a Dispatcher of `%s` may not start it", request.Workflow, source.Workflow, source.Workflow)}
 		}
 		if reason := coordinator.config.Provider.CheckStart(start); reason != "" {
-			return createworkitem.Started{}, createworkitem.Refusal{Reason: reason}
+			return createworkitem.Started{}, refuse(reason)
 		}
 		if !reserved {
 			stored, first, err := links.Reserve(ctx, repository.StartedWorkItem{
@@ -123,11 +132,12 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 				return createworkitem.Started{}, fmt.Errorf("reserve the Started Work Item %s: %w", request.Key, err)
 			}
 			if !first {
-				// A concurrent call reserved the key first.
+				// A concurrent call reserved the key first and may be
+				// creating the subject now.
 				if stored.Workflow != request.Workflow || stored.Content != content {
 					return createworkitem.Started{}, changedContent(stored)
 				}
-				start.Reserved = stored.Reserved
+				return createworkitem.Started{}, fmt.Errorf("a concurrent call reserved the Started Work Item %s first", request.Key)
 			}
 			link = stored
 		} else {
@@ -199,6 +209,11 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	if errors.Is(err, repository.ErrExists) {
 		return nil
 	}
+	if errors.Is(err, repository.ErrOutcomeUnknown) {
+		// The Work Item may have been created: the call stays unresolved
+		// for reconciliation, which reads whether it exists.
+		return mcp.OutcomeUnknown(fmt.Errorf("create Work Item %s: %w", item.ID, err))
+	}
 	if err != nil {
 		return fmt.Errorf("create Work Item %s: %w", item.ID, err)
 	}
@@ -218,15 +233,33 @@ func (coordinator *Coordinator) started(link repository.StartedWorkItem) (create
 	return createworkitem.Started{Key: link.Key, Workflow: link.Workflow, WorkItem: name}, nil
 }
 
-// startedWorkItem returns the Work Item that source started under key, once
-// the link records it.
-func (coordinator *Coordinator) startedWorkItem(ctx context.Context, source, key string) (createworkitem.Started, bool, error) {
-	link, err := coordinator.config.Repositories.StartedWorkItems.Get(ctx, source, key)
+// startedWorkItem returns the Work Item that source started under the key
+// of request, once it is bound: a link that records its Started Work Item
+// whose Work Item does not exist yet, as after a call cut off between the
+// two writes, is not found, so the call is made again and binds it. A key
+// that names other content is the refusal of changed content.
+func (coordinator *Coordinator) startedWorkItem(ctx context.Context, source string, request createworkitem.Request) (createworkitem.Started, bool, error) {
+	content, err := startContent(request)
+	if err != nil {
+		return createworkitem.Started{}, false, err
+	}
+	link, err := coordinator.config.Repositories.StartedWorkItems.Get(ctx, source, request.Key)
 	if errors.Is(err, repository.ErrNotFound) {
 		return createworkitem.Started{}, false, nil
 	}
-	if err != nil || !link.Started() {
+	if err != nil {
 		return createworkitem.Started{}, false, err
+	}
+	if link.Workflow != request.Workflow || link.Content != content {
+		return createworkitem.Started{}, false, changedContent(link)
+	}
+	if !link.Started() {
+		return createworkitem.Started{}, false, nil
+	}
+	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); errors.Is(err, repository.ErrNotFound) {
+		return createworkitem.Started{}, false, nil
+	} else if err != nil {
+		return createworkitem.Started{}, false, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 	}
 	started, err := coordinator.started(link)
 	return started, err == nil, err

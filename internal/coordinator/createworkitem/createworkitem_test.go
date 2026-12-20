@@ -23,11 +23,13 @@ func (fakeProvider) ValidateInvocation(mcp.Invocation, mcp.ToolDefinition) error
 func (fakeProvider) WorkItem(mcp.ToolScope) string                               { return "work-item-1" }
 
 // fakePorts answers CreateWorkItem with err, or else the Started Work Item
-// of the request, and StartedWorkItem from started.
+// of the request, and StartedWorkItem from started, refusing a key of
+// changed.
 type fakePorts struct {
 	err      error
 	requests []createworkitem.Request
 	started  map[string]createworkitem.Started
+	changed  map[string]bool
 }
 
 func (ports *fakePorts) CreateWorkItem(_ context.Context, request createworkitem.Request) (createworkitem.Started, error) {
@@ -40,8 +42,11 @@ func (ports *fakePorts) CreateWorkItem(_ context.Context, request createworkitem
 
 func (*fakePorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
 
-func (ports *fakePorts) StartedWorkItem(_ context.Context, key string) (createworkitem.Started, bool, error) {
-	started, found := ports.started[key]
+func (ports *fakePorts) StartedWorkItem(_ context.Context, request createworkitem.Request) (createworkitem.Started, bool, error) {
+	if ports.changed[request.Key] {
+		return createworkitem.Started{}, false, createworkitem.Refusal{Reason: "the key `" + request.Key + "` already names other content"}
+	}
+	started, found := ports.started[request.Key]
 	return started, found, nil
 }
 
@@ -141,18 +146,55 @@ func TestExecuteClassifiesTheCoordinatorsFailures(t *testing.T) {
 	}
 }
 
+// I1, N1, and integrity nit 2 of S1 fix round 1: a reconciled call is FOUND
+// only for a bound Started Work Item of its content; a key that names other
+// content reconciles as the refusal, and any other key, such as one whose
+// Issue was created and linked but whose Work Item was never bound, as the
+// unavailable call that tells the agent to call again with the same key.
 func TestReconcileMutationReadsTheCoordinatorsLinks(t *testing.T) {
-	tool := capability(t).(mcp.MutationReconciler)
-	ports := &fakePorts{started: map[string]createworkitem.Started{"S1": {Key: "S1", Workflow: "slice", WorkItem: "Issue #2"}}}
+	tool := capability(t)
+	reconciler := tool.(mcp.MutationReconciler)
+	ports := &fakePorts{
+		started: map[string]createworkitem.Started{"S1": {Key: "S1", Workflow: "slice", WorkItem: "Issue #2"}},
+		changed: map[string]bool{"S3": true},
+	}
 	call := invocation(t, ports, arguments("S1", "Body."))
 	reservation := mcp.MutationReservation{ID: call.OperationID, Metadata: call.Mutation}
-	reconciled, err := tool.ReconcileMutation(t.Context(), call, reservation)
+	reconciled, err := reconciler.ReconcileMutation(t.Context(), call, reservation)
 	if err != nil || reconciled.Disposition != mcp.ReconciliationFound || string(reconciled.Result) != `{"key":"S1","workflow":"slice","work_item":"Issue #2"}` {
-		t.Errorf("ReconcileMutation() of a started key = (%+v, %v), want FOUND with the result", reconciled, err)
+		t.Errorf("ReconcileMutation() of a bound key = (%+v, %v), want FOUND with the result", reconciled, err)
 	}
-	call = invocation(t, ports, arguments("S2", "Body."))
-	reconciled, err = tool.ReconcileMutation(t.Context(), call, reservation)
+	reconciled, err = reconciler.ReconcileMutation(t.Context(), invocation(t, ports, arguments("S2", "Body.")), reservation)
 	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {
-		t.Errorf("ReconcileMutation() of a key without a Started Work Item = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
+		t.Fatalf("ReconcileMutation() of a key without a bound Work Item = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
+	}
+	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "same key and content") {
+		t.Errorf("the reconciled failure renders (%q, %t), want the message to call again with the same key and content", message, known)
+	}
+	reconciled, err = reconciler.ReconcileMutation(t.Context(), invocation(t, ports, arguments("S3", "Body.")), reservation)
+	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {
+		t.Fatalf("ReconcileMutation() of a key of changed content = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
+	}
+	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "already names other content") {
+		t.Errorf("the reconciled refusal renders (%q, %t), want the refusal of changed content", message, known)
+	}
+}
+
+// N3 of S1 fix round 1: a pending refusal never says that nothing exists or
+// that a new key should start the work, and renders again from its record.
+func TestPendingRefusalTellsTheAgentToCallAgainWithTheKey(t *testing.T) {
+	tool := capability(t)
+	pending := createworkitem.Refusal{Reason: "the default branch defines no Workflow `slice`", Pending: true}
+	_, err := tool.Execute(t.Context(), invocation(t, &fakePorts{err: pending}, arguments("S1", "Body.")))
+	var failure mcp.MutationFailure
+	if !errors.As(err, &failure) {
+		t.Fatalf("Execute() error = %v, want the pending refusal", err)
+	}
+	message := failure.ToolMessage()
+	if strings.Contains(message, "created no Work Item") || !strings.Contains(message, "same key") || !strings.Contains(message, pending.Reason) {
+		t.Errorf("the pending refusal says %q, want the reason and to call again with the same key, never that nothing was created", message)
+	}
+	if replayed(t, tool, err) != message {
+		t.Errorf("the replayed pending refusal = %q, want %q", replayed(t, tool, err), message)
 	}
 }

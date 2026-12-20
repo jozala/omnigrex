@@ -75,8 +75,9 @@ type Ports interface {
 // ports of a live and of a recovered Turn serve them.
 type RecordPorts interface {
 	// StartedWorkItem returns the Started Work Item that the Turn's Work
-	// Item started under key, found once its subject is created and linked.
-	StartedWorkItem(ctx context.Context, key string) (started Started, found bool, err error)
+	// Item started under the key of request, found only once it is bound.
+	// A key that names a Started Work Item of other content is a Refusal.
+	StartedWorkItem(ctx context.Context, request Request) (started Started, found bool, err error)
 }
 
 // admissionPorts admit a new mutation of the Turn (the coordinator's
@@ -255,10 +256,14 @@ func stripped(text string, multiline bool) string {
 
 // ReconcileMutation implements mcp.MutationReconciler from the links the
 // coordinator recorded, and never creates: the operation is FOUND when the
-// Turn's Work Item started a Work Item under the call's key, and
-// DEFINITELY_FAILED when it did not, since a call again with the same key
-// and content finishes whatever the lost execution began. A record that
-// cannot be read proves nothing and is returned as an error.
+// Turn's Work Item started and bound a Work Item of the call's content
+// under its key. Otherwise it DEFINITELY_FAILED: with the refusal of
+// changed content when the key names other content, and else with the
+// record of an unavailable call, which tells the agent to call again with
+// the same key and content, since that call finishes and binds whatever
+// the lost execution began, such as an Issue it created and linked but did
+// not bind. A record that cannot be read proves nothing and is returned as
+// an error.
 func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocation, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
 	if reservation.ID != invocation.OperationID || reservation.Metadata != tool.metadata(invocation.Scope) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidInvocation
@@ -271,12 +276,16 @@ func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocatio
 	if err != nil {
 		return mcp.MutationReconciliation{}, err
 	}
-	started, found, err := ports.StartedWorkItem(ctx, request.Key)
+	started, found, err := ports.StartedWorkItem(ctx, request)
+	var refusal Refusal
+	if errors.As(err, &refusal) {
+		return mcp.MutationReconciliation{Disposition: mcp.ReconciliationDefinitelyFailed, LastError: refusal.Error()}, nil
+	}
 	if err != nil {
 		return mcp.MutationReconciliation{}, fmt.Errorf("read the Started Work Item %s: %w", request.Key, err)
 	}
-	if !found || started.Workflow != request.Workflow {
-		return mcp.MutationReconciliation{Disposition: mcp.ReconciliationDefinitelyFailed, LastError: "no Work Item was started under the key"}, nil
+	if !found {
+		return mcp.MutationReconciliation{Disposition: mcp.ReconciliationDefinitelyFailed, LastError: unavailableCode}, nil
 	}
 	encoded, err := result(started)
 	if err != nil {
@@ -296,29 +305,55 @@ func result(started Started) (json.RawMessage, error) {
 
 const (
 	refusedCode     = "create_work_item_refused"
+	pendingCode     = "create_work_item_pending"
 	unavailableCode = "create_work_item_unavailable"
 )
 
-// Refusal is a call refused before anything was created or bound: Reason,
-// which the agent reads, says why. Its durable record carries the reason,
-// so an identical retry renders the same message.
-type Refusal struct{ Reason string }
+// Refusal is a refused call: Reason, which the agent reads, says why. A
+// call refused before its key was reserved created and bound nothing. A
+// Pending refusal is of a key that an earlier call reserved, which may
+// already have created the Work Item's subject without binding it: the
+// agent must neither believe that nothing exists nor start the work again
+// under a new key, but call again with the same key once the reason is
+// resolved, or ask a human. Its durable record carries the reason, so an
+// identical retry renders the same message.
+type Refusal struct {
+	Reason  string
+	Pending bool
+}
 
-func (refusal Refusal) Error() string       { return refusedCode + ": " + refusal.Reason }
-func (Refusal) FailureCode() string         { return refusedCode }
+func (refusal Refusal) Error() string       { return refusal.FailureCode() + ": " + refusal.Reason }
 func (Refusal) FailureDetails() []any       { return nil }
-func (refusal Refusal) ToolMessage() string { return refusalMessage(refusal.Reason) }
-func refusalMessage(reason string) string   { return "Omnigrex created no Work Item: " + reason + "." }
-func (unavailable) FailureCode() string     { return unavailableCode }
-func (unavailable) FailureDetails() []any   { return nil }
-func (unavailable) Error() string           { return unavailableCode }
-func (unavailable) ToolMessage() string     { return unavailableMessage }
+func (refusal Refusal) ToolMessage() string { return refusalMessage(refusal.Reason, refusal.Pending) }
+func (refusal Refusal) FailureCode() string {
+	if refusal.Pending {
+		return pendingCode
+	}
+	return refusedCode
+}
+
+func refusalMessage(reason string, pending bool) string {
+	if pending {
+		return "Omnigrex did not finish the Work Item that an earlier create_work_item call with this key began, whose Issue may already exist: " + reason +
+			". Nothing was bound now. Call create_work_item again with the same key and content once that is resolved, or ask a human; " +
+			"a new key would start the same work a second time."
+	}
+	return "Omnigrex created no Work Item: " + reason + "."
+}
+
+func (unavailable) FailureCode() string   { return unavailableCode }
+func (unavailable) FailureDetails() []any { return nil }
+func (unavailable) Error() string         { return unavailableCode }
+func (unavailable) ToolMessage() string   { return unavailableMessage }
 func (tool) FailureRecordMessage(record string) (string, bool) {
 	if record == unavailableCode {
 		return unavailableMessage, true
 	}
 	if reason, refused := strings.CutPrefix(record, refusedCode+": "); refused && reason != "" {
-		return refusalMessage(reason), true
+		return refusalMessage(reason, false), true
+	}
+	if reason, pending := strings.CutPrefix(record, pendingCode+": "); pending && reason != "" {
+		return refusalMessage(reason, true), true
 	}
 	return "", false
 }
