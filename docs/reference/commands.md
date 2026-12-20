@@ -106,7 +106,7 @@ On a pull request, these commands are ignored without an acknowledgment: the con
 A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow subscribes to it.
 It activates that Stage when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
 On the Work Item's current Change Proposal, a trigger command activates only a Stage that subscribes to it with `on: change_proposal`.
-Any other `/omnigrex` command line on the Issue, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands and lists every trigger command of the Work Item's Workflow with the Stage it runs; on a pull request it is ignored without feedback.
+Any other `/omnigrex` command line on the Issue, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands and lists every trigger command of the Work Item's Workflow with the Stage it runs, marking those made on the Change Proposal; on a pull request it is ignored without feedback.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history
