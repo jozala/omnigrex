@@ -241,7 +241,17 @@ func TestExhaustedBudgetRoutesToStageOnAHumanTriggerRefusal(t *testing.T) {
 		if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted || item.Attempts[0].Handoff != nil {
 			t.Errorf("Attempts = %s, want one COMPLETED Attempt without a Handoff", described(item.Attempts))
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, completedLabel, developmentLimitLabel}), 0)
+		// The maintainer's own command stays on the Issue; Omnigrex adds no report.
+		projected := projectedIssue(t, run.Effects())
+		if want := sortedLabels([]string{bindingLabelX, completedLabel, developmentLimitLabel}); !slices.Equal(projected.Labels, want) {
+			t.Errorf("Issue labels = %q, want %q", projected.Labels, want)
+		}
+		for _, comment := range projected.Comments {
+			if comment.Author == developerBot {
+				t.Errorf("Issue comments = %+v, want no Omnigrex report by the Developer App", projected.Comments)
+				break
+			}
+		}
 	})
 }
 
