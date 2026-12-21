@@ -63,6 +63,10 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 		// Stage or without, refused or not (M7-Q24, Q36, Q78).
 		got.Events = append(got.Events, sentToSource("event-4"), receivedFrom("event-5", "development", repository.RefusalAttemptInactive),
 			receivedFrom("event-6", "", ""))
+		// An event of an outcome that completed the Attempt, from a
+		// Definition snapshot older than the rule that refuses one, is
+		// refused ATTEMPT_COMPLETED (M7-Q38).
+		got.Events = append(got.Events, event("event-7", "work.checked", repository.RefusalAttemptCompleted, ""))
 		got.Effects[1].Tries, got.Effects[1].LastError = 3, "a later failure"
 		got.Effects[1].NotBefore, got.Effects[1].ClaimedUntil = effectsEpoch.Add(4*time.Minute), time.Time{}
 		got.Effects = append(got.Effects, effect("effect-3", "github_comment", "Done.", repository.EffectPending))

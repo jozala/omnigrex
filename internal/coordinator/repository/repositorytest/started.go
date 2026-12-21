@@ -172,6 +172,58 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Errorf("Unfinished() with limit 0 error = %v, want ErrInvalid", err)
 		}
 	})
+	t.Run("ReportRecordsTheClosureOfAClosedLinkOnce", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		links := repositories.StartedWorkItems
+		for index, key := range []string{"closed", "bound"} {
+			if _, _, err := links.Reserve(t.Context(), linkOf("source-1", key, "slice"), 5); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := links.Start(t.Context(), "source-1", key, "started-"+key, json.RawMessage(fmt.Sprintf(`{"issue":%d}`, index+2))); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := links.Link(t.Context(), "source-1", key, repository.StartLinked); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := links.Report(t.Context(), "source-1", "closed"); err != nil || got.Reported {
+			t.Errorf("Report() of an unsettled link = (%+v, %v), want it unchanged", got, err)
+		}
+		for key, settlement := range map[string]repository.StartSettlement{"closed": repository.StartClosed, "bound": repository.StartBound} {
+			link, err := links.Get(t.Context(), "source-1", key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := links.Settle(t.Context(), link, settlement, reserved); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A CLOSED link stays unfinished until it reports its closure.
+		got, err := links.Unfinished(t.Context(), reserved, 10)
+		if err != nil || len(got) != 1 || got[0].Key != "closed" || got[0].Reported || got[0].Finished() {
+			t.Fatalf("Unfinished() = (%+v, %v), want the unreported CLOSED link only", got, err)
+		}
+		if got, err := links.Report(t.Context(), "source-1", "bound"); err != nil || got.Reported {
+			t.Errorf("Report() of a BOUND link = (%+v, %v), want it unchanged", got, err)
+		}
+		reported, err := links.Report(t.Context(), "source-1", "closed")
+		if err != nil || !reported.Reported || !reported.Finished() || reported.Settled != repository.StartClosed {
+			t.Fatalf("Report() of the CLOSED link = (%+v, %v), want it reported", reported, err)
+		}
+		if again, err := links.Report(t.Context(), "source-1", "closed"); err != nil || !again.Reported {
+			t.Errorf("Report() again = (%+v, %v), want it reported still", again, err)
+		}
+		if stored, err := links.Get(t.Context(), "source-1", "closed"); err != nil || !stored.Reported {
+			t.Errorf("Get() of the reported link = (%+v, %v), want it reported", stored, err)
+		}
+		if got, err := links.Unfinished(t.Context(), reserved, 10); err != nil || len(got) != 0 {
+			t.Errorf("Unfinished() after the report = (%+v, %v), want none", got, err)
+		}
+		if _, err := links.Report(t.Context(), "source-1", "S9"); !errors.Is(err, repository.ErrNotFound) {
+			t.Errorf("Report() of an unknown key error = %v, want ErrNotFound", err)
+		}
+	})
 	t.Run("SettleRecordsOneFittingSettlement", func(t *testing.T) {
 		repositories := open(t)
 		create(t, repositories, "source-1")

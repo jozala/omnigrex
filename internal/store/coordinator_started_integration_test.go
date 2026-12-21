@@ -104,6 +104,14 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	wantRejected("unsettling a BOUND link", changeTrigger, update("S1", `settled = NULL, settled_at = NULL`))
 	wantRejected("settling a BOUND link CLOSED", changeTrigger, update("S1", `settled = 'CLOSED'`))
 	wantRejected("changing the Started Work Item of a link", changeTrigger, update("S1", `work_item_id = 'started-9'`))
+	wantRejected("reporting the closure of a BOUND link", "coordinator_started_work_items_reported_check", update("S1", `reported = true`))
+	if got, err := links.Settle(t.Context(), get("S2"), repository.StartClosed, reserved.Add(5*time.Hour)); err != nil || got.Settled != repository.StartClosed {
+		t.Fatalf("Settle(CLOSED) of S2 = (%+v, %v)", got, err)
+	}
+	if got, err := links.Report(t.Context(), source.ID, "S2"); err != nil || !got.Reported {
+		t.Fatalf("Report() of S2 = (%+v, %v)", got, err)
+	}
+	wantRejected("taking a report back", changeTrigger, update("S2", `reported = false`))
 	_, err = pool.Exec(t.Context(), `DELETE FROM coordinator_started_work_items WHERE source_work_item_id = $1 AND key = 'S1'`, source.ID)
 	wantRejected("deleting a link", changeTrigger, err)
 
@@ -111,7 +119,7 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	if err := pool.QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = 'coordinator_started_work_items_unfinished_idx'`).Scan(&index); err != nil {
 		t.Fatalf("read the index of the links to finish: %v", err)
 	}
-	if !strings.Contains(index, "WHERE ((settled IS NULL) OR ((work_item_id IS NOT NULL) AND (linked IS NULL)))") {
-		t.Errorf("the index of the links to finish = %q, want it partial on the unsettled and the unlinked links", index)
+	if !strings.Contains(index, "WHERE ((settled IS NULL) OR ((settled = 'CLOSED'::text) AND (NOT reported)) OR ((work_item_id IS NOT NULL) AND (linked IS NULL)))") {
+		t.Errorf("the index of the links to finish = %q, want it partial on the unsettled, the unreported closed, and the unlinked links", index)
 	}
 }

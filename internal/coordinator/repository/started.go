@@ -62,9 +62,13 @@ const (
 // the integration's reference to it once its subject exists, empty until
 // then. Settled and SettledAt are why and when the link stopped needing a
 // binding, and Linked the state of its linking comment, empty until then.
-// A link records its Started Work Item once, a final settlement once, and
-// its linking comment's state once, and a Work Item has at most one source
-// (M7-Q14, Q71).
+// Reported records, on a CLOSED link only, that the built-in
+// work_item.closed of its closure reached its source (M7-Q78): the CLOSED
+// settlement records the closure first, so the coordinator delivers the
+// event without deciding again from the subject's state. A link records
+// its Started Work Item once, a final settlement once, its linking
+// comment's state once, and its report once, and a Work Item has at most
+// one source (M7-Q14, Q71).
 type StartedWorkItem struct {
 	Source, Key, Workflow, Title, Content string
 	Reserved, Called                      time.Time
@@ -73,6 +77,14 @@ type StartedWorkItem struct {
 	Settled                               StartSettlement
 	SettledAt                             time.Time
 	Linked                                StartLink
+	Reported                              bool
+}
+
+// Finished reports whether the coordinator has nothing left to do for the
+// link but its linking comment: it is settled, and a CLOSED link reported
+// its closure to its source.
+func (link StartedWorkItem) Finished() bool {
+	return link.Settled != "" && (link.Settled != StartClosed || link.Reported)
 }
 
 // Started reports whether the link records its Started Work Item.
@@ -132,11 +144,16 @@ type StartedWorkItems interface {
 	// link; any other link is returned unchanged. An unknown link is
 	// ErrNotFound, and an unknown state ErrInvalid.
 	Link(ctx context.Context, source, key string, linked StartLink) (StartedWorkItem, error)
+	// Report records that the closure of the source's CLOSED link of key
+	// reached the source and returns the link; any other link is returned
+	// unchanged. An unknown link is ErrNotFound.
+	Report(ctx context.Context, source, key string) (StartedWorkItem, error)
 	// Unfinished returns at most limit links that the coordinator has yet
 	// to finish, oldest reservation first: every unsettled one that records
 	// its Started Work Item, every unsettled one that records none whose
-	// latest call began at or before calledBefore, and every one that
-	// records its Started Work Item without its linking comment's state.
+	// latest call began at or before calledBefore, every CLOSED one that
+	// has not reported its closure, and every one that records its Started
+	// Work Item without its linking comment's state.
 	Unfinished(ctx context.Context, calledBefore time.Time, limit int) ([]StartedWorkItem, error)
 }
 
@@ -159,6 +176,8 @@ func ValidateStartedWorkItem(link StartedWorkItem) error {
 		return invalid("a Started Work Item link records when it was settled, BOUND or CLOSED with its Started Work Item, RETIRED without it")
 	case link.Linked != "" && (link.Linked != StartLinked && link.Linked != StartUnlinkable || !link.Started()):
 		return invalid("a Started Work Item link records its linking comment as POSTED or ABANDONED, and only with its Started Work Item")
+	case link.Reported && link.Settled != StartClosed:
+		return invalid("only a CLOSED Started Work Item link reports its closure")
 	}
 	return nil
 }
