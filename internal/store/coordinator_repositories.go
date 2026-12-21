@@ -460,11 +460,13 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 	for position, event := range next.Events[knownEvents:] {
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_events (
-    work_item_id, "position", id, attempt_number, name, source_activation_id, source_stage, revision, payload, activation_id, refusal, occurrence
+    work_item_id, "position", id, attempt_number, name, source_activation_id, source_stage, revision, payload, activation_id, refusal, occurrence,
+    to_source, sender_work_item_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''))`,
+VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), $13, NULLIF($14, ''))`,
 			next.ID, knownEvents+position, event.ID, event.Attempt, event.Name, event.SourceActivation, event.SourceStage,
-			event.Revision, optionalJSON(event.Payload), event.Activation, string(event.Refusal), event.Occurrence); err != nil {
+			event.Revision, optionalJSON(event.Payload), event.Activation, string(event.Refusal), event.Occurrence,
+			event.ToSource, event.Sender); err != nil {
 			return fmt.Errorf("store event %s of Work Item %s: %w", event.ID, next.ID, err)
 		}
 	}
@@ -656,8 +658,8 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 
 func loadEventsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Event, error) {
 	rows, err := tx.Query(ctx, `
-SELECT id, attempt_number, name, source_activation_id, source_stage, COALESCE(revision, ''), payload, COALESCE(activation_id, ''), COALESCE(refusal, ''),
-    COALESCE(occurrence, '')
+SELECT id, attempt_number, name, COALESCE(source_activation_id, ''), source_stage, COALESCE(revision, ''), payload, COALESCE(activation_id, ''),
+    COALESCE(refusal, ''), COALESCE(occurrence, ''), to_source, COALESCE(sender_work_item_id, '')
 FROM coordinator_events WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the events of Work Item %s: %w", id, err)
@@ -665,7 +667,8 @@ FROM coordinator_events WHERE work_item_id = $1 ORDER BY "position"`, id)
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Event, error) {
 		var event repository.Event
 		var payload []byte
-		err := row.Scan(&event.ID, &event.Attempt, &event.Name, &event.SourceActivation, &event.SourceStage, &event.Revision, &payload, &event.Activation, &event.Refusal, &event.Occurrence)
+		err := row.Scan(&event.ID, &event.Attempt, &event.Name, &event.SourceActivation, &event.SourceStage, &event.Revision, &payload, &event.Activation, &event.Refusal,
+			&event.Occurrence, &event.ToSource, &event.Sender)
 		if payload != nil {
 			event.Payload = json.RawMessage(bytes.Clone(payload))
 		}
