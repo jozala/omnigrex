@@ -1,12 +1,24 @@
 {
   "name": "create_work_item",
-  "description": "Create a Work Item in this repository and start a Workflow on it in one call, as a Started Work Item of the current Work Item. The key names the work within the current Work Item, such as S3: calling again with the same key and content returns the same Work Item and never creates another, while the same key with a different Workflow, title, body, or labels is refused. The Workflow must admit the current Workflow in its started_by. The body is Markdown, published like a Stage output: it mentions only the current Issue's human participants and is never cut, so a body too large is refused. Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels; Omnigrex adds the binding label itself.",
+  "description": "Create a Work Item in this repository and start a Workflow on it in one call, as a Started Work Item of the current Work Item. The key names the work within the current Work Item, such as S3: calling again with the same key and content returns the same Work Item and never creates another, while the same key with a different Workflow, title, body, labels, or depends_on is refused. The Workflow must admit the current Workflow in its started_by. The body is Markdown, published like a Stage output: it mentions only the current Issue's human participants and is never cut, so a body too large is refused. Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels; Omnigrex adds the binding label itself. depends_on names the keys of Work Items that the current Work Item already started and that this one depends on: Omnigrex records them and shows them as \"Depends on #N\" lines in the new Issue, but starts nothing by them.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "body": {
         "description": "The new Work Item's description: Markdown of at most 60000 bytes of UTF-8, never cut.",
         "type": "string"
+      },
+      "depends_on": {
+        "description": "The keys of Work Items that the current Work Item already started and that this one depends on.",
+        "items": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+          "type": "string"
+        },
+        "maxItems": 100,
+        "type": "array",
+        "uniqueItems": true
       },
       "key": {
         "description": "The work's key within the current Work Item, such as S3.",

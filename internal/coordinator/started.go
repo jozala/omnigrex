@@ -111,6 +111,13 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 	refuse := func(reason string) createworkitem.Refusal {
 		return createworkitem.Refusal{Reason: reason, Pending: reserved}
 	}
+	dependencies, reason, err := coordinator.dependencies(ctx, source.ID, request)
+	if err != nil {
+		return createworkitem.Started{}, err
+	}
+	if reason != "" {
+		return createworkitem.Started{}, refuse(reason)
+	}
 	reads, err := coordinator.reads(ctx, "", referenceOf(source))
 	if err != nil {
 		return createworkitem.Started{}, err
@@ -128,7 +135,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 	}
 	if !link.Started() {
 		start := integration.WorkItemStart{
-			Source: referenceOf(source), Key: request.Key, Definition: target, Labels: request.Labels,
+			Source: referenceOf(source), Key: request.Key, Definition: target, Labels: request.Labels, DependsOn: dependencies,
 			Title: coordinator.redact(request.Title, secrets...), Body: coordinator.redact(request.Body, secrets...),
 		}
 		limit, admitted := target.MaxPerSource(source.Workflow)
@@ -147,8 +154,8 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		}
 		if !reserved {
 			stored, first, err := links.Reserve(ctx, repository.StartedWorkItem{
-				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: start.Title, Content: content, Reserved: coordinator.config.Now(),
-				Pins: pins,
+				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: start.Title, Content: content, DependsOn: request.DependsOn,
+				Reserved: coordinator.config.Now(), Pins: pins,
 			}, limit)
 			if errors.Is(err, repository.ErrStartLimit) {
 				return createworkitem.Started{}, createworkitem.Refusal{Reason: fmt.Sprintf(
@@ -205,6 +212,35 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 	return coordinator.started(link)
 }
 
+// dependencies returns the references of the Started Work Items that the
+// Started Work Item of request depends on, in the request's order: each key
+// must name a Work Item that source already started, whose link records
+// it (M7-Q40). A key that names the call's own key, a key source never
+// reserved, as one another Source Work Item used, or a key whose Work Item
+// was not created yet is returned as the reason for a refusal.
+func (coordinator *Coordinator) dependencies(ctx context.Context, source string, request createworkitem.Request) ([]integration.WorkItemReference, string, error) {
+	var references []integration.WorkItemReference
+	for _, key := range request.DependsOn {
+		if key == request.Key {
+			return nil, fmt.Sprintf("depends_on names `%s`, the key of this call: a Work Item cannot depend on itself", key), nil
+		}
+		link, err := coordinator.config.Repositories.StartedWorkItems.Get(ctx, source, key)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, fmt.Sprintf("depends_on names `%s`, which no Work Item that this Work Item started has as its key; "+
+				"depends_on names only keys of Work Items that this Work Item already started", key), nil
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("read the Started Work Item %s: %w", key, err)
+		}
+		if !link.Started() {
+			return nil, fmt.Sprintf("depends_on names `%s`, whose Work Item was not created yet; "+
+				"call create_work_item for `%s` again until it returns its Work Item, then start this one", key, key), nil
+		}
+		references = append(references, integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject})
+	}
+	return references, "", nil
+}
+
 // errStartedGone is the failure of a binding whose Started Work Item's
 // subject the provider reports as gone (integration.ErrPermanent), which
 // only the effect worker settles, after a second such answer
@@ -212,9 +248,10 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 var errStartedGone = errors.New("the subject of the Started Work Item is gone")
 
 // startContent is the SHA-256 of the content of a Started Work Item, which
-// a call again under its key must repeat (M7-Q6): its Workflow, title,
-// body, and labels, in any order and case, as GitHub compares labels, and
-// with no labels the same whether they are omitted or empty.
+// a call again under its key must repeat (M7-Q6, Q40): its Workflow, title,
+// body, labels, in any order and case, as GitHub compares labels, and with
+// no labels the same whether they are omitted or empty, and the keys it
+// depends on, in any order, which add nothing to the content without any.
 func startContent(request createworkitem.Request) (string, error) {
 	labels := make([]string, 0, len(request.Labels))
 	for _, label := range request.Labels {
@@ -222,12 +259,14 @@ func startContent(request createworkitem.Request) (string, error) {
 	}
 	slices.Sort(labels)
 	labels = slices.Compact(labels)
+	dependsOn := slices.Compact(slices.Sorted(slices.Values(request.DependsOn)))
 	encoded, err := json.Marshal(struct {
-		Workflow string   `json:"workflow"`
-		Title    string   `json:"title"`
-		Body     string   `json:"body"`
-		Labels   []string `json:"labels"`
-	}{request.Workflow, request.Title, request.Body, labels})
+		Workflow  string   `json:"workflow"`
+		Title     string   `json:"title"`
+		Body      string   `json:"body"`
+		Labels    []string `json:"labels"`
+		DependsOn []string `json:"depends_on,omitempty"`
+	}{request.Workflow, request.Title, request.Body, labels, dependsOn})
 	if err != nil {
 		return "", err
 	}
@@ -239,7 +278,7 @@ func startContent(request createworkitem.Request) (string, error) {
 // content (M7-Q6).
 func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 	return createworkitem.Refusal{Reason: fmt.Sprintf(
-		"the key `%s` already names the Work Item \"%s\" started into the Workflow `%s` with another Workflow, title, body, or labels; "+
+		"the key `%s` already names the Work Item \"%s\" started into the Workflow `%s` with another Workflow, title, body, labels, or depends_on; "+
 			"call again with its original content to get it, or start other work under a new key", link.Key, link.Title, link.Workflow)}
 }
 
@@ -364,7 +403,12 @@ func (coordinator *Coordinator) settleStarted(ctx context.Context, link reposito
 // that no retry cures, such as a source subject that is gone or refuses
 // comments. A transient failure records nothing, so the effect worker
 // tries again (completeStarted), and is returned with the link unchanged.
-// It never holds the binding back.
+// The caller whose write recorded the state then shows the Started Work
+// Item under its source's subject, as a GitHub sub-issue (M7-Q64): at most
+// once, since that is presentation only, so a failure is logged as a
+// warning and neither retried nor handed off, and a crash between the two
+// leaves it shown as no sub-issue; the coordinator's link stays the
+// authority. It never holds the binding back.
 func (coordinator *Coordinator) linkStarted(ctx context.Context, source integration.WorkItemReference, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
 	if !link.Started() || link.Linked != "" {
 		return link, nil
@@ -380,9 +424,18 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 	} else if err != nil {
 		return link, fmt.Errorf("link the Started Work Item %s from its Source Work Item: %w", link.Key, err)
 	}
-	recorded, err := coordinator.config.Repositories.StartedWorkItems.Link(ctx, link.Source, link.Key, state)
+	recorded, wrote, err := coordinator.config.Repositories.StartedWorkItems.Link(ctx, link.Source, link.Key, state)
 	if err != nil {
 		return link, fmt.Errorf("record the linking comment of the Started Work Item %s: %w", link.Key, err)
+	}
+	if !wrote {
+		return recorded, nil
+	}
+	if err := coordinator.config.Provider.NestStartedWorkItem(ctx, integration.StartedLink{
+		Source: source, Key: link.Key, Workflow: link.Workflow, Started: integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject},
+	}); err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "a Started Work Item was not shown as a sub-issue of its Source Work Item; the link stays recorded and nothing hands off",
+			"source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "work_item", link.WorkItem, "error", err)
 	}
 	return recorded, nil
 }

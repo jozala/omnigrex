@@ -730,7 +730,11 @@ type WorkItems interface {
 	// DueEffects returns, oldest first by DueAt and at most limit, the IDs
 	// of the Work Items whose next effect or projection job is due at now
 	// (DueAt). A next effect that FAILED, and so blocks the queue, is never
-	// due.
+	// due. Work Items due at the same time come in the order in which the
+	// binding first recorded their next due effect, the earlier of its two
+	// lanes (NextDueEffect), and those without a due effect after them, so
+	// the Work Items that one Dispatcher Turn started are admitted in the
+	// order it started them (M7-Q20); ID order breaks a remaining tie.
 	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
 	// Answered returns, in ID order and at most limit, the IDs of the Work
 	// Items one of whose activations is Resumable while Collaboration holds

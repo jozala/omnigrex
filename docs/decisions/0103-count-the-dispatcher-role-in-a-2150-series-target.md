@@ -33,10 +33,13 @@ Backend metadata headroom shrinks from 89 to 57 series; deployments still inspec
 Its 18 series on each of the `mcp_server` and `mcp_client` layers make the current vocabulary of 24 MCP tools enumerate 2093 series, the earlier ceiling.
 The documented ceiling, which still reserves one more MCP tool, becomes 2129, leaving 21 backend metadata series under the unchanged 2150 target instead of 57.
 The next MCP tool beyond the reserved one revises this budget.
+2026-12-21: during S2 delivery the orchestrator directed recording the series count of slice S2, which adds the MCP tool `list_work_items` to the Dispatcher ([decision 0097](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md)), merged after S6.
+Its 18 series on each of the `mcp_server` and `mcp_client` layers take the tool that the ceiling reserved, so the current vocabulary of 25 MCP tools enumerates 2129 series, the documented ceiling, leaving 21 backend metadata series under the unchanged 2150 target.
+The ceiling reserves no further MCP tool, so the next MCP tool revises this budget.
 
-2026-12-21: during S7 delivery the implementation recorded the series count of slice S7, which adds the `repository_publish` Stage's Human Handoff causes `PUBLISH_REFUSED` and `PUBLISH_TIMED_OUT` ([decision 0101](0101-publish-omnigrex-held-plans-through-side-pull-requests.md)).
-The Human Handoff counter grows by 12 series (2 causes × 6 roles), to 272 baseline series, so the current vocabulary enumerates 2105 series and the documented ceiling becomes 2141, leaving 9 backend metadata series under the unchanged 2150 target instead of 21.
-The next Handoff cause or MCP tool beyond the reserved one revises this budget.
+2026-12-21: during S7 delivery the implementation recorded the series count of slice S7, which adds the `repository_publish` Stage's Human Handoff causes `PUBLISH_REFUSED` and `PUBLISH_TIMED_OUT` ([decision 0101](0101-publish-omnigrex-held-plans-through-side-pull-requests.md)), merged after S2.
+The Human Handoff counter grows by 12 series (2 causes × 6 roles), to 272 baseline series and an 867-series step-budget subtotal, so the current vocabulary of 25 MCP tools enumerates 2141 series (867 + 1274), the documented ceiling, leaving 9 backend metadata series under the unchanged 2150 target instead of 21.
+The ceiling reserves no MCP tool, so the next Handoff cause, Role, or MCP tool revises this budget.
 
 ## Links
 - [Application series budget](../observability/application.md#revised-bounded-series-budget)

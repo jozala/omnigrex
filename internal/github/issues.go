@@ -56,6 +56,24 @@ func (client *APIClient) CreateIssue(ctx context.Context, installationToken, own
 	return issue, nil
 }
 
+// AddSubIssue adds the Issue whose ID, not number, is subIssueID as the
+// last sub-issue of the Issue number in the repository. GitHub refuses an
+// Issue that already is a sub-issue of it or has another parent, and a
+// Pull Request on either side, with a 422 APIError.
+func (client *APIClient) AddSubIssue(ctx context.Context, installationToken, owner, repository string, number int, subIssueID int64) error {
+	if err := validateRepository(owner, repository); err != nil {
+		return err
+	}
+	if number <= 0 || subIssueID <= 0 {
+		return &ConfigurationError{Cause: ErrInvalidIssue}
+	}
+	payload := struct {
+		SubIssueID int64 `json:"sub_issue_id"`
+	}{SubIssueID: subIssueID}
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/sub_issues", url.PathEscape(owner), url.PathEscape(repository), number)
+	return client.doJSON(ctx, http.MethodPost, path, installationToken, payload, nil)
+}
+
 // VisitNewestIssues visits the repository's Issues and Pull Requests, open
 // and closed, newest first by creation, until visit returns false or none
 // is left: GitHub lists them with state=all, sort=created, and

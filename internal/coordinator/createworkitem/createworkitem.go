@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -46,12 +47,15 @@ const (
 const keyPattern = `^[A-Za-z0-9][A-Za-z0-9_.:-]*$`
 
 // Request is one create_work_item call of a Turn: the key, unique within
-// the Turn's Work Item, the Workflow to start, and the title, body, and
-// labels of the new Work Item, the title and body without control
-// characters, the body keeping line feeds and tabs.
+// the Turn's Work Item, the Workflow to start, the title, body, and labels
+// of the new Work Item, the title and body without control characters, the
+// body keeping line feeds and tabs, and the keys of the Work Items it
+// depends on, which the Turn's Work Item already started, in the call's
+// order without repeats, nil for none (M7-Q40).
 type Request struct {
 	Key, Workflow, Title, Body string
 	Labels                     []string
+	DependsOn                  []string
 }
 
 // Started is a Started Work Item as create_work_item reports it: its key,
@@ -116,10 +120,12 @@ func (tool) Definition() mcp.ToolDefinition {
 		Name: ToolName,
 		Description: "Create a Work Item in this repository and start a Workflow on it in one call, as a Started Work Item of the current Work Item. " +
 			"The key names the work within the current Work Item, such as S3: calling again with the same key and content returns the same Work Item " +
-			"and never creates another, while the same key with a different Workflow, title, body, or labels is refused. " +
+			"and never creates another, while the same key with a different Workflow, title, body, labels, or depends_on is refused. " +
 			"The Workflow must admit the current Workflow in its started_by. The body is Markdown, published like a Stage output: " +
 			"it mentions only the current Issue's human participants and is never cut, so a body too large is refused. " +
-			"Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels; Omnigrex adds the binding label itself.",
+			"Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels; Omnigrex adds the binding label itself. " +
+			"depends_on names the keys of Work Items that the current Work Item already started and that this one depends on: " +
+			"Omnigrex records them and shows them as \"Depends on #N\" lines in the new Issue, but starts nothing by them.",
 		InputSchema: mcp.ObjectSchema(map[string]any{
 			"operation_id": mcp.OperationIDSchema(),
 			"key": map[string]any{
@@ -139,6 +145,13 @@ func (tool) Definition() mcp.ToolDefinition {
 				"type": "array", "maxItems": MaxLabels, "uniqueItems": true,
 				"items":       mcp.StringSchema(1, MaxLabelLength),
 				"description": "Further labels of the new Work Item.",
+			},
+			"depends_on": map[string]any{
+				"type": "array", "maxItems": repository.MaxDependsOn, "uniqueItems": true,
+				"items": map[string]any{
+					"type": "string", "minLength": 1, "maxLength": repository.MaxStartKeyLength, "pattern": keyPattern,
+				},
+				"description": "The keys of Work Items that the current Work Item already started and that this one depends on.",
 			},
 		}, "operation_id", "key", "workflow", "title", "body"),
 		Class: mcp.MutationTool,
@@ -210,11 +223,12 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 // decode reads the request of a validated invocation.
 func decode(arguments json.RawMessage) (Request, error) {
 	var decoded struct {
-		Key      string   `json:"key"`
-		Workflow string   `json:"workflow"`
-		Title    string   `json:"title"`
-		Body     string   `json:"body"`
-		Labels   []string `json:"labels"`
+		Key       string   `json:"key"`
+		Workflow  string   `json:"workflow"`
+		Title     string   `json:"title"`
+		Body      string   `json:"body"`
+		Labels    []string `json:"labels"`
+		DependsOn []string `json:"depends_on"`
 	}
 	if json.Unmarshal(arguments, &decoded) != nil {
 		return Request{}, mcp.ErrInvalidInvocation
@@ -223,8 +237,16 @@ func decode(arguments json.RawMessage) (Request, error) {
 		Key: decoded.Key, Workflow: decoded.Workflow, Title: strings.TrimSpace(stripped(decoded.Title, false)), Body: stripped(decoded.Body, true),
 		Labels: decoded.Labels,
 	}
-	if request.Title == "" || !validKey(request.Key) {
+	if request.Title == "" || !validKey(request.Key) || len(decoded.DependsOn) > repository.MaxDependsOn {
 		return Request{}, mcp.ErrInvalidInvocation
+	}
+	for _, key := range decoded.DependsOn {
+		if !validKey(key) {
+			return Request{}, mcp.ErrInvalidInvocation
+		}
+		if !slices.Contains(request.DependsOn, key) {
+			request.DependsOn = append(request.DependsOn, key)
+		}
 	}
 	return request, nil
 }

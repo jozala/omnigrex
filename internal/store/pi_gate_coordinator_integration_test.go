@@ -617,6 +617,10 @@ func (g *workflowQualificationGitHub) DeleteBranch(context.Context, string, stri
 	return errors.New("the Pi gate fake does not model branch deletion")
 }
 
+func (g *workflowQualificationGitHub) AddSubIssue(context.Context, string, string, string, int, int64) error {
+	return errors.New("the Pi gate fake does not model sub-issues")
+}
+
 func (g *workflowQualificationGitHub) CommitsBehind(context.Context, string, string, string, string, string) (int, error) {
 	return 0, errors.New("the Pi gate fake does not model comparisons")
 }

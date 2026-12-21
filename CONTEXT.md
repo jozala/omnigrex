@@ -63,6 +63,9 @@ A Work Item that a Dispatcher created and bound through `create_work_item`; dist
 When its Issue is closed, or GitHub keeps answering that it is gone (as for a deleted or transferred Issue), by the time Omnigrex would bind it, Omnigrex records it as a closed Started Work Item that starts no work instead of binding it.
 It can still be bound by a human: removing its binding label and adding it again on its open, readable Issue, such as after the Issue is reopened, binds it in the Workflow it was started into, without a `started_by` check.
 A deleted or transferred Issue can never be bound that way.
+It may depend on other Started Work Items of the same Source Work Item, which Omnigrex records and shows but does not act on.
+Its Issue is shown as a GitHub sub-issue of its Source Work Item's Issue; that is presentation only, and the link that Omnigrex records stays the authority.
+Closing its Source Work Item's Issue leaves it open, and its Work Item continues.
 _Avoid_: Child, sub-issue, slice
 
 **Pinned plan**:

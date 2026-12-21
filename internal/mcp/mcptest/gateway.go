@@ -132,15 +132,15 @@ func BuiltinRoleGrant(roleID role.ID) []string {
 
 // ProductionRoleGrant is the explicit grant of every tool that the built-in
 // Role Policy grants roleID in production, which these fixtures serve:
-// without complete_stage, create_work_item, and get_plan, which only the
-// configurable coordinator's Turn ports serve.
+// without complete_stage, create_work_item, get_plan, and list_work_items,
+// which only the configurable coordinator's Turn ports serve.
 func ProductionRoleGrant(roleID role.ID) []string {
 	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
 	if !ok {
 		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
 	}
 	return slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool {
-		return tool == "complete_stage" || tool == "create_work_item" || tool == "get_plan"
+		return tool == "complete_stage" || tool == "create_work_item" || tool == "get_plan" || tool == "list_work_items"
 	})
 }
 
