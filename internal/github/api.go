@@ -1304,37 +1304,85 @@ func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, ow
 		return nil, &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
 	path := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100&filter=all", url.PathEscape(owner), url.PathEscape(repository), commitSHA)
+	return countedPages(client, ctx, installationToken, path, "check_runs", func(check CheckRun) (int64, error) {
+		if check.ID <= 0 || check.NodeID == "" || strings.TrimSpace(check.Name) == "" || check.HeadSHA != commitSHA || !validCheckRunStatus(check.Status) || !validCheckRunResult(check) || !validResponseURL(check.HTMLURL) || check.DetailsURL != "" && !validResponseURL(check.DetailsURL) {
+			return 0, fmt.Errorf("%w: check-run response is incomplete or does not match requested commit", ErrInvalidAPIResponse)
+		}
+		return check.ID, nil
+	})
+}
+
+// CheckSuite is one check suite of a commit: the check runs of one GitHub
+// App on it, such as one GitHub Actions workflow run, which stays queued or
+// in progress until every job of the run has finished, also the jobs that
+// wait on others through needs: and so have no check run yet. Conclusion is
+// set exactly when Status is completed. GitHub reports no workflow name on
+// a check suite.
+type CheckSuite struct {
+	ID         int64     `json:"id"`
+	NodeID     string    `json:"node_id"`
+	HeadSHA    string    `json:"head_sha"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+	App        *CheckApp `json:"app,omitempty"`
+}
+
+// GetCheckSuites reads every check suite of the commit, of every GitHub
+// App, in GitHub's order. It needs the Checks read permission.
+func (client *APIClient) GetCheckSuites(ctx context.Context, installationToken, owner, repository, commitSHA string) ([]CheckSuite, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return nil, err
+	}
+	if !validCommitSHA(commitSHA) {
+		return nil, &ConfigurationError{Cause: ErrInvalidCommitSHA}
+	}
+	path := fmt.Sprintf("/repos/%s/%s/commits/%s/check-suites?per_page=100", url.PathEscape(owner), url.PathEscape(repository), commitSHA)
+	return countedPages(client, ctx, installationToken, path, "check_suites", func(suite CheckSuite) (int64, error) {
+		if suite.ID <= 0 || suite.NodeID == "" || suite.HeadSHA != commitSHA || !validCheckRunStatus(suite.Status) || !validCheckSuiteResult(suite) {
+			return 0, fmt.Errorf("%w: check-suite response is incomplete or does not match requested commit", ErrInvalidAPIResponse)
+		}
+		return suite.ID, nil
+	})
+}
+
+// countedPages reads every page of a collection that GitHub serves as an
+// object with its total_count and the items under member, with a finite
+// safety bound: validate checks each item and returns its ID, which no two
+// items share, and the items must add up to the total count. Continuations
+// cannot change the endpoint, commit, or query selectors.
+func countedPages[T any](client *APIClient, ctx context.Context, token, path, member string, validate func(T) (int64, error)) ([]T, error) {
 	firstPath := path
-	checks := make([]CheckRun, 0)
+	items := make([]T, 0)
 	seenPages := make(map[string]struct{})
-	seenChecks := make(map[int64]struct{})
+	seenItems := make(map[int64]struct{})
 	totalCount := -1
 	for path != "" {
 		if _, exists := seenPages[path]; exists || len(seenPages) >= 100 {
 			return nil, fmt.Errorf("%w: repeated pagination link", ErrInvalidAPIResponse)
 		}
 		seenPages[path] = struct{}{}
-		var page struct {
-			TotalCount *int       `json:"total_count"`
-			CheckRuns  []CheckRun `json:"check_runs"`
-		}
-		header, err := client.doJSONWithHeaders(ctx, http.MethodGet, path, installationToken, nil, &page)
+		var page map[string]json.RawMessage
+		header, err := client.doJSONWithHeaders(ctx, http.MethodGet, path, token, nil, &page)
 		if err != nil {
 			return nil, err
 		}
-		if page.CheckRuns == nil || page.TotalCount == nil || *page.TotalCount < len(page.CheckRuns) || totalCount >= 0 && totalCount != *page.TotalCount {
-			return nil, fmt.Errorf("%w: check-run count is invalid", ErrInvalidAPIResponse)
+		var count *int
+		var pageItems []T
+		if json.Unmarshal(page["total_count"], &count) != nil || json.Unmarshal(page[member], &pageItems) != nil ||
+			pageItems == nil || count == nil || *count < len(pageItems) || totalCount >= 0 && totalCount != *count {
+			return nil, fmt.Errorf("%w: %s count is invalid", ErrInvalidAPIResponse, member)
 		}
-		totalCount = *page.TotalCount
-		for _, check := range page.CheckRuns {
-			if check.ID <= 0 || check.NodeID == "" || strings.TrimSpace(check.Name) == "" || check.HeadSHA != commitSHA || !validCheckRunStatus(check.Status) || !validCheckRunResult(check) || !validResponseURL(check.HTMLURL) || check.DetailsURL != "" && !validResponseURL(check.DetailsURL) {
-				return nil, fmt.Errorf("%w: check-run response is incomplete or does not match requested commit", ErrInvalidAPIResponse)
+		totalCount = *count
+		for _, item := range pageItems {
+			id, err := validate(item)
+			if err != nil {
+				return nil, err
 			}
-			if _, exists := seenChecks[check.ID]; exists {
-				return nil, fmt.Errorf("%w: duplicate check-run id", ErrInvalidAPIResponse)
+			if _, exists := seenItems[id]; exists {
+				return nil, fmt.Errorf("%w: duplicate %s id", ErrInvalidAPIResponse, member)
 			}
-			seenChecks[check.ID] = struct{}{}
-			checks = append(checks, check)
+			seenItems[id] = struct{}{}
+			items = append(items, item)
 		}
 		next := nextLink(header.Get("Link"))
 		if next == "" {
@@ -1345,10 +1393,10 @@ func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, ow
 			return nil, err
 		}
 	}
-	if totalCount != len(checks) {
-		return nil, fmt.Errorf("%w: check-run count does not match paginated results", ErrInvalidAPIResponse)
+	if totalCount != len(items) {
+		return nil, fmt.Errorf("%w: %s count does not match paginated results", ErrInvalidAPIResponse, member)
 	}
-	return checks, nil
+	return items, nil
 }
 
 func (client *APIClient) OpenPullRequest(ctx context.Context, installationToken, owner, repository string, input OpenPullRequestRequest) (PullRequest, error) {
@@ -1867,6 +1915,20 @@ func validCheckRunResult(check CheckRun) bool {
 		return false
 	}
 	switch check.Conclusion {
+	case "success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required", "stale", "startup_failure":
+		return true
+	default:
+		return false
+	}
+}
+
+// validCheckSuiteResult reports a check suite whose conclusion is set
+// exactly when it completed.
+func validCheckSuiteResult(suite CheckSuite) bool {
+	if suite.Status != "completed" {
+		return suite.Conclusion == ""
+	}
+	switch suite.Conclusion {
 	case "success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required", "stale", "startup_failure":
 		return true
 	default:

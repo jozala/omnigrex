@@ -8,14 +8,16 @@ import (
 // ChecksState is the provider's state of a github_checks evaluation, which
 // the core stores opaquely (repository.ChecksEvaluation.State): the base and
 // test merge commits of the head's last verified mapping, "" before one,
-// and the checks the base branch required, which the evaluation froze at
-// its first fully available read of them (RequiredFrozen) and never changes
-// once frozen.
+// and the checks the evaluated branch required, which the evaluation froze
+// at its first fully available read of them (RequiredFrozen) and never
+// changes once frozen. Branch is the default branch whose head an evaluation
+// on the default branch read with that head (M7-Q66), "" for any other.
 type ChecksState struct {
 	BaseSHA        string          `json:"base_sha,omitempty"`
 	TestMerge      string          `json:"test_merge,omitempty"`
 	RequiredFrozen bool            `json:"required_frozen,omitempty"`
 	Required       []RequiredCheck `json:"required,omitempty"`
+	Branch         string          `json:"branch,omitempty"`
 }
 
 // RequiredCheck is one check that the Change Proposal's base branch required

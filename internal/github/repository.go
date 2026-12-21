@@ -3,12 +3,14 @@ package github
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -26,10 +28,13 @@ var (
 	ErrBranchRenamed         = errors.New("the Git branch was renamed")
 )
 
-// DefaultBranch identifies the repository's current default branch and exact head commit.
+// DefaultBranch identifies the repository's current default branch and
+// exact head commit, with the committer date of that commit, or zero when
+// GitHub reported none that parses as RFC 3339.
 type DefaultBranch struct {
-	Name      string
-	CommitSHA string
+	Name        string
+	CommitSHA   string
+	CommittedAt time.Time
 }
 
 func (client *APIClient) ResolveDefaultBranchCommit(ctx context.Context, installationToken, owner, repository string) (string, error) {
@@ -53,7 +58,12 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 	}
 
 	var commit struct {
-		SHA string `json:"sha"`
+		SHA    string `json:"sha"`
+		Commit struct {
+			Committer struct {
+				Date json.RawMessage `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
 	}
 	commitPath := repositoryPath + "/commits/" + url.PathEscape(metadata.DefaultBranch)
 	if err := client.doJSON(ctx, http.MethodGet, commitPath, installationToken, nil, &commit); err != nil {
@@ -62,7 +72,22 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 	if !validCommitSHA(commit.SHA) {
 		return DefaultBranch{}, fmt.Errorf("%w: default branch commit SHA is invalid", ErrInvalidAPIResponse)
 	}
-	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA}, nil
+	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA, CommittedAt: committerDate(commit.Commit.Committer.Date)}, nil
+}
+
+// committerDate parses the committer date of a commit leniently: a date
+// that is missing, not a string, or not RFC 3339 is zero, which its callers
+// treat as unknown, so it fails none of them.
+func committerDate(raw json.RawMessage) time.Time {
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return time.Time{}
+	}
+	date, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}
+	}
+	return date
 }
 
 // ResolveBranchHead returns the commit SHA at the head of branch. A branch
@@ -94,6 +119,120 @@ func (client *APIClient) ResolveBranchHead(ctx context.Context, installationToke
 		return "", fmt.Errorf("%w: branch head is invalid", ErrInvalidAPIResponse)
 	}
 	return observed.Commit.SHA, nil
+}
+
+// BranchActivity is one change of a branch that GitHub's repository
+// activity records, such as a push, a force push, or a Pull Request merge:
+// at Timestamp, which has whole seconds, the branch moved from the commit
+// Before to the commit After. Before is all zeros for a change that created
+// the branch, and After for one that deleted it.
+type BranchActivity struct {
+	ID           int64     `json:"id"`
+	NodeID       string    `json:"node_id"`
+	Before       string    `json:"before"`
+	After        string    `json:"after"`
+	Ref          string    `json:"ref"`
+	Timestamp    time.Time `json:"timestamp"`
+	ActivityType string    `json:"activity_type"`
+}
+
+// maxActivityPages bounds the pages of one read of a branch's activity.
+const maxActivityPages = 100
+
+// ListBranchActivity reads the activity of branch newest first, across
+// pages, up to and including its newest change at or before since: every
+// change of the branch after since, and the one that left its head at
+// since, or all of its recorded changes when none is that old. GitHub links
+// the pages by the repository's ID, which must be repositoryID. It needs the
+// Contents read permission.
+func (client *APIClient) ListBranchActivity(ctx context.Context, installationToken, owner, repository string, repositoryID int64, branch string, since time.Time) ([]BranchActivity, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
+	}
+	if !validGitRefName(branch) {
+		return nil, &ConfigurationError{Cause: ErrInvalidBranch}
+	}
+	ref := "refs/heads/" + branch
+	// GitHub lists the activity newest first by default.
+	query := url.Values{"ref": []string{ref}, "per_page": []string{"100"}}
+	repositoryPath := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/activity"
+	path := repositoryPath + "?" + query.Encode()
+	activities := make([]BranchActivity, 0)
+	seenPages, seenActivities := map[string]bool{}, map[int64]bool{}
+	for path != "" {
+		if seenPages[path] || len(seenPages) >= maxActivityPages {
+			return nil, fmt.Errorf("%w: repeated or endless activity pagination", ErrInvalidAPIResponse)
+		}
+		seenPages[path] = true
+		var page []BranchActivity
+		header, err := client.doJSONWithHeaders(ctx, http.MethodGet, path, installationToken, nil, &page)
+		if err != nil {
+			return nil, err
+		}
+		if page == nil {
+			return nil, fmt.Errorf("%w: activity response is not a list", ErrInvalidAPIResponse)
+		}
+		for _, activity := range page {
+			if activity.ID <= 0 || activity.NodeID == "" || activity.Ref != ref || !validCommitSHA(activity.Before) || !validCommitSHA(activity.After) ||
+				activity.Timestamp.IsZero() || !validActivityType(activity.ActivityType) {
+				return nil, fmt.Errorf("%w: activity response is incomplete or names another branch", ErrInvalidAPIResponse)
+			}
+			if seenActivities[activity.ID] {
+				return nil, fmt.Errorf("%w: duplicate activity id", ErrInvalidAPIResponse)
+			}
+			seenActivities[activity.ID] = true
+			if last := len(activities) - 1; last >= 0 && activity.Timestamp.After(activities[last].Timestamp) {
+				return nil, fmt.Errorf("%w: activity response is not newest first", ErrInvalidAPIResponse)
+			}
+			activities = append(activities, activity)
+			if !activity.Timestamp.After(since) {
+				return activities, nil
+			}
+		}
+		next := nextLink(header.Get("Link"))
+		if next == "" {
+			break
+		}
+		if path, err = client.activityPaginationPath(repositoryPath, repositoryID, query, next); err != nil {
+			return nil, err
+		}
+	}
+	return activities, nil
+}
+
+// activityPaginationPath is the path of the next page of an activity read
+// whose first page was repositoryPath with query: GitHub links it by the
+// name or the ID of the same repository, with only its cursor changed.
+func (client *APIClient) activityPaginationPath(repositoryPath string, repositoryID int64, query url.Values, next string) (string, error) {
+	path, err := client.paginationPath(next)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(path)
+	byID := fmt.Sprintf("/repositories/%d/activity", repositoryID)
+	if err != nil || !strings.EqualFold(parsed.EscapedPath(), repositoryPath) && parsed.EscapedPath() != byID {
+		return "", fmt.Errorf("%w: activity pagination identity mismatch", ErrInvalidAPIResponse)
+	}
+	continued := parsed.Query()
+	continued.Del("after")
+	continued.Del("before")
+	if continued.Encode() != query.Encode() {
+		return "", fmt.Errorf("%w: activity pagination query mismatch", ErrInvalidAPIResponse)
+	}
+	return path, nil
+}
+
+// validActivityType reports an activity type of GitHub's repository
+// activity.
+func validActivityType(value string) bool {
+	switch value {
+	case "push", "force_push", "branch_creation", "branch_deletion", "pr_merge", "merge_queue_merge":
+		return true
+	}
+	return false
 }
 
 // ListRepositoryDirectoryFiles returns regular files that are direct children of directoryPath.

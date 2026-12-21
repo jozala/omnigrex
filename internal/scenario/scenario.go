@@ -476,6 +476,16 @@ func (run *Run) SetCheckRun(headSHA, name, status, conclusion string) {
 	}
 }
 
+// SetCheckSuite creates or updates the GitHub Actions check suite of the run
+// of workflow on commit headSHA as the CI bot; conclusion is set exactly
+// when status is completed.
+func (run *Run) SetCheckSuite(headSHA, workflow, status, conclusion string) {
+	run.t.Helper()
+	if err := run.github.SetCheckSuite(headSHA, workflow, status, conclusion); err != nil {
+		run.t.Fatalf("scenario: set check suite: %v", err)
+	}
+}
+
 // Now is the scenario clock's current time.
 func (run *Run) Now() time.Time { return run.clock.Now() }
 

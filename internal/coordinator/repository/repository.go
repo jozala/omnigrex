@@ -422,23 +422,30 @@ type Activation struct {
 }
 
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
-// Change Proposal head it evaluates; when the evaluation of that head
-// started, which anchors the registration grace and restarts when the head,
-// or what the provider evaluates of it, moves; the activation's
-// absolute deadline, kept when the head moves; when the next read of the
-// checks is due; and until when a poll in progress holds its claim. Started
-// is never after Deadline, and the evaluation of an ended activation never
-// changes.
+// Change Proposal head it evaluates, or the head its provider read; when
+// the evaluation of that head started, which anchors the registration grace
+// and restarts when the head, or what the provider evaluates of it, moves;
+// the activation's absolute deadline, kept when the head moves; when the
+// next read of the checks is due; and until when a poll in progress holds
+// its claim. Started is never after Deadline, and the evaluation of an
+// ended activation never changes.
 //
 // State is the provider's opaque evaluation state, such as the GitHub
 // provider's verified base and test merge commits and frozen required
 // checks: nil before the provider recorded one, and stored byte for byte.
 // The provider's rules for it are the provider's; the core never interprets
 // it.
+//
+// ProviderHead marks an evaluation of a head that its provider reads once
+// the activation has started, instead of the Change Proposal head that its
+// trigger carried, such as a github_checks Stage's on the default branch
+// (M7-Q66): its Head is "" until the provider read it, and never changes
+// once read.
 type ChecksEvaluation struct {
 	Head                                      string
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
 	State                                     json.RawMessage
+	ProviderHead                              bool
 }
 
 // PollDue reports whether the checks of an evaluation are due for a read at
@@ -1295,6 +1302,10 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if previous.Checks != nil && previous.State == ActivationActive && !current.Checks.Deadline.Equal(previous.Checks.Deadline) {
 			return invalid("the deadline of an active checks activation never changes")
 		}
+		if previous.Checks != nil && (current.Checks.ProviderHead != previous.Checks.ProviderHead ||
+			previous.Checks.ProviderHead && previous.Checks.Head != "" && current.Checks.Head != previous.Checks.Head) {
+			return invalid("a checks evaluation never changes whether its provider reads its head, nor a head its provider read")
+		}
 		// Of the Turn that began it, a wait records the request and the
 		// declaration, and its continuation the next request: only these
 		// moves change them.
@@ -1357,14 +1368,15 @@ func sameChecks(left, right *ChecksEvaluation) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	return left.Head == right.Head && sameState(left.State, right.State) &&
+	return left.Head == right.Head && left.ProviderHead == right.ProviderHead && sameState(left.State, right.State) &&
 		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
 		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
 }
 
 // validateChecks checks the evaluation state of a github_checks activation:
 // it runs no Turn and so never settles, it evaluates a head from a start
-// not after its deadline, and its provider state, if any, is JSON.
+// not after its deadline, and its provider state, if any, is JSON. Only an
+// evaluation whose provider reads its head lacks one, until that read.
 func validateChecks(activation Activation) error {
 	checks := activation.Checks
 	if checks == nil {
@@ -1373,7 +1385,7 @@ func validateChecks(activation Activation) error {
 	if activation.Participant != "" || activation.TurnRequestID != "" || activation.Capabilities != nil || activation.Settling {
 		return invalid("a github_checks activation has no Participant, no Turn request, no Turn grant, and never settles")
 	}
-	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
+	if checks.Head == "" && !checks.ProviderHead || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
 		return invalid("a checks evaluation needs a head and a start not after its deadline")
 	}
 	if checks.State != nil && !json.Valid(checks.State) {

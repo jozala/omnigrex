@@ -392,9 +392,14 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 		// Activations are written in order, so an activation that ends is
 		// written before one that starts in the same save.
 		for position, activation := range attempt.Activations {
+			// checks_head is NULL exactly for an activation without an
+			// evaluation; an evaluation whose provider reads its head stores
+			// an empty head until that read.
 			var checks repository.ChecksEvaluation
+			var checksHead *string
 			if activation.Checks != nil {
 				checks = *activation.Checks
+				checksHead = &checks.Head
 			}
 			if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_activations (
@@ -403,12 +408,12 @@ INSERT INTO coordinator_activations (
     revision, head, head_request, stopping, occurrence, dropped,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
     outcome_summary_redacted, trigger_input, on_change_proposal,
-    outcome_output, outcome_output_redacted, plan_revision, investigated_commit
+    outcome_output, outcome_output_redacted, plan_revision, investigated_commit, checks_provider_head
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
         NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
-        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31,
-        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''))
+        $23, $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31,
+        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''), $36)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_summary_redacted = EXCLUDED.outcome_summary_redacted, outcome_operation = EXCLUDED.outcome_operation,
@@ -418,7 +423,7 @@ ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     head_request = EXCLUDED.head_request, stopping = EXCLUDED.stopping, dropped = EXCLUDED.dropped,
     checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
     checks_next_poll = EXCLUDED.checks_next_poll, checks_claimed_until = EXCLUDED.checks_claimed_until,
-    checks_state = EXCLUDED.checks_state
+    checks_state = EXCLUDED.checks_state, checks_provider_head = EXCLUDED.checks_provider_head
 WHERE (coordinator_activations.state, coordinator_activations.participant_id, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_summary_redacted, coordinator_activations.outcome_operation,
        coordinator_activations.outcome_output, coordinator_activations.outcome_output_redacted,
@@ -427,21 +432,22 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
        coordinator_activations.settling, coordinator_activations.head, coordinator_activations.head_request, coordinator_activations.stopping,
        coordinator_activations.dropped,
        coordinator_activations.checks_head, coordinator_activations.checks_started, coordinator_activations.checks_deadline,
-       coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until, coordinator_activations.checks_state)
+       coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until, coordinator_activations.checks_state,
+       coordinator_activations.checks_provider_head)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.participant_id, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary,
        EXCLUDED.outcome_summary_redacted, EXCLUDED.outcome_operation,
        EXCLUDED.outcome_output, EXCLUDED.outcome_output_redacted, EXCLUDED.plan_revision, EXCLUDED.investigated_commit,
        EXCLUDED.capabilities, EXCLUDED.evidence_state, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped,
        EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until,
-       EXCLUDED.checks_state)`,
+       EXCLUDED.checks_state, EXCLUDED.checks_provider_head)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, []byte(activation.EvidenceState),
 				activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped),
-				checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
+				checksHead, optionalTime(checks.Started), optionalTime(checks.Deadline),
 				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary,
 				[]byte(activation.TriggerInput), activation.OnChangeProposal,
-				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit); err != nil {
+				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit, checks.ProviderHead); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -593,7 +599,8 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        COALESCE(revision, ''), COALESCE(head, ''), COALESCE(head_request, ''), stopping, COALESCE(occurrence, ''), COALESCE(dropped, ''),
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
        COALESCE(outcome_summary_redacted, ''), trigger_input, on_change_proposal,
-       COALESCE(outcome_output, ''), COALESCE(outcome_output_redacted, ''), COALESCE(plan_revision, 0), COALESCE(investigated_commit, '')
+       COALESCE(outcome_output, ''), COALESCE(outcome_output_redacted, ''), COALESCE(plan_revision, 0), COALESCE(investigated_commit, ''),
+       checks_provider_head
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -603,6 +610,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var number int
 		var activation repository.Activation
 		var checksHead *string
+		var providerHead bool
 		var started, deadline, nextPoll, claimedUntil *time.Time
 		var evidenceState, checksState, triggerInput []byte
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
@@ -611,7 +619,8 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 			&activation.Revision, &activation.Head, &activation.HeadRequest, &activation.Stopping, &activation.Occurrence, &activation.Dropped,
 			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput,
 			&activation.OnChangeProposal,
-			&activation.OutcomeOutput, &activation.RedactedOutcomeOutput, &activation.PlanRevision, &activation.InvestigatedCommit); err != nil {
+			&activation.OutcomeOutput, &activation.RedactedOutcomeOutput, &activation.PlanRevision, &activation.InvestigatedCommit,
+			&providerHead); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		activation.EvidenceState = evidenceState
@@ -620,7 +629,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 			activation.Checks = &repository.ChecksEvaluation{
 				Head: *checksHead, Started: timeOrZero(started), Deadline: timeOrZero(deadline),
 				NextPoll: timeOrZero(nextPoll), ClaimedUntil: timeOrZero(claimedUntil),
-				State: checksState,
+				State: checksState, ProviderHead: providerHead,
 			}
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {

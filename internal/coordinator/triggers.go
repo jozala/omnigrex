@@ -734,9 +734,11 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	// An evaluated Stage, such as github_checks, evaluates a Change
 	// Proposal head (Q10): the revision of its trigger, or for a resume the
-	// live head, on which a fresh evaluation starts.
+	// live head, on which a fresh evaluation starts. One that evaluates no
+	// Change Proposal, such as a github_checks Stage on the default branch,
+	// needs none (M7-Q66).
 	evaluated := event.revision
-	if stage.Evaluated() && evaluated == "" {
+	if stage.Evaluated() && stage.OutcomesVerifyHead() && evaluated == "" {
 		if evaluated, err = coordinator.queueHead(ctx, next, true); err != nil {
 			return ignored, err
 		}
