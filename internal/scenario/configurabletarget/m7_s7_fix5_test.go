@@ -95,10 +95,23 @@ func TestAResumeTrustsTheCommitOfABranchUpdateLostAtTheDeadline(t *testing.T) {
 		advanceDefaultBranch(run, maintainer, "redesign-two")
 		run.Script(planner, planned(milestonePlanTwo))
 		omnigrexCommand(run, maintainer, workItem, "replan")
-		run.GitHub().BeforeCall(http.MethodPatch, gitAPI+"/refs/heads/"+sideBranch, func() { run.AdvanceClock(20 * time.Minute) })
+		// The first poll creates P2's commit; the poll that updates the
+		// branch runs after the deadline, so its lost response times out.
+		created := len(createdCommits(run))
+		run.Comment(maintainer, workItem, "/omnigrex publish")
+		run.Step()
+		for range 10 {
+			if len(createdCommits(run)) > created {
+				break
+			}
+			run.AdvanceClock(time.Second)
+			run.Step()
+		}
+		if got := len(createdCommits(run)); got != created+1 {
+			t.Fatalf("created commits = %d, want %d after the first poll of P2", got, created+1)
+		}
 		lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPatch, Path: gitAPI + "/refs/heads/" + sideBranch, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
-		publishCommand(run, maintainer)
-		run.AdvanceClock(publishWait)
+		run.AdvanceClock(20 * time.Minute)
 		run.Step()
 		settle(run)
 		if lost() != 1 {
