@@ -13,6 +13,9 @@ package configurabletarget_test
 // record, never FOUND, unless the effect worker bound the Work Item
 // first. Without any further call, the effect worker binds the Work Item
 // that the link records and starts its first Stage.
+//
+// Integrity nit A (round 2): a reconciled call whose content differs from
+// the content the key's link records is the refusal of changed content.
 
 import (
 	"fmt"
@@ -81,3 +84,34 @@ func TestPostgresReconcilesCreateWorkItemCutBeforeBinding(t *testing.T) {
 	}
 }
 
+// Integrity nit A: S1 exists; the Dispatcher's call of S1 with another
+// title is cut off when it reads the key's link, so it stays UNKNOWN, and
+// reconciliation compares the call's own content with the link's: it is
+// DEFINITELY_FAILED with the refusal of changed content, never FOUND.
+func TestPostgresReconcilesAChangedContentCallAsTheRefusal(t *testing.T) {
+	t.Parallel()
+	run, maintainer, source, probe, _ := probedM7Run(t)
+	run.Script(dispatcher,
+		createSlice(),
+		arm(probe.CancelStartedWorkItemRead),
+		createWorkItem("S1", "slice", "S1: Another title", sliceBody, sliceWorkLabel),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	startMilestone(t, run, maintainer, source)
+
+	var calls []ledgerMutation
+	for _, mutation := range ledgerMutations(t, probe) {
+		if mutation.tool == toolCreateWorkItem {
+			calls = append(calls, mutation)
+		}
+	}
+	if len(calls) != 2 || calls[0].state != "SUCCEEDED" {
+		t.Fatalf("create_work_item mutations = %+v, want the first SUCCEEDED and the cut one", calls)
+	}
+	wantReconciledThroughTheBinding(t, probe, toolCreateWorkItem)
+	if calls[1].state != "FAILED" || !strings.HasPrefix(calls[1].lastError, "create_work_item_refused") || !strings.Contains(calls[1].lastError, "already names") {
+		t.Errorf("the reconciled call of changed content = %+v, want FAILED with the refusal of changed content", calls[1])
+	}
+	wantOneIssueCreatedAndLinked(t, run)
+}

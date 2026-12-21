@@ -42,6 +42,7 @@ type Probe struct {
 	retentionBusy            bool
 	declaration              *declarationFault
 	cutCreation              bool
+	cancelLinkRead           bool
 	saveFault                SaveFault
 
 	claims     []store.TurnExecution
@@ -119,6 +120,16 @@ func (probe *Probe) CutWorkItemCreation() {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.cutCreation = true
+}
+
+// CancelStartedWorkItemRead arms the cancellation of the next read of a
+// Started Work Item's link, as a coordinator that stops while a
+// create_work_item call runs cancels it: the read fails with
+// context.Canceled, so the call's outcome is unknown.
+func (probe *Probe) CancelStartedWorkItemRead() {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.cancelLinkRead = true
 }
 
 // SaveFault decides whether a write of the coordinator's Work Items fails:
@@ -224,6 +235,14 @@ func (probe *Probe) takeCreationFault() bool {
 	return armed
 }
 
+func (probe *Probe) takeLinkReadFault() bool {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	armed := probe.cancelLinkRead
+	probe.cancelLinkRead = false
+	return armed
+}
+
 func (probe *Probe) takeDeclarationFault() (declarationFault, bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
@@ -233,6 +252,20 @@ func (probe *Probe) takeDeclarationFault() (declarationFault, bool) {
 	fault := *probe.declaration
 	probe.declaration = nil
 	return fault, true
+}
+
+// faultyStartedWorkItems are the coordinator's PostgreSQL links of Started
+// Work Items, whose next read is cancelled when armed.
+type faultyStartedWorkItems struct {
+	repository.StartedWorkItems
+	probe *Probe
+}
+
+func (links faultyStartedWorkItems) Get(ctx context.Context, source, key string) (repository.StartedWorkItem, error) {
+	if links.probe.takeLinkReadFault() {
+		return repository.StartedWorkItem{}, fmt.Errorf("postgrestarget: read the Started Work Item %s: %w", key, context.Canceled)
+	}
+	return links.StartedWorkItems.Get(ctx, source, key)
 }
 
 // observedExecutions is the production binding of the coordinator, which
