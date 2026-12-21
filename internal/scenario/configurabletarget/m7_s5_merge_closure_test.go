@@ -393,3 +393,47 @@ func TestMergeStageAcceptsAHeadBranchGitHubAlreadyDeleted(t *testing.T) {
 		t.Error("the coordinator warned about the head branch, want no warning")
 	}
 }
+
+// A closure whose deferred poll reads the Issue closed but can then never
+// read the Pull Request until the deadline ends the Work Item without an
+// outcome: the Attempt is cancelled without merged, although a human merged
+// the Pull Request, and nothing hands off. This is the documented residual
+// of a deferred closure.
+func TestMergeStageCancelsWhenThePullRequestCannotBeReadAfterTheIssueClosed(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		scriptProposal(run)
+		approveWith(run, setMergeability(run, "unknown"))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		unreadable := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: -1})
+		if err := run.GitHub().MergePullRequest(maintainer, pullRequest); err != nil {
+			t.Fatal(err)
+		}
+		if err := run.GitHub().CloseIssue(maintainer, issue); err != nil {
+			t.Fatal(err)
+		}
+		run.Step()
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s before the deadline, want the Attempt ACTIVE while the Pull Request read fails", described(attempts))
+		}
+		for range 3 {
+			run.AdvanceClock(mergeDeadline / 2)
+			run.Step()
+		}
+		settle(run)
+
+		if unreadable() == 0 {
+			t.Error("the Pull Request was never read after the closure, want its reads to fail")
+		}
+		item := mustRead(t, read)
+		if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCancelled || item.Attempts[0].Handoff != nil {
+			t.Fatalf("Attempts = %s, want the one Attempt CANCELLED without a Handoff", described(item.Attempts))
+		}
+		if merge := activationsOf(item.Attempts[0], "merge"); len(merge) != 1 || merge[0].Outcome != "" {
+			t.Errorf("merge activations = %+v, want the one merge activation ended without merged", merge)
+		}
+	})
+}
