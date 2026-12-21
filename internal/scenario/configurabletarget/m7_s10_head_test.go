@@ -9,12 +9,18 @@ package configurabletarget_test
 //     a commit landed before the read was retried (M7-Q66).
 //   - A timeout keeps the checks that already failed: the summary of
 //     timed_out names the failed and the unfinished checks (M7-Q66, Q76).
+//   - A resume of such a Stage starts an Attempt without a Change Proposal,
+//     whose Stage evaluates the default branch's head when the resumed
+//     activation starts.
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
@@ -79,5 +85,91 @@ func TestDefaultBranchTimeoutNamesFailedAndUnfinishedChecks(t *testing.T) {
 
 		run.wantAcceptance(t, "main.timed_out", "timed_out", []string{"Check run deploy-smoke #", ": failure.", "Unfinished: deploy-smoke-microsandbox (check run, in_progress)"},
 			[]string{"Check run check #"})
+	})
+}
+
+// resumedDefaultBranchWorkflow has main_checks without a timed_out outcome,
+// so its deadline hands the Attempt off, and a resume restarts it.
+const resumedDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + `on_handoff:
+  - github_comment: A human needs to take over.
+stages:
+  delivery:
+    profile: developer
+    instructions: Deliver the Issue and declare resolved once every part of it has merged.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      resolved:
+        kind: done
+        actions:
+          - omnigrex_event: work.resolved
+  main_checks:
+    kind: github_checks
+    on: default_branch
+    checks: all
+    deadline: 10m
+    triggers:
+      - omnigrex_event: work.resolved
+    outcomes:
+      passed:
+        ends_attempt: true
+      failed:
+        ends_attempt: true
+`
+
+// main_checks times out without a timed_out outcome, which hands the
+// Attempt off with cause CHECKS_TIMED_OUT, naming the head and the
+// unfinished check. Adding omnigrex:run to the Issue, which has no Change
+// Proposal, resumes it: a new Attempt restarts main_checks, which evaluates
+// the default branch's head when the resumed activation starts, a commit
+// that landed after the handoff, and passes.
+func TestResumedDefaultBranchChecksEvaluateTheHeadAtTheResume(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(resumedDefaultBranchWorkflow))
+		run.Script(baseline.Developer, scriptedagent.Finish("resolved", "Every part of the Issue has merged."))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		head := run.GitHub().DefaultBranchHead()
+		run.SetCheckSuite(head, "Deploy", "in_progress", "")
+		run.SetCheckRun(head, "deploy-smoke", "in_progress", "")
+		run.AdvanceClock(10*time.Minute + baseline.CIPollInterval)
+		run.Step()
+
+		first := mustRead(t, read).Attempts[0]
+		handoff := first.Handoff
+		if first.State != repository.AttemptHumanHandoff || handoff == nil || handoff.Cause != repository.HandoffChecksTimedOut {
+			t.Fatalf("Attempt = %+v, want Human Handoff with cause CHECKS_TIMED_OUT", first)
+		}
+		if !strings.Contains(handoff.Detail, head) || !strings.Contains(handoff.Detail, "deploy-smoke") {
+			t.Errorf("handoff detail = %q, want it to name the head %s and the unfinished deploy-smoke", handoff.Detail, head)
+		}
+
+		run.AdvanceClock(time.Minute)
+		resumed := run.CommitDefaultBranch(maintainer, map[string]string{"docs/fix.md": "The deployment fix.\n"})
+		run.AddLabel(maintainer, issue, "omnigrex:run")
+		run.Step()
+		item := mustRead(t, read)
+		if len(item.Attempts) != 2 {
+			t.Fatalf("Attempts = %d, want the resume to start a second one without a Change Proposal", len(item.Attempts))
+		}
+		checks := activationsOf(item.Attempts[1], "main_checks")
+		if len(checks) != 1 || checks[0].Checks == nil || checks[0].Checks.Head != resumed {
+			t.Fatalf("resumed main_checks activations = %+v, want one evaluating the default branch's head %s at the resume", checks, resumed)
+		}
+		run.SetCheckSuite(resumed, "Deploy", "completed", "success")
+		run.SetCheckRun(resumed, "deploy-smoke", "completed", "success")
+		run.AdvanceClock(baseline.CIPollInterval)
+		run.Step()
+
+		attempt := mustRead(t, read).Attempts[1]
+		checks = activationsOf(attempt, "main_checks")
+		if attempt.State != repository.AttemptCompleted || len(checks) != 1 || checks[0].Outcome != "passed" {
+			t.Errorf("resumed Attempt = %s with main_checks %+v, want it COMPLETED by passed", attempt.State, checks)
+		}
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"delivery"}) {
+			t.Errorf("admitted Stages = %q, want only delivery's Turn", stages)
+		}
 	})
 }
