@@ -721,7 +721,7 @@
           "properties": {
             "conflicted": {
               "additionalProperties": false,
-              "description": "The Change Proposal conflicts with its base branch, or is behind a base branch that requires up-to-date branches.",
+              "description": "The Change Proposal conflicts with its base branch, or the comparison of its base branch with the approved head finds it behind a base branch that requires up-to-date branches or whose branch policy cannot be read.",
               "properties": {
                 "actions": {
                   "description": "The actions run in order after the coordinator decides the outcome (Q14).",

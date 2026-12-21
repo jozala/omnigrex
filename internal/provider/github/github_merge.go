@@ -35,9 +35,11 @@ func Merge(stage definition.Stage) MergeSettings {
 // that the Work Item's latest review_approved declaration verified, passing
 // that head to GitHub as the expected head, once GitHub has computed the
 // Pull Request's mergeability, and deletes the head branch after the merge.
-// It decides merged, or conflicted for a Pull Request that conflicts or is
-// behind a base branch that requires up-to-date branches; any other failure
-// hands the Attempt off with its cause (M7-Q25). The outcomes verify the
+// It decides merged, or conflicted for a Pull Request that conflicts or
+// that the comparison of its base branch with the approved head finds
+// behind a base branch that requires up-to-date branches or whose branch
+// policy can never be read; any other failure hands the Attempt off with
+// its cause (M7-Q25). The outcomes verify the
 // head they decided on, so their events provide the change_proposal and
 // event inputs. Like github_checks, it has no activation budget: only the
 // events of budgeted Stages, or human triggers, activate it. Its settings
@@ -70,7 +72,7 @@ func init() {
 		Outcomes: func() map[string]any {
 			schema := definition.ClosedObject(map[string]any{
 				"merged":     outcome("The Developer App merged the approved head of the Change Proposal and deleted its head branch."),
-				"conflicted": outcome("The Change Proposal conflicts with its base branch, or is behind a base branch that requires up-to-date branches."),
+				"conflicted": outcome("The Change Proposal conflicts with its base branch, or the comparison of its base branch with the approved head finds it behind a base branch that requires up-to-date branches or whose branch policy cannot be read."),
 			}, "merged", "conflicted")
 			schema["description"] = "The outcomes the coordinator decides from its own read of the Change Proposal and its merge (M7-Q25)."
 			return schema
