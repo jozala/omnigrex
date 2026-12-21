@@ -292,6 +292,30 @@ func TestMergeStageWaitsOnARefusedClassicReadWhileTheRulesetReadFailsForNow(t *t
 	})
 }
 
+// A classic protection read that GitHub refuses for good, beside a ruleset
+// read that keeps failing for now, keeps the Stage waiting until the
+// deadline, whose MERGE_TIMED_OUT detail names the refusal too.
+func TestMergeStageNamesARefusedPolicyReadInATimeout(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusForbidden, Message: "Resource not accessible by integration", Times: -1})
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/rules/branches/main", Status: http.StatusBadGateway, Times: -1})
+		scriptProposal(run)
+		approveWith(run, moveDefaultBranch(run, maintainer))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		for range 3 {
+			run.AdvanceClock(mergeDeadline / 2)
+			run.Step()
+		}
+
+		wantNotMerged(t, run)
+		wantMergeHandoff(t, run, read, repository.HandoffMergeTimedOut,
+			"the read of the branch policy of main was unavailable; GitHub answered HTTP 403 Resource not accessible by integration to the read of its classic protection.")
+	})
+}
+
 // A policy read that fails as a 401, whose credential a later try mints
 // again, or with a response that does not decode, as a reset connection
 // can leave, waits for the next poll, which merges on a base without the

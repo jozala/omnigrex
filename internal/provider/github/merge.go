@@ -188,7 +188,15 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 				fmt.Sprintf("%s at %s is behind %s, whose branch policy can never be read, so whether it requires branches to be up to date is unknown: %s",
 					number, approved, base, refusal(failures[0])))
 		case len(failures) > 0:
-			return evaluation.wait("the branch policy of "+base, errors.Join(failures...))
+			// A deadline names a refusal for good beside the failure for
+			// now that kept the Stage waiting.
+			detail := fmt.Sprintf("The Change Proposal could not be merged within %s: the read of the branch policy of %s was unavailable", evaluation.stage.Deadline(), base)
+			for index, failure := range inventory.Failures {
+				if err := failures[index]; err != nil && !retryable(err) {
+					detail += fmt.Sprintf("; %s to the read of %s", refusal(err), policyRead(failure.Operation))
+				}
+			}
+			return evaluation.waitOr(detail+".", errors.Join(failures...))
 		}
 	}
 	closed, err := provider.issueClosed(ctx, credential, subject)
@@ -252,6 +260,18 @@ func retryable(err error) bool {
 		return false
 	}
 	return !githubapi.ExtractSafeErrorMetadata(err).Permanent
+}
+
+// policyRead names the read of a branch policy that operation, as
+// DiscoverRequiredCI reports it, made.
+func policyRead(operation string) string {
+	switch operation {
+	case "classic":
+		return "its classic protection"
+	case "effective_rules":
+		return "its rulesets"
+	}
+	return "its policy"
 }
 
 // refusal describes a failure for a Handoff detail: GitHub's status and
