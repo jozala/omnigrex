@@ -359,9 +359,6 @@ func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publi
 	if len(commit.Parents) != 1 {
 		return refuse("it is not one commit on a single parent")
 	}
-	if commit.Message != message {
-		return refuse("its commit message is not the Stage's message")
-	}
 	if len(commit.Files) != 1 || commit.Files[0].Filename != path ||
 		commit.Files[0].Status != githubapi.PullRequestFileAdded && commit.Files[0].Status != githubapi.PullRequestFileModified {
 		return refuse(fmt.Sprintf("it changes more than adding or modifying %s", Sanitize(path)))
@@ -383,6 +380,9 @@ func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publi
 	}
 	if held == nil || !bytes.Equal(held, text) {
 		return refuse(fmt.Sprintf("%s there is not the plan", Sanitize(path)))
+	}
+	if commit.Message != message {
+		return refuse("its commit message is not the Stage's message")
 	}
 	return nil
 }
