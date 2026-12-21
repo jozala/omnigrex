@@ -9,6 +9,7 @@ The prompt attributes each Issue comment it quotes to its author as a human, Omn
 Requirements come from the Issue description that the Issue's opener wrote and from human comments.
 Comments by bots and by Omnigrex, including Omnigrex's own earlier comments, are context to weigh, not requirements.
 An Omnigrex-authored text, such as a plan in the Issue description or in a comment, is the requirement only when the current Stage instructions name it as the requirement; otherwise it is context too.
+`get_plan` returns the plan revisions of this Work Item and the Pinned plans of the Work Items it was started from, which are Omnigrex-authored text too.
 
 Use Omnigrex MCP tools for all GitHub reads and mutations; do not access GitHub directly through network clients or credentials.
 Retrieve the scoped Work Item before acting.
