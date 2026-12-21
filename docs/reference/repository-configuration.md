@@ -218,7 +218,7 @@ Every Role's agent reads them with the read tool `get_plan`:
 | `level` | The text of one Pinned plan, `1` for the nearest source, as the index numbers it |
 | `revision` | The text of one of the Work Item's own revisions, named as the index names it, such as `P1` |
 
-A call returns one plan at most; a call with both `level` and `revision`, or one that names a plan the Work Item does not hold, returns no plan and says what the Work Item holds.
+A call returns one plan at most: a call with both `level` and `revision` is refused, and one that names a plan the Work Item does not hold returns no plan and says what the Work Item holds.
 The texts are the Stage outputs as declared, without the deployment's credentials, as Omnigrex publishes them by default.
 A plan is Omnigrex-authored text: the built-in Role guidance treats it as context unless the Stage instructions name it as the requirement, so a Stage that must follow its source's plan says so, for example "Implement the slice of the milestone plan that `get_plan` returns at level 1".
 Plan revisions and pins are kept as long as their Work Item's records, also after the Issues are closed; Omnigrex has no plan-specific retention.
