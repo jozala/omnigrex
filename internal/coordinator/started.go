@@ -55,23 +55,25 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 // (M7-Q22, Q23, Q49). It then reserves the key, has the provider create
 // and link the subject, records it on the link, and binds the Work Item
 // directly at the default-branch commit it checked, starting its first
-// Attempt at the Stage of workflow.started (M7-Q13). The binding passes
-// through no label event, so Omnigrex still ignores the events it causes
-// (M7-Q41). A call with a reserved key looks for the subject an earlier
+// Attempt at the Stage of workflow.started (M7-Q13), unless its subject
+// was closed by then (bindStarted). The binding passes through no label
+// event, so Omnigrex still ignores the events it causes (M7-Q41). A call
+// with a reserved key, retired or not, looks for the subject an earlier
 // call created and finishes its binding, so a lost response never creates
 // a second (M7-Q6); the effect worker completes a call that ended before
 // it bound its Work Item (completeStarted). The reservation counts
 // against max_per_source once. A call again of a link that records its
-// Started Work Item binds it without any check (M7-Q71). A call of a
-// reserved key whose subject is not recorded is checked again, started_by
-// included (M7-Q49), and one that cannot go on, such as one whose Workflow
-// the default branch no longer defines or no longer admits the source's,
-// is a pending refusal: an earlier call may have created the subject, so
-// the agent is told to call again with the same key once the reason is
-// resolved, never that nothing exists. A call that loses the
-// reservation of its key to a concurrent call creates nothing, since the
-// winner may be creating the subject, and is unavailable, so it is made
-// again.
+// Started Work Item binds it without any check (M7-Q71), and one whose
+// link is settled returns it as it is. A call of a reserved key whose
+// subject is not recorded is checked again, started_by included (M7-Q49),
+// and one that cannot go on, such as one whose Workflow the default branch
+// no longer defines or no longer admits the source's, is a pending
+// refusal: an earlier call may have created the subject, which the effect
+// worker then binds, so the agent is told to call again with the same key
+// once the reason is resolved, never that nothing exists. A call that
+// loses the reservation of its key to a concurrent call creates nothing,
+// since the winner may be creating the subject, and is unavailable, so it
+// is made again.
 func (coordinator *Coordinator) startWorkItem(ctx context.Context, source repository.WorkItem, request createworkitem.Request, secrets []string) (createworkitem.Started, error) {
 	links := coordinator.config.Repositories.StartedWorkItems
 	content, err := startContent(request)
@@ -87,8 +89,11 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		return createworkitem.Started{}, changedContent(link)
 	}
 	if link.Started() {
-		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
+		if link.Settled != "" {
 			return coordinator.started(link)
+		}
+		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
+			return coordinator.started(coordinator.settleStarted(ctx, link, repository.StartBound))
 		} else if !errors.Is(err, repository.ErrNotFound) {
 			return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
@@ -155,7 +160,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			return createworkitem.Started{}, fmt.Errorf("record the Started Work Item %s: %w", request.Key, err)
 		}
 	}
-	if err := coordinator.bindStarted(ctx, set, target, link); err != nil {
+	if link, err = coordinator.bindStarted(ctx, set, target, link); err != nil {
 		return createworkitem.Started{}, err
 	}
 	return coordinator.started(link)
@@ -194,43 +199,78 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 }
 
 // bindStarted binds the Started Work Item of link to target, a Definition
-// of set, unless it is bound already, starting its first Attempt at the
-// Stage of workflow.started (M7-Q13). Its effects run with the effect
-// worker, as those of any Work Item that a change left due.
-func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) error {
+// of set, starting its first Attempt at the Stage of workflow.started
+// (M7-Q13), and settles the link BOUND; a link whose Work Item exists is
+// only settled. Its effects run with the effect worker, as those of any
+// Work Item that a change left due. Its subject's state is read first, as
+// a binding reads it: a closed subject starts no work (Q12), so the
+// Started Work Item of a closed subject is never bound but settled CLOSED,
+// which nothing binds later, and stays a closed Started Work Item of its
+// source; a human's binding label starts it once its subject is reopened
+// (restartsStarted). It returns the link.
+func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
+	if link.Settled != "" {
+		return link, nil
+	}
 	workItems := coordinator.config.Repositories.WorkItems
 	if _, err := workItems.Get(ctx, link.WorkItem); err == nil {
-		return nil
+		return coordinator.settleStarted(ctx, link, repository.StartBound), nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
-		return fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
+		return link, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
+	}
+	reads, err := coordinator.reads(ctx, "", integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject})
+	if err != nil {
+		return link, err
+	}
+	open, err := reads.Open(ctx)
+	if err != nil {
+		return link, fmt.Errorf("read whether the Started Work Item %s is open: %w", link.Key, err)
+	}
+	if !open {
+		coordinator.config.Logger.InfoContext(ctx, "the Issue of a Started Work Item was closed before its binding; it starts no work",
+			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow)
+		return coordinator.settleStarted(ctx, link, repository.StartClosed), nil
 	}
 	start, err := coordinator.firstAttempt(ctx, set, target)
 	if err != nil {
-		return err
+		return link, err
 	}
 	item := repository.WorkItem{ID: link.WorkItem, Subject: link.Subject, Workflow: target.Name()}
 	start.begin(&item, coordinator.config.Now())
 	skipped, err := coordinator.settleTargets(ctx, &item)
 	if err != nil {
-		return err
+		return link, err
 	}
 	created, err := workItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
-		return nil
+		return coordinator.settleStarted(ctx, link, repository.StartBound), nil
 	}
 	if errors.Is(err, repository.ErrOutcomeUnknown) {
 		// The Work Item may have been created: the call stays unresolved
 		// for reconciliation, which reads whether it exists.
-		return mcp.OutcomeUnknown(fmt.Errorf("create Work Item %s: %w", item.ID, err))
+		return link, mcp.OutcomeUnknown(fmt.Errorf("create Work Item %s: %w", item.ID, err))
 	}
 	if err != nil {
-		return fmt.Errorf("create Work Item %s: %w", item.ID, err)
+		return link, fmt.Errorf("create Work Item %s: %w", item.ID, err)
 	}
 	coordinator.config.Logger.InfoContext(ctx, "the coordinator started a Work Item from its Source Work Item",
 		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow)
 	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
-	return nil
+	return coordinator.settleStarted(ctx, link, repository.StartBound), nil
+}
+
+// settleStarted settles link now and returns it. A failure leaves the link
+// unsettled, which the effect worker settles later (completeStarted), so
+// it is logged and the link returned as it was.
+func (coordinator *Coordinator) settleStarted(ctx context.Context, link repository.StartedWorkItem, settlement repository.StartSettlement) repository.StartedWorkItem {
+	settled, err := coordinator.config.Repositories.StartedWorkItems.Settle(ctx, link.Source, link.Key, settlement, coordinator.config.Now())
+	if err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the link of a Started Work Item was not settled; the effect worker settles it",
+			"source_work_item", link.Source, "key", link.Key, "settlement", settlement, "error", err)
+		return link
+	}
+	return settled
 }
 
 // started reports the Started Work Item of link.
@@ -243,10 +283,11 @@ func (coordinator *Coordinator) started(link repository.StartedWorkItem) (create
 }
 
 // startedWorkItem returns the Work Item that source started under the key
-// of request, once it is bound: a link that records its Started Work Item
-// whose Work Item does not exist yet, as after a call cut off between the
-// two writes, is not found, so the call is made again and binds it. A key
-// that names other content is the refusal of changed content.
+// of request, once it is bound, or once its link is settled CLOSED: a link
+// that records its Started Work Item whose Work Item does not exist yet,
+// as after a call cut off between the two writes, is not found, so the
+// call is made again and binds it. A key that names other content is the
+// refusal of changed content.
 func (coordinator *Coordinator) startedWorkItem(ctx context.Context, source string, request createworkitem.Request) (createworkitem.Started, bool, error) {
 	content, err := startContent(request)
 	if err != nil {
@@ -264,6 +305,10 @@ func (coordinator *Coordinator) startedWorkItem(ctx context.Context, source stri
 	}
 	if !link.Started() {
 		return createworkitem.Started{}, false, nil
+	}
+	if link.Settled == repository.StartClosed {
+		started, err := coordinator.started(link)
+		return started, err == nil, err
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); errors.Is(err, repository.ErrNotFound) {
 		return createworkitem.Started{}, false, nil

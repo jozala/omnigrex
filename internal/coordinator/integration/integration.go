@@ -630,12 +630,16 @@ type Provider interface {
 	// key an earlier call reserved first looks for the subject that call
 	// created, so a lost response never creates a second.
 	StartWorkItem(ctx context.Context, start WorkItemStart) (WorkItemReference, error)
-	// FindStartedWorkItem looks for the subject that an earlier call of the
-	// reserved start created, and never creates one: when it finds it, it
-	// links it from the Source Work Item's subject once, as StartWorkItem
-	// does, and returns its reference. The core completes with it a Started
-	// Work Item whose call ended before it recorded the subject.
+	// FindStartedWorkItem looks for the subject, open or closed, that an
+	// earlier call of the reserved start created, and returns its
+	// reference; it never creates or links one. The core completes with it
+	// a Started Work Item whose call ended before it recorded the subject.
 	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (reference WorkItemReference, found bool, err error)
+	// LinkStartedWorkItem links the subject of the Started Work Item started
+	// from the Source Work Item's subject once, as StartWorkItem does. A
+	// failure that no retry cures, such as a Source Work Item's subject
+	// that is gone, is ErrPermanent.
+	LinkStartedWorkItem(ctx context.Context, start WorkItemStart, started WorkItemReference) error
 	// NameSubject names a Work Item's subject as an agent reads it, such
 	// as Issue #12.
 	NameSubject(subject json.RawMessage) (string, error)

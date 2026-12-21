@@ -183,7 +183,9 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 // id: the Workflow's Definitions must load at the default branch for the
 // provider, with the provider's rules of a Definition (Q7), every
 // Definition has a Stage that workflow.started activates, and the
-// Workflow admits a human's binding label (M7-Q23). It stores the
+// Workflow admits a human's binding label (M7-Q23), unless it starts a
+// Started Work Item whose subject was closed before its binding in the
+// Workflow it was started into (restartsStarted). It stores the
 // Definition snapshot. A rejection is the reason the binding is rejected
 // for.
 func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integration.Reads, event bindingEvent, id string) (attemptStart, string, error) {
@@ -202,7 +204,13 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 		return attemptStart{}, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), event.workflow, definition.Directory), nil
 	}
 	if !loaded.AdmitsHumanBinding() {
-		return attemptStart{}, noHumanBinding(event.workflow), nil
+		restarts, err := coordinator.restartsStarted(ctx, id, event.workflow)
+		if err != nil {
+			return attemptStart{}, "", err
+		}
+		if !restarts {
+			return attemptStart{}, noHumanBinding(event.workflow), nil
+		}
 	}
 	start, err := coordinator.firstAttempt(ctx, set, loaded)
 	return start, "", err

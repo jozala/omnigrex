@@ -231,7 +231,7 @@ func logged(intake *configurabletarget.Intake, message, key string) []configurab
 
 const (
 	completedMessage  = "the coordinator completed a Started Work Item that its create_work_item call left unbound"
-	noSubjectMessage  = "a reserved Started Work Item has no subject; its key stays reserved for a create_work_item call again with the same key"
+	retiredMessage    = "a reserved Started Work Item has no subject; the coordinator stops looking, and a create_work_item call again with the same key still starts it"
 	completionWarning = "a Started Work Item that its create_work_item call left unbound cannot be bound now; the coordinator tries again"
 )
 
@@ -263,9 +263,8 @@ func (links *cutLinks) Start(ctx context.Context, source, key, workItem string, 
 }
 
 // The call is cut off after it recorded the link and before the binding,
-// and the Dispatcher never calls again: once the Turn's result is
-// consumed, the effect worker binds the Work Item that the link records
-// and starts its first Stage.
+// and the Dispatcher never calls again: the effect worker binds the Work
+// Item that the link records and starts its first Stage.
 func TestCoordinatorBindsAStartedWorkItemCutBeforeItsBinding(t *testing.T) {
 	t.Parallel()
 	repositories := repositorymemory.New()
@@ -316,13 +315,17 @@ func TestCoordinatorFindsAndBindsAStartedWorkItemCutBeforeItsLink(t *testing.T) 
 	wantCompletionLogged(t, intake, "S1")
 }
 
-// The call failed before GitHub created the Issue, and the Dispatcher
-// never calls again: the effect worker finds no Issue, creates none, and
-// leaves the key reserved for a call again with the same key, which it
-// logs.
-func TestCoordinatorLeavesAReservedKeyWithoutAnIssueReserved(t *testing.T) {
+// M7 S1 fix round 3 (item 2): the call failed before GitHub created the
+// Issue. Once the call can no longer be live, the effect worker looks for
+// the Issue, creates none, and after a second lookup also finds none, the
+// second allowing for a lagging list, it retires the key durably and logs
+// it once: it looks no more. The Dispatcher's call again with the same key
+// later still creates the one Issue and binds it.
+func TestCoordinatorRetiresAReservedKeyWithoutAnIssue(t *testing.T) {
 	t.Parallel()
 	repositories := repositorymemory.New()
+	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+	repositories.StartedWorkItems = links
 	var intake *configurabletarget.Intake
 	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
 	run.Script(dispatcher,
@@ -336,22 +339,44 @@ func TestCoordinatorLeavesAReservedKeyWithoutAnIssueReserved(t *testing.T) {
 	startMilestone(t, run, maintainer, source)
 	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall)
 
+	// The first lookup finds no Issue and retires nothing.
 	run.AdvanceClock(reservedLookup)
 	run.Step()
-	settle(run)
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != "" {
+		t.Fatalf("the link of S1 after one lookup = (%+v, %v), want it reserved", link, err)
+	}
+	settleForADay(run)
 
 	if creations := issueCreations(run); len(creations) != 0 {
 		t.Errorf("the Developer App's Issue creations = %+v, want none: the coordinator never creates an Issue", creations)
 	}
-	if unbound, err := repositories.StartedWorkItems.Unbound(t.Context(), run.Now(), 10); err != nil || len(unbound) != 1 || unbound[0].Key != "S1" || unbound[0].Started() {
-		t.Errorf("unbound Started Work Items = (%+v, %v), want S1 still reserved", unbound, err)
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartRetired || link.Started() {
+		t.Errorf("the link of S1 = (%+v, %v), want it RETIRED", link, err)
 	}
-	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
-	if records := logged(intake, noSubjectMessage, "S1"); len(records) == 0 || records[0].Level != slog.LevelWarn {
-		t.Errorf("coordinator log records %q of S1 = %+v, want a warning", noSubjectMessage, records)
+	if unbound, err := repositories.StartedWorkItems.Unbound(t.Context(), run.Now(), 10); err != nil || len(unbound) != 0 {
+		t.Errorf("unbound Started Work Items = (%+v, %v), want none: a retired key is looked up no more", unbound, err)
+	}
+	if records := logged(intake, retiredMessage, "S1"); len(records) != 1 || records[0].Level != slog.LevelWarn {
+		t.Errorf("coordinator log records %q of S1 = %+v, want one warning", retiredMessage, records)
 	}
 	if records := logged(intake, completedMessage, "S1"); len(records) != 0 {
 		t.Errorf("coordinator log records %q of S1 = %+v, want none", completedMessage, records)
+	}
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
+
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	redispatch(run, maintainer, source)
+
+	created := wantOneIssueCreatedAndLinked(t, run)
+	calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall, nil)
+	if !mentionsIssue(created.Number).MatchString(calls[1].Text) {
+		t.Errorf("create_work_item for S1 again = %q, want the Started Work Item #%d", calls[1].Text, created.Number)
+	}
+	wantIssueAdmissions(t, run,
+		fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source),
+		fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartBound {
+		t.Errorf("the link of S1 after the call again = (%+v, %v), want it BOUND", link, err)
 	}
 }
 
@@ -359,7 +384,8 @@ func TestCoordinatorLeavesAReservedKeyWithoutAnIssueReserved(t *testing.T) {
 // before GitHub created its Issue, and the slice Workflow's started_by then
 // stopped admitting milestone. A call again with the same key is checked
 // against started_by again and refused as pending, since its Issue may
-// exist, and creates nothing.
+// exist, which Omnigrex would bind by itself (round 3), and creates
+// nothing.
 func TestCreateWorkItemOfAReservedKeyRechecksStartedBy(t *testing.T) {
 	t.Parallel()
 	run, maintainer, source := m7Run(t, targets["memory"], m7Files(startedBy(byMilestone), nil))
@@ -378,16 +404,18 @@ func TestCreateWorkItemOfAReservedKeyRechecksStartedBy(t *testing.T) {
 	)
 	startMilestone(t, run, maintainer, source)
 
-	revoked := regexp.MustCompile(`(?is)did not finish the Work Item.*may already exist.*started_by of the Workflow ` + "`slice`" + ` does not admit.*same key`)
+	revoked := regexp.MustCompile(`(?is)did not finish the Work Item.*may already exist.*started_by of the Workflow ` + "`slice`" + ` does not admit.*` +
+		`if the earlier call already created the Issue, Omnigrex binds it by itself.*same key`)
 	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall, revoked)
 	if creations := issueCreations(run); len(creations) != 0 {
 		t.Errorf("the Developer App's Issue creations = %+v, want none", creations)
 	}
 }
 
-// M7 S1 fix round 2 (nit 3): the content of a key compares labels in any
-// case, and omitted labels the same as an empty list, so each of these
-// calls again returns S1.
+// M7 S1 fix round 2 (nit 3) and round 3: the content of a key compares
+// labels in any case, as one label however often a call repeats it in
+// another case, and omitted labels the same as an empty list, so each of
+// these calls again returns its key's Started Work Item.
 func TestCreateWorkItemComparesLabelsWithoutCase(t *testing.T) {
 	t.Parallel()
 	run, maintainer, source := m7Run(t, targets["memory"], m7Files(startedBy(byMilestone), nil))
@@ -399,6 +427,7 @@ func TestCreateWorkItemComparesLabelsWithoutCase(t *testing.T) {
 	run.Script(dispatcher,
 		createSlice(),
 		withLabels("S1", sliceTitle, sliceBody, []any{"Slice-Work"}),
+		withLabels("S1", sliceTitle, sliceBody, []any{"slice-work", "SLICE-WORK"}),
 		createWorkItem("S2", "slice", "S2: Link the greeting", "Link the greeting from the README."),
 		withLabels("S2", "S2: Link the greeting", "Link the greeting from the README.", []any{}),
 		scriptedagent.Finish("dispatched", dispatchedSum),
@@ -407,9 +436,10 @@ func TestCreateWorkItemComparesLabelsWithoutCase(t *testing.T) {
 	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented S2."))
 	startMilestone(t, run, maintainer, source)
 
-	calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, nil, nil, nil)
-	if calls[0].Text != calls[1].Text || calls[2].Text != calls[3].Text || calls[0].Text == calls[2].Text {
-		t.Errorf("create_work_item answers = %q, want each call again to return its first call's Started Work Item", []string{calls[0].Text, calls[1].Text, calls[2].Text, calls[3].Text})
+	calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, nil, nil, nil, nil)
+	if calls[0].Text != calls[1].Text || calls[0].Text != calls[2].Text || calls[3].Text != calls[4].Text || calls[0].Text == calls[3].Text {
+		t.Errorf("create_work_item answers = %q, want each call again to return its first call's Started Work Item",
+			[]string{calls[0].Text, calls[1].Text, calls[2].Text, calls[3].Text, calls[4].Text})
 	}
 	if creations := issueCreations(run); len(creations) != 2 {
 		t.Errorf("the Developer App's Issue creations = %+v, want S1 and S2 only", creations)

@@ -217,7 +217,7 @@ func New(config Config) (*Coordinator, error) {
 		definitions: definition.NewLoader(config.Policies, config.Provider.DefinitionProvider()),
 		profiles:    agentprofile.NewLoader(config.Policies, config.PathEnvironmentAllowlist...),
 		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
-		completion:  &startCompletion{backoff: &resumptionBackoff{failed: map[string]resumptionFailure{}}},
+		completion:  &startCompletion{backoff: &resumptionBackoff{failed: map[string]resumptionFailure{}}, missed: map[string]bool{}},
 	}, nil
 }
 

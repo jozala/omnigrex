@@ -312,10 +312,10 @@ const (
 // Refusal is a refused call: Reason, which the agent reads, says why. A
 // call refused before its key was reserved created and bound nothing. A
 // Pending refusal is of a key that an earlier call reserved, which may
-// already have created the Work Item's subject without binding it: the
-// agent must neither believe that nothing exists nor start the work again
-// under a new key, but call again with the same key once the reason is
-// resolved, or ask a human. Its durable record carries the reason, so an
+// already have created the Work Item's subject without binding it, which
+// the coordinator then binds by itself: the agent must neither believe
+// that nothing exists nor start the work again under a new key, but call
+// again with the same key once the reason is resolved, or ask a human. Its durable record carries the reason, so an
 // identical retry renders the same message.
 type Refusal struct {
 	Reason  string
@@ -335,7 +335,8 @@ func (refusal Refusal) FailureCode() string {
 func refusalMessage(reason string, pending bool) string {
 	if pending {
 		return "Omnigrex did not finish the Work Item that an earlier create_work_item call with this key began, whose Issue may already exist: " + reason +
-			". Nothing was bound now. Call create_work_item again with the same key and content once that is resolved, or ask a human; " +
+			". Nothing was bound now; if the earlier call already created the Issue, Omnigrex binds it by itself. " +
+			"Call create_work_item again with the same key and content once that is resolved, or ask a human; " +
 			"a new key would start the same work a second time."
 	}
 	return "Omnigrex created no Work Item: " + reason + "."

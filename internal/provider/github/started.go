@@ -102,7 +102,7 @@ func (provider *Integration) StartWorkItem(ctx context.Context, start integratio
 // FindStartedWorkItem implements integration.Provider: it looks for the
 // Issue of the reserved start among the repository's newest Issues back to
 // the reservation (createdIssue), as StartWorkItem does on a call again,
-// and links it from the Source Issue once; it never creates an Issue.
+// open or closed, and never creates or comments.
 func (provider *Integration) FindStartedWorkItem(ctx context.Context, start integration.WorkItemStart) (integration.WorkItemReference, bool, error) {
 	if start.Reserved.IsZero() {
 		return integration.WorkItemReference{}, false, fmt.Errorf("find the Started Work Item %s: the start was never reserved", start.Key)
@@ -119,19 +119,49 @@ func (provider *Integration) FindStartedWorkItem(ctx context.Context, start inte
 	if err != nil || !found {
 		return integration.WorkItemReference{}, false, err
 	}
-	reference, err := source.linkStarted(ctx, subject, start, created)
+	reference, err := startedReference(subject, created.ID, int64(created.Number))
 	return reference, err == nil, err
+}
+
+// LinkStartedWorkItem implements integration.Provider: it comments on the
+// Source Issue with a link to the Started Work Item's Issue, once
+// (linkStarted). A Source Issue that is gone, deleted or transferred, or
+// that the App may no longer comment on, is integration.ErrPermanent.
+func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start integration.WorkItemStart, started integration.WorkItemReference) error {
+	subject, err := DecodeSubject(start.Source.Subject)
+	if err != nil {
+		return err
+	}
+	created, err := DecodeSubject(started.Subject)
+	if err != nil {
+		return err
+	}
+	source, err := provider.issue(ctx, "", start.Source, 0)
+	if err != nil {
+		return permanent(err)
+	}
+	_, err = source.linkStarted(ctx, subject, start, githubapi.Issue{ID: created.Issue.ID, Number: int(created.Issue.Number)})
+	return permanent(err)
 }
 
 // linkStarted comments on the Source Issue with a link to the Started Work
 // Item's Issue created, once, and returns the Started Work Item's
-// reference.
+// reference. The comment is found by its marker before it is posted, so a
+// call again never posts a second; only a call again and the coordinator's
+// completion of the same key that post at the same moment can both post
+// it, which repeats the link and changes nothing else.
 func (issue issueOf) linkStarted(ctx context.Context, subject Subject, start integration.WorkItemStart, created githubapi.Issue) (integration.WorkItemReference, error) {
 	link := fmt.Sprintf("Omnigrex started #%d from this Issue in the Workflow `%s`.", created.Number, start.Definition.Name())
 	if err := issue.comment(ctx, string(start.Source.ID), startOperation(start.Key), fixedText(link)); err != nil {
 		return integration.WorkItemReference{}, err
 	}
-	return NewSubject(subject.Repository, Issue{ID: created.ID, Number: int64(created.Number)}).Reference()
+	return startedReference(subject, created.ID, int64(created.Number))
+}
+
+// startedReference is the reference of the Started Work Item whose Issue
+// is id and number in the Source Issue's repository.
+func startedReference(source Subject, id, number int64) (integration.WorkItemReference, error) {
+	return NewSubject(source.Repository, Issue{ID: id, Number: number}).Reference()
 }
 
 // createStarted creates the Issue of a Started Work Item, whose body
