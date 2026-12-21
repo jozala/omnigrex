@@ -154,3 +154,9 @@ test('terminal tools preserve only bounded evidence and native duration, never p
   assert.equal(controlEvent({ type: 'tool_execution_start', durationMs: 10 }).durationMs, undefined);
   assert.equal(controlEvent({ type: 'tool_execution_end', toolName: 'omnigrex_unregistered' }, ['get_issue']).toolName, undefined);
 });
+
+test('entry_appended never reads transcript payloads emitted by session_start', () => {
+  const event = { type: 'entry_appended' };
+  Object.defineProperty(event, 'entry', { get() { throw new Error('transcript read'); } });
+  assert.deepEqual(controlEvent(event), { type: 'entry_appended' });
+});

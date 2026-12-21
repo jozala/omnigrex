@@ -104,3 +104,63 @@ for (const mode of ['normal', 'retry', 'error', 'cancel']) {
     }
   });
 }
+
+test('disposable RPC replacements run session_start once and deliver metadata before correlated responses', { timeout: 45000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'pi-lifecycle-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const child = spawn(process.execPath, [fixture, root, 'lifecycle', ''],
+    { env: { ...process.env, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
+  const records = [], waiters = [];
+  let pending = '', stderr = '';
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2048); });
+  child.stdout.on('data', chunk => {
+    pending += chunk;
+    for (let end; (end = pending.indexOf('\n')) >= 0;) {
+      records.push(JSON.parse(pending.slice(0, end))); pending = pending.slice(end + 1);
+      for (const notify of waiters.splice(0)) notify();
+    }
+  });
+  async function until(predicate) {
+    const deadline = Date.now() + 30000;
+    while (!predicate()) {
+      assert.ok(Date.now() < deadline && child.exitCode === null, `lifecycle fixture stopped: ${stderr}`);
+      await Promise.race([new Promise(resolve => waiters.push(resolve)), new Promise(resolve => setTimeout(resolve, 50))]);
+    }
+  }
+  async function command(type, extra = {}) {
+    const start = records.length;
+    const id = `lifecycle-${start}`;
+    child.stdin.write(JSON.stringify({ type, id, ...extra }) + '\n');
+    await until(() => records.some(r => r.type === 'response' && r.id === id));
+    const response = records.find(r => r.type === 'response' && r.id === id);
+    assert.equal(response.success, true, `${type}: ${JSON.stringify(response)}`);
+    if (['new_session', 'switch_session', 'fork', 'clone'].includes(type)) {
+      assert.ok(records.slice(start).some(r => r.type === 'entry_appended'), `${type} lost session_start emissions`);
+    }
+    return response.data;
+  }
+  await command('prompt', { message: 'disposable lifecycle turn' });
+  await until(() => records.some(r => r.type === 'agent_settled'));
+  const original = (await command('get_state')).sessionFile;
+  await command('new_session');
+  await command('switch_session', { sessionPath: original });
+  const messages = (await command('get_fork_messages')).messages;
+  await command('fork', { entryId: messages[0].entryId });
+  // Fork-before-user creates an unsaved branch. Persist a real turn before clone.
+  await command('prompt', { message: 'save disposable fork' });
+  await until(() => records.filter(r => r.type === 'agent_settled').length === 2);
+  await command('clone');
+  const state = await command('get_state');
+  assert.ok(state.sessionFile.startsWith(join(root, 'sessions') + '/'), 'replacement escaped explicit sessionDir');
+  const starts = (await readFile(join(root, 'starts'), 'utf8')).trim().split('\n');
+  assert.deepEqual(starts, ['startup', 'new', 'resume', 'fork', 'fork']);
+  const appended = records.filter(r => r.type === 'entry_appended');
+  assert.ok(appended.length >= starts.length, 'session_start events were lost before subscription');
+  for (const record of appended) assert.deepEqual(record, { type: 'entry_appended' });
+  assert.doesNotMatch(JSON.stringify(records), /TRANSCRIPT_MUST_NOT_ENTER_CONTROL/);
+  assert.equal(records.filter(r => r.type === 'agent_settled').length, 2, 'startup/replacement falsely settled a Turn');
+  child.stdin.end();
+  await new Promise(resolve => child.once('exit', resolve));
+  assert.equal(child.exitCode, 0, stderr);
+});

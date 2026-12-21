@@ -28,7 +28,7 @@ func TestSelectedAndRetainedPiBundleResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image := readinessRegistryImage(t, "omnigrex/pi:1.4.0")
+	image := readinessRegistryImage(t, "omnigrex/pi:1.10.0")
 	r2, err := profile.NewCandidatePiV2(image, profile.Platform{OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)

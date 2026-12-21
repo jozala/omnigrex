@@ -46,6 +46,10 @@ try {
   await new Promise(resolve => server.listen(8845, '127.0.0.1', resolve));
   const models = { providers: { upgrade: { baseUrl: 'http://127.0.0.1:8845/v1', api: 'openai-completions', models: [{ id: 'controlled', name: 'Upgrade qualification', reasoning: false, input: ['text'], contextWindow: 32000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } };
   const { manager, disposition } = await openDurableSession(configuration.session);
+  const expectedDirectory = `/state/sessions/${configuration.session.runtimeSessionId}`;
+  if (manager.getSessionDir() !== expectedDirectory || manager.usesDefaultSessionDir() ||
+      manager.getSessionFile() !== `${expectedDirectory}/session.jsonl` ||
+      manager.getSessionId() !== configuration.session.runtimeSessionId) throw new Error('explicit Session directory or identity changed');
   process.stdout.write(JSON.stringify({ type: 'omnigrex_session_ready', sessionId: manager.getSessionId(), disposition, capabilities: { history_replay: true, session_continuation: true, state_format: 'pi-session/v3' } }) + '\n');
   await run(configuration, manager, models);
 } catch (error) {

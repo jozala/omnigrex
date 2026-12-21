@@ -128,3 +128,27 @@ test('wrong header, duplicate entry identity, truncation, old format and symlink
     } finally { await rm(root, { recursive: true, force: true }); }
   }
 });
+
+test('owned exact opener keeps a custom sessionDir after recovery and copied archive restoration', async () => {
+  const root = await mkdtemp('/tmp/pi-directory-test-');
+  const restore = await mkdtemp('/tmp/pi-directory-restore-');
+  try {
+    const { cp, readdir } = await import('node:fs/promises');
+    const first = await openDurableSession(identity, root);
+    const dir = join(root, 'sessions', identity.runtimeSessionId);
+    assert.equal(first.manager.getSessionDir(), dir);
+    assert.equal(first.manager.usesDefaultSessionDir(), false);
+    await cp(join(root, 'sessions'), join(restore, 'sessions'), { recursive: true });
+    for (const location of [root, restore]) {
+      const reopened = await openDurableSession({ ...identity, mustExist: true }, location);
+      assert.equal(reopened.manager.getSessionFile(), join(location, 'sessions', identity.runtimeSessionId, 'session.jsonl'));
+      assert.equal(reopened.manager.getSessionDir(), join(location, 'sessions', identity.runtimeSessionId));
+      assert.equal(reopened.manager.usesDefaultSessionDir(), false);
+      assert.deepEqual(await readdir(location), ['sessions']);
+      assert.deepEqual(await readdir(reopened.manager.getSessionDir()), ['session.jsonl']);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(restore, { recursive: true, force: true });
+  }
+});

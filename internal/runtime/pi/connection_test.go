@@ -37,6 +37,9 @@ func TestPromptAdmissionDoesNotSettleTurn(t *testing.T) {
 				continue
 			}
 			writeRecord(runtime, map[string]any{"type": "response", "id": command.ID, "command": command.Type, "success": true, "data": map[string]any{"disposition": "started"}})
+			// Pi 1.10.0 delivers session_start emissions before ordinary RPC work.
+			// Metadata activity is never prompt settlement evidence.
+			writeRecord(runtime, map[string]any{"type": "entry_appended"})
 			writeRecord(runtime, map[string]any{"type": "agent_end"})
 			close(admitted)
 			<-finish
