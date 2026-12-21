@@ -20,10 +20,6 @@ const (
 	mergeOutcomeConflicted = "conflicted"
 )
 
-// mergeableBehind is GitHub's mergeable_state of a Pull Request whose head
-// branch is behind its base branch.
-const mergeableBehind = "behind"
-
 // evaluateMerge evaluates an activation of the github_merge Stage stage
 // (M7-Q25, Q26): with the Developer App, it merges the head that the
 // Work Item's latest review_approved declaration verified, passing it to
@@ -35,8 +31,10 @@ const mergeableBehind = "behind"
 // CHANGE_PROPOSAL_CHANGED. A Pull Request that was merged at the approved
 // head, as an earlier poll whose result was lost merged it, is merged. It
 // then waits, polling, until GitHub has computed the Pull Request's
-// mergeability; one that conflicts, or that is behind a base branch that
-// requires up-to-date branches, is conflicted. Otherwise it merges.
+// mergeability; one that conflicts is conflicted, and so is one that the
+// comparison of its base branch with the approved head finds behind a base
+// branch that requires up-to-date branches or whose policy cannot be read.
+// Otherwise it merges.
 //
 // It reads the Work Item's Issue first. For an Issue that is closed, which
 // the merge of a Change Proposal that references it closes, it merges
@@ -161,15 +159,11 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	// base that requires up-to-date branches, or whose policy cannot be
 	// read, is conflicted, since a needless resolution is safe and a merge
 	// of an untested behind head is not.
-	behind := pullRequest.MergeableState == mergeableBehind
-	if !behind {
-		commits, err := github.CommitsBehind(ctx, credential, target.Owner, target.Name, association.BaseRef, approved)
-		if err != nil {
-			return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, Sanitize(association.BaseRef)), err)
-		}
-		behind = commits > 0
+	behind, err := github.CommitsBehind(ctx, credential, target.Owner, target.Name, association.BaseRef, approved)
+	if err != nil {
+		return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, Sanitize(association.BaseRef)), err)
 	}
-	if behind {
+	if behind > 0 {
 		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
 		switch {
 		case len(inventory.Failures) > 0:

@@ -105,10 +105,11 @@ func TestABehindHeadCanReadAsBlocked(t *testing.T) {
 }
 
 // An App compares a branch with a commit from the commit history: a Pull
-// Request head that the default branch moved past is behind it.
+// Request head that the default branch moved past is behind it, and so is
+// one whose mergeable_state is set behind.
 func TestAnAppComparesABranchWithACommit(t *testing.T) {
 	fixture := newFixture(t)
-	_, head := openPullRequest(fixture)
+	opened, head := openPullRequest(fixture)
 	var comparison struct {
 		Status   string `json:"status"`
 		AheadBy  int    `json:"ahead_by"`
@@ -118,6 +119,12 @@ func TestAnAppComparesABranchWithACommit(t *testing.T) {
 	if comparison.Status != "ahead" || comparison.AheadBy != 1 || comparison.BehindBy != 0 {
 		t.Errorf("comparison of main with the Pull Request head = %+v, want ahead by 1", comparison)
 	}
+	fixture.must(fixture.fake.SetMergeability(opened.Number, "behind"))
+	fixture.call(http.MethodGet, path("/compare/main..."+head), nil, &comparison)
+	if comparison.BehindBy != 1 {
+		t.Errorf("comparison of a head set behind = %+v, want behind by 1", comparison)
+	}
+	fixture.must(fixture.fake.SetMergeability(opened.Number, "clean"))
 	bob := fixture.fake.AddUser("bob", fakegithub.Write)
 	_, err := fixture.fake.CommitDefaultBranch(bob, map[string]string{"NEWS.md": "news\n"})
 	fixture.must(err)

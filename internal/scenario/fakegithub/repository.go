@@ -41,8 +41,10 @@ func (server *Server) recordCommit(parent string, files map[string]string) strin
 
 // compare answers GET /compare/{base}...{head} from the commit history:
 // each side is a branch or a commit, ahead_by counts the commits of head
-// that base lacks, and behind_by those of base that head lacks. Callers
-// hold the mutex.
+// that base lacks, and behind_by those of base that head lacks. A head that
+// SetMergeability made behind its open Pull Request's base branch is behind
+// by at least one commit, so the comparison agrees with mergeable_state.
+// Callers hold the mutex.
 func (server *Server) compare(basehead string) (int, any, *apiError) {
 	base, head, found := strings.Cut(basehead, "...")
 	resolve := func(name string) string {
@@ -59,6 +61,12 @@ func (server *Server) compare(basehead string) (int, any, *apiError) {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
 	ahead, behind := server.missing(headSHA, baseSHA), server.missing(baseSHA, headSHA)
+	for _, target := range server.items {
+		if state, _ := server.mergeableState(target); target.pull != nil && target.state == "open" && state == "behind" &&
+			target.pull.headSHA == headSHA && target.pull.baseRef == base {
+			behind = max(behind, 1)
+		}
+	}
 	status := "identical"
 	switch {
 	case ahead > 0 && behind > 0:
