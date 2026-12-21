@@ -1,7 +1,7 @@
 // Disposable controlled-provider fixture: real pinned SDK, stock RPC machinery,
 // owned event view, and a Session file reopened by a fresh Node process.
 import http from 'node:http';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
   SettingsManager, runRpcMode } from '@earendil-works/pi-coding-agent';
@@ -28,7 +28,7 @@ const server = http.createServer(async (request, response) => {
   const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({ id: 'control-rpc', object: 'chat.completion.chunk', created: 1, model: 'controlled', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
   chunk({ role: 'assistant' });
   const results = data.messages.slice(data.messages.findLastIndex(m => m.role === 'user') + 1).filter(m => m.role === 'tool');
-  const longMessage = !continued && results.length < 6;
+  const longMessage = mode !== 'lifecycle' && !continued && results.length < 6;
   if (longMessage) {
     chunk({ content: body });
     chunk({ tool_calls: [{ index: 0, id: `read-${results.length}`, type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: file }) } }] });
@@ -55,12 +55,17 @@ const { manager } = await openDurableSession({ agentSessionId: id, runtimeSessio
 await writeFile(join(root, 'session-path'), manager.getSessionFile());
 const settingsManager = SettingsManager.inMemory({ retry: { enabled: mode === 'retry', maxRetries: 1, baseDelayMs: 10 },
   compaction: { enabled: false }, cacheWarming: 'off', enableAnalytics: false, enableInstallTelemetry: false }, { projectTrusted: false });
-const runtime = await createAgentSessionRuntime(async ({ sessionManager }) => {
+const runtime = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
   const services = await createAgentSessionServices({ cwd: '/workspace', agentDir, settingsManager,
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      disabledBuiltinExtensions: ['mcp'], systemPromptOverride: () => 'Controlled qualification only' } });
+      disabledBuiltinExtensions: ['mcp'], extensionFactories: mode === 'lifecycle' ? [pi => {
+        pi.on('session_start', async event => {
+          await appendFile(join(root, 'starts'), event.reason + '\n');
+          pi.appendEntry('lifecycle-marker', { body: 'TRANSCRIPT_MUST_NOT_ENTER_CONTROL' });
+        });
+      }] : [], systemPromptOverride: () => 'Controlled qualification only' } });
   const model = services.modelRuntime.getModel('diagnostic', 'controlled');
-  const session = await createAgentSessionFromServices({ services, sessionManager, model, tools: ['read'] });
+  const session = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, tools: ['read'] });
   return { ...session, services, diagnostics: services.diagnostics };
 }, { cwd: '/workspace', agentDir, sessionManager: manager });
 await runRpcMode(controlRuntime(runtime));

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createAgentSessionServices, createAgentSessionFromServices, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { test } from 'node:test';
 import { mcpExtension } from './mcp-extension.mjs';
 
@@ -12,7 +16,7 @@ const genericFailure = 'Omnigrex MCP operation failed or was rejected';
 
 // Exercise the registered owned extension over real HTTP with the pinned MCP
 // client SDK, including initialization and exact per-Turn tool discovery.
-async function registeredMCPTools(t, reply) {
+async function registeredMCPTools(t, reply, options = {}) {
   const names = ['get_pull_request', 'list_pull_request_reviews', 'list_review_threads', ...ciTools, 'get_issue', 'get_check_runs', 'publish_changes'];
   const tools = new Map();
   const handlers = new Map();
@@ -29,11 +33,12 @@ async function registeredMCPTools(t, reply) {
       envelope = { result: { protocolVersion: '2025-11-25', capabilities: { tools: {} },
         serverInfo: { name: 'ci-boundary-fixture', version: '1' } } };
     } else if (rpc.method === 'tools/list') {
-      envelope = { result: { tools: names.map(name => ({ name, inputSchema: { type: 'object' } })) } };
+      envelope = { result: { tools: names.map(name => ({ name, inputSchema: options.schema ?? { type: 'object' } })) } };
     } else {
       assert.equal(rpc.method, 'tools/call');
       assert.ok(names.includes(rpc.params.name));
-      assert.deepEqual(rpc.params.arguments, { fixture: true });
+      assert.deepEqual(rpc.params.arguments, options.arguments ?? { fixture: true });
+      options.calls?.push(rpc.params.arguments);
       envelope = reply(rpc.params.name);
     }
     if (envelope.httpStatus) {
@@ -49,8 +54,10 @@ async function registeredMCPTools(t, reply) {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
-  await mcpExtension({ mcp: { url: `http://127.0.0.1:${server.address().port}/mcp`,
-    headers: [{ name: 'Authorization', value: token }] }, mcpTools: names, tools: [] })({
+  const extension = mcpExtension({ mcp: { url: `http://127.0.0.1:${server.address().port}/mcp`,
+    headers: [{ name: 'Authorization', value: token }] }, mcpTools: names, tools: [] });
+  if (options.register) return options.register(extension);
+  await extension({
     registerTool(tool) { tools.set(tool.name, tool); },
     registerCommand() {},
     on(name, handler) { handlers.set(name, handler); },
@@ -265,5 +272,66 @@ test('PR absence passes through unchanged, errors remain sanitized', async t => 
     failed = true;
     await assert.rejects(execute(name), {message: genericFailure});
     failed = false;
+  }
+});
+
+// These arguments travel through Pi's model/tool execution loop. Direct execute
+// tests above intentionally test sanitization, not SDK validation or coercion.
+test('plain MCP JSON Schema validates and coerces through the pinned Pi execution loop', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'pi-schema-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agentDir = join(root, 'agent');
+  await mkdir(agentDir);
+  const calls = [], visible = [];
+  let args;
+  const provider = http.createServer(async (request, response) => {
+    let raw = '';
+    for await (const part of request) raw += part;
+    const data = JSON.parse(raw);
+    const results = data.messages.slice(data.messages.findLastIndex(m => m.role === 'user') + 1).filter(m => m.role === 'tool');
+    if (results.length) visible.push(results.at(-1));
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({ id: 'schema', object: 'chat.completion.chunk', created: 1, model: 'controlled', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+    chunk({ role: 'assistant' });
+    if (!results.length) {
+      chunk({ tool_calls: [{ index: 0, id: 'schema-call', type: 'function', function: { name: 'omnigrex_get_issue', arguments: JSON.stringify(args) } }] });
+      chunk({}, 'tool_calls');
+    } else { chunk({ content: 'validation observed' }); chunk({}, 'stop'); }
+    response.end('data: [DONE]\n\n');
+  });
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
+  t.after(() => { provider.closeAllConnections(); provider.close(); });
+  await writeFile(join(agentDir, 'auth.json'), JSON.stringify({ diagnostic: { type: 'api_key', key: 'controlled-only' } }));
+  await writeFile(join(agentDir, 'models.json'), JSON.stringify({ providers: { diagnostic: {
+    baseUrl: `http://127.0.0.1:${provider.address().port}/v1`, api: 'openai-completions',
+    models: [{ id: 'controlled', name: 'Controlled', reasoning: false, input: ['text'], contextWindow: 100000, maxTokens: 1024,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  } } }));
+  const session = await registeredMCPTools(t, () => ({ result: { content: [{ type: 'text', text: 'gateway accepted' }] } }), {
+    schema: { type: 'object', properties: { count: { type: 'number' }, labels: { type: 'array', items: { type: 'string' } } }, required: ['count', 'labels'], additionalProperties: false },
+    arguments: { count: 7, labels: ['one'] }, calls,
+    async register(extension) {
+      const services = await createAgentSessionServices({ cwd: root, agentDir,
+        settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: 'off' }, { projectTrusted: false }),
+        resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+          disabledBuiltinExtensions: ['mcp'], extensionFactories: [extension] } });
+      const { session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(root),
+        model: services.modelRuntime.getModel('diagnostic', 'controlled'), tools: ['omnigrex_get_issue'] });
+      t.after(() => session.dispose());
+      return session;
+    },
+  });
+  for (const input of [{ count: 7, labels: ['one'] }, { count: '7', labels: ['one'] }, { count: 7, labels: 'one' }]) {
+    args = input;
+    await session.prompt('exercise schema');
+    assert.match(JSON.stringify(visible.at(-1)), /gateway accepted/);
+  }
+  assert.equal(calls.length, 3);
+  for (const input of [{ count: 'not-a-number', labels: ['one'] }, { labels: ['one'] }]) {
+    args = input;
+    await session.prompt('reject invalid schema');
+    assert.match(JSON.stringify(visible.at(-1)), /count/);
+    assert.doesNotMatch(JSON.stringify(visible.at(-1)), /gateway accepted/);
+    assert.equal(calls.length, 3, 'invalid arguments reached the authoritative gateway');
   }
 });

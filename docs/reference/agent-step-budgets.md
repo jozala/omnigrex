@@ -112,3 +112,7 @@ The shared protocol configuration gate executes durable controlled-provider SDK 
 The existing `TestPiControlledWorkflow` CI selection also includes bounded step-budget subtests that verify the summary boundary and that the platform launches no unrequested Turn afterwards.
 Run local Docker gates; executable Microsandbox qualification belongs to the PR's Linux/KVM CI job, not nested virtualization inside an Agent Turn.
 Passing local Docker tests alone does not prove native startup, packaging, transport, cancellation, or lifecycle compatibility.
+
+The current source candidate is Pi 1.10.0; production remains on the selected Pi 1.4.0 bundle until separate qualification and reviewed selection.
+The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
+See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).

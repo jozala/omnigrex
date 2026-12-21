@@ -51,3 +51,7 @@ Newly qualified images also include a deployment-owned compatibility hook for Pi
 Existing Participants keep their exact pinned runtime images and do not automatically acquire this capability when the orchestrator is upgraded.
 Do not rebind existing Participants or migrate historical failed Sessions as an upgrade shortcut.
 Follow [upgrades](upgrades.md) and select only images with passing [both-backend qualification](../contributors/runtime-qualification.md).
+
+The current source candidate is Pi 1.10.0; production remains on the selected Pi 1.4.0 bundle until separate qualification and reviewed selection.
+The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
+See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).

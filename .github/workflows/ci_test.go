@@ -457,3 +457,18 @@ func TestDispatchRequiresIntentAfterWorkflowDefaultResolution(t *testing.T) {
 		})
 	}
 }
+
+func TestPiSourceUpgradeKeepsBundleAndCopiedStateGatesSeparate(t *testing.T) {
+	var commands string
+	for _, step := range readCIJobs(t)["docker-check"].Steps {
+		commands += step.Run + "\n"
+	}
+	for _, expected := range []string{
+		"--target golden --tag omnigrex/pi:1.10.0",
+		"OMNIGREX_PI_UPGRADE_MODE=bundle OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-upgrade.sh",
+	} {
+		if !strings.Contains(commands, expected) {
+			t.Errorf("missing independent source-upgrade gate %q", expected)
+		}
+	}
+}

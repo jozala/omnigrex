@@ -38,7 +38,7 @@ func TestDockerNativeQualificationCapturesOnlyFailedResourceCheck(t *testing.T) 
 	}
 	output := environment.NewQualificationOutput("amd64", "pi-rpc", resources)
 	options := mobyclient.ContainerCreateOptions{
-		Config:     &container.Config{Image: "omnigrex/pi:1.4.0", User: "10001:10001", Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{"printf 'fixture-secret\\n' >&2\n" + script}},
+		Config:     &container.Config{Image: "omnigrex/pi:1.10.0", User: "10001:10001", Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{"printf 'fixture-secret\\n' >&2\n" + script}},
 		HostConfig: &container.HostConfig{NetworkMode: "none", ReadonlyRootfs: true, Resources: container.Resources{Memory: 256 << 20, MemorySwap: 256 << 20}},
 	}
 	err = runOneShotContainer(ctx, api, options, "golden qualification", output)

@@ -17,7 +17,7 @@ import (
 func TestPiRepositoryEnvironmentRejectsUnqualifiedResolution(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "docker", "image", "inspect", "omnigrex/pi:1.4.0", "--format", "{{.Id}} {{.Architecture}}").Output()
+	output, err := exec.CommandContext(ctx, "docker", "image", "inspect", "omnigrex/pi:1.10.0", "--format", "{{.Id}} {{.Architecture}}").Output()
 	if err != nil {
 		t.Fatal("build the Pi environment fixture before resource qualification")
 	}
@@ -38,6 +38,9 @@ func TestPiRepositoryEnvironmentRejectsUnqualifiedResolution(t *testing.T) {
 		{"added SDK module", `f.writeFileSync(base+'/unqualified.mjs','export const unqualified = true;');`, true},
 		{"dependency export redirection", `const d='/opt/omnigrex/pi/node_modules/@earendil-works/pi-ai',p=d+'/package.json',m=JSON.parse(f.readFileSync(p));m.exports={'.':'./unqualified.mjs'};f.writeFileSync(p,JSON.stringify(m));f.writeFileSync(d+'/unqualified.mjs','export const unqualified = true;');`, true},
 		{"required dependency missing", `f.rmSync('/opt/omnigrex/pi/node_modules/@earendil-works/pi-ai',{recursive:true});`, true},
+		{"schema validation bytes tampered", `f.appendFileSync('/opt/omnigrex/pi/node_modules/@earendil-works/pi-schema/package.json',' ');`, true},
+		{"schema validation file missing", `f.rmSync('/opt/omnigrex/pi/node_modules/@earendil-works/pi-schema/package.json');`, true},
+		{"unexpected schema module", `f.writeFileSync('/opt/omnigrex/pi/node_modules/@earendil-works/pi-schema/unqualified.mjs','export default true;');`, true},
 		{"dependency shadow", `const d=base+'/node_modules/@earendil-works/pi-ai';f.mkdirSync(d,{recursive:true});f.writeFileSync(d+'/package.json','{"name":"@earendil-works/pi-ai","main":"index.js"}');f.writeFileSync(d+'/index.js','module.exports = {};');`, true},
 		{"byte-identical runner alias", `const p='/opt/omnigrex/pi/runner.mjs',other='/opt/runner-copy.mjs';f.copyFileSync(p,other);f.unlinkSync(p);f.symlinkSync(other,p);`, true},
 		{"resource directory alias", `f.renameSync('/opt/omnigrex/pi','/opt/pi-copy');f.symlinkSync('/opt/pi-copy','/opt/omnigrex/pi');`, true},

@@ -168,7 +168,7 @@ volumes:
 EOF
   COMPOSE_FILE="$COMPOSE_FILE:native-smoke.yaml"
   cleanup_compose_file="$COMPOSE_FILE"
-  if [ "$pi" = omnigrex/pi:1.4.0 ]; then
+  if [ "$pi" = omnigrex/pi:1.10.0 ]; then
     # Docker archive import synthesizes a new manifest. Only source fixtures
     # may bind that imported digest; it is not registry-image release evidence.
     docker image save "$pi" > pi.tar

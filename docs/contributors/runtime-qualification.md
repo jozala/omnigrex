@@ -26,7 +26,7 @@ Never synthesize a qualified digest or publish an image just to populate a compa
 
 ## Pi protocol diagnostic
 
-The disposable Pi 1.4.0 diagnostic exercises the adapter with a controlled HTTP provider, no real credentials, no GitHub/business MCP authority, no Workflow, and temporary tmpfs Session storage.
+The disposable Pi 1.10.0 diagnostic exercises the adapter with a controlled HTTP provider, no real credentials, no GitHub/business MCP authority, no Workflow, and temporary tmpfs Session storage.
 Build the image and resolve exact local content identity:
 
 ```sh
@@ -73,7 +73,7 @@ OMNIGREX_MICROSANDBOX_KVM_GID=<host-kvm-group> mise run test-pi-microsandbox-int
 
 ## Owned RPC event projection
 
-The owned runner qualifies Pi 1.4.0's public runtime/Session subscription boundary, not a replacement RPC implementation.
+The owned runner qualifies Pi 1.10.0's public runtime/Session subscription boundary, not a replacement RPC implementation.
 Only the RPC subscriber receives projected events; the real Session, extensions, model context, and durable conversation keep their original messages.
 `agent_end` is activity, never settlement authority; `agent_settled` and validated assistant stop/error evidence remain required.
 
@@ -110,7 +110,7 @@ The controlled Workflow gate exercises long Turns that end with `complete_stage`
 
 ## Native compaction qualification
 
-The configuration gate runs `agent/pi/diagnostic/compaction.test.mjs` on both backends against the pinned Pi 1.4.0 SDK and production runner settings, extensions, model metadata, Session opener, History Replay, and owned event projection.
+The configuration gate runs `agent/pi/diagnostic/compaction.test.mjs` on both backends against the pinned Pi 1.10.0 SDK and production runner settings, extensions, model metadata, Session opener, History Replay, and owned event projection.
 Deterministic HTTP/SSE fixtures exercise native threshold summaries with queued same-assignment continuation and reduced context, explicit overflow compact-and-retry and its unsuccessful-recovery guard, summary failure with ordinary retries disabled, post-run and pre-prompt cancellation, and retained-context pre-prompt compaction.
 Successful cases reopen the same identity, retain prior append-order history, and verify current-deployment instruction authority.
 The same gate runs `compaction-compat.test.mjs` with controlled clocks to check strict timestamp separation, early timer wakeups, repeated summaries, and bounded continuation under frozen or rolled-back clocks.
@@ -189,6 +189,15 @@ Native wrappers use KVM and transferred image archives without a host Docker soc
 Fixture images remain cached.
 See [Agent Turn evidence](../plans/2026-10-09-complete-pi-agent-turns.md) and [recovery evidence](../plans/2026-10-10-pi-failure-recovery.md).
 
+## Source upgrade and production selection
+
+The checkout builds the Pi 1.10.0 candidate (`omnigrex/pi:1.10.0`) with Node 24.14.1.
+Production still selects the immutable Pi 1.4.0 bundle in `agent/pi/selected-bundle.json`.
+[Issue #301](https://github.com/jozala/omnigrex/issues/301) delivers source and regressions only; its follow-up **Qualify and select the Pi 1.10.0 production bundle** must build on main, qualify the exact candidate on both backends, and propose the reviewed selection update under [decision 0064](../decisions/0064-select-production-pi-bundle-explicitly.md).
+Merging source does not complete production adoption.
+Ordinary deployment/Workflow gates continue using the selected historical image and inventory; candidate gates explicitly build checkout resources.
+Operator provisioning is separate: follow [upgrades](../operators/upgrades.md).
+
 ## Pi upgrade and state recovery qualification
 
 This optional gate qualifies source-to-candidate Session Continuation and History Replay on isolated copies, including separately restored archives.
@@ -204,7 +213,9 @@ OMNIGREX_MICROSANDBOX_KVM_GID=<host-kvm-group> mise run test-pi-microsandbox-upg
 Fixture gates use controlled provider/MCP servers, private volumes, and independently built source/candidate inventories.
 The default upgrade gate uses the actual selected immutable baseline inventory against the explicit current-source candidate, with separate retained-R1 continuation and fresh-R2 Session probes.
 These candidate probes are isolated evidence, not authorization to admit R2 in production before a reviewed selection change.
-Set `OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE=candidate` explicitly to exercise the older Pi 1.0.4 package fixture (including arm64 local builds); this does not represent a supported historical production release.
+Set `OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE=candidate` explicitly to exercise the preserved exact Pi 1.4.0 package fixture (including arm64 local builds); this does not represent a supported historical production release.
+The explicit package fixture continues to test 1.4.0 -> 1.10.0 even after production selection advances.
+The selected-source version is read from the selected image, not assumed from the checkout.
 Synthetic aliases are test evidence and cannot emit deployment artifacts.
 
 To produce compatibility evidence for actual source/candidate release images, provision both exact registry images and choose an absent private absolute output path:
@@ -212,8 +223,8 @@ To produce compatibility evidence for actual source/candidate release images, pr
 ```sh
 OMNIGREX_PI_UPGRADE_SOURCE_IMAGE='REGISTRY/PI@sha256:SOURCE_DIGEST' \
 OMNIGREX_PI_UPGRADE_TARGET_IMAGE='REGISTRY/PI@sha256:CANDIDATE_DIGEST' \
-OMNIGREX_PI_UPGRADE_SOURCE_VERSION=1.0.4 \
-OMNIGREX_PI_UPGRADE_TARGET_VERSION=1.4.0 \
+OMNIGREX_PI_UPGRADE_SOURCE_VERSION=1.4.0 \
+OMNIGREX_PI_UPGRADE_TARGET_VERSION=1.10.0 \
 OMNIGREX_PI_UPGRADE_SOURCE_CONTRACT_FILE='/private/absolute/source-runtime-contract.json' \
 OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE='/private/absolute/pi-compatibility.json' \
 mise run test-pi-upgrade
