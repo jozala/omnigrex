@@ -422,13 +422,13 @@ type Activation struct {
 }
 
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
-// Change Proposal head it evaluates, or the head its provider read; when the evaluation of that head
-// started, which anchors the registration grace and restarts when the head,
-// or what the provider evaluates of it, moves; the activation's
-// absolute deadline, kept when the head moves; when the next read of the
-// checks is due; and until when a poll in progress holds its claim. Started
-// is never after Deadline, and the evaluation of an ended activation never
-// changes.
+// Change Proposal head it evaluates, or the head its provider read; when
+// the evaluation of that head started, which anchors the registration grace
+// and restarts when the head, or what the provider evaluates of it, moves;
+// the activation's absolute deadline, kept when the head moves; when the
+// next read of the checks is due; and until when a poll in progress holds
+// its claim. Started is never after Deadline, and the evaluation of an
+// ended activation never changes.
 //
 // State is the provider's opaque evaluation state, such as the GitHub
 // provider's verified base and test merge commits and frozen required
@@ -440,7 +440,7 @@ type Activation struct {
 // the activation has started, instead of the Change Proposal head that its
 // trigger carried, such as a github_checks Stage's on the default branch
 // (M7-Q66): its Head is "" until the provider read it, and never changes
-// once read. It never changes.
+// once read.
 type ChecksEvaluation struct {
 	Head                                      string
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
