@@ -213,9 +213,11 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 
 // readDefaultBranchChecks reads the checks of the default branch's head for
 // the activation of stage, a Stage on the default branch (M7-Q66): the head
-// that its first successful read of the default branch found once the
-// activation had started, which the evaluation keeps whatever lands on the
-// default branch later, so it needs no Change Proposal. A required selection
+// that the default branch had when the activation started, which its first
+// successful read tells from the branch's current head and its activity
+// since then (headAt), also when that read is a retry after a failed one,
+// and which the evaluation keeps whatever lands on the default branch
+// later, so it needs no Change Proposal. A required selection
 // reads the checks that the default branch requires, frozen as for a Change
 // Proposal, and a checks: all selection also reads the head's check suites
 // (EvaluateAll, M7-Q75). There is no test merge, so the head's own checks
@@ -244,7 +246,14 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 		if err != nil {
 			return checksRead{}, unavailableRead{read: "the head of the default branch", err: err}
 		}
-		read.head, state.Branch = branch.CommitSHA, branch.Name
+		activities, err := github.ListBranchActivity(ctx, credential, target.Owner, target.Name, branch.Name, read.started)
+		if err == nil {
+			read.head, err = headAt(branch.CommitSHA, activities, read.started)
+		}
+		if err != nil {
+			return checksRead{}, unavailableRead{read: "the activity of the default branch " + Sanitize(branch.Name), err: err}
+		}
+		state.Branch = branch.Name
 	}
 	selection := Checks(stage)
 	evidence := Evidence{Mapping: githubapi.CITargetMapping{RepositoryID: target.ID, ReviewedHead: read.head, State: "head_only"}}
@@ -273,6 +282,33 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 	}
 	read.evaluation = EvaluateAll(observed, suites, err == nil, window, request.Now())
 	return read, nil
+}
+
+// headAt is the head that a branch had at started, from its current head
+// and its activity newest first back to its newest change at or before
+// started (githubapi.APIClient.ListBranchActivity): the head that its
+// newest change at or before started left, which is the head before its
+// oldest change after started, or its current head when it has no recorded
+// change. The activity must chain from the current head back, each change
+// starting from the head that the next older one left, or GitHub has not
+// recorded every change yet, and the read is retried. GitHub records the
+// time of a change to the second, so a change in the same second as
+// started counts as before it.
+func headAt(current string, activities []githubapi.BranchActivity, started time.Time) (string, error) {
+	head := current
+	for _, activity := range activities {
+		if activity.After != head {
+			return "", fmt.Errorf("the activity of the branch does not lead to its head %s: GitHub may not have recorded every change yet", head)
+		}
+		if !activity.Timestamp.After(started) {
+			return head, nil
+		}
+		head = activity.Before
+	}
+	if strings.Trim(head, "0") == "" {
+		return "", errors.New("the branch did not exist when the activation started")
+	}
+	return head, nil
 }
 
 // unavailableRead is a read of the checks that failed: read names what

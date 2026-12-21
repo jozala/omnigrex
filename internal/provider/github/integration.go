@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -55,6 +56,11 @@ type Reader interface {
 	ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error)
 	FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error)
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
+	// ListBranchActivity is the activity of a branch newest first, back to
+	// its newest change at or before since, which tells the head of the
+	// default branch when a github_checks activation on it started
+	// (M7-Q66).
+	ListBranchActivity(ctx context.Context, credential, owner, repository, branch string, since time.Time) ([]githubapi.BranchActivity, error)
 	// ResolveBranchHead is the head commit of a branch; a branch that does
 	// not exist is a 404 APIError.
 	ResolveBranchHead(ctx context.Context, credential, owner, repository, branch string) (string, error)

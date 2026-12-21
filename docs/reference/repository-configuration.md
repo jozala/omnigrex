@@ -458,7 +458,9 @@ main_checks:
         - omnigrex_event: main.timed_out
 ```
 
-The Stage evaluates the default branch's head that its first poll reads, which is due when its activation starts; a commit that lands on the default branch afterwards does not count, and a read of the head that fails is retried at the next poll.
+The Stage evaluates the default branch's head as it was when its activation started, and a commit that lands on the default branch afterwards does not count.
+Its first poll that reads the head, which is due when the activation starts and is retried at the next poll when a read fails, reads the branch's current head and GitHub's [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities) of the branch since the activation started, and takes the head that the branch had before the oldest change since then.
+GitHub records the time of a change to the second, so a change in the same second as the activation's start counts as before it, and while the activity does not yet lead to the current head, because GitHub has not recorded a change yet, the read is retried at the next poll.
 Its triggers need carry no Change Proposal head, so the event of an agent outcome of kind `done` may activate it; as for every `github_checks` Stage, only the events of agent Stages may.
 Its outcomes verify no Change Proposal head, so a Stage they activate may take the `event` input, but not a required `change_proposal` input; the summary in the event input names the default branch's head that the Stage evaluated.
 Its `deadline` may reach `6h`, since the default branch may run deployment checks that take longer than a Pull Request's.

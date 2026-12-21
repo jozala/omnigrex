@@ -1435,6 +1435,12 @@ func (*workflowQualificationGitHub) GetCheckSuites(context.Context, string, stri
 	return nil, errors.New("unexpected check suite read")
 }
 
+// ListBranchActivity is read only by a github_checks Stage on the default
+// branch, which the qualification Workflow has none of.
+func (*workflowQualificationGitHub) ListBranchActivity(context.Context, string, string, string, string, time.Time) ([]githubapi.BranchActivity, error) {
+	return nil, errors.New("unexpected branch activity read")
+}
+
 // setCI sets the state of the build status that ObserveCI reports.
 func (g *workflowQualificationGitHub) setCI(state string) {
 	g.mutex.Lock()
