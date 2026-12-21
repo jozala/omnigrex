@@ -98,8 +98,8 @@ func sidePullRequestLinkOperation(number int64) string {
 // Stage's that the Stage did not record. A comment on the Issue links each
 // Side Pull Request. It then reads the Side Pull Request (openAtHead),
 // which must be open at the head it pushed or merged there. One already
-// merged at that head is published at once, with merge after deleting the
-// branch and without waiting for checks. Otherwise, without merge, it
+// merged at that head is published (with merge, once it deletes the
+// branch) without waiting for checks. Otherwise, without merge, it
 // decides published; with merge, it waits, polling, for the required
 // checks of the default branch on the head it pushed and for GitHub's
 // mergeability, merges only that head with the Stage's method, deletes the
@@ -116,9 +116,9 @@ func sidePullRequestLinkOperation(number int64) string {
 // Request, or merge that GitHub refused, failed checks, a conflict, and a
 // Side Pull Request that someone else closed, merged at another head,
 // retargeted, or pushed to before the Stage published the plan through it,
-// with or without merge, hand off with cause PUBLISH_REFUSED. A read or write that failed for now waits for the next
-// poll, and a deadline that passes first hands off with cause
-// PUBLISH_TIMED_OUT.
+// with or without merge, hand off with cause PUBLISH_REFUSED. A read or
+// write that failed for now waits for the next poll, and a deadline that
+// passes first hands off with cause PUBLISH_TIMED_OUT.
 func (provider *Integration) evaluatePublish(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) integration.Evaluation {
 	evaluation := publishEvaluation{request: request, stage: stage}
 	// The state is decoded first, so that every evaluation, even one that

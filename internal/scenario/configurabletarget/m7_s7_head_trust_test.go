@@ -4,7 +4,8 @@ package configurabletarget_test
 // activations recorded, including the commits they recorded before a branch
 // pointed at them, and refuses every other head: foreign commits, human
 // history, rewrites, renames, extra files, merge commits, mimics of its own
-// commit, and commits on another Stage's head (M7-Q54, Q74).
+// commit, and commits on another Stage's head (M7-Q54, Q74). The helpers
+// that only these scenarios use come first.
 
 import (
 	"net/http"
@@ -20,6 +21,34 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
+
+// wantNoMergeOf checks that no Omnigrex App merged the Side Pull Request
+// number, and that main never got path.
+func wantNoMergeOf(t *testing.T, run *scenario.Run, number int, path string) {
+	t.Helper()
+	if merges := sideMerges(run, number); len(merges) != 0 {
+		t.Errorf("merge calls = %+v, want none of a head no activation pushed", merges)
+	}
+	if path != "" {
+		wantMainLacks(t, run, path)
+	}
+}
+
+// publishedMessageOne is the Stage's commit message for P1 of #1.
+const publishedMessageOne = "Add revision 1 of the plan for #1"
+
+// resetSideBranchToMain resets the Side Pull Request's branch to the
+// default branch's head, as a human may.
+func resetSideBranchToMain(t *testing.T, run *scenario.Run, maintainer fakegithub.User) {
+	t.Helper()
+	if err := run.GitHub().ResetBranch(maintainer, sideBranch, run.GitHub().DefaultBranchHead()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// untrustedHead is the handoff detail of a Side Pull Request at a head that
+// no activation of the Stage recorded.
+const untrustedHead = "which no activation of the Stage publish_plan recorded"
 
 // A human pushes onto the Side Pull Request while the Stage waits to merge
 // it, so the Stage hands off. A resume of the Stage neither builds on nor

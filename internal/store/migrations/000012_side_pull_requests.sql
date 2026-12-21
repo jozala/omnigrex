@@ -11,10 +11,11 @@ ALTER TABLE public.coordinator_activations
         OR ((published_revision >= 1) AND (outcome IS NOT NULL) AND (checks_started IS NOT NULL) AND (plan_revision IS NULL)));
 
 -- The Human Handoff causes of a repository_publish Stage (M7-Q43, Q54). PUBLISH_REFUSED is a plan that cannot be
--- published: the Work Item holds no plan to publish, the Stage's path or message is invalid, GitHub refused the branch,
--- the commit, the Pull Request, or the merge, the required checks failed, the Side Pull Request conflicts, or it was
--- closed or changed by someone else before the Stage published the plan through it. PUBLISH_TIMED_OUT is a
--- publication whose deadline passed first.
+-- published: the Work Item holds no plan to publish, a placeholder of the Stage's path or message has no value, the
+-- Stage's path or message is invalid, GitHub refused the branch, the commit, the Pull Request, the comment that links
+-- it on the Issue, or the merge, the required checks failed, the Side Pull Request conflicts, or it was closed or
+-- changed by someone else before the Stage published the plan through it. PUBLISH_TIMED_OUT is a publication whose
+-- deadline passed first.
 ALTER TABLE public.coordinator_attempts DROP CONSTRAINT coordinator_attempts_handoff_cause_check;
 
 ALTER TABLE public.coordinator_attempts ADD CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (

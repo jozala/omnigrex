@@ -3,7 +3,10 @@ package configurabletarget_test
 // M7 slice S7: commands on the Issue start checks and merge Stages of the
 // Change Proposal (on: change_proposal): a checks Stage decides after the
 // head moves and hands off on a closed Change Proposal, and a merge merges
-// the approved head (M7-Q25, Q66).
+// the approved head (M7-Q25, Q66). These sit under S7 because its first
+// review round added them: they guard the path by which an evaluated Stage
+// that starts without a revision reads its own head
+// (ChecksEvaluation.ProviderHead), which the publish Stage shares.
 
 import (
 	"slices"

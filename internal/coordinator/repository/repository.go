@@ -233,11 +233,12 @@ const (
 	HandoffMergeTimedOut HandoffCause = "MERGE_TIMED_OUT"
 	// HandoffPublishRefused hands off a repository_publish activation that
 	// cannot publish its plan into a Side Pull Request (M7-Q43, Q54): the
-	// Work Item holds no plan to publish, its path or message is invalid,
-	// GitHub refused the branch, the commit, the Pull Request, or the merge,
-	// the required checks failed, the Side Pull Request conflicts, or it was
-	// closed, or changed by someone else, before the Stage published the
-	// plan through it.
+	// Work Item holds no plan to publish, a placeholder of its path or
+	// message has no value, its path or message is invalid, GitHub refused
+	// the branch, the commit, the Pull Request, the comment that links it on
+	// the Issue, or the merge, the required checks failed, the Side Pull
+	// Request conflicts, or it was closed, or changed by someone else,
+	// before the Stage published the plan through it.
 	HandoffPublishRefused HandoffCause = "PUBLISH_REFUSED"
 	// HandoffPublishTimedOut hands off a repository_publish activation whose
 	// deadline passed before it could publish its plan, or, with merge,

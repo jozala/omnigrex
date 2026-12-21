@@ -2,8 +2,9 @@ package configurabletarget_test
 
 // M7 slice S7: the publish Stage hands off at once for what a later poll
 // cannot cure: a policy's refusal of a write, a Pull Request it did not open
-// on its branch, a branch-name conflict, a path under an existing file, and
-// a placeholder without a value (M7-Q43, Q54).
+// on its branch, a retargeted Side Pull Request, which it refuses before it
+// writes, a branch-name conflict, a path under an existing file, and a
+// placeholder without a value (M7-Q43, Q54).
 
 import (
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
 // A write of the plan that GitHub refuses, as a branch policy does, hands
@@ -122,6 +124,32 @@ func TestPublishRefusesAPullRequestItDidNotOpenOnItsBranch(t *testing.T) {
 		}
 		if merges := sideMerges(run, number); len(merges) != 0 {
 			t.Errorf("merge calls = %+v, want none", merges)
+		}
+	})
+}
+
+// A Side Pull Request that someone retargeted gets no commit of a later
+// revision: without merge, the Stage hands off rather than publish into
+// another branch (M7-Q54).
+func TestRepublishRefusesARetargetedSidePullRequest(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, read := s7Run(t, target, s7ResumableMilestone(""), milestonePlanOne)
+		run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
+		publishCommand(run, maintainer)
+		side := wantSidePulls(t, run, 1)[0]
+		pushed := sidePushes(run)
+		run.PushBranch(maintainer, "release", map[string]string{"RELEASE.md": "Release notes.\n"})
+		run.RetargetPullRequest(maintainer, side.Number, "release")
+		run.Step()
+
+		advanceDefaultBranch(run, maintainer, "redesign-two")
+		run.Script(planner, planned(milestonePlanTwo))
+		omnigrexCommand(run, maintainer, workItem, "replan")
+		publishCommand(run, maintainer)
+		latestHandoff(t, run, read, 1, repository.HandoffPublishRefused, "instead of the default branch")
+		if pushes := sidePushes(run); !slices.Equal(pushes, pushed) {
+			t.Errorf("the Developer App's pushes onto %s = %q, want only %q: no commit onto a Pull Request into another branch", sideBranch, pushes, pushed)
 		}
 	})
 }

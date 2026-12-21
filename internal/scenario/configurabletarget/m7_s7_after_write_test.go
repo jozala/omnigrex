@@ -2,8 +2,9 @@ package configurabletarget_test
 
 // M7 slice S7: the publish Stage with and without merge once it wrote:
 // required checks, its deadline, conflicts, GitHub's lag in reporting the
-// pushed head, retargeting, and Side Pull Requests merged at another head or
-// during the write (M7-Q54, Q68).
+// pushed head, retargeting, a Side Pull Request merged at the pushed head,
+// which publishes, and Side Pull Requests merged at another head or during
+// the write (M7-Q54, Q68).
 
 import (
 	"net/http"
@@ -189,32 +190,6 @@ func TestPublishHandsOffWhenTheSidePullRequestIsRetargeted(t *testing.T) {
 		latestHandoff(t, run, read, 1, repository.HandoffPublishRefused, "retargeted")
 		if merges := sideMerges(run, side.Number); len(merges) != 0 {
 			t.Errorf("merge calls = %+v, want none into another branch", merges)
-		}
-	})
-}
-
-// A Side Pull Request that someone retargeted gets no commit of a later
-// revision: without merge, the Stage hands off rather than publish into
-// another branch (M7-Q54).
-func TestRepublishRefusesARetargetedSidePullRequest(t *testing.T) {
-	t.Parallel()
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, read := s7Run(t, target, s7ResumableMilestone(""), milestonePlanOne)
-		run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
-		publishCommand(run, maintainer)
-		side := wantSidePulls(t, run, 1)[0]
-		pushed := sidePushes(run)
-		run.PushBranch(maintainer, "release", map[string]string{"RELEASE.md": "Release notes.\n"})
-		run.RetargetPullRequest(maintainer, side.Number, "release")
-		run.Step()
-
-		advanceDefaultBranch(run, maintainer, "redesign-two")
-		run.Script(planner, planned(milestonePlanTwo))
-		omnigrexCommand(run, maintainer, workItem, "replan")
-		publishCommand(run, maintainer)
-		latestHandoff(t, run, read, 1, repository.HandoffPublishRefused, "instead of the default branch")
-		if pushes := sidePushes(run); !slices.Equal(pushes, pushed) {
-			t.Errorf("the Developer App's pushes onto %s = %q, want only %q: no commit onto a Pull Request into another branch", sideBranch, pushes, pushed)
 		}
 	})
 }

@@ -1,8 +1,11 @@
 package configurabletarget_test
 
-// M7 slice S7: helpers that the S7 publish scenarios share: the resumable
-// milestone, handoff and push checks, and the git data API paths of the
-// fake.
+// M7 slice S7: helpers that the S7 publish scenarios share: the recovery
+// advice, the resumable milestone, resume and passing checks, the handoff
+// checks, the Developer App's pushes and created commits, a publish onto an
+// open Side Pull Request, a publish that waits for its Side Pull Request,
+// a check that main lacks a file, and the fake's git data and Pull Request
+// API paths.
 
 import (
 	"net/http"
@@ -91,34 +94,6 @@ func sidePushes(run *scenario.Run) []string {
 	}
 	return heads
 }
-
-// wantNoMergeOf checks that no Omnigrex App merged the Side Pull Request
-// number, and that main never got path.
-func wantNoMergeOf(t *testing.T, run *scenario.Run, number int, path string) {
-	t.Helper()
-	if merges := sideMerges(run, number); len(merges) != 0 {
-		t.Errorf("merge calls = %+v, want none of a head no activation pushed", merges)
-	}
-	if path != "" {
-		wantMainLacks(t, run, path)
-	}
-}
-
-// publishedMessageOne is the Stage's commit message for P1 of #1.
-const publishedMessageOne = "Add revision 1 of the plan for #1"
-
-// resetSideBranchToMain resets the Side Pull Request's branch to the
-// default branch's head, as a human may.
-func resetSideBranchToMain(t *testing.T, run *scenario.Run, maintainer fakegithub.User) {
-	t.Helper()
-	if err := run.GitHub().ResetBranch(maintainer, sideBranch, run.GitHub().DefaultBranchHead()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// untrustedHead is the handoff detail of a Side Pull Request at a head that
-// no activation of the Stage recorded.
-const untrustedHead = "which no activation of the Stage publish_plan recorded"
 
 // gitAPI is the path of the git data API of the scenario's repository.
 const gitAPI = "/repos/" + scenario.Owner + "/" + scenario.Repository + "/git"
