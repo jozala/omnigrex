@@ -32,6 +32,7 @@ Omnigrex owns a second kind of Pull Request, which no Stage repairs; a failing o
 The orchestrator decided during S7 delivery, following those clauses, that the Stage builds on, waits for, and merges only a head that an activation of the Stage recorded, in any Attempt whose Definition makes it a publishing Stage.
 The one head it accepts without a record has the exact shape and message of its own write whose response GitHub lost: one commit, whose message is exactly the Stage's rendered message, on a single parent that the Stage recorded or that the default branch holds, which adds or modifies only the plan's file, with the plan as its content.
 The rule accepts such a commit whoever pushed it: GitHub documents that it signs a commit an App makes through its API, but not whom it records as committer, and whoever creates a commit asserts its author, so neither proves that the Developer App wrote it; such a commit still carries only the plan and the Stage's message (M7-Q74).
+A later amendment of the same day replaces this lost-write rule.
 Every other head hands off with `PUBLISH_REFUSED`, so a human recovers by closing the Side Pull Request and resuming, which publishes the plan anew from the default branch, or by merging it and then resuming.
 That resume ends `published` only when what was merged holds the plan unchanged; otherwise it publishes the stored plan anew and replaces the human's change, so a human who wants another plan replans instead.
 GitHub's "Update branch" merge commit is refused too, which the same recovery covers.
@@ -41,6 +42,13 @@ The marker operation `publish-<stage>` is unchanged.
 
 2026-12-21: review of S7 found that a Stage `message` with a GitHub closing keyword before an Issue reference, such as `Fix #{issue}`, would close that Issue when the commit reaches the default branch, which cancels a Work Item.
 The orchestrator directed during S7 delivery that such a message rejects the Definition, so a Side Pull Request's commit never closes an Issue (M7-Q74).
+
+2026-12-21: review of S7 found that the lost-write rule above lets the Stage merge a human's commit of the Stage's exact shape and message, so "merges only the head it pushed" (M7-Q54) did not hold exactly; it also found that a ruleset's or push protection's refusal, which GitHub answers with 409, waited for the deadline instead of handing off.
+The orchestrator decided during S7 delivery to replace the lost-write rule: the Stage records each commit before the branch points at it, and builds on and merges only recorded heads.
+It writes in two polls through the git data API: the first creates the commit on the branch's head, or on the default branch's head for a new branch, without moving any branch, and records it; a later poll moves the branch to it without force, or creates the branch at it.
+A lost response then leaves at most a commit that no branch reaches, or the branch at the recorded commit, so no unrecorded head needs to be accepted, and every head that no activation recorded hands off with `PUBLISH_REFUSED`, whatever it holds.
+A branch that moved between the two polls to a head the Stage recorded gets the commit created again on that head; one that moved anywhere else hands off.
+A refusal by a branch policy of any of these writes, with 403, 409, or 422 other than a non-fast-forward, hands off at once with GitHub's answer.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md).
