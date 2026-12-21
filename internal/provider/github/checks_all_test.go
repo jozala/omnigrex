@@ -8,6 +8,7 @@ package github_test
 // any check, and unreadable evidence.
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -137,6 +138,23 @@ func TestEvaluateAllDecidesOnlyOnceEverythingCompleted(t *testing.T) {
 				t.Errorf("EvaluateAll() unfinished = %q, want %q", got.Unfinished, tc.unfinished)
 			}
 		})
+	}
+}
+
+// A timeout keeps the failed checks beyond MaxFailingChecks by count, so
+// its summary counts them among the omitted ones (M7-Q66, Q76).
+func TestEvaluateAllKeepsOmittedFailuresAtTheDeadline(t *testing.T) {
+	window := githubprovider.Window{Started: allStarted, Deadline: allStarted.Add(4 * time.Hour)}
+	var checks []githubapi.CheckRun
+	for index := range 10 {
+		checks = append(checks, allRun(int64(index+1), fmt.Sprintf("deploy-%d", index), "completed", "failure", 10))
+	}
+	checks = append(checks, allRun(11, "deploy-smoke-microsandbox", "in_progress", "", 10))
+	got := githubprovider.EvaluateAll(allObservation(checks), []githubapi.CheckSuite{allSuite(10, "in_progress", "")}, true, window, window.Deadline)
+	if got.Verdict != githubprovider.TimedOut || len(got.Failing) != githubprovider.MaxFailingChecks || got.Omitted != 10-githubprovider.MaxFailingChecks ||
+		!slices.Equal(got.Unfinished, []string{"deploy-smoke-microsandbox (check run, in_progress)"}) {
+		t.Errorf("EvaluateAll() = %d failing, %d omitted, unfinished %q, verdict %s, want %d failing and %d omitted at the timeout",
+			len(got.Failing), got.Omitted, got.Unfinished, got.Verdict, githubprovider.MaxFailingChecks, 10-githubprovider.MaxFailingChecks)
 	}
 }
 
