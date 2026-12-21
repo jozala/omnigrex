@@ -450,9 +450,9 @@ The Stage merges only the head that the Work Item's latest `review_approved` dec
 It polls the Pull Request every 15 seconds until GitHub has computed whether it can merge.
 A Pull Request that conflicts with its base branch ends the Stage with `conflicted` and merges nothing.
 Before it merges, the Stage compares the base branch with the approved head itself, whatever `mergeable_state` GitHub reports, since GitHub may report `blocked` rather than `behind`, or merge a behind head past a requirement that a bypass covers.
-A head that is behind a base branch that requires branches to be up to date before merging, through branch protection or a ruleset, or behind a base branch whose policy can never be read, such as for a denied permission, ends the Stage with `conflicted` and merges nothing: a needless resolution is safe, and a merge of an untested behind head is not.
+A head that is behind a base branch that requires branches to be up to date before merging, through branch protection or a ruleset, ends the Stage with `conflicted` and merges nothing; a read of either that finds the requirement decides, whatever the other read failed with.
 Behind a base branch whose policy is readable and has no such requirement, the Stage merges.
-A comparison, or a read of the policy, that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll.
+A comparison, or a read of the policy, that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll; one that GitHub refuses for good hands off with `MERGE_REFUSED`, as below.
 A base branch that moves between the comparison and the merge can still let a bypass in mode `always` merge a behind head, a narrow residual.
 On a base branch that requires up-to-date branches and moves often, the Stage can decide `conflicted` again after each resolution; the activation budgets of the Developer and Reviewer Stages that resolve and review bound that loop.
 Otherwise it merges with `method` and deletes the head branch, and ends with `merged`.
@@ -463,7 +463,7 @@ A `conflicted` event that activates a Developer Stage of the same Agent Profile 
 
 Every other failure merges nothing and moves the Work Item to Human Handoff with its cause:
 
-- `MERGE_REFUSED` when the Work Item has no `review_approved` declaration, or a later `review_changes_requested` declaration superseded it, when GitHub refuses the merge, such as for a required check or review that branch protection still misses, or denies the Developer App permission, with GitHub's message, and when the merge can never be tried, because the Work Item's Issue or Change Proposal reference cannot be decoded or the Change Proposal records no head or base branch;
+- `MERGE_REFUSED` when the Work Item has no `review_approved` declaration, or a later `review_changes_requested` declaration superseded it, when GitHub refuses the merge, such as for a required check or review that branch protection still misses, or denies the Developer App permission, with GitHub's message, when GitHub refuses for good, such as for a denied permission or a missing resource, the comparison of the base branch with the approved head, or the read of the branch policy of a base that a head is behind, with GitHub's refusal, and when the merge can never be tried, because the Work Item's Issue or Change Proposal reference cannot be decoded or the Change Proposal records no head or base branch;
 - `CHANGE_PROPOSAL_CHANGED` when the Work Item has no Change Proposal, or a poll finds the Pull Request closed without being merged, merged at another head than the approved one, replaced, moved to another repository, retargeted, with another head branch, or with a head that moved since the approval;
 - `MERGE_TIMED_OUT` when the deadline passes while GitHub still computes whether the Pull Request can merge, while a read, the comparison, or the merge call fails for now, or while GitHub keeps refusing the merge for a reason that a later read may explain.
 
