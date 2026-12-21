@@ -416,10 +416,11 @@ func TestChecksOutcomesProvideTheChangeProposalAndTheEvent(t *testing.T) {
 }
 
 // V4 registers the Stage kind github_checks (plan section 6.5) in a file of
-// its own, as TestEveryRegisteredKindHasItsOwnFile checks.
+// its own, as TestEveryRegisteredKindHasItsOwnFile checks, and M7 the Stage
+// kind github_merge (M7-Q25).
 func TestRegistriesHoldWhatV4Implements(t *testing.T) {
-	if kinds := definition.Registered().StageKinds; !equalNames(kinds, []string{"agent", "github_checks"}) {
-		t.Errorf("registered Stage kinds = %q, want agent and github_checks", kinds)
+	if kinds := definition.Registered().StageKinds; !equalNames(kinds, []string{"agent", "github_checks", "github_merge"}) {
+		t.Errorf("registered Stage kinds = %q, want agent, github_checks, and github_merge", kinds)
 	}
 }
 

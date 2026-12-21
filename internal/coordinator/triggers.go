@@ -742,7 +742,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		}
 		if evaluated == "" {
 			return coordinator.refuse(ctx, event, item, integration.Refusal{
-				Reason: fmt.Sprintf("the Work Item has no open Change Proposal whose checks the Stage `%s` would evaluate.", stage.Name()),
+				Reason: fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s` to evaluate.", stage.Name()),
 			})
 		}
 	}

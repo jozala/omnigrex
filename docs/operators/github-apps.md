@@ -24,6 +24,10 @@ Configure these repository permissions:
 | Workflows | Read and write |
 
 Issues read and write also covers the Issue descriptions that a Workflow's `github_issue_description_update` action replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), and the Issues that a `github_issue_create` action opens, as in [new-Issue planning](../repository-owners/new-issue-planning.md), so planning needs no new permission.
+A Workflow's [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) merges the approved head of the Change Proposal and deletes its head branch with the Developer App's existing Contents and Pull requests write permissions, so merging needs no new permission either.
+Before it merges, it reads the comparison of the base branch with the approved head, with Contents read, and the base branch's classic protection and rulesets, with the Administration read permission already required, to tell whether the base requires up-to-date branches.
+When GitHub refuses one of those reads for good, such as for a denied permission, the Stage merges nothing and hands off with `MERGE_REFUSED`, and a read that fails for now waits for the next poll; when a refused policy read meets another that may still pass, the Stage waits, and a deadline handoff names the refusal.
+On a default branch that requires approving reviews, the repository owner must also let the Developer App bypass that requirement, or its merges hand off; the reference describes the recommended bypass and its accepted risk, and doctor reports a missing bypass as a notice.
 
 Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
 The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; an existing installation adds it to the Developer App at the Omnigrex 2.0 cutover.

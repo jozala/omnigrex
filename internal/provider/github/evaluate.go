@@ -51,8 +51,8 @@ type checksRead struct {
 // new head, and so does a moved base or test merge commit of the head: the
 // registration grace is anchored now and the deadline kept.
 //
-// A read that can never succeed, of a Stage that is no github_checks Stage
-// of the Definition snapshot, of a Work Item without a Change Proposal, or
+// A read that can never succeed, of a Stage that is no github_checks or
+// github_merge Stage of the Definition snapshot, of a Work Item without a Change Proposal, or
 // of a Subject, Change Proposal reference, or state that does not decode or
 // records no refs, hands the activation off at once with cause
 // CHECKS_UNREADABLE. A read that fails leaves the evaluation as it was,
@@ -65,9 +65,12 @@ type checksRead struct {
 // with cause CHECKS_TIMED_OUT (Q12).
 func (provider *Integration) Evaluate(ctx context.Context, request integration.EvaluationRequest) integration.Evaluation {
 	stage, found := request.Definition.Stage(request.Stage)
+	if found && stage.Kind() == StageKindMerge {
+		return provider.evaluateMerge(ctx, request, stage)
+	}
 	if !found || stage.Kind() != StageKindChecks {
 		return integration.Evaluation{Head: request.Head, Started: request.Started, State: request.State, Handoff: &integration.Handoff{
-			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", request.Stage),
+			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks or github_merge Stage %s.", request.Stage),
 		}}
 	}
 	if request.Unread != 0 {

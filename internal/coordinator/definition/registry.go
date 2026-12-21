@@ -62,7 +62,11 @@ type Provider struct {
 // a kind that its provider evaluates instead of a Turn (Stage.Evaluated,
 // plan section 3.14), and Deadline, which such a kind must set and no other
 // kind may, returns the deadline of an activation of a Stage of the kind
-// from its start.
+// from its start. ClosingOutcomes are the kind's outcomes that may close the
+// Work Item's subject, such as the merge of a Change Proposal that
+// references the Issue it closes (Stage.Closes). UsesApprovedHead marks an
+// evaluated kind whose evaluation needs the Work Item's approved head
+// (Stage.UsesApprovedHead).
 type StageKind struct {
 	Name               string
 	Properties         func() map[string]any
@@ -76,6 +80,8 @@ type StageKind struct {
 	Canonical          func(stage Stage) map[string]any
 	Evaluated          bool
 	Deadline           func(stage Stage) time.Duration
+	ClosingOutcomes    []string
+	UsesApprovedHead   bool
 }
 
 // TriggerKind is a trigger kind that a provider registers
@@ -158,6 +164,7 @@ func RegisterStageKind(kind StageKind) {
 	registerStageKind(stageKind{
 		name: kind.Name, properties: kind.Properties, required: kind.Required, outcomes: kind.Outcomes,
 		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, evaluated: kind.Evaluated, deadline: kind.Deadline,
+		closingOutcomes: slices.Clone(kind.ClosingOutcomes), usesApprovedHead: kind.UsesApprovedHead,
 		configure: func(stage *Stage, members map[string]any) error {
 			settings, err := kind.Configure(members)
 			stage.settings = settings
@@ -268,6 +275,12 @@ type stageKind struct {
 	// triggerInputs are the input sources that every trigger of a Stage of
 	// the kind must provide, beside the Stage's own inputs (Q17).
 	triggerInputs []string
+	// closingOutcomes are the outcomes of an evaluated kind that may close
+	// the Work Item's subject (Stage.Closes).
+	closingOutcomes []string
+	// usesApprovedHead marks an evaluated kind whose evaluation needs the
+	// Work Item's approved head (Stage.UsesApprovedHead).
+	usesApprovedHead bool
 	// configure reads the kind's own members of a structurally valid Stage
 	// into stage.
 	configure func(stage *Stage, members map[string]any) error

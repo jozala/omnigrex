@@ -35,6 +35,13 @@ type GitHub interface {
 	// github_issue_create action created (createIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
+	// MergePullRequest and DeleteBranch merge a Change Proposal at its
+	// approved head and delete its head branch (M7-Q26).
+	MergePullRequest(ctx context.Context, credential, owner, repository string, pullRequest int, head, method string) (string, error)
+	DeleteBranch(ctx context.Context, credential, owner, repository, branch string) error
+	// CommitsBehind counts the commits of the head of the branch base that
+	// the commit head lacks, which a merge Stage reads before it merges.
+	CommitsBehind(ctx context.Context, credential, owner, repository, base, head string) (int, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core

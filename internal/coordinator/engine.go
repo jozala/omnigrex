@@ -762,6 +762,56 @@ func (engine *engine) cancel() {
 	engine.project()
 }
 
+// closingActivation returns the active activation of the current Attempt
+// whose Stage has an outcome that may close the Work Item's subject
+// (definition.Stage.Closes), such as a github_merge Stage's.
+func (engine *engine) closingActivation() (*repository.Activation, bool) {
+	attempt := engine.current()
+	for index := range attempt.Activations {
+		activation := &attempt.Activations[index]
+		if activation.State != repository.ActivationActive || activation.Checks == nil {
+			continue
+		}
+		stage, found := engine.definition.Stage(activation.Stage)
+		if found && slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool { return stage.Closes(outcome.Name) }) {
+			return activation, true
+		}
+	}
+	return nil, false
+}
+
+// closedBy reports whether the activation of the current Attempt ended with
+// an outcome that may close the Work Item's subject (definition.Stage.Closes),
+// such as the merged outcome of a github_merge Stage.
+func (engine *engine) closedBy(id string) bool {
+	activation := findActivation(engine.item, id)
+	if activation == nil || activation.State != repository.ActivationEnded || activation.Checks == nil || activation.Outcome == "" {
+		return false
+	}
+	stage, found := engine.definition.Stage(activation.Stage)
+	return found && stage.Closes(activation.Outcome)
+}
+
+// closeAttempt ends the ACTIVE current Attempt of a closed subject (Q12,
+// M7-Q25). An Attempt that an outcome that may close the subject is
+// completing (closedBy), such as the merged outcome whose merge closed the
+// Issue, completes now, in the closure's write; its queued completion stays
+// PENDING behind the outcome's other actions, which still run, and changes
+// nothing when it ends, since the Attempt is no longer ACTIVE. Any other
+// Attempt is cancelled (cancel), which still runs the actions of such an
+// outcome (cancelSkips).
+func (engine *engine) closeAttempt() {
+	attempt := engine.current()
+	if slices.ContainsFunc(engine.item.Effects, func(effect repository.Effect) bool {
+		return effect.Attempt == attempt.Number && effect.Kind == effectCompleteAttempt && effect.State == repository.EffectPending && engine.closedBy(effect.Activation)
+	}) {
+		attempt.State = repository.AttemptCompleted
+		engine.project()
+		return
+	}
+	engine.cancel()
+}
+
 // cancelSkips reports whether the closure of its Issue skips a PENDING
 // effect of the cancelled Attempt: one that has not taken effect and never
 // will. A stop is never skipped, and neither is the consumption of a
@@ -770,10 +820,12 @@ func (engine *engine) cancel() {
 // effect that may already have taken effect, which runs to its end: a Turn
 // submission whose claim still holds, which the platform may yet accept, and
 // a release of the Participant retention that is claimed or was tried,
-// which may have cancelled the retention on the platform (V7 r3 P1).
+// which may have cancelled the retention on the platform (V7 r3 P1). Nor is
+// an action of an outcome that may close the subject (closedBy), such as
+// merged, whose merge took effect (M7-Q25).
 func (engine *engine) cancelSkips(effect repository.Effect) bool {
 	switch {
-	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn || consumption(effect):
+	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn || consumption(effect) || engine.closedBy(effect.Activation):
 		return false
 	case effect.Kind == effectSubmitTurn:
 		return !effect.ClaimedUntil.After(engine.now)
