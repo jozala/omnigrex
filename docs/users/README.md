@@ -21,7 +21,7 @@ An Issue represents a **Work Item**.
 Omnigrex coordinates its **Workflow** through Developer and Reviewer agents and publishes a **Change Proposal** as a Pull Request.
 A Workflow that plans first also runs a Planner agent.
 The agents have separate persistent Agent Sessions and separate GitHub App identities for development and native reviews.
-You remain responsible for assessing the result and deciding whether to merge it.
+You remain responsible for assessing the result and deciding whether to merge it, unless the Workflow has a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), which merges the head that the Reviewer approved; then you are responsible for the Workflow and branch rules that let it merge.
 
 [Documentation hub](../README.md)
 

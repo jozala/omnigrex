@@ -332,7 +332,7 @@ A resumed or reactivated Stage that takes the `change_proposal` input runs witho
 Adding `omnigrex:run` to the Issue of a Work Item whose latest Attempt completed starts a new Attempt at the Stage of `workflow.started`, from the latest default-branch Definition snapshot, with fresh budgets, in the Agent Participant of that Stage's Agent Profile, and carries the Change Proposal as a resume does.
 Anywhere else `omnigrex:run` from such an actor is removed without effect, and from any other actor it is ignored.
 After the latest Attempt completed, only a trigger whose `reactivates` names `completed` fires, and after it moved to Human Handoff, only a trigger whose `reactivates` names `human_handoff`.
-Such a trigger starts a new Attempt at its own Stage in the same way, a `github_checks` or `github_merge` Stage on the trigger's revision; any other trigger is ignored.
+Such a trigger starts a new Attempt at its own Stage in the same way, a `github_checks` Stage on the trigger's revision, and a `github_merge` Stage on the approved head that the Merge Stage section describes; any other trigger is ignored.
 A push to a Work Item in Human Handoff that no trigger reactivates from `human_handoff` only moves the Change Proposal's head, and the resume with `omnigrex:run` works on the new head.
 After the Issue's closure cancelled the latest Attempt, a trigger that reactivates from either state fires.
 Such a trigger is matched on the Workflow Definition of the current default branch, the one the new Attempt would use, not on the ended Attempt's snapshot.
@@ -451,7 +451,8 @@ It polls the Pull Request every 15 seconds until GitHub has computed whether it 
 A Pull Request that conflicts with its base branch, or whose head branch is behind a base branch that requires branches to be up to date before merging, through branch protection or a ruleset, ends the Stage with `conflicted` and merges nothing.
 Behind a base branch without that requirement, the Stage merges.
 Otherwise it merges with `method` and deletes the head branch, and ends with `merged`.
-When GitHub refuses to delete the head branch, the branch stays and `merged` still follows, and its summary says the branch could not be deleted.
+A deletion that fails for now, such as for a server error, is retried by the next polls until the deadline.
+When GitHub refuses to delete the head branch, or the deletion still fails at the deadline, the branch stays and `merged` still follows, and its summary says the branch could not be deleted.
 The events of the outcome carry the head, so a Stage they activate may take the `change_proposal` and `event` inputs, and the summary of `conflicted` names the base branch to merge in.
 A `conflicted` event that activates a Developer Stage of the same Agent Profile as the Stage that implemented the Change Proposal continues that Stage's Agent Session, which merges the base branch in, resolves the conflicts, and publishes the resolution for CI and review again.
 
@@ -459,16 +460,20 @@ Every other failure merges nothing and moves the Work Item to Human Handoff with
 
 - `MERGE_REFUSED` when the Work Item has no `review_approved` declaration, or a later `review_changes_requested` declaration superseded it, when GitHub refuses the merge, such as for a required check or review that branch protection still misses, or denies the Developer App permission, with GitHub's message, and when the merge can never be tried, because the Work Item's Issue or Change Proposal reference cannot be decoded or the Change Proposal records no head or base branch;
 - `CHANGE_PROPOSAL_CHANGED` when the Work Item has no Change Proposal, or a poll finds the Pull Request closed without being merged, merged at another head than the approved one, replaced, moved to another repository, retargeted, with another head branch, or with a head that moved since the approval;
-- `MERGE_TIMED_OUT` when the deadline passes while GitHub still computes whether the Pull Request can merge, or while a read fails.
+- `MERGE_TIMED_OUT` when the deadline passes while GitHub still computes whether the Pull Request can merge, or while a read or the merge call fails for now.
 
 A Stage missing from the Attempt's Definition snapshot hands off with `CHECKS_UNREADABLE`, as for a CI gate.
 A GitHub read or merge that fails for now, such as a server error or a request timeout, only delays the decision to a later poll.
-So does a merge that GitHub refuses because the Pull Request changed after the poll read it, its base branch moved during the merge, it became unmergeable, or its head branch fell behind: the next poll reads it again and merges or ends with `conflicted`.
-A Pull Request that a human, or a merge whose response was lost, merged at the approved head is found merged by the next poll, which then deletes the head branch and ends with `merged`.
+So does a merge that GitHub refuses because the Pull Request became unmergeable after the poll read it, or its base branch moved during the merge: the next poll reads it again and merges or ends with `conflicted`.
+A merge that GitHub refuses because the head branch is out of date ends with `conflicted` at once, whatever `mergeable_state` GitHub reported, since GitHub may report `blocked` rather than `behind` while another requirement, such as an approval the bypass makes unneeded, is unmet; a `behind` head whose branch policy cannot be read is merged, and GitHub's answer decides in the same way.
+A Pull Request that a human, or a merge whose response was lost, merged at the approved head is found merged by the next poll, which then deletes the head branch and ends with `merged`; its summary then says that the Pull Request was merged, not by which method.
 
-The merge closes the Issue that the Change Proposal's body references with `Closes #<number>`, and that closure never cancels the Attempt whose merge caused it: a closure that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again, and ends the Work Item, so the actions of `merged` still run and an `ends_attempt` outcome completes the Attempt.
-A closure that arrives after `merged` completes the Attempt that `merged` ends, and keeps the actions of `merged`.
-When a human closes the Issue while the Stage polls a Pull Request that is not merged, the poll merges nothing and the closure cancels the Attempt, as it does for any other Stage.
+A merge into the default branch closes the Issue that the Change Proposal's body references with `Closes #<number>`; GitHub closes no Issue for a merge into another branch.
+That closure never loses `merged`: a closure that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again, and then ends the Work Item, as a closure that arrives after `merged` does.
+When `merged` sets `ends_attempt: true`, the closure completes the Attempt, and the actions of `merged` still run.
+Otherwise the closure cancels the Attempt after `merged`: the actions of `merged` still run, the Workflow's `on_cancel` actions run, and no further Stage starts, as for any other closure.
+The Stage reads the Issue on every poll and again right before it merges, so when a human closes the Issue while the Stage polls a Pull Request that is not merged, nothing is merged and the closure cancels the Attempt.
+When the Issue cannot be read until the deadline, the Stage hands off with `MERGE_TIMED_OUT` instead, and a closure that arrived meanwhile ends nothing: the Work Item stays in Human Handoff on the closed Issue until the Issue is reopened and closed again.
 
 On a base branch that requires approving reviews, GitHub refuses the Developer App's merge unless the Developer App may bypass that requirement; with the bypass, GitHub enforces no review for the merge, and the approved head that the Stage pins is the review gate.
 Doctor reports, as a notice that does not fail it, each rule of the default branch, classic branch protection or a ruleset, that requires approving reviews the Developer App cannot bypass when a Definition has a `github_merge` Stage, and it reports when it cannot read whether the Developer App can.

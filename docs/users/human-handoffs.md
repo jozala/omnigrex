@@ -63,7 +63,7 @@ Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED
 | Invalid Agent Profile, missing skill, or unsupported repository environment | [Repository owner](../repository-owners/troubleshooting.md) |
 | Provider access, GitHub App permissions, missing images, storage, or runtime failure | [Operator](../operators/troubleshooting.md) |
 | A merge Stage refused by branch protection or a ruleset, such as a missing approvals bypass of the Developer App | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
-| A merge Stage whose pull request moved, conflicted, or was closed after the review | Project maintainer |
+| A merge Stage whose pull request moved or was closed after the review | Project maintainer |
 
 ## Reactivate after resolving the cause
 
@@ -96,9 +96,11 @@ Late CI completion alone does not resume the work.
 ## Merge handoffs
 
 A merge Stage merges only the head that the Reviewer approved, so it hands off rather than merge anything else.
-`MERGE_REFUSED` quotes why: no approval to merge, or GitHub's message when it refused the merge or denied the Developer App permission.
+`MERGE_REFUSED` quotes why: no approval to merge, GitHub's message when it refused the merge or denied the Developer App permission, or a Work Item whose Issue or pull request reference Omnigrex cannot read, which the operator should investigate.
 On a default branch that requires approving reviews, the usual fix is the Developer App's approvals bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes, which doctor also reports when it is missing.
 After the repository owner fixed it, `omnigrex:run` restarts the merge Stage, which merges the approved head without another review.
 `CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, retargeted, or merged at another head, or that its head moved since the approval, so a new review must approve the new head before anything merges.
-`MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read kept failing; check the pull request on GitHub, then resume.
+`omnigrex:run` alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as a review command the Workflow subscribes to, so the new head is reviewed and then merged.
+A pull request merged at another head needs a new Issue for further work, and a closed pull request must be reopened before anything merges.
+`MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read or the merge call kept failing; check the pull request on GitHub, then resume.
 A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.

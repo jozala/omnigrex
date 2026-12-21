@@ -25,7 +25,7 @@ _Avoid_: Run, execution
 
 **Stage**:
 A named step of a Workflow Definition that its triggers activate.
-An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, and a `github_merge` Stage merges its approved head.
+An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, and a `github_merge` Stage merges the Change Proposal's approved head.
 _Avoid_: Status, step number, successor
 
 **Stage activation**:

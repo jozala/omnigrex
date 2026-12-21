@@ -61,7 +61,7 @@ See the [CI gate reference](../reference/repository-configuration.md#ci-gate-git
 Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, stops waiting for answers to an open question, so a later answer continues nothing, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
-When a merge Stage's merge closes the Issue, which the pull request's `Closes #<number>` makes GitHub do, the merge's outcome still runs its actions and completes the Attempt; see [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages).
+When a merge Stage's merge into the default branch closes the Issue, which the pull request's `Closes #<number>` makes GitHub do, the merge's outcome is still recorded and runs its actions: it completes the Attempt when the Workflow lets it end the Attempt, and otherwise the closure then cancels the Attempt, runs `on_cancel`, and starts no further Stage; see [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages).
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
 Closing the Issue ends its Workflow, so the reopened Issue can be bound again, to the same Workflow or to another one.
 To start the same Workflow again, remove and add its binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
