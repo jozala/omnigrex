@@ -337,7 +337,7 @@ func TestPiControlledStateUpgrade(t *testing.T) {
 				_, err = rejected.Prepare(ctx)
 			}
 			remove()
-			if err == nil || !strings.Contains(diagnostics.String(), "fixture refuses previous-image Session") {
+			if err == nil || !diagnostics.Contains("fixture refuses previous-image Session", 10*time.Second) {
 				t.Fatalf("incompatible R2 probe did not reject the R1 Session: %v: %s", err, diagnostics.String())
 			}
 		}
