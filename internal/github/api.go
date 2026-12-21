@@ -1968,7 +1968,10 @@ func classifyAPIError(response *http.Response, method, path string) error {
 		Message:    payload.Message,
 		RequestID:  response.Header.Get("X-GitHub-Request-Id"),
 	}
-	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden && isRateLimited(response.Header) {
+	// A secondary rate limit may come as a 403 without the rate limit
+	// headers, naming itself only in its message.
+	secondary := strings.Contains(strings.ToLower(payload.Message), "secondary rate limit")
+	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden && (isRateLimited(response.Header) || secondary) {
 		return &RateLimitError{
 			APIError:   apiError,
 			RetryAfter: parseRetryAfter(response.Header.Get("Retry-After")),
