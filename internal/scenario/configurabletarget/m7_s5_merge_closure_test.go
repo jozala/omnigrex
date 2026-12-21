@@ -9,6 +9,8 @@ package configurabletarget_test
 // unmerged Change Proposal still cancels the Attempt (Q12).
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,7 +18,9 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
 // branchRefPath is the REST path of the Change Proposal's head branch.
@@ -287,4 +291,105 @@ func issueState(run *scenario.Run) string {
 		}
 	}
 	return ""
+}
+
+// wantCancelledWithoutHandoff checks that the Work Item's one Attempt was
+// cancelled with no Human Handoff, on its merge activation, and that
+// nothing merged and no Handoff was reported.
+func wantCancelledWithoutHandoff(t *testing.T, run *scenario.Run, read workItemReader) {
+	t.Helper()
+	wantNotMerged(t, run)
+	item := mustRead(t, read)
+	if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCancelled || item.Attempts[0].Handoff != nil {
+		t.Fatalf("Attempts = %s, want the one Attempt CANCELLED without a Handoff", described(item.Attempts))
+	}
+	if merge := activationsOf(item.Attempts[0], "merge"); len(merge) != 1 || merge[0].Outcome != "" {
+		t.Errorf("merge activations = %+v, want the one merge activation ended without an outcome", merge)
+	}
+	if bodies := omnigrexCommentBodies(t, run); slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, "A human needs to take over.") }) {
+		t.Errorf("Omnigrex comments = %q, want no Handoff comment", bodies)
+	}
+	if labels := issueLabelsOf(run); slices.Contains(labels, "omnigrex:human-handoff") {
+		t.Errorf("Issue labels = %q, want no Human Handoff label", labels)
+	}
+}
+
+// A human who closes the Issue after the Change Proposal's head moved since
+// the approval, which would hand off, cancels the Attempt instead: the
+// closed Issue ends the Work Item, and no Handoff is reported.
+func TestMergeStageCancelsAMovedHeadWhoseIssueClosed(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		scriptProposal(run)
+		approveWith(run, setMergeability(run, "unknown"))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		run.PushBranch(maintainer, branch, map[string]string{"greeting.txt": "Hello, and an unreviewed welcome!\n"})
+		if err := run.GitHub().CloseIssue(maintainer, issue); err != nil {
+			t.Fatal(err)
+		}
+		run.Step()
+		settle(run)
+
+		wantCancelledWithoutHandoff(t, run, read)
+	})
+}
+
+// A merge Stage without an approved head, which would hand off, on an
+// Issue that closed before its first poll cancels the Attempt instead.
+func TestMergeStageCancelsAnUnapprovedMergeWhoseIssueClosed(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(unapprovedMergeWorkflow))
+		var closeErr error
+		scriptProposal(run, scriptedagent.Hook(func(context.Context) error {
+			run.GitHub().BeforeCall(http.MethodGet, "/repos/acme/widgets/issues/1", func() { closeErr = run.GitHub().CloseIssue(maintainer, issue) })
+			return nil
+		}))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		settle(run)
+
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		wantCancelledWithoutHandoff(t, run, read)
+	})
+}
+
+// A head branch that GitHub already deleted, such as by its automatic
+// deletion of merged head branches, leaves nothing to warn about: merged
+// follows with the ordinary summary.
+func TestMergeStageAcceptsAHeadBranchGitHubAlreadyDeleted(t *testing.T) {
+	t.Parallel()
+	logged := &recordedLog{}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
+	}}
+	run, maintainer, issue := composedRun(t, composed, workflowFile(mergeWorkflow))
+	run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodDelete, Path: branchRefPath, Status: http.StatusUnprocessableEntity, Message: "Reference does not exist", Times: -1})
+	scriptProposal(run)
+	approveWith(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+
+	item, err := composed.items.read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
+		t.Fatalf("Attempts = %s, want the one Attempt COMPLETED", described(item.Attempts))
+	}
+	merge := activationsOf(item.Attempts[0], "merge")
+	if len(merge) != 1 || merge[0].Outcome != "merged" || !strings.Contains(merge[0].OutcomeSummary, "its head branch "+branch+" was deleted") {
+		t.Errorf("merge activations = %+v, want merged with the ordinary summary", merge)
+	}
+	logged.mutex.Lock()
+	warned := strings.Contains(logged.buffer.String(), "left something undone")
+	logged.mutex.Unlock()
+	if warned {
+		t.Error("the coordinator warned about the head branch, want no warning")
+	}
 }
