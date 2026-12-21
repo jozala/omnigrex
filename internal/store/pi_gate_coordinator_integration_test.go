@@ -629,16 +629,16 @@ func (g *workflowQualificationGitHub) CreateBranch(context.Context, string, stri
 	return errors.New("the Pi gate fake does not model branch creation")
 }
 
-func (g *workflowQualificationGitHub) WriteRepositoryFile(context.Context, string, string, string, githubapi.WriteFileRequest) (githubapi.WrittenFile, error) {
-	return githubapi.WrittenFile{}, errors.New("the Pi gate fake does not model file writes")
+func (g *workflowQualificationGitHub) CreateFileCommit(context.Context, string, string, string, githubapi.CommitFileRequest) (string, error) {
+	return "", errors.New("the Pi gate fake does not model commits")
+}
+
+func (g *workflowQualificationGitHub) UpdateBranch(context.Context, string, string, string, string, string) error {
+	return errors.New("the Pi gate fake does not model branch updates")
 }
 
 func (g *workflowQualificationGitHub) OpenSidePullRequest(context.Context, string, string, string, githubapi.SidePullRequestRequest) (githubapi.PullRequest, error) {
 	return githubapi.PullRequest{}, errors.New("the Pi gate fake does not model Side Pull Requests")
-}
-
-func (g *workflowQualificationGitHub) GetCommit(context.Context, string, string, string, string) (githubapi.Commit, error) {
-	return githubapi.Commit{}, errors.New("the Pi gate fake does not model commit reads")
 }
 
 func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {

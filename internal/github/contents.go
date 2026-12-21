@@ -70,130 +70,120 @@ func BranchExists(err error) bool {
 		strings.EqualFold(strings.TrimSpace(apiError.Message), "Reference already exists")
 }
 
-// WriteFileRequest is one file that WriteRepositoryFile commits: Content at
-// Path, onto Branch, with Message. BlobSHA is the blob of the file it
-// replaces (BlobSHA), "" for a new file.
-type WriteFileRequest struct {
-	Path, Branch, Message string
+// CommitFileRequest is one file that CreateFileCommit commits: Content at
+// Path, on the commit Parent, with Message.
+type CommitFileRequest struct {
+	Parent, Path, Message string
 	Content               []byte
-	BlobSHA               string
 }
 
-// WrittenFile is the commit that WriteRepositoryFile created and its
-// parent, the head of the branch it was written onto.
-type WrittenFile struct {
-	Commit, Parent string
-}
-
-// WriteRepositoryFile commits one file onto a branch through the contents
-// API, as a new commit on the branch's head that GitHub pushes as a
-// fast-forward, never rewriting the branch. GitHub refuses a BlobSHA that
-// is no longer the file's with a 409 APIError, and a write that a branch
-// policy refuses with a 409 or a 422 APIError.
-func (client *APIClient) WriteRepositoryFile(ctx context.Context, installationToken, owner, repository string, input WriteFileRequest) (WrittenFile, error) {
+// CreateFileCommit creates a commit on input.Parent whose tree is the
+// parent's with input.Content at input.Path, with input.Message, through
+// the git data API, and returns its SHA. It reads the parent's tree and
+// creates the blob, a tree on the parent's tree, and the commit, and moves
+// no branch: the commit stays unreachable until a branch is created at it
+// or updated to it (CreateBranch, UpdateBranch), so a caller can record it
+// first. A call that fails leaves at most objects that no branch reaches.
+func (client *APIClient) CreateFileCommit(ctx context.Context, installationToken, owner, repository string, input CommitFileRequest) (string, error) {
 	if err := validateRepository(owner, repository); err != nil {
-		return WrittenFile{}, err
+		return "", err
+	}
+	if !validCommitSHA(input.Parent) {
+		return "", &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
 	if !validRepositoryPath(input.Path) {
-		return WrittenFile{}, &ConfigurationError{Cause: ErrInvalidRepositoryPath}
-	}
-	if !validGitRefName(input.Branch) {
-		return WrittenFile{}, &ConfigurationError{Cause: ErrInvalidBranch}
+		return "", &ConfigurationError{Cause: ErrInvalidRepositoryPath}
 	}
 	if strings.TrimSpace(input.Message) == "" {
-		return WrittenFile{}, &ConfigurationError{Cause: ErrInvalidCommitMessage}
+		return "", &ConfigurationError{Cause: ErrInvalidCommitMessage}
 	}
-	if input.BlobSHA != "" && !validCommitSHA(input.BlobSHA) {
-		return WrittenFile{}, &ConfigurationError{Cause: ErrInvalidCommitSHA}
+	git := fmt.Sprintf("/repos/%s/%s/git", url.PathEscape(owner), url.PathEscape(repository))
+	invalid := func(what string) error {
+		return fmt.Errorf("%w: %s response is incomplete or does not match request", ErrInvalidAPIResponse, what)
 	}
-	payload := struct {
-		Message string `json:"message"`
-		Content string `json:"content"`
-		Branch  string `json:"branch"`
-		SHA     string `json:"sha,omitempty"`
-	}{Message: input.Message, Content: base64.StdEncoding.EncodeToString(input.Content), Branch: input.Branch, SHA: input.BlobSHA}
-	var written struct {
-		Content struct {
-			Path string `json:"path"`
-			SHA  string `json:"sha"`
-		} `json:"content"`
-		Commit struct {
-			SHA     string `json:"sha"`
-			Parents []struct {
-				SHA string `json:"sha"`
-			} `json:"parents"`
-		} `json:"commit"`
+	type object struct {
+		SHA string `json:"sha"`
 	}
-	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/contents/" + escapeRepositoryPath(input.Path)
-	if err := client.doJSON(ctx, http.MethodPut, path, installationToken, payload, &written); err != nil {
-		return WrittenFile{}, err
+	var parent struct {
+		SHA  string `json:"sha"`
+		Tree object `json:"tree"`
 	}
-	if written.Content.Path != input.Path || written.Content.SHA != BlobSHA(input.Content) || !validCommitSHA(written.Commit.SHA) ||
-		len(written.Commit.Parents) != 1 || !validCommitSHA(written.Commit.Parents[0].SHA) {
-		return WrittenFile{}, fmt.Errorf("%w: written file response is incomplete or does not match request", ErrInvalidAPIResponse)
+	if err := client.doJSON(ctx, http.MethodGet, git+"/commits/"+input.Parent, installationToken, nil, &parent); err != nil {
+		return "", err
 	}
-	return WrittenFile{Commit: written.Commit.SHA, Parent: written.Commit.Parents[0].SHA}, nil
+	if parent.SHA != input.Parent || !validCommitSHA(parent.Tree.SHA) {
+		return "", invalid("parent commit")
+	}
+	var blob object
+	if err := client.doJSON(ctx, http.MethodPost, git+"/blobs", installationToken, map[string]string{
+		"content": base64.StdEncoding.EncodeToString(input.Content), "encoding": "base64",
+	}, &blob); err != nil {
+		return "", err
+	}
+	if blob.SHA != BlobSHA(input.Content) {
+		return "", invalid("blob")
+	}
+	var tree object
+	if err := client.doJSON(ctx, http.MethodPost, git+"/trees", installationToken, map[string]any{
+		"base_tree": parent.Tree.SHA,
+		"tree":      []map[string]string{{"path": input.Path, "mode": "100644", "type": "blob", "sha": blob.SHA}},
+	}, &tree); err != nil {
+		return "", err
+	}
+	if !validCommitSHA(tree.SHA) {
+		return "", invalid("tree")
+	}
+	var commit struct {
+		SHA     string   `json:"sha"`
+		Tree    object   `json:"tree"`
+		Parents []object `json:"parents"`
+	}
+	if err := client.doJSON(ctx, http.MethodPost, git+"/commits", installationToken, map[string]any{
+		"message": input.Message, "tree": tree.SHA, "parents": []string{input.Parent},
+	}, &commit); err != nil {
+		return "", err
+	}
+	if !validCommitSHA(commit.SHA) || commit.Tree.SHA != tree.SHA || len(commit.Parents) != 1 || commit.Parents[0].SHA != input.Parent {
+		return "", invalid("commit")
+	}
+	return commit.SHA, nil
 }
 
-// CommitChange is one file that a commit changes from its parent: its
-// path, how it changed, and, for a rename or a copy, the path it came from.
-type CommitChange struct {
-	Filename         string                `json:"filename"`
-	Status           PullRequestFileStatus `json:"status"`
-	PreviousFilename string                `json:"previous_filename,omitempty"`
-}
-
-// Commit is a commit with its message, its parents, and the files it
-// changes from its first parent.
-type Commit struct {
-	SHA     string
-	Message string
-	Parents []string
-	Files   []CommitChange
-}
-
-// GetCommit reads the commit sha with its message, its parents, and the
-// files it changes. GitHub lists at most 300 changed files of a commit; a caller
-// that needs no more, such as one that accepts a commit of one file, needs
-// no further page.
-func (client *APIClient) GetCommit(ctx context.Context, installationToken, owner, repository, sha string) (Commit, error) {
+// UpdateBranch moves branch to the commit sha without force, so GitHub
+// moves it only as a fast-forward: a sha that does not contain the
+// branch's head is a 422 APIError, which NotFastForward reports, and a
+// branch policy's refusal, such as a ruleset's, is a 409, 422, or 403
+// APIError.
+func (client *APIClient) UpdateBranch(ctx context.Context, installationToken, owner, repository, branch, sha string) error {
 	if err := validateRepository(owner, repository); err != nil {
-		return Commit{}, err
+		return err
+	}
+	if !validGitRefName(branch) {
+		return &ConfigurationError{Cause: ErrInvalidBranch}
 	}
 	if !validCommitSHA(sha) {
-		return Commit{}, &ConfigurationError{Cause: ErrInvalidCommitSHA}
+		return &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
-	var read struct {
-		SHA    string `json:"sha"`
-		Commit struct {
-			Message string `json:"message"`
-		} `json:"commit"`
-		Parents []struct {
+	var updated struct {
+		Ref    string `json:"ref"`
+		Object struct {
 			SHA string `json:"sha"`
-		} `json:"parents"`
-		Files []CommitChange `json:"files"`
+		} `json:"object"`
 	}
-	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/commits/" + sha
-	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &read); err != nil {
-		return Commit{}, err
+	path := fmt.Sprintf("/repos/%s/%s/git/refs/heads/%s", url.PathEscape(owner), url.PathEscape(repository), escapeRef(branch))
+	if err := client.doJSON(ctx, http.MethodPatch, path, installationToken, map[string]any{"sha": sha, "force": false}, &updated); err != nil {
+		return err
 	}
-	invalid := fmt.Errorf("%w: commit response is incomplete or does not match request", ErrInvalidAPIResponse)
-	if read.SHA != sha {
-		return Commit{}, invalid
+	if updated.Ref != "refs/heads/"+branch || updated.Object.SHA != sha {
+		return fmt.Errorf("%w: updated branch response does not match request", ErrInvalidAPIResponse)
 	}
-	commit := Commit{SHA: read.SHA, Message: read.Commit.Message, Files: read.Files}
-	for _, parent := range read.Parents {
-		if !validCommitSHA(parent.SHA) {
-			return Commit{}, invalid
-		}
-		commit.Parents = append(commit.Parents, parent.SHA)
-	}
-	for _, file := range read.Files {
-		renamed := file.Status == PullRequestFileRenamed || file.Status == PullRequestFileCopied
-		if !validRepositoryPath(file.Filename) || !validPullRequestFileStatus(file.Status) ||
-			renamed != (file.PreviousFilename != "") || renamed && !validRepositoryPath(file.PreviousFilename) {
-			return Commit{}, invalid
-		}
-	}
-	return commit, nil
+	return nil
+}
+
+// NotFastForward reports the error of a branch update whose commit does
+// not contain the branch's head, since the branch moved.
+func NotFastForward(err error) bool {
+	var apiError *APIError
+	return errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity &&
+		strings.EqualFold(strings.TrimSpace(apiError.Message), "Update is not a fast forward")
 }

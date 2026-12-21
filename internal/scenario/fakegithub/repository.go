@@ -444,7 +444,12 @@ func (server *Server) gitCommit(sha string) (map[string]any, bool) {
 	for _, parent := range parents {
 		listed = append(listed, map[string]any{"sha": parent, "url": server.apiURL("/git/commits/" + parent)})
 	}
-	return map[string]any{"sha": sha, "node_id": "C_" + sha, "url": server.apiURL("/git/commits/" + sha), "parents": listed}, true
+	object := map[string]any{"sha": sha, "node_id": "C_" + sha, "url": server.apiURL("/git/commits/" + sha), "parents": listed}
+	if snapshot := server.commits[sha]; snapshot != nil {
+		object["tree"] = map[string]any{"sha": server.treeOf(snapshot.files)}
+		object["message"] = snapshot.message
+	}
+	return object, true
 }
 
 // commitPayload answers GET /commits/{ref} for the commit sha: a recorded

@@ -177,22 +177,39 @@ func TestRepublishNeverBuildsOnAForeignCommit(t *testing.T) {
 	})
 }
 
-// A push onto the branch that races the Stage's write makes GitHub put the
-// plan on the foreign commit: the Stage opens no Side Pull Request on it
-// and hands off (M7-Q54).
+// A push onto the open Side Pull Request that races the Stage's write
+// lands between the creation of P2's commit and the branch update: GitHub
+// refuses the update as not a fast forward, and the branch is at a head no
+// activation recorded, so the Stage hands off rather than build on it, and
+// never forces (M7-Q54).
 func TestPublishHandsOffAWriteThatAPushRaced(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, read := s7Run(t, target, s7Milestone(withMerge), milestonePlanOne)
-		path := "/repos/" + scenario.Owner + "/" + scenario.Repository + "/contents/" + publishedPath
-		run.GitHub().BeforeCall(http.MethodPut, path, func() {
+		run, maintainer, read := s7Run(t, target, s7ResumableMilestone(""), milestonePlanOne)
+		run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
+		publishCommand(run, maintainer)
+		side := wantSidePulls(t, run, 1)[0]
+		pushed := sidePushes(run)
+
+		advanceDefaultBranch(run, maintainer, "redesign-two")
+		run.Script(planner, planned(milestonePlanTwo))
+		omnigrexCommand(run, maintainer, workItem, "replan")
+		path := "/repos/" + scenario.Owner + "/" + scenario.Repository + "/git/refs/heads/" + sideBranch
+		run.GitHub().BeforeCall(http.MethodPatch, path, func() {
 			run.PushBranch(maintainer, sideBranch, map[string]string{"docs/unreviewed.md": "Unreviewed human text.\n"})
 		})
 		publishCommand(run, maintainer)
+		run.AdvanceClock(publishWait)
+		run.Step()
+		settle(run)
 		latestHandoff(t, run, read, 1, repository.HandoffPublishRefused, "Someone pushed onto the branch")
-		if pulls := sidePulls(run); len(pulls) != 0 {
-			t.Errorf("Side Pull Requests = %+v, want none on a foreign commit", pulls)
+		if pushes := sidePushes(run); !slices.Equal(pushes, pushed) {
+			t.Errorf("the Developer App's pushes onto %s = %q, want only %q", sideBranch, pushes, pushed)
 		}
+		if pulls := wantSidePulls(t, run, 1); pulls[0].Number != side.Number {
+			t.Errorf("Side Pull Requests = %+v, want only #%d", pulls, side.Number)
+		}
+		wantNeverForced(t, run)
 		wantMainLacks(t, run, "docs/unreviewed.md")
 	})
 }

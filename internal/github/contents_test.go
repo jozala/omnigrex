@@ -111,83 +111,132 @@ func TestAPIClientCreatesABranch(t *testing.T) {
 	}
 }
 
-// A repository_publish Stage writes the plan, byte for byte, through the
-// contents API (M7-Q43): base64 content, the branch, the message, and the
-// blob it replaces, and checks GitHub's answer against what it wrote.
-func TestAPIClientWritesARepositoryFile(t *testing.T) {
+// A repository_publish Stage creates its commit through the git data API
+// without moving a branch, so it can record the commit before any branch
+// points at it (M7-Q54): it reads the parent's tree, creates the blob, a
+// tree on the parent's tree with the file, and the commit on the parent. A
+// response that does not match the request is invalid.
+func TestAPIClientCreatesAFileCommitWithoutMovingABranch(t *testing.T) {
+	const (
+		parentTree = "1111111111111111111111111111111111111111"
+		newTree    = "2222222222222222222222222222222222222222"
+	)
 	plan := []byte("# Plan\n\nRevision 2 & <more>.\n")
+	var requests []string
 	var bodies []map[string]any
+	lying := ""
 	client := contentsClient(t, func(writer http.ResponseWriter, request *http.Request, body map[string]any) {
-		if request.Method != http.MethodPut {
-			writer.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
+		requests = append(requests, request.Method+" "+request.URL.EscapedPath())
 		bodies = append(bodies, body)
-		content, _ := base64.StdEncoding.DecodeString(body["content"].(string))
-		switch request.URL.EscapedPath() {
-		case "/repos/acme/widgets/contents/docs/plans/milestone%201.md":
-			_, _ = fmt.Fprintf(writer, `{"content":{"path":"docs/plans/milestone 1.md","sha":%q},"commit":{"sha":%q,"parents":[{"sha":%q}]}}`,
-				githubapi.BlobSHA(content), contentsNext, contentsBase)
-		case "/repos/acme/widgets/contents/stale.md":
-			writer.WriteHeader(http.StatusConflict)
-			_, _ = fmt.Fprint(writer, `{"message":"stale.md does not match 0123"}`)
-		case "/repos/acme/widgets/contents/lying.md":
-			_, _ = fmt.Fprintf(writer, `{"content":{"path":"lying.md","sha":%q},"commit":{"sha":%q,"parents":[{"sha":%q}]}}`,
-				contentsBase, contentsNext, contentsBase)
-		case "/repos/acme/widgets/contents/merge.md":
-			_, _ = fmt.Fprintf(writer, `{"content":{"path":"merge.md","sha":%q},"commit":{"sha":%q,"parents":[{"sha":%q},{"sha":%q}]}}`,
-				githubapi.BlobSHA(content), contentsNext, contentsBase, contentsBase)
+		switch request.Method + " " + request.URL.EscapedPath() {
+		case "GET /repos/acme/widgets/git/commits/" + contentsBase:
+			_, _ = fmt.Fprintf(writer, `{"sha":%q,"tree":{"sha":%q}}`, contentsBase, parentTree)
+		case "POST /repos/acme/widgets/git/blobs":
+			content, _ := base64.StdEncoding.DecodeString(body["content"].(string))
+			sha := githubapi.BlobSHA(content)
+			if lying == "blob" {
+				sha = contentsBase
+			}
+			writer.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprintf(writer, `{"sha":%q}`, sha)
+		case "POST /repos/acme/widgets/git/trees":
+			writer.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprintf(writer, `{"sha":%q}`, newTree)
+		case "POST /repos/acme/widgets/git/commits":
+			parent := contentsBase
+			if lying == "commit" {
+				parent = newTree
+			}
+			writer.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprintf(writer, `{"sha":%q,"tree":{"sha":%q},"parents":[{"sha":%q}]}`, contentsNext, newTree, parent)
 		default:
 			writer.WriteHeader(http.StatusNotFound)
 		}
 	})
 	ctx := context.Background()
-	written, err := client.WriteRepositoryFile(ctx, "installation-token", "acme", "widgets", githubapi.WriteFileRequest{
-		Path: "docs/plans/milestone 1.md", Branch: "docs/plan-side-branch", Message: "Add revision 2 of the plan for #1",
-		Content: plan, BlobSHA: contentsNext,
-	})
-	if err != nil || written != (githubapi.WrittenFile{Commit: contentsNext, Parent: contentsBase}) {
-		t.Fatalf("WriteRepositoryFile() = %+v, %v, want the commit and its parent", written, err)
+	request := githubapi.CommitFileRequest{Parent: contentsBase, Path: "docs/plans/milestone 1.md", Message: "Add revision 2 of the plan for #1", Content: plan}
+	commit, err := client.CreateFileCommit(ctx, "installation-token", "acme", "widgets", request)
+	if err != nil || commit != contentsNext {
+		t.Fatalf("CreateFileCommit() = %q, %v, want the new commit", commit, err)
 	}
-	if len(bodies) != 1 || bodies[0]["content"] != base64.StdEncoding.EncodeToString(plan) || bodies[0]["branch"] != "docs/plan-side-branch" ||
-		bodies[0]["message"] != "Add revision 2 of the plan for #1" || bodies[0]["sha"] != contentsNext || len(bodies[0]) != 4 {
-		t.Errorf("WriteRepositoryFile() request bodies = %+v, want the content, branch, message, and replaced blob", bodies)
+	wantRequests := []string{"GET /repos/acme/widgets/git/commits/" + contentsBase, "POST /repos/acme/widgets/git/blobs",
+		"POST /repos/acme/widgets/git/trees", "POST /repos/acme/widgets/git/commits"}
+	if fmt.Sprint(requests) != fmt.Sprint(wantRequests) {
+		t.Errorf("CreateFileCommit() requests = %q, want %q: no branch moves", requests, wantRequests)
 	}
-	if _, err := client.WriteRepositoryFile(ctx, "installation-token", "acme", "widgets", githubapi.WriteFileRequest{
-		Path: "docs/plans/milestone 1.md", Branch: "b", Message: "m", Content: plan,
-	}); err != nil || len(bodies) != 2 || bodies[1]["sha"] != nil {
-		t.Errorf("WriteRepositoryFile() of a new file: error = %v, bodies %+v, want no sha", err, bodies)
+	if bodies[1]["content"] != base64.StdEncoding.EncodeToString(plan) || bodies[1]["encoding"] != "base64" {
+		t.Errorf("blob body = %+v, want the plan in base64", bodies[1])
 	}
-	var apiError *githubapi.APIError
-	if _, err := client.WriteRepositoryFile(ctx, "installation-token", "acme", "widgets", githubapi.WriteFileRequest{
-		Path: "stale.md", Branch: "b", Message: "m", Content: plan, BlobSHA: contentsBase,
-	}); !errors.As(err, &apiError) || apiError.StatusCode != http.StatusConflict {
-		t.Errorf("WriteRepositoryFile() of a stale blob: error = %v, want a 409 APIError", err)
+	if fmt.Sprint(bodies[2]) != fmt.Sprint(map[string]any{"base_tree": parentTree, "tree": []any{map[string]any{
+		"path": "docs/plans/milestone 1.md", "mode": "100644", "type": "blob", "sha": githubapi.BlobSHA(plan)}}}) {
+		t.Errorf("tree body = %+v, want the file on the parent's tree", bodies[2])
 	}
-	for _, path := range []string{"lying.md", "merge.md"} {
-		if _, err := client.WriteRepositoryFile(ctx, "installation-token", "acme", "widgets", githubapi.WriteFileRequest{
-			Path: path, Branch: "b", Message: "m", Content: plan,
-		}); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
-			t.Errorf("WriteRepositoryFile(%s): error = %v, want ErrInvalidAPIResponse", path, err)
+	if fmt.Sprint(bodies[3]) != fmt.Sprint(map[string]any{"message": "Add revision 2 of the plan for #1", "tree": newTree, "parents": []any{contentsBase}}) {
+		t.Errorf("commit body = %+v, want the message, the new tree, and the one parent", bodies[3])
+	}
+	for _, lie := range []string{"blob", "commit"} {
+		lying = lie
+		if _, err := client.CreateFileCommit(ctx, "installation-token", "acme", "widgets", request); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+			t.Errorf("CreateFileCommit() with a lying %s response: error = %v, want ErrInvalidAPIResponse", lie, err)
 		}
 	}
-	sent := len(bodies)
-	for name, request := range map[string]githubapi.WriteFileRequest{
-		"an absolute path":   {Path: "/etc/passwd", Branch: "b", Message: "m"},
-		"a parent segment":   {Path: "docs/../x.md", Branch: "b", Message: "m"},
-		"an invalid branch":  {Path: "x.md", Branch: "a..b", Message: "m"},
-		"a blank message":    {Path: "x.md", Branch: "b", Message: " \n"},
-		"an invalid blob":    {Path: "x.md", Branch: "b", Message: "m", BlobSHA: "abc"},
-		"an empty path":      {Branch: "b", Message: "m"},
-		"a backslashed path": {Path: `docs\x.md`, Branch: "b", Message: "m"},
+	sent := len(requests)
+	for name, invalid := range map[string]githubapi.CommitFileRequest{
+		"an absolute path":   {Parent: contentsBase, Path: "/etc/passwd", Message: "m"},
+		"a parent segment":   {Parent: contentsBase, Path: "docs/../x.md", Message: "m"},
+		"an invalid parent":  {Parent: "abc", Path: "x.md", Message: "m"},
+		"a blank message":    {Parent: contentsBase, Path: "x.md", Message: " \n"},
+		"a backslashed path": {Parent: contentsBase, Path: `docs\x.md`, Message: "m"},
 	} {
 		var configuration *githubapi.ConfigurationError
-		if _, err := client.WriteRepositoryFile(ctx, "installation-token", "acme", "widgets", request); !errors.As(err, &configuration) {
-			t.Errorf("WriteRepositoryFile() of %s: error = %v, want a ConfigurationError", name, err)
+		if _, err := client.CreateFileCommit(ctx, "installation-token", "acme", "widgets", invalid); !errors.As(err, &configuration) {
+			t.Errorf("CreateFileCommit() of %s: error = %v, want a ConfigurationError", name, err)
 		}
 	}
-	if len(bodies) != sent {
-		t.Errorf("WriteRepositoryFile() sent %d requests for invalid inputs, want none", len(bodies)-sent)
+	if len(requests) != sent {
+		t.Errorf("CreateFileCommit() sent %d requests for invalid inputs, want none", len(requests)-sent)
+	}
+}
+
+// A branch update never forces: GitHub refuses a commit that does not
+// contain the branch's head as not a fast forward, which NotFastForward
+// tells from a policy's refusal.
+func TestAPIClientUpdatesABranchOnlyAsAFastForward(t *testing.T) {
+	var bodies []map[string]any
+	client := contentsClient(t, func(writer http.ResponseWriter, request *http.Request, body map[string]any) {
+		bodies = append(bodies, body)
+		switch request.Method + " " + request.URL.EscapedPath() {
+		case "PATCH /repos/acme/widgets/git/refs/heads/omnigrex/publish/issue-1/publish_plan":
+			if body["sha"] == contentsBase {
+				writer.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = fmt.Fprint(writer, `{"message":"Update is not a fast forward"}`)
+				return
+			}
+			_, _ = fmt.Fprintf(writer, `{"ref":"refs/heads/omnigrex/publish/issue-1/publish_plan","object":{"sha":%q}}`, body["sha"])
+		case "PATCH /repos/acme/widgets/git/refs/heads/ruled":
+			writer.WriteHeader(http.StatusConflict)
+			_, _ = fmt.Fprint(writer, `{"message":"Repository rule violations found"}`)
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ctx := context.Background()
+	branch := "omnigrex/publish/issue-1/publish_plan"
+	if err := client.UpdateBranch(ctx, "installation-token", "acme", "widgets", branch, contentsNext); err != nil {
+		t.Fatalf("UpdateBranch() error = %v", err)
+	}
+	if fmt.Sprint(bodies[0]) != fmt.Sprint(map[string]any{"sha": contentsNext, "force": false}) {
+		t.Errorf("UpdateBranch() body = %+v, want the commit without force", bodies[0])
+	}
+	if err := client.UpdateBranch(ctx, "installation-token", "acme", "widgets", branch, contentsBase); !githubapi.NotFastForward(err) {
+		t.Errorf("UpdateBranch() of a commit behind the branch: error = %v, want NotFastForward", err)
+	}
+	if err := client.UpdateBranch(ctx, "installation-token", "acme", "widgets", "ruled", contentsNext); err == nil || githubapi.NotFastForward(err) {
+		t.Errorf("UpdateBranch() that a ruleset refuses: error = %v, want a refusal that is no NotFastForward", err)
+	}
+	var configuration *githubapi.ConfigurationError
+	if err := client.UpdateBranch(ctx, "installation-token", "acme", "widgets", "a..b", contentsNext); !errors.As(err, &configuration) {
+		t.Errorf("UpdateBranch() of an invalid branch: error = %v, want a ConfigurationError", err)
 	}
 }
 
@@ -225,45 +274,5 @@ func TestAPIClientOpensASidePullRequestWithoutAClosingReference(t *testing.T) {
 		Title: "t", Head: "h", Base: "main",
 	}); err == nil || len(bodies) != 1 {
 		t.Errorf("OpenSidePullRequest() without a marker: error = %v after %d requests, want a refusal before any request", err, len(bodies))
-	}
-}
-
-// A repository_publish Stage reads a commit's message, its parents, and
-// the files it changes, renames with the path they came from, to tell its own lost
-// write from someone else's commit (M7-Q54); a response that is not the
-// commit asked for, or that names a rename without its source, is invalid.
-func TestAPIClientReadsACommitWithItsParentsAndChangedFiles(t *testing.T) {
-	answer := fmt.Sprintf(`{"sha":%q,"commit":{"message":"Add the plan\n\nfor #7"},"parents":[{"sha":%q}],"files":[{"filename":"docs/plan.md","status":"modified"},{"filename":"docs/new.md","status":"renamed","previous_filename":"docs/old.md"}]}`, contentsNext, contentsBase)
-	client := contentsClient(t, func(writer http.ResponseWriter, request *http.Request, _ map[string]any) {
-		if request.Method != http.MethodGet || request.URL.Path != "/repos/acme/widgets/commits/"+contentsNext {
-			writer.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_, _ = io.WriteString(writer, answer)
-	})
-	ctx := context.Background()
-	commit, err := client.GetCommit(ctx, "installation-token", "acme", "widgets", contentsNext)
-	if err != nil {
-		t.Fatalf("GetCommit() error = %v", err)
-	}
-	want := githubapi.Commit{SHA: contentsNext, Message: "Add the plan\n\nfor #7", Parents: []string{contentsBase}, Files: []githubapi.CommitChange{
-		{Filename: "docs/plan.md", Status: githubapi.PullRequestFileModified},
-		{Filename: "docs/new.md", Status: githubapi.PullRequestFileRenamed, PreviousFilename: "docs/old.md"},
-	}}
-	if fmt.Sprint(commit) != fmt.Sprint(want) {
-		t.Errorf("GetCommit() = %+v, want %+v", commit, want)
-	}
-	if _, err := client.GetCommit(ctx, "installation-token", "acme", "widgets", "not-a-sha"); err == nil {
-		t.Error("GetCommit() of an invalid SHA succeeded")
-	}
-	for _, invalid := range []string{
-		fmt.Sprintf(`{"sha":%q,"parents":[],"files":[]}`, contentsBase),
-		fmt.Sprintf(`{"sha":%q,"parents":[],"files":[{"filename":"docs/new.md","status":"renamed"}]}`, contentsNext),
-		fmt.Sprintf(`{"sha":%q,"parents":[],"files":[{"filename":"docs/new.md","status":"moved"}]}`, contentsNext),
-	} {
-		answer = invalid
-		if _, err := client.GetCommit(ctx, "installation-token", "acme", "widgets", contentsNext); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
-			t.Errorf("GetCommit() of %s error = %v, want ErrInvalidAPIResponse", invalid, err)
-		}
 	}
 }

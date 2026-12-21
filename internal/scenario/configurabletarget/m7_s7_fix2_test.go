@@ -1,11 +1,9 @@
 package configurabletarget_test
 
-// M7 slice S7, fix round 2: the publish Stage accepts a head that no
-// activation recorded only as its own lost write, one commit that adds or
-// modifies only the plan's file on a head it pushed or on a commit of the
-// default branch (M7-Q54); a human merge after a handoff publishes on
-// resume; and a pinned_plan publish marks none of the Work Item's own
-// revisions published (M7-Q68).
+// M7 slice S7, fix round 2, as fix round 4 amends it: the publish Stage
+// refuses a head that no activation recorded (M7-Q54); a human merge after
+// a handoff publishes on resume; and a pinned_plan publish marks none of
+// the Work Item's own revisions published (M7-Q68).
 
 import (
 	"net/http"
@@ -33,9 +31,9 @@ func wantNoMergeOf(t *testing.T, run *scenario.Run, number int, path string) {
 }
 
 // A human pushes two commits onto the Side Pull Request: other text at the
-// plan's path, then the plan again. The head changes only the plan's file
-// and holds the plan, but no activation pushed it, nor its parent, so a
-// resume refuses it rather than merge the human's history (M7-Q54).
+// plan's path, then the plan again. The head holds the plan, but no
+// activation recorded it, so a resume refuses it rather than merge the
+// human's history (M7-Q54).
 func TestResumedPublishRefusesAHumanHistoryThatRestoresThePlan(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -49,7 +47,7 @@ func TestResumedPublishRefusesAHumanHistoryThatRestoresThePlan(t *testing.T) {
 
 		resume(run, maintainer)
 		passChecks(run, human)
-		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, "neither a head the Stage pushed nor a commit of the default branch")
+		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, untrustedHead)
 		wantNoMergeOf(t, run, side.Number, "")
 		if pushes := sidePushes(run); !slices.Equal(pushes, pushed) {
 			t.Errorf("the Developer App's pushes onto %s = %q, want only %q", sideBranch, pushes, pushed)
@@ -58,7 +56,7 @@ func TestResumedPublishRefusesAHumanHistoryThatRestoresThePlan(t *testing.T) {
 }
 
 // A human commit on the Side Pull Request that changes only the plan's
-// file, to other text, is refused on resume: the file there is not the plan
+// file, to other text, is refused on resume: no activation recorded it
 // (M7-Q54).
 func TestResumedPublishRefusesAHumanCommitThatRewritesThePlan(t *testing.T) {
 	t.Parallel()
@@ -72,7 +70,7 @@ func TestResumedPublishRefusesAHumanCommitThatRewritesThePlan(t *testing.T) {
 
 		resume(run, maintainer)
 		passChecks(run, human)
-		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, "there is not the plan")
+		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, untrustedHead)
 		wantNoMergeOf(t, run, side.Number, "")
 		if pushes := sidePushes(run); !slices.Equal(pushes, pushed) {
 			t.Errorf("the Developer App's pushes onto %s = %q, want only %q", sideBranch, pushes, pushed)
@@ -81,10 +79,9 @@ func TestResumedPublishRefusesAHumanCommitThatRewritesThePlan(t *testing.T) {
 }
 
 // A human resets the Side Pull Request's branch to the default branch and
-// moves a file that holds the plan's text to the plan's path. The commit is
-// one on a commit of the default branch and the path holds the plan, but it
-// renames rather than adds or modifies, and its merge would delete the
-// moved file from main, so a resume refuses it (M7-Q54).
+// moves a file that holds the plan's text to the plan's path. The path
+// holds the plan, but no activation recorded the commit, whose merge would
+// delete the moved file from main, so a resume refuses it (M7-Q54).
 func TestResumedPublishRefusesARenameIntoThePlansPath(t *testing.T) {
 	t.Parallel()
 	const draft = "docs/draft.md"
@@ -105,7 +102,7 @@ func TestResumedPublishRefusesARenameIntoThePlansPath(t *testing.T) {
 
 		resume(run, maintainer)
 		passChecks(run, moved)
-		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, "changes more than adding or modifying")
+		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, untrustedHead)
 		wantNoMergeOf(t, run, side.Number, "")
 		if got := fileAt(t, run, run.GitHub().DefaultBranchHead(), draft); got != milestonePlanOne {
 			t.Errorf("main's %s = %q, want it kept", draft, got)
@@ -113,11 +110,11 @@ func TestResumedPublishRefusesARenameIntoThePlansPath(t *testing.T) {
 	})
 }
 
-// GitHub loses the response to the write of P2 onto the open Side Pull
-// Request, whose path names the revision, so the Side Pull Request holds
-// two files. The next poll finds the commit, one that adds only the plan's
-// file on the head the Stage pushed, and goes on: a write that fails for
-// now only delays the Stage (M7-Q54).
+// GitHub loses the response to the update of the open Side Pull Request's
+// branch to P2's commit, whose path names the revision, so the Side Pull
+// Request holds two files. The next poll finds the branch at the commit the
+// Stage recorded and goes on: a write that fails for now only delays the
+// Stage (M7-Q54).
 func TestPublishRetriesALostWriteOntoItsOpenSidePullRequest(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -130,7 +127,7 @@ func TestPublishRetriesALostWriteOntoItsOpenSidePullRequest(t *testing.T) {
 		advanceDefaultBranch(run, maintainer, "redesign-two")
 		run.Script(planner, planned(milestonePlanTwo))
 		omnigrexCommand(run, maintainer, workItem, "replan")
-		lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: "/repos/" + scenario.Owner + "/" + scenario.Repository + "/contents/docs/plans/milestone-1-2.md",
+		lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPatch, Path: "/repos/" + scenario.Owner + "/" + scenario.Repository + "/git/refs/heads/" + sideBranch,
 			Status: http.StatusBadGateway, AfterApply: true, Times: 1})
 		run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
 		publishCommand(run, maintainer)
@@ -138,7 +135,7 @@ func TestPublishRetriesALostWriteOntoItsOpenSidePullRequest(t *testing.T) {
 		run.Step()
 		settle(run)
 		if lost() != 1 {
-			t.Fatalf("lost write responses = %d, want one", lost())
+			t.Fatalf("lost branch update responses = %d, want one", lost())
 		}
 		attempt := wantActive(t, run, read)
 		if outcomes := outcomesOf(attempt, publishStage); !slices.Equal(outcomes, []string{"published", "published"}) {
@@ -286,8 +283,8 @@ const publishCopy = `  publish_copy:
 `
 
 // A head is the Stage's own only when an activation of that Stage pushed
-// it: a commit on a head that another publish Stage pushed is no lost write
-// of this one, so a resume refuses it (M7-Q54).
+// it: a commit on a head that another publish Stage pushed is none of this
+// Stage's, so a resume refuses it (M7-Q54).
 func TestResumedPublishRefusesACommitOnAnotherStagesHead(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -308,7 +305,7 @@ func TestResumedPublishRefusesACommitOnAnotherStagesHead(t *testing.T) {
 
 		resume(run, maintainer)
 		passChecks(run, human)
-		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, "neither a head the Stage pushed nor a commit of the default branch")
+		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, untrustedHead)
 		wantNoMergeOf(t, run, side.Number, "docs/plans/copy-1.md")
 	})
 }

@@ -129,7 +129,7 @@ func TestPublishHandsOffOnARefusedWrite(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, read := s7Run(t, target, s7Milestone(withMerge), milestonePlanOne)
 		run.GitHub().InjectFault(fakegithub.Fault{
-			Method: http.MethodPut, Path: "/repos/" + scenario.Owner + "/" + scenario.Repository + "/contents/" + publishedPath,
+			Method: http.MethodPost, Path: "/repos/" + scenario.Owner + "/" + scenario.Repository + "/git/refs",
 			Status: http.StatusUnprocessableEntity, Message: "Changes must be made through a pull request with a signed commit.", Times: -1,
 		})
 		publishCommand(run, maintainer)
@@ -140,19 +140,23 @@ func TestPublishHandsOffOnARefusedWrite(t *testing.T) {
 	})
 }
 
-// Responses that GitHub lost after it wrote the plan, opened the Side Pull
-// Request, and merged it, and a linking comment that failed, are retried by
-// later polls, which find what the lost calls did: one Side Pull Request
-// holding the plan, linked from the Issue, one merge of it, and published
-// (M7-Q54).
+// Responses that GitHub lost after it created the plan's commit, created
+// the branch at it, opened the Side Pull Request, and merged it, and a
+// linking comment that failed, are retried by later polls, which find what
+// the lost calls did: a commit that no branch reaches, the branch at the
+// recorded commit, one Side Pull Request holding the plan, linked from the
+// Issue, one merge of it, and published (M7-Q54).
 func TestPublishRetriesLostResponses(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, read := s7Run(t, target, s7Milestone(withMerge), milestonePlanOne)
 		run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
 		api := "/repos/" + scenario.Owner + "/" + scenario.Repository
-		written := run.GitHub().InjectFault(fakegithub.Fault{
-			Method: http.MethodPut, Path: api + "/contents/" + publishedPath, Status: http.StatusBadGateway, AfterApply: true, Times: 1,
+		committed := run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodPost, Path: api + "/git/commits", Status: http.StatusBadGateway, AfterApply: true, Times: 1,
+		})
+		created := run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodPost, Path: api + "/git/refs", Status: http.StatusBadGateway, AfterApply: true, Times: 1,
 		})
 		opened := run.GitHub().InjectFault(fakegithub.Fault{
 			Method: http.MethodPost, Path: api + "/pulls", Status: http.StatusBadGateway, AfterApply: true, Times: 1,
@@ -163,8 +167,13 @@ func TestPublishRetriesLostResponses(t *testing.T) {
 		publishCommand(run, maintainer)
 		side := wantSidePulls(t, run, 1)[0]
 		head := pushedHead(t, run)
-		if written() != 1 || opened() != 1 || linked() != 1 {
-			t.Fatalf("failed calls = (write %d, open %d, link %d), want one of each", written(), opened(), linked())
+		if committed() != 1 || created() != 1 || opened() != 1 || linked() != 1 {
+			t.Fatalf("failed calls = (commit %d, branch %d, open %d, link %d), want one of each", committed(), created(), opened(), linked())
+		}
+		// The poll after the lost creation of the branch creates it again
+		// at the same recorded commit.
+		if pushes := sidePushes(run); !slices.Equal(pushes, []string{head, head}) {
+			t.Errorf("the Developer App's pushes onto %s = %q, want two, both of the recorded commit %s", sideBranch, pushes, head)
 		}
 		wantPublishedFile(t, run, "the pushed head", head, milestonePlanOne)
 		if side.HeadSHA != head {

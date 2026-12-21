@@ -345,7 +345,10 @@ type Server struct {
 	headLags map[int]*headLag
 	// listLags are the stale heads that lists of Pull Requests still
 	// report after a head moved (LagPullRequestListHead).
-	listLags    map[int]*headLag
+	listLags map[int]*headLag
+	// blobs and trees are the git data API's objects by SHA (gitdata.go).
+	blobs       map[string]string
+	trees       map[string]map[string]string
 	checkRuns   []*checkRun
 	checkSuites []*checkSuite
 	activities  []*activity
@@ -381,6 +384,7 @@ func New(config Config) (*Server, error) {
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 		protections: map[string][]RequiredCheck{},
 		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{}, headLags: map[int]*headLag{}, listLags: map[int]*headLag{},
+		blobs: map[string]string{}, trees: map[string]map[string]string{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {
