@@ -71,9 +71,12 @@ func (provider *Integration) Evaluate(ctx context.Context, request integration.E
 	if found && stage.Kind() == StageKindMerge {
 		return provider.evaluateMerge(ctx, request, stage)
 	}
+	if found && stage.Kind() == StageKindPublish {
+		return provider.evaluatePublish(ctx, request, stage)
+	}
 	if !found || stage.Kind() != StageKindChecks {
 		return integration.Evaluation{Head: request.Head, Started: request.Started, State: request.State, Handoff: &integration.Handoff{
-			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks or github_merge Stage %s.", request.Stage),
+			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks, github_merge, or repository_publish Stage %s.", request.Stage),
 		}}
 	}
 	if request.Unread != 0 {

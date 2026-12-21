@@ -43,6 +43,12 @@ type GitHub interface {
 	// CommitsBehind counts the commits of the head of the branch base that
 	// the commit head lacks, which a merge Stage reads before it merges.
 	CommitsBehind(ctx context.Context, credential, owner, repository, base, head string) (int, error)
+	// CreateBranch, WriteRepositoryFile, and OpenSidePullRequest write an
+	// Omnigrex-held plan onto the branch of a repository_publish Stage and
+	// open its Side Pull Request, which closes no Issue (M7-Q43, Q54).
+	CreateBranch(ctx context.Context, credential, owner, repository, branch, sha string) error
+	WriteRepositoryFile(ctx context.Context, credential, owner, repository string, file githubapi.WriteFileRequest) (githubapi.WrittenFile, error)
+	OpenSidePullRequest(ctx context.Context, credential, owner, repository string, pullRequest githubapi.SidePullRequestRequest) (githubapi.PullRequest, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core
