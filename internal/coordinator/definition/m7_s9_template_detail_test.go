@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 // s9PostsAgentOutput reports whether the actions post a comment on the
@@ -83,6 +85,52 @@ func TestSliceReviewBudgetsCoverEveryFix(t *testing.T) {
 	for name, profile := range map[string]string{"integrity_review": "integrity-reviewer", "correctness_review": "correctness-reviewer"} {
 		if budget := s9Stage(t, slice, name, "agent", profile).MaxActivationsPerAttempt(); budget < fixes {
 			t.Errorf("%s max_activations_per_attempt = %d, want at least %d, the first review and every review fix and conflict resolution", name, budget, fixes)
+		}
+	}
+}
+
+// A merge closes the slice's Issue, so the last slice of a round wakes the
+// Dispatcher with slice.finished and again with work_item.closed (M7-Q78).
+// The dispatcher Profile declares all_resolved once per round and waiting on
+// the extra wake, so main_checks and acceptance run once per round and the
+// extra wake spends no acceptance budget (M7-Q1, Q60). Its relays go in the
+// one status comment of the wake (M7-Q58).
+func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
+	path := ".omnigrex/team/dispatcher.md"
+	profile, err := agentprofile.Parse(path, repositoryFile(t, path), role.BuiltinPolicyCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	instructions := profile.Instructions()
+	for _, want := range []string{
+		"you have not declared `all_resolved` since you last started a slice or a published plan last woke you",
+		"When only the last condition fails, declare `waiting`",
+		"counting a slice that the milestone's author told you to drop as none left",
+		"in your `dispatched` output",
+		"Do not also comment with `comment_on_issue`",
+	} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("the dispatcher Profile's instructions lack %q:\n%s", want, instructions)
+		}
+	}
+	milestone := s9Template(t, milestoneTemplatePath)
+	dispatch := s9Stage(t, milestone, "dispatch", "agent", "dispatcher")
+	if outcome := s9Outcome(t, dispatch, "all_resolved", "done"); !strings.Contains(outcome.Description, "you have not declared all_resolved since") {
+		t.Errorf("all_resolved description = %q, want the once-per-round rule", outcome.Description)
+	}
+}
+
+// Omnigrex publishes the plan verbatim to docs/plans/milestone-<issue>.md,
+// where a required documentation check reads it, so the Planner Stages that
+// write it are told how to link from there.
+func TestMilestonePlanStagesLinkFromThePublishedPath(t *testing.T) {
+	milestone := s9Template(t, milestoneTemplatePath)
+	for _, name := range []string{"design", "acceptance"} {
+		instructions := s9Stage(t, milestone, name, "agent", "planner").Instructions()
+		for _, want := range []string{"docs/plans/milestone-<issue>.md", "relative to", "exists on the default branch", "code span"} {
+			if !strings.Contains(strings.Join(strings.Fields(instructions), " "), want) {
+				t.Errorf("%s instructions lack %q:\n%s", name, want, instructions)
+			}
 		}
 	}
 }

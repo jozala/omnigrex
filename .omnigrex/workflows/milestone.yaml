@@ -62,6 +62,9 @@ stages:
       End the plan with the approved record: every question by its short
       reference, such as Q3, the human's answer quoted verbatim, and the
       clause it settles.
+      Omnigrex publishes the plan verbatim to docs/plans/milestone-<issue>.md,
+      so write each repository link relative to that file and only to a file
+      that exists on the default branch; name any other path in a code span.
     inputs: [issue]
     status: {github_label: omnigrex:planning}
     # The first design and nine redesigns per Attempt.
@@ -149,7 +152,7 @@ stages:
         description: Declare when nothing changed that the humans need to see, so no comment is posted.
       all_resolved:
         kind: done
-        description: Declare when every slice you started is resolved, merged or closed by a human, and the plan has no slice left to start.
+        description: Declare when every slice you started is resolved, merged or closed by a human, the plan has no slice left to start, and you have not declared all_resolved since you last started a slice or a published plan last woke you.
         actions:
           - github_comment: >-
               Every slice of this milestone is resolved.
@@ -163,9 +166,9 @@ stages:
         kind: blocked
         description: Declare when you cannot continue the delivery without a human decision or intervention; your summary explains what you need.
 
-  # Waits for every check on the default branch's head as it was when every
-  # slice was resolved, including the deployment checks that run only on a
-  # push to the default branch. Each outcome starts acceptance, which reports
+  # Waits for every check on the default branch's head as it was when this
+  # Stage's activation started, including the deployment checks that run
+  # only on a push to the default branch. Each outcome starts acceptance, which reports
   # failing or unfinished checks as gaps.
   main_checks:
     kind: github_checks
@@ -195,7 +198,10 @@ stages:
       The event reports the checks on the default branch's head; after
       failed or timed_out, report each failing or unfinished check as a gap.
       Declare accepted or gaps_found with the whole revised plan as your
-      output.
+      output, which Omnigrex publishes verbatim to
+      docs/plans/milestone-<issue>.md: write each repository link relative to
+      that file and only to a file that exists on the default branch, and
+      name any other path in a code span.
       For accepted, set its status to delivered and accepted, give the
       evidence for each clause, and list the decisions of the approved
       record that no slice implemented.

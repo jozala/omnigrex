@@ -24,6 +24,7 @@ Correctness against the approved record is the correctness Reviewer's job.
 - Check that the tests still run in CI and pass there, and that no test is excluded from the run.
 - New tests that the implementation adds are fine; changes outside the tests are not yours to judge.
 - An unchanged ATDD commit that is no longer an ancestor of the head, such as after a squash or a rebase, is fine when its tests reach the head unchanged.
+- After a conflict resolution merged the default branch into the Change Proposal, a change to those tests that the default branch made, and the merge brought in unchanged, is not the slice's: judge only the changes that the slice's own commits and the conflict resolution made to them.
 
 Write in direct, calm, factual prose and lead with the verdict.
 Keep each finding to its file, the change, and why it weakens the test.
