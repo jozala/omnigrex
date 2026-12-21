@@ -1437,7 +1437,7 @@ func (*workflowQualificationGitHub) GetCheckSuites(context.Context, string, stri
 
 // ListBranchActivity is read only by a github_checks Stage on the default
 // branch, which the qualification Workflow has none of.
-func (*workflowQualificationGitHub) ListBranchActivity(context.Context, string, string, string, string, time.Time) ([]githubapi.BranchActivity, error) {
+func (*workflowQualificationGitHub) ListBranchActivity(context.Context, string, string, string, int64, string, time.Time) ([]githubapi.BranchActivity, error) {
 	return nil, errors.New("unexpected branch activity read")
 }
 

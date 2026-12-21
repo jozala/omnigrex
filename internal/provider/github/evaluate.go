@@ -251,7 +251,7 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 		if err != nil {
 			return checksRead{}, unavailableRead{read: "the head of the default branch", err: err}
 		}
-		activities, err := github.ListBranchActivity(ctx, credential, target.Owner, target.Name, branch.Name, read.started)
+		activities, err := github.ListBranchActivity(ctx, credential, target.Owner, target.Name, target.ID, branch.Name, read.started)
 		if err == nil {
 			read.head, err = headAt(branch.CommitSHA, activities, read.started)
 		}

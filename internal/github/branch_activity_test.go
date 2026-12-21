@@ -58,7 +58,7 @@ func TestAPIClientListsBranchActivityBackToATime(t *testing.T) {
 	}
 
 	since := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-	activities, err := client.ListBranchActivity(context.Background(), "installation-token", "acme", "widgets", "main", since)
+	activities, err := client.ListBranchActivity(context.Background(), "installation-token", "acme", "widgets", 42, "main", since)
 	if err != nil {
 		t.Fatalf("ListBranchActivity() error = %v", err)
 	}
@@ -75,7 +75,7 @@ func TestAPIClientListsBranchActivityBackToATime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAPIClient() error = %v", err)
 	}
-	if activities, err := client.ListBranchActivity(context.Background(), "installation-token", "acme", "widgets", "main", since); err != nil || len(activities) != 1 {
+	if activities, err := client.ListBranchActivity(context.Background(), "installation-token", "acme", "widgets", 42, "main", since); err != nil || len(activities) != 1 {
 		t.Errorf("ListBranchActivity() of newer changes only = %#v, %v, want the one change", activities, err)
 	}
 }
@@ -95,6 +95,7 @@ func TestAPIClientRejectsInvalidBranchActivity(t *testing.T) {
 		"oldest first":        {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "," + activity(2, second, first, "2026-12-21T12:01:00Z", "push") + "]"},
 		"a duplicate":         {body: "[" + activity(1, first, second, "2026-12-21T12:01:00Z", "push") + "," + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]"},
 		"another branch page": {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]", link: "/repos/acme/widgets/activity?ref=refs%2Fheads%2Fother&per_page=100&after=x"},
+		"another repository":  {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]", link: "/repositories/43/activity?ref=refs%2Fheads%2Fmain&per_page=100&after=x"},
 		"another endpoint":    {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]", link: "/repos/acme/widgets/events?ref=refs%2Fheads%2Fmain&per_page=100&after=x"},
 	} {
 		invalid := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -107,7 +108,7 @@ func TestAPIClientRejectsInvalidBranchActivity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewAPIClient() error = %v", err)
 		}
-		if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", "main", since); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", 42, "main", since); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
 			t.Errorf("ListBranchActivity() with %s error = %v, want ErrInvalidAPIResponse", name, err)
 		}
 		invalid.Close()
@@ -116,7 +117,10 @@ func TestAPIClientRejectsInvalidBranchActivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAPIClient() error = %v", err)
 	}
-	if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", "bad..branch", since); err == nil {
+	if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", 42, "bad..branch", since); err == nil {
 		t.Error("ListBranchActivity() of an invalid branch name succeeded, want an error")
+	}
+	if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", 0, "main", since); !errors.Is(err, githubapi.ErrInvalidRepositoryID) {
+		t.Errorf("ListBranchActivity() without a repository ID error = %v, want ErrInvalidRepositoryID", err)
 	}
 }

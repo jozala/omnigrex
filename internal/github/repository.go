@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -119,11 +118,15 @@ const maxActivityPages = 100
 // ListBranchActivity reads the activity of branch newest first, across
 // pages, up to and including its newest change at or before since: every
 // change of the branch after since, and the one that left its head at
-// since, or all of its recorded changes when none is that old. It needs the
+// since, or all of its recorded changes when none is that old. GitHub links
+// the pages by the repository's ID, which must be repositoryID. It needs the
 // Contents read permission.
-func (client *APIClient) ListBranchActivity(ctx context.Context, installationToken, owner, repository, branch string, since time.Time) ([]BranchActivity, error) {
+func (client *APIClient) ListBranchActivity(ctx context.Context, installationToken, owner, repository string, repositoryID int64, branch string, since time.Time) ([]BranchActivity, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
 	}
 	if !validGitRefName(branch) {
 		return nil, &ConfigurationError{Cause: ErrInvalidBranch}
@@ -169,27 +172,24 @@ func (client *APIClient) ListBranchActivity(ctx context.Context, installationTok
 		if next == "" {
 			break
 		}
-		if path, err = client.activityPaginationPath(repositoryPath, query, next); err != nil {
+		if path, err = client.activityPaginationPath(repositoryPath, repositoryID, query, next); err != nil {
 			return nil, err
 		}
 	}
 	return activities, nil
 }
 
-// repositoryActivityPath is the path of a repository's activity by its ID,
-// which GitHub's pagination links of the activity use.
-var repositoryActivityPath = regexp.MustCompile(`^/repositories/[1-9][0-9]*/activity$`)
-
 // activityPaginationPath is the path of the next page of an activity read
 // whose first page was repositoryPath with query: GitHub links it by the
-// repository's name or ID, with only its cursor changed.
-func (client *APIClient) activityPaginationPath(repositoryPath string, query url.Values, next string) (string, error) {
+// name or the ID of the same repository, with only its cursor changed.
+func (client *APIClient) activityPaginationPath(repositoryPath string, repositoryID int64, query url.Values, next string) (string, error) {
 	path, err := client.paginationPath(next)
 	if err != nil {
 		return "", err
 	}
 	parsed, err := url.Parse(path)
-	if err != nil || !strings.EqualFold(parsed.EscapedPath(), repositoryPath) && !repositoryActivityPath.MatchString(parsed.EscapedPath()) {
+	byID := fmt.Sprintf("/repositories/%d/activity", repositoryID)
+	if err != nil || !strings.EqualFold(parsed.EscapedPath(), repositoryPath) && parsed.EscapedPath() != byID {
 		return "", fmt.Errorf("%w: activity pagination identity mismatch", ErrInvalidAPIResponse)
 	}
 	continued := parsed.Query()

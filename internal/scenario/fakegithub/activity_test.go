@@ -51,7 +51,7 @@ func TestTheActivityOfABranchRecordsEveryChangeNewestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activities, err := client.ListBranchActivity(context.Background(), token.Token, owner, repository, "main", start)
+	activities, err := client.ListBranchActivity(context.Background(), token.Token, owner, repository, repositoryID, "main", start)
 	if err != nil {
 		t.Fatalf("ListBranchActivity() error = %v", err)
 	}
@@ -69,7 +69,7 @@ func TestTheActivityOfABranchRecordsEveryChangeNewestFirst(t *testing.T) {
 
 	// A read back to a time stops at the change that left the head then.
 	since := start.Add(90 * time.Second)
-	activities, err = client.ListBranchActivity(context.Background(), token.Token, owner, repository, "main", since)
+	activities, err = client.ListBranchActivity(context.Background(), token.Token, owner, repository, repositoryID, "main", since)
 	if err != nil || len(activities) != 101 || activities[100].After != heads[1] {
 		t.Errorf("ListBranchActivity(since %s) = %d activities, %v, want 101 ending with the first push", since, len(activities), err)
 	}

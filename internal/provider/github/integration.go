@@ -60,7 +60,7 @@ type Reader interface {
 	// its newest change at or before since, which tells the head of the
 	// default branch when a github_checks activation on it started
 	// (M7-Q66).
-	ListBranchActivity(ctx context.Context, credential, owner, repository, branch string, since time.Time) ([]githubapi.BranchActivity, error)
+	ListBranchActivity(ctx context.Context, credential, owner, repository string, repositoryID int64, branch string, since time.Time) ([]githubapi.BranchActivity, error)
 	// ResolveBranchHead is the head commit of a branch; a branch that does
 	// not exist is a 404 APIError.
 	ResolveBranchHead(ctx context.Context, credential, owner, repository, branch string) (string, error)
