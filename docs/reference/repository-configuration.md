@@ -204,10 +204,11 @@ A Started Work Item that keeps failing logs a warning on each try and never hold
 ### Pinned plans and `get_plan`
 
 A Started Work Item references, from its creation, the plans it was started under: its Pinned plans.
-When `create_work_item` reserves the key of a new Started Work Item, Omnigrex pins the Source Work Item's current plan, which is its latest [plan revision](#other-definition-rules), if it has one, and every plan the Source Work Item pinned, up to the Work Item that no Dispatcher started, at the revisions the Source Work Item pinned.
+When `create_work_item` creates the Issue of a Started Work Item, the Work Item pins the Source Work Item's current plan, which is its latest [plan revision](#other-definition-rules), if it has one, and every plan the Source Work Item pinned, up to the Work Item that no Dispatcher started, at the revisions the Source Work Item pinned.
 A Source Work Item without a plan of its own passes its Pinned plans on unchanged, so a Work Item nested under a Dispatcher-only Workflow still reads the milestone plan above it.
-The pins never change: a later plan revision of a source, such as after `/omnigrex replan`, never moves an existing pin, and only the Work Items started after it pin the newer revision.
-A call again of a reserved key, after a failure or after the source replanned, keeps the pins of its reservation.
+Each call that may create the Issue records the pins as they stand for that call before it creates anything, so a call again of a key whose earlier call created no Issue, for example after a GitHub failure or a refusal, pins the plans as they stand for the call again, also after the source replanned.
+Once Omnigrex records the Issue, the pins never change: a later plan revision of a source, such as after `/omnigrex replan`, never moves an existing pin, and only the Work Items created after it pin the newer revision.
+When a call was cut off after GitHub created the Issue, the pins are those of the latest call: the effect worker that completes the Started Work Item keeps them, and a call again that finds the Issue by its marker, since Omnigrex cannot tell which call created it, records its own.
 A pin is a reference to the revision that Omnigrex already keeps with its declaration, so nothing is copied into the new Issue.
 
 Every Role's agent reads them with the read tool `get_plan`:
@@ -215,7 +216,7 @@ Every Role's agent reads them with the read tool `get_plan`:
 | Call | Returns |
 | --- | --- |
 | No arguments | An index of the Work Item's own plan revisions, newest first, with its current plan marked `current`, and of its Pinned plans, nearest source first, each numbered by its `level` from 1; every entry names its Issue, its revision, such as `P2`, and the default-branch commit its Planner's Turn investigated. The answer also holds the text of the Work Item's current plan, or a note when it has no plan of its own. |
-| `level` | The text of one Pinned plan, `1` for the nearest source, as the index numbers it |
+| `level` | The text of one Pinned plan, `1` for the nearest pinned plan, as the index numbers it; a source without a plan of its own pins nothing and has no level |
 | `revision` | The text of one of the Work Item's own revisions, named as the index names it, such as `P1` |
 
 A call returns one plan at most: a call with both `level` and `revision` is refused, and one that names a plan the Work Item does not hold returns no plan and says what the Work Item holds.
