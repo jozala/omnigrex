@@ -27,11 +27,14 @@ func (links started) find(source, key string) int {
 }
 
 func (links started) Reserve(_ context.Context, link repository.StartedWorkItem, limit int) (repository.StartedWorkItem, bool, error) {
+	if link.Called.IsZero() {
+		link.Called = link.Reserved
+	}
 	if err := repository.ValidateStartedWorkItem(link); err != nil {
 		return repository.StartedWorkItem{}, false, err
 	}
-	if link.Started() || link.Settled != "" || limit <= 0 {
-		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a reservation records no Started Work Item and no settlement and has a positive limit", repository.ErrInvalid)
+	if link.Started() || link.Settled != "" || link.Linked != "" || !link.Called.Equal(link.Reserved) || limit <= 0 {
+		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a reservation records no Started Work Item, settlement, or linking comment, is called when reserved, and has a positive limit", repository.ErrInvalid)
 	}
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
@@ -98,32 +101,75 @@ func (links started) Source(_ context.Context, workItem string) (repository.Star
 	return repository.StartedWorkItem{}, fmt.Errorf("the source of Work Item %s: %w", workItem, repository.ErrNotFound)
 }
 
-func (links started) Settle(_ context.Context, source, key string, settlement repository.StartSettlement, at time.Time) (repository.StartedWorkItem, error) {
+// stored returns the source's link of key. Callers hold the mutex.
+func (links started) stored(source, key string) (*repository.StartedWorkItem, error) {
+	index := links.find(source, key)
+	if index < 0 {
+		return nil, fmt.Errorf("Started Work Item %s of Work Item %s: %w", key, source, repository.ErrNotFound)
+	}
+	return &links.store.started[index], nil
+}
+
+func (links started) Call(_ context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
+	links.store.mutex.Lock()
+	defer links.store.mutex.Unlock()
+	link, err := links.stored(source, key)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	if !link.Started() {
+		if at = at.UTC().Truncate(time.Microsecond); at.After(link.Called) {
+			link.Called = at
+		}
+		if link.Settled == repository.StartRetired {
+			link.Settled, link.SettledAt = "", time.Time{}
+		}
+	}
+	return cloneLink(*link), nil
+}
+
+func (links started) Settle(_ context.Context, read repository.StartedWorkItem, settlement repository.StartSettlement, at time.Time) (repository.StartedWorkItem, error) {
 	if settlement != repository.StartBound && settlement != repository.StartClosed && settlement != repository.StartRetired || at.IsZero() {
 		return repository.StartedWorkItem{}, fmt.Errorf("%w: a settlement of a Started Work Item is BOUND, CLOSED, or RETIRED at a time", repository.ErrInvalid)
 	}
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
-	index := links.find(source, key)
-	if index < 0 {
-		return repository.StartedWorkItem{}, fmt.Errorf("Started Work Item %s of Work Item %s: %w", key, source, repository.ErrNotFound)
+	link, err := links.stored(read.Source, read.Key)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
 	}
-	link := &links.store.started[index]
-	if link.Settled == "" && link.Fits(settlement) {
+	if link.Settled == "" && link.Fits(settlement) && (settlement != repository.StartRetired || link.Called.Equal(read.Called)) {
 		link.Settled, link.SettledAt = settlement, at.UTC().Truncate(time.Microsecond)
 	}
 	return cloneLink(*link), nil
 }
 
-func (links started) Unbound(_ context.Context, reservedBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
+func (links started) Link(_ context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, error) {
+	if linked != repository.StartLinked && linked != repository.StartUnlinkable {
+		return repository.StartedWorkItem{}, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
+	}
+	links.store.mutex.Lock()
+	defer links.store.mutex.Unlock()
+	link, err := links.stored(source, key)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	if link.Started() && link.Linked == "" {
+		link.Linked = linked
+	}
+	return cloneLink(*link), nil
+}
+
+func (links started) Unfinished(_ context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
 	if limit <= 0 {
-		return nil, fmt.Errorf("%w: a positive limit of unbound Started Work Items", repository.ErrInvalid)
+		return nil, fmt.Errorf("%w: a positive limit of unfinished Started Work Items", repository.ErrInvalid)
 	}
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	var unbound []repository.StartedWorkItem
 	for _, link := range links.store.started {
-		if link.Settled != "" || !link.Started() && link.Reserved.After(reservedBefore) {
+		unsettled := link.Settled == "" && (link.Started() || !link.Called.After(calledBefore))
+		if !unsettled && !(link.Started() && link.Linked == "") {
 			continue
 		}
 		unbound = append(unbound, cloneLink(link))

@@ -1,0 +1,229 @@
+package configurabletarget_test
+
+// M7 S1 fix round 4. A call again of a reserved key records itself before
+// it creates anything: that ends a retirement and holds back the effect
+// worker's lookup and retirement until the call can no longer be live, so
+// an Issue that a cut call again created is always bound (M7-Q6, Q13). A
+// Started Work Item that fails on every try never fails the effect worker.
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
+)
+
+const unfinishedMessage = "the coordinator could not finish a Started Work Item; it tries again later"
+
+// calledLinks runs onCall after each call again records itself, while the
+// call is live, and onGet once at the next read of a link once armed, as
+// at the start of a call.
+type calledLinks struct {
+	repository.StartedWorkItems
+	mutex  sync.Mutex
+	onCall func(context.Context)
+	onGet  func(context.Context)
+}
+
+func (links *calledLinks) Get(ctx context.Context, source, key string) (repository.StartedWorkItem, error) {
+	links.mutex.Lock()
+	onGet := links.onGet
+	links.onGet = nil
+	links.mutex.Unlock()
+	if onGet != nil {
+		onGet(ctx)
+	}
+	return links.StartedWorkItems.Get(ctx, source, key)
+}
+
+func (links *calledLinks) Call(ctx context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
+	link, err := links.StartedWorkItems.Call(ctx, source, key, at)
+	links.mutex.Lock()
+	onCall := links.onCall
+	links.mutex.Unlock()
+	if err == nil && onCall != nil {
+		onCall(ctx)
+	}
+	return link, err
+}
+
+// failFirstIssue makes GitHub fail the Dispatcher's first Issue creation
+// before it creates anything.
+func failFirstIssue(run interface{ GitHub() *fakegithub.Server }) scriptedagent.Intent {
+	return scriptedagent.Hook(func(context.Context) error {
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusBadGateway, Times: 1})
+		return nil
+	})
+}
+
+// wantBoundAfterACutCallAgain checks that the effect worker bound the
+// Issue that the cut call again created and settled its link.
+func wantBoundAfterACutCallAgain(t *testing.T, links *recordedLinks, intake *configurabletarget.Intake) {
+	t.Helper()
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartBound || !link.Started() {
+		t.Errorf("the link of S1 = (%+v, %v), want it BOUND", link, err)
+	}
+	wantCompletionLogged(t, intake, "S1")
+}
+
+// Scenario A: the key S1 was retired, since its first call failed before
+// GitHub created the Issue. The Dispatcher's call again creates the Issue
+// and is cut off before the link records it. Once that call can no longer
+// be live, the effect worker finds the Issue and binds it with no further
+// call.
+func TestCoordinatorBindsTheIssueOfACutCallAgainOfARetiredKey(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	links := &recordedLinks{StartedWorkItems: &cutLinks{StartedWorkItems: repositories.StartedWorkItems}}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, failFirstIssue(run), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	startMilestone(t, run, maintainer, source)
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartRetired {
+		t.Fatalf("the link of S1 = (%+v, %v), want it RETIRED", link, err)
+	}
+
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	redispatch(run, maintainer, source)
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall, unresolvedCall)
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != "" || link.Started() {
+		t.Fatalf("the link of S1 after the cut call again = (%+v, %v), want it reserved and no longer retired", link, err)
+	}
+
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+
+	created := wantOneIssueCreatedAndLinked(t, run)
+	wantIssueAdmissions(t, run,
+		fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source),
+		fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	wantBoundAfterACutCallAgain(t, links, intake)
+}
+
+// cutCallAgain runs the scenario B setup: the first call of S1 failed
+// before GitHub created the Issue, and one lookup found none. The
+// Dispatcher's call again of S1 is then cut off after GitHub created the
+// Issue and before the link records it, and the effect worker runs while
+// the call is live, through arm, when its second lookup and the retirement
+// are due. Once that call can no longer be live, the effect worker must
+// find the Issue and bind it with no further call. It returns the
+// coordinator log.
+func cutCallAgain(t *testing.T, arm func(called *calledLinks, step func(context.Context))) *configurabletarget.Intake {
+	t.Helper()
+	repositories := repositorymemory.New()
+	called := &calledLinks{StartedWorkItems: &cutLinks{StartedWorkItems: repositories.StartedWorkItems}}
+	links := &recordedLinks{StartedWorkItems: called}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, failFirstIssue(run), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	startMilestone(t, run, maintainer, source)
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != "" {
+		t.Fatalf("the link of S1 after one lookup = (%+v, %v), want it reserved", link, err)
+	}
+
+	var stepped error
+	run.Script(dispatcher,
+		scriptedagent.Hook(func(context.Context) error {
+			run.AdvanceClock(2 * completionLook)
+			called.mutex.Lock()
+			arm(called, func(ctx context.Context) { stepped = run.StepOthers(ctx) })
+			called.mutex.Unlock()
+			return nil
+		}),
+		createSlice(),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	run.Comment(maintainer, source, "/omnigrex dispatch")
+	run.Step()
+	settle(run)
+	if stepped != nil {
+		t.Fatalf("the effect worker during the call again: %v", stepped)
+	}
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall, unresolvedCall)
+
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+
+	created := wantOneIssueCreatedAndLinked(t, run)
+	wantIssueAdmissions(t, run,
+		fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source),
+		fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	wantBoundAfterACutCallAgain(t, links, intake)
+	return intake
+}
+
+// Scenario B: the effect worker's second lookup runs while the call again
+// is live, before the call recorded itself, so it retires the key. The
+// call again then ends the retirement before it creates the Issue, so the
+// effect worker binds the Issue of the cut call.
+func TestCoordinatorBindsTheIssueOfACallAgainLiveDuringARetirement(t *testing.T) {
+	t.Parallel()
+	intake := cutCallAgain(t, func(called *calledLinks, step func(context.Context)) { called.onGet = step })
+	if records := logged(intake, retiredMessage, "S1"); len(records) != 1 {
+		t.Errorf("coordinator log records %q of S1 = %+v, want the retirement during the call again", retiredMessage, records)
+	}
+}
+
+// Scenario B, once the call again recorded itself: the effect worker's
+// second lookup runs while the call is live, and the call held the lookup
+// and the retirement back, so the key is never retired.
+func TestCoordinatorNeverRetiresAKeyUnderALiveCallAgain(t *testing.T) {
+	t.Parallel()
+	intake := cutCallAgain(t, func(called *calledLinks, step func(context.Context)) { called.onCall = step })
+	if records := logged(intake, retiredMessage, "S1"); len(records) != 0 {
+		t.Errorf("coordinator log records %q of S1 = %+v, want none: a live call again holds the retirement back", retiredMessage, records)
+	}
+}
+
+// N9: GitHub fails every lookup of a reserved key's Issue. The effect
+// worker logs each failure as a warning and backs the key off, never
+// failing its run, so other Work Items' effects go on: the Dispatcher's
+// next Turn runs.
+func TestCoordinatorKeepsRunningEffectsWhileAStartedWorkItemFails(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, failFirstIssue(run), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	startMilestone(t, run, maintainer, source)
+
+	run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: issuesPath, Status: http.StatusBadGateway, Times: -1})
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+
+	records := logged(intake, unfinishedMessage, "S1")
+	if len(records) == 0 {
+		t.Fatalf("coordinator log records %q of S1 = none, want warnings", unfinishedMessage)
+	}
+	for _, record := range records {
+		if record.Level != slog.LevelWarn {
+			t.Errorf("coordinator log record %+v, want a warning", record)
+		}
+	}
+	run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Comment(maintainer, source, "/omnigrex dispatch")
+	run.Step()
+	settle(run)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source))
+}

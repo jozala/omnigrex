@@ -18,17 +18,21 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, work_item_id, subject, settled, settled_at`
+const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked`
 
 func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var link repository.StartedWorkItem
-	var workItem, settled *string
+	var workItem, settled, linked *string
 	var subject []byte
 	var settledAt *time.Time
-	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.Reserved, &workItem, &subject, &settled, &settledAt); err != nil {
+	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.Reserved, &link.Called,
+		&workItem, &subject, &settled, &settledAt, &linked); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
-	link.Reserved = link.Reserved.UTC()
+	link.Reserved, link.Called = link.Reserved.UTC(), link.Called.UTC()
+	if linked != nil {
+		link.Linked = repository.StartLink(*linked)
+	}
 	if workItem != nil {
 		link.WorkItem, link.Subject = *workItem, subject
 	}
@@ -42,11 +46,14 @@ func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 // lock, so max_per_source counts every link that the source's earlier
 // reservations committed.
 func (links coordinatorStarted) Reserve(ctx context.Context, link repository.StartedWorkItem, limit int) (repository.StartedWorkItem, bool, error) {
+	if link.Called.IsZero() {
+		link.Called = link.Reserved
+	}
 	if err := repository.ValidateStartedWorkItem(link); err != nil {
 		return repository.StartedWorkItem{}, false, err
 	}
-	if link.Started() || link.Settled != "" || limit <= 0 {
-		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a reservation records no Started Work Item and no settlement and has a positive limit", repository.ErrInvalid)
+	if link.Started() || link.Settled != "" || link.Linked != "" || !link.Called.Equal(link.Reserved) || limit <= 0 {
+		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a reservation records no Started Work Item, settlement, or linking comment, is called when reserved, and has a positive limit", repository.ErrInvalid)
 	}
 	tx, err := links.store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -71,8 +78,8 @@ func (links coordinatorStarted) Reserve(ctx context.Context, link repository.Sta
 		return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at)
-VALUES ($1, $2, $3, $4, $5, $6)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, link.Reserved); err != nil {
+INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at)
+VALUES ($1, $2, $3, $4, $5, $6, $6)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, link.Reserved); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23503" {
 			return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s: %w", link.Source, repository.ErrNotFound)
@@ -83,6 +90,7 @@ VALUES ($1, $2, $3, $4, $5, $6)`, link.Source, link.Key, link.Workflow, link.Tit
 		return repository.StartedWorkItem{}, false, err
 	}
 	link.Reserved = link.Reserved.UTC().Truncate(time.Microsecond)
+	link.Called = link.Reserved
 	return link, true, nil
 }
 
@@ -148,52 +156,95 @@ func (links coordinatorStarted) Source(ctx context.Context, workItem string) (re
 	return link, nil
 }
 
-// Settle writes the settlement only to a link that is not settled and that
-// it fits, in one statement, so a concurrent change wins, and otherwise
+// Call moves the latest call forward and ends a retirement in one
+// statement on a link that records no Started Work Item, and otherwise
 // returns the stored link.
-func (links coordinatorStarted) Settle(ctx context.Context, source, key string, settlement repository.StartSettlement, at time.Time) (repository.StartedWorkItem, error) {
+func (links coordinatorStarted) Call(ctx context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
+	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
+UPDATE coordinator_started_work_items
+SET called_at = GREATEST(called_at, $3),
+    settled = CASE WHEN settled = 'RETIRED' THEN NULL ELSE settled END,
+    settled_at = CASE WHEN settled = 'RETIRED' THEN NULL ELSE settled_at END
+WHERE source_work_item_id = $1 AND key = $2 AND work_item_id IS NULL
+RETURNING `+startedColumns, source, key, at))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return links.Get(ctx, source, key)
+	}
+	if err != nil {
+		return repository.StartedWorkItem{}, fmt.Errorf("record the call of the Started Work Item %s of Work Item %s: %w", key, source, err)
+	}
+	return link, nil
+}
+
+// Settle writes the settlement only to a link that is not settled and that
+// it fits, and RETIRED only while the link's latest call is the one the
+// caller read, in one statement, so a concurrent change wins, and
+// otherwise returns the stored link.
+func (links coordinatorStarted) Settle(ctx context.Context, read repository.StartedWorkItem, settlement repository.StartSettlement, at time.Time) (repository.StartedWorkItem, error) {
 	if settlement != repository.StartBound && settlement != repository.StartClosed && settlement != repository.StartRetired || at.IsZero() {
 		return repository.StartedWorkItem{}, fmt.Errorf("%w: a settlement of a Started Work Item is BOUND, CLOSED, or RETIRED at a time", repository.ErrInvalid)
 	}
 	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
 UPDATE coordinator_started_work_items SET settled = $3, settled_at = $4
 WHERE source_work_item_id = $1 AND key = $2 AND settled IS NULL AND (work_item_id IS NOT NULL) = ($3 <> 'RETIRED')
-RETURNING `+startedColumns, source, key, string(settlement), at))
+  AND ($3 <> 'RETIRED' OR called_at = $5)
+RETURNING `+startedColumns, read.Source, read.Key, string(settlement), at, read.Called))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return links.Get(ctx, source, key)
+		return links.Get(ctx, read.Source, read.Key)
 	}
 	if err != nil {
-		return repository.StartedWorkItem{}, fmt.Errorf("settle the Started Work Item %s of Work Item %s: %w", key, source, err)
+		return repository.StartedWorkItem{}, fmt.Errorf("settle the Started Work Item %s of Work Item %s: %w", read.Key, read.Source, err)
 	}
 	return link, nil
 }
 
-// Unbound reads the partial index of the links that are not settled, so
-// its cost does not grow with the settled links.
-func (links coordinatorStarted) Unbound(ctx context.Context, reservedBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
+// Link writes the linking comment's state once, in one statement, and
+// otherwise returns the stored link.
+func (links coordinatorStarted) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, error) {
+	if linked != repository.StartLinked && linked != repository.StartUnlinkable {
+		return repository.StartedWorkItem{}, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
+	}
+	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
+UPDATE coordinator_started_work_items SET linked = $3
+WHERE source_work_item_id = $1 AND key = $2 AND work_item_id IS NOT NULL AND linked IS NULL
+RETURNING `+startedColumns, source, key, string(linked)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return links.Get(ctx, source, key)
+	}
+	if err != nil {
+		return repository.StartedWorkItem{}, fmt.Errorf("record the linking comment of the Started Work Item %s of Work Item %s: %w", key, source, err)
+	}
+	return link, nil
+}
+
+// Unfinished reads the partial index of the links the coordinator has yet
+// to finish, whose predicate its first condition repeats, so its cost does
+// not grow with the finished links.
+func (links coordinatorStarted) Unfinished(ctx context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
 	if limit <= 0 {
-		return nil, fmt.Errorf("%w: a positive limit of unbound Started Work Items", repository.ErrInvalid)
+		return nil, fmt.Errorf("%w: a positive limit of unfinished Started Work Items", repository.ErrInvalid)
 	}
 	rows, err := links.store.pool.Query(ctx, `
 SELECT `+startedColumns+`
 FROM coordinator_started_work_items
-WHERE settled IS NULL AND (work_item_id IS NOT NULL OR reserved_at <= $1)
+WHERE (settled IS NULL OR (work_item_id IS NOT NULL AND linked IS NULL))
+  AND (work_item_id IS NOT NULL OR called_at <= $1)
 ORDER BY reserved_at, source_work_item_id, key
-LIMIT $2`, reservedBefore, limit)
+LIMIT $2`, calledBefore, limit)
 	if err != nil {
-		return nil, fmt.Errorf("read the unbound Started Work Items: %w", err)
+		return nil, fmt.Errorf("read the unfinished Started Work Items: %w", err)
 	}
 	defer rows.Close()
 	var unbound []repository.StartedWorkItem
 	for rows.Next() {
 		link, err := scanStarted(rows)
 		if err != nil {
-			return nil, fmt.Errorf("read an unbound Started Work Item: %w", err)
+			return nil, fmt.Errorf("read an unfinished Started Work Item: %w", err)
 		}
 		unbound = append(unbound, link)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the unbound Started Work Items: %w", err)
+		return nil, fmt.Errorf("read the unfinished Started Work Items: %w", err)
 	}
 	return unbound, nil
 }

@@ -3,7 +3,9 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -70,8 +72,10 @@ func startedBody(source Subject, body string, live mentionable) string {
 // the marker of the Source Work Item and the key, the labels, and the
 // started Workflow's binding label, which shows the binding; the label
 // event this causes is ignored like every event Omnigrex causes, so it
-// binds nothing (M7-Q41, Q71). It then comments on the Source Issue with
-// a link to it, once (comment). A start whose key an earlier call reserved
+// binds nothing (M7-Q41, Q71). It does not link it from the Source Issue,
+// which LinkStartedWorkItem does once the core recorded it, so no failure
+// of that comment holds the record back. A start whose key an earlier
+// call reserved
 // first looks for the Issue that call created among the repository's
 // newest Issues (createdIssue), as a retry of github_issue_create does, so
 // a lost response never creates a second.
@@ -96,7 +100,7 @@ func (provider *Integration) StartWorkItem(ctx context.Context, start integratio
 			return integration.WorkItemReference{}, err
 		}
 	}
-	return source.linkStarted(ctx, subject, start, created)
+	return startedReference(subject, created.ID, int64(created.Number))
 }
 
 // FindStartedWorkItem implements integration.Provider: it looks for the
@@ -124,15 +128,16 @@ func (provider *Integration) FindStartedWorkItem(ctx context.Context, start inte
 }
 
 // LinkStartedWorkItem implements integration.Provider: it comments on the
-// Source Issue with a link to the Started Work Item's Issue, once
-// (linkStarted). A Source Issue that is gone, deleted or transferred, or
-// that the App may no longer comment on, is integration.ErrPermanent.
-func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start integration.WorkItemStart, started integration.WorkItemReference) error {
-	subject, err := DecodeSubject(start.Source.Subject)
-	if err != nil {
-		return err
-	}
-	created, err := DecodeSubject(started.Subject)
+// Source Issue with a link to the Started Work Item's Issue, once. The
+// comment is found by its marker before it is posted, so a later try
+// never posts a second; only two tries that post at the same moment, such
+// as a call again and the coordinator's completion of the same key, can
+// both post it, which repeats the link and changes nothing else. A Source
+// Issue that is gone, deleted or transferred, that the App may no longer
+// comment on, or that refuses the comment as GitHub refuses one on a
+// locked conversation (422), is integration.ErrPermanent.
+func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start integration.StartedLink) error {
+	created, err := DecodeSubject(start.Started.Subject)
 	if err != nil {
 		return err
 	}
@@ -140,22 +145,13 @@ func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start inte
 	if err != nil {
 		return permanent(err)
 	}
-	_, err = source.linkStarted(ctx, subject, start, githubapi.Issue{ID: created.Issue.ID, Number: int(created.Issue.Number)})
-	return permanent(err)
-}
-
-// linkStarted comments on the Source Issue with a link to the Started Work
-// Item's Issue created, once, and returns the Started Work Item's
-// reference. The comment is found by its marker before it is posted, so a
-// call again never posts a second; only a call again and the coordinator's
-// completion of the same key that post at the same moment can both post
-// it, which repeats the link and changes nothing else.
-func (issue issueOf) linkStarted(ctx context.Context, subject Subject, start integration.WorkItemStart, created githubapi.Issue) (integration.WorkItemReference, error) {
-	link := fmt.Sprintf("Omnigrex started #%d from this Issue in the Workflow `%s`.", created.Number, start.Definition.Name())
-	if err := issue.comment(ctx, string(start.Source.ID), startOperation(start.Key), fixedText(link)); err != nil {
-		return integration.WorkItemReference{}, err
+	link := fmt.Sprintf("Omnigrex started #%d from this Issue in the Workflow `%s`.", created.Issue.Number, start.Workflow)
+	err = source.comment(ctx, string(start.Source.ID), startOperation(start.Key), fixedText(link))
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 	}
-	return startedReference(subject, created.ID, int64(created.Number))
+	return permanent(err)
 }
 
 // startedReference is the reference of the Started Work Item whose Issue

@@ -309,7 +309,7 @@ func TestCoordinatorFindsAndBindsAStartedWorkItemCutBeforeItsLink(t *testing.T) 
 
 	created := wantOneIssueCreatedAndLinked(t, run)
 	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
-	if unbound, err := repositories.StartedWorkItems.Unbound(t.Context(), run.Now(), 10); err != nil || len(unbound) != 0 {
+	if unbound, err := repositories.StartedWorkItems.Unfinished(t.Context(), run.Now(), 10); err != nil || len(unbound) != 0 {
 		t.Errorf("unbound Started Work Items = (%+v, %v), want none: the link of S1 records its bound Work Item", unbound, err)
 	}
 	wantCompletionLogged(t, intake, "S1")
@@ -353,7 +353,7 @@ func TestCoordinatorRetiresAReservedKeyWithoutAnIssue(t *testing.T) {
 	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartRetired || link.Started() {
 		t.Errorf("the link of S1 = (%+v, %v), want it RETIRED", link, err)
 	}
-	if unbound, err := repositories.StartedWorkItems.Unbound(t.Context(), run.Now(), 10); err != nil || len(unbound) != 0 {
+	if unbound, err := repositories.StartedWorkItems.Unfinished(t.Context(), run.Now(), 10); err != nil || len(unbound) != 0 {
 		t.Errorf("unbound Started Work Items = (%+v, %v), want none: a retired key is looked up no more", unbound, err)
 	}
 	if records := logged(intake, retiredMessage, "S1"); len(records) != 1 || records[0].Level != slog.LevelWarn {

@@ -34,13 +34,13 @@ const (
 
 // startCompletion is the effect worker's state of the completion of
 // Started Work Items: when it next looks for them, the backoff of each
-// that it could not complete, and the reserved keys whose subject one
-// lookup did not find, by Source Work Item and key.
+// that it could not complete, and, by Source Work Item and key, the latest
+// call of each reserved key whose subject one lookup did not find.
 type startCompletion struct {
 	mutex   sync.Mutex
 	next    time.Time
 	backoff *resumptionBackoff
-	missed  map[string]bool
+	missed  map[string]time.Time
 }
 
 // due reports whether a completion run is due at now and, if so, schedules
@@ -64,17 +64,18 @@ func (completion *startCompletion) expedite() {
 	completion.next = time.Time{}
 }
 
-// miss records a lookup of key that found no subject and reports whether
-// an earlier lookup missed it too.
-func (completion *startCompletion) miss(key string) bool {
+// miss records a lookup of link that found no subject and reports whether
+// an earlier lookup since the same latest call missed it too.
+func (completion *startCompletion) miss(link repository.StartedWorkItem) bool {
 	completion.mutex.Lock()
 	defer completion.mutex.Unlock()
-	again := completion.missed[key]
-	completion.missed[key] = true
-	return again
+	key := completionKey(link)
+	called, missed := completion.missed[key]
+	completion.missed[key] = link.Called
+	return missed && called.Equal(link.Called)
 }
 
-// done forgets the misses of a key whose link is settled.
+// done forgets the misses of a key whose link is finished.
 func (completion *startCompletion) done(key string) {
 	completion.mutex.Lock()
 	defer completion.mutex.Unlock()
@@ -92,27 +93,31 @@ func (completion *startCompletion) forget(kept []string) {
 	}
 }
 
-// completeStarted completes the Started Work Items that their
-// create_work_item call left unbound, so every Issue the call created is
+// completeStarted finishes the Started Work Items that their
+// create_work_item call left unfinished, so every Issue a call created is
 // bound without a further call (M7-Q6, Q13): a call can end after it
 // recorded the subject and before it bound the Work Item, or after the
 // provider created the subject and before it was recorded, and the agent
-// may never call again. It reads only the links that are not settled. A
-// link that records its Started Work Item is bound directly, or settled
-// CLOSED when its subject was closed (bindStarted). A link of a reserved
-// key that records none, whose reserving call has ended, is completed when
-// the provider finds the subject that call created
-// (Provider.FindStartedWorkItem), which never creates one. The subject is
-// linked from the source's subject first, and a link that can never be
-// made, as for a source subject that is gone, is logged and skipped, so it
-// never holds the binding back. When a second lookup finds no subject
-// either, the second allowing for a lagging list, the key is settled
-// RETIRED, so it is no longer looked up, and it is logged once; a call
-// again with the same key still creates and binds its subject. Both paths
-// bind at the default branch's Definition of the link's Workflow, without
-// a started_by check, since the call was admitted before it created the
-// subject (M7-Q71). A link that cannot be completed now is backed off like
-// a failed resumption. It reports whether it tried any.
+// may never call again. It reads only the links it has yet to finish
+// (StartedWorkItems.Unfinished). A link that records its Started Work Item
+// is bound directly, or settled CLOSED when its subject was closed
+// (bindStarted). A link of a reserved key that records none, whose latest
+// call has ended, is completed when the provider finds the subject that
+// call created (Provider.FindStartedWorkItem), which never creates one.
+// When a second lookup since the same latest call finds no subject either,
+// the second allowing for a lagging list, the key is settled RETIRED,
+// unless a call again began meanwhile, so it is no longer looked up, and
+// it is logged once; a call again with the same key ends the retirement
+// before it creates anything. Both paths bind at the default branch's
+// Definition of the link's Workflow, without a started_by check, since the
+// call was admitted before it created the subject (M7-Q71). A recorded
+// Started Work Item without its linking comment is linked from the
+// source's subject first, as best it can (linkStarted), and linked again
+// after a transient failure without holding the binding back. A link that
+// cannot be finished now is logged as a warning and backed off like a
+// failed resumption, never failing the run, so it holds no other Work
+// Item's effects back. It reports whether it tried any, and fails only
+// when it cannot read the links.
 func (coordinator *Coordinator) completeStarted(ctx context.Context) (bool, error) {
 	now := coordinator.config.Now()
 	if !coordinator.completion.due(now) {
@@ -120,8 +125,8 @@ func (coordinator *Coordinator) completeStarted(ctx context.Context) (bool, erro
 	}
 	backoff := coordinator.completion.backoff
 	limit := maxCompletedStarts + backoff.waiting(now)
-	reservedBefore := now.Add(-coordinator.config.Gateway.MutationOperationTimeout() - startCompletionMargin)
-	links, err := coordinator.config.Repositories.StartedWorkItems.Unbound(ctx, reservedBefore, limit)
+	calledBefore := now.Add(-coordinator.config.Gateway.MutationOperationTimeout() - startCompletionMargin)
+	links, err := coordinator.config.Repositories.StartedWorkItems.Unfinished(ctx, calledBefore, limit)
 	if err != nil {
 		return false, err
 	}
@@ -134,7 +139,6 @@ func (coordinator *Coordinator) completeStarted(ctx context.Context) (bool, erro
 		coordinator.completion.forget(keys)
 	}
 	found, tried := false, 0
-	var failures []error
 	for index, link := range links {
 		if tried == maxCompletedStarts {
 			break
@@ -143,40 +147,47 @@ func (coordinator *Coordinator) completeStarted(ctx context.Context) (bool, erro
 			continue
 		}
 		found, tried = true, tried+1
-		settled, err := coordinator.completeStart(ctx, link)
+		finished, err := coordinator.completeStart(ctx, link)
 		switch {
 		case err != nil:
 			backoff.fail(keys[index], now)
-			failures = append(failures, fmt.Errorf("complete the Started Work Item %s of Work Item %s: %w", link.Key, link.Source, err))
-		case !settled:
+			coordinator.config.Logger.WarnContext(ctx, "the coordinator could not finish a Started Work Item; it tries again later",
+				"source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "work_item", link.WorkItem, "error", err)
+		case !finished:
 			backoff.fail(keys[index], now)
 		default:
 			backoff.succeed(keys[index])
 			coordinator.completion.done(keys[index])
 		}
 	}
-	return found, errors.Join(failures...)
+	return found, nil
 }
 
 // completionKey names a link in the completion's backoff.
 func completionKey(link repository.StartedWorkItem) string { return link.Source + "\x00" + link.Key }
 
-// completeStart completes the Started Work Item of link, finding its
-// subject first when the link records none, and reports whether it settled
-// the link.
+// completeStart finishes the Started Work Item of link, finding its
+// subject first when the link records none, and reports whether the link
+// is finished: settled and, when it records its Started Work Item, with
+// its linking comment's state recorded.
 func (coordinator *Coordinator) completeStart(ctx context.Context, link repository.StartedWorkItem) (bool, error) {
 	logger := coordinator.config.Logger.With("source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow)
-	if link.Started() {
+	source, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.Source)
+	if err != nil {
+		return false, fmt.Errorf("read Work Item %s: %w", link.Source, err)
+	}
+	if link.Started() && link.Settled == "" {
 		// A binding that stopped before it settled its link.
 		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
-			return coordinator.settleStarted(ctx, link, repository.StartBound).Settled != "", nil
+			link = coordinator.settleStarted(ctx, link, repository.StartBound)
 		} else if !errors.Is(err, repository.ErrNotFound) {
 			return false, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
 	}
-	source, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.Source)
-	if err != nil {
-		return false, fmt.Errorf("read Work Item %s: %w", link.Source, err)
+	if link.Settled != "" {
+		// Only its linking comment is left.
+		link, err = coordinator.linkStarted(ctx, referenceOf(source), link)
+		return err == nil && link.Settled != "", err
 	}
 	reads, err := coordinator.reads(ctx, "", referenceOf(source))
 	if err != nil {
@@ -206,37 +217,33 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 		if !found {
 			return coordinator.retireStart(ctx, logger, link), nil
 		}
-		if err := coordinator.config.Provider.LinkStartedWorkItem(ctx, start, reference); errors.Is(err, integration.ErrPermanent) {
-			logger.WarnContext(ctx, "a Started Work Item cannot be linked from its Source Work Item; the coordinator binds it without the link",
-				"work_item", reference.ID, "error", err)
-		} else if err != nil {
-			return false, fmt.Errorf("link the Started Work Item %s from its Source Work Item: %w", link.Key, err)
-		}
 		if link, err = coordinator.config.Repositories.StartedWorkItems.Start(ctx, link.Source, link.Key, reference.ID, reference.Subject); err != nil {
 			return false, fmt.Errorf("record the Started Work Item %s: %w", link.Key, err)
 		}
 	}
+	link, linkFailure := coordinator.linkStarted(ctx, referenceOf(source), link)
 	if link, err = coordinator.bindStarted(ctx, set, target, link); err != nil {
-		return false, err
+		return false, errors.Join(err, linkFailure)
 	}
 	if link.Settled != repository.StartClosed {
 		logger.InfoContext(ctx, "the coordinator completed a Started Work Item that its create_work_item call left unbound", "work_item", link.WorkItem)
 	}
-	return link.Settled != "", nil
+	return linkFailure == nil && link.Settled != "", linkFailure
 }
 
 // retireStart settles RETIRED the link of a reserved key whose subject a
-// second lookup did not find either, logging it once, and reports whether
-// it settled it.
+// second lookup since its latest call did not find either, logging it
+// once, and reports whether it settled it; a call again since the link was
+// read keeps it unsettled.
 func (coordinator *Coordinator) retireStart(ctx context.Context, logger *slog.Logger, link repository.StartedWorkItem) bool {
-	if !coordinator.completion.miss(completionKey(link)) {
-		logger.DebugContext(ctx, "a reserved Started Work Item has no subject yet; the coordinator looks once more", "reserved", link.Reserved)
+	if !coordinator.completion.miss(link) {
+		logger.DebugContext(ctx, "a reserved Started Work Item has no subject yet; the coordinator looks once more", "reserved", link.Reserved, "called", link.Called)
 		return false
 	}
 	retired := coordinator.settleStarted(ctx, link, repository.StartRetired)
 	if retired.Settled == repository.StartRetired {
 		logger.WarnContext(ctx, "a reserved Started Work Item has no subject; the coordinator stops looking, and a create_work_item call again with the same key still starts it",
-			"reserved", link.Reserved)
+			"reserved", link.Reserved, "called", link.Called)
 	}
 	return retired.Settled != ""
 }

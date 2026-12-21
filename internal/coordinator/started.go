@@ -52,11 +52,13 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 // one that is missing, whose started_by does not admit the source's
 // Workflow, whose max_per_source the source reached, or for which the
 // provider refuses the labels or the body is refused with the reason
-// (M7-Q22, Q23, Q49). It then reserves the key, has the provider create
-// and link the subject, records it on the link, and binds the Work Item
-// directly at the default-branch commit it checked, starting its first
-// Attempt at the Stage of workflow.started (M7-Q13), unless its subject
-// was closed by then (bindStarted). The binding passes through no label
+// (M7-Q22, Q23, Q49). It then reserves the key, or records a call again
+// on it (StartedWorkItems.Call), has the provider create the subject,
+// records it on the link, links it from the source's subject as best it
+// can (linkStarted), and binds the Work Item directly at the
+// default-branch commit it checked, starting its first Attempt at the
+// Stage of workflow.started (M7-Q13), unless its subject was closed by
+// then (bindStarted). The binding passes through no label
 // event, so Omnigrex still ignores the events it causes (M7-Q41). A call
 // with a reserved key, retired or not, looks for the subject an earlier
 // call created and finishes its binding, so a lost response never creates
@@ -150,15 +152,30 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			}
 			link = stored
 		} else {
+			// A call again records itself before it creates anything: that
+			// ends a retirement and holds back the effect worker's lookup,
+			// and its retirement, until this call can no longer be live, so
+			// an Issue it creates is never left unbound.
+			if link, err = links.Call(ctx, source.ID, request.Key, coordinator.config.Now()); err != nil {
+				return createworkitem.Started{}, fmt.Errorf("record the call of the Started Work Item %s: %w", request.Key, err)
+			}
 			start.Reserved = link.Reserved
 		}
-		reference, err := coordinator.config.Provider.StartWorkItem(ctx, start)
-		if err != nil {
-			return createworkitem.Started{}, fmt.Errorf("start the Work Item %s: %w", request.Key, err)
+		if !link.Started() {
+			reference, err := coordinator.config.Provider.StartWorkItem(ctx, start)
+			if err != nil {
+				return createworkitem.Started{}, fmt.Errorf("start the Work Item %s: %w", request.Key, err)
+			}
+			if link, err = links.Start(ctx, source.ID, request.Key, reference.ID, reference.Subject); err != nil {
+				return createworkitem.Started{}, fmt.Errorf("record the Started Work Item %s: %w", request.Key, err)
+			}
 		}
-		if link, err = links.Start(ctx, source.ID, request.Key, string(reference.ID), reference.Subject); err != nil {
-			return createworkitem.Started{}, fmt.Errorf("record the Started Work Item %s: %w", request.Key, err)
-		}
+	}
+	if linked, err := coordinator.linkStarted(ctx, referenceOf(source), link); err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the linking comment of a Started Work Item failed; the effect worker tries again",
+			"source_work_item", link.Source, "key", link.Key, "work_item", link.WorkItem, "error", err)
+	} else {
+		link = linked
 	}
 	if link, err = coordinator.bindStarted(ctx, set, target, link); err != nil {
 		return createworkitem.Started{}, err
@@ -205,9 +222,9 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 // Work Item that a change left due. Its subject's state is read first, as
 // a binding reads it: a closed subject starts no work (Q12), so the
 // Started Work Item of a closed subject is never bound but settled CLOSED,
-// which nothing binds later, and stays a closed Started Work Item of its
-// source; a human's binding label starts it once its subject is reopened
-// (restartsStarted). It returns the link.
+// which the coordinator never binds later, and stays a closed Started Work
+// Item of its source; a human's binding label starts it once its subject
+// is reopened (restartsStarted). It returns the link.
 func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
 	if link.Settled != "" {
 		return link, nil
@@ -264,13 +281,42 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 // unsettled, which the effect worker settles later (completeStarted), so
 // it is logged and the link returned as it was.
 func (coordinator *Coordinator) settleStarted(ctx context.Context, link repository.StartedWorkItem, settlement repository.StartSettlement) repository.StartedWorkItem {
-	settled, err := coordinator.config.Repositories.StartedWorkItems.Settle(ctx, link.Source, link.Key, settlement, coordinator.config.Now())
+	settled, err := coordinator.config.Repositories.StartedWorkItems.Settle(ctx, link, settlement, coordinator.config.Now())
 	if err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the link of a Started Work Item was not settled; the effect worker settles it",
 			"source_work_item", link.Source, "key", link.Key, "settlement", settlement, "error", err)
 		return link
 	}
 	return settled
+}
+
+// linkStarted links the recorded Started Work Item of link from its source's
+// subject, unless the state of its linking comment is recorded, and
+// records the state: POSTED, or ABANDONED, with a warning, after a failure
+// that no retry cures, such as a source subject that is gone or refuses
+// comments. A transient failure records nothing, so the effect worker
+// tries again (completeStarted), and is returned with the link unchanged.
+// It never holds the binding back.
+func (coordinator *Coordinator) linkStarted(ctx context.Context, source integration.WorkItemReference, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
+	if !link.Started() || link.Linked != "" {
+		return link, nil
+	}
+	state := repository.StartLinked
+	err := coordinator.config.Provider.LinkStartedWorkItem(ctx, integration.StartedLink{
+		Source: source, Key: link.Key, Workflow: link.Workflow, Started: integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject},
+	})
+	if errors.Is(err, integration.ErrPermanent) {
+		coordinator.config.Logger.WarnContext(ctx, "a Started Work Item cannot be linked from its Source Work Item; the coordinator stops trying",
+			"source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "work_item", link.WorkItem, "error", err)
+		state = repository.StartUnlinkable
+	} else if err != nil {
+		return link, fmt.Errorf("link the Started Work Item %s from its Source Work Item: %w", link.Key, err)
+	}
+	recorded, err := coordinator.config.Repositories.StartedWorkItems.Link(ctx, link.Source, link.Key, state)
+	if err != nil {
+		return link, fmt.Errorf("record the linking comment of the Started Work Item %s: %w", link.Key, err)
+	}
+	return recorded, nil
 }
 
 // started reports the Started Work Item of link.

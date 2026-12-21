@@ -625,21 +625,22 @@ type Provider interface {
 	// its largest; "" when it would publish.
 	CheckStart(start WorkItemStart) string
 	// StartWorkItem creates the subject of a Started Work Item once, with
-	// the started Workflow's binding shown on it, links it from the Source
-	// Work Item's subject once, and returns its reference. A start whose
-	// key an earlier call reserved first looks for the subject that call
-	// created, so a lost response never creates a second.
+	// the started Workflow's binding shown on it, and returns its
+	// reference; the core links it from the Source Work Item's subject once
+	// it recorded it (LinkStartedWorkItem). A start whose key an earlier
+	// call reserved first looks for the subject that call created, so a
+	// lost response never creates a second.
 	StartWorkItem(ctx context.Context, start WorkItemStart) (WorkItemReference, error)
 	// FindStartedWorkItem looks for the subject, open or closed, that an
 	// earlier call of the reserved start created, and returns its
 	// reference; it never creates or links one. The core completes with it
 	// a Started Work Item whose call ended before it recorded the subject.
 	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (reference WorkItemReference, found bool, err error)
-	// LinkStartedWorkItem links the subject of the Started Work Item started
-	// from the Source Work Item's subject once, as StartWorkItem does. A
-	// failure that no retry cures, such as a Source Work Item's subject
-	// that is gone, is ErrPermanent.
-	LinkStartedWorkItem(ctx context.Context, start WorkItemStart, started WorkItemReference) error
+	// LinkStartedWorkItem links the subject of a recorded Started Work Item
+	// from the Source Work Item's subject once. A failure that no retry
+	// cures, such as a Source Work Item's subject that is gone or that
+	// refuses comments, is ErrPermanent.
+	LinkStartedWorkItem(ctx context.Context, link StartedLink) error
 	// NameSubject names a Work Item's subject as an agent reads it, such
 	// as Issue #12.
 	NameSubject(subject json.RawMessage) (string, error)
@@ -658,6 +659,16 @@ type WorkItemStart struct {
 	Title, Body string
 	Labels      []string
 	Reserved    time.Time
+}
+
+// StartedLink is a recorded Started Work Item to link from its Source Work
+// Item's subject: the Source Work Item, the key that names the Started
+// Work Item there, the Workflow it was started into, and its reference.
+type StartedLink struct {
+	Source   WorkItemReference
+	Key      string
+	Workflow string
+	Started  WorkItemReference
 }
 
 // ChangeProposalLoss is why a Turn request cannot work on its Change

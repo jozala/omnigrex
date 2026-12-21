@@ -293,11 +293,11 @@ func (links faultyStartedWorkItems) Get(ctx context.Context, source, key string)
 	return links.StartedWorkItems.Get(ctx, source, key)
 }
 
-func (links faultyStartedWorkItems) Unbound(ctx context.Context, reservedBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
+func (links faultyStartedWorkItems) Unfinished(ctx context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
 	if links.probe.completionHeld() {
 		return nil, nil
 	}
-	return links.StartedWorkItems.Unbound(ctx, reservedBefore, limit)
+	return links.StartedWorkItems.Unfinished(ctx, calledBefore, limit)
 }
 
 // observedExecutions is the production binding of the coordinator, which
