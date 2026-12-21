@@ -221,9 +221,9 @@ For one resource identity and classic histogram translation:
 | 6 pending categories × count and age | 12 |
 | Active turns and two unresolved-mutation gauges | 3 |
 | 4 Attempt states | 4 |
-| 13 Human Handoff causes × 5 roles | 65 |
+| 13 Human Handoff causes × 6 roles | 78 |
 | Observation failures | 1 |
-| **Application subtotal** | **247** |
+| **Application subtotal** | **260** |
 
 The calculation includes all possible outcome combinations even though attempt series appear only after observation.
 Durable categories and the observation-failure counter emit zeros when healthy and empty.
@@ -306,10 +306,10 @@ Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledg
 
 ### Extended series budget
 
-The 247-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series and 237 before the `github_merge` Stage's two Human Handoff causes.
-This extension adds at most 476 classic series per resource: 140 coverage categories (4 Role categories × 7 mode/completeness combinations × 5 terminations), 208 usage series (16 combinations × 13), 52 finite-ceiling series (4 × 13), 72 ratio series (8 × 9), and 4 summary counters.
+The 260-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series, 237 before the `github_merge` Stage's two Human Handoff causes, and 247 before the `DISPATCHER` role.
+This extension adds at most 595 classic series per resource: 175 coverage categories (5 Role categories × 7 mode/completeness combinations × 5 terminations), 260 usage series (20 combinations × 13), 65 finite-ceiling series (5 × 13), 90 ratio series (10 × 9), and 5 summary counters.
 The seven coverage combinations are finite/unlimited with complete/partial/unknown usage, plus unknown mode and unknown usage.
-The step-budget subtotal is **723** (247 + 476); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target below.
+The step-budget subtotal is **855** (260 + 595); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target and then the 2150 target below.
 The [prompt/tool/storage extension](#revised-bounded-series-budget) defines the current combined target.
 Termination is deliberately excluded from histogram dimensions; compare ending-category counts and correlated logs rather than individually joining aggregate histogram samples.
 Resource identity churn still multiplies retained backend series.
@@ -410,9 +410,10 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 
 ### Revised bounded series budget
 
-The existing 723 application series remain compatible.
+The existing 855 application series remain compatible.
 This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (at most 24 MCP tools on the `mcp_server` and `mcp_client` layers, of which the current vocabulary has 23, `complete_stage` and `create_work_item` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **1961** (723 + 1238), with the existing reviewed **2050 total target** allowing 89 backend metadata series, replacing the preceding 750 target.
+The combined application ceiling is **2093** (855 + 1238), with the reviewed **2150 total target** of [decision 0103](../decisions/0103-count-the-dispatcher-role-in-a-2150-series-target.md) allowing 57 backend metadata series; it replaced the 2050 target, which replaced the preceding 750 target.
+The current vocabulary of 23 MCP tools makes the enumerated total 2057 (855 + 1202).
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 

@@ -78,7 +78,7 @@ Record 0052 retains the Human Handoff publication decision independently numbere
 
 Record 0053 retains the budget observation decision independently numbered 0046 before the telemetry failure diagnostic decision merged.
 
-- [0062: Sample mounted storage without fleet accounting](0062-sample-mounted-storage-without-fleet-accounting.md) - Accepted, 2026-11-06.
+- [0062: Sample mounted storage without fleet accounting](0062-sample-mounted-storage-without-fleet-accounting.md) - Accepted, 2026-11-06; series target amended by 0103.
 
 - [0063: Observe live tools and temporary filesystems without accounting state](0063-observe-live-runtime-tools-and-temporary-filesystems.md) - Accepted, 2026-11-09; Omnigrex 2.0 replacements noted in the record.
 
@@ -178,3 +178,5 @@ Do not copy an existing ADR into a second record.
 - [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20.
 
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
+
+- [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amends the series target of 0062.

@@ -5,6 +5,8 @@ decision-makers: [Implementation agent]
 ---
 # Sample mounted storage without fleet accounting
 
+Its classic-series target is amended by [decision 0103](0103-count-the-dispatcher-role-in-a-2150-series-target.md): the target is 2150, which counts the `DISPATCHER` Role and the `github_merge` Stage's Human Handoff causes.
+
 ## Context
 Work Item #183 adds prompt, tool, and storage telemetry to the existing optional orchestrator exporter.
 Its governing constraint favors readily available approximate observations over accurate fleet accounting.

@@ -59,7 +59,9 @@ _Avoid_: Parent
 
 **Started Work Item**:
 A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
-When its Issue is closed, deleted, or transferred before Omnigrex binds it, Omnigrex never binds it by itself; a human who reopens the Issue and adds its binding label again binds it.
+When its Issue is closed, or GitHub keeps answering that it is gone (as for a deleted or transferred Issue), by the time Omnigrex would bind it, Omnigrex records it as a closed Started Work Item that starts no work instead of binding it.
+It can still be bound by a human: removing its binding label and adding it again on its open, readable Issue, such as after the Issue is reopened, binds it in the Workflow it was started into, without a `started_by` check.
+A deleted Issue can never be bound that way.
 _Avoid_: Child, sub-issue, slice
 
 **`omnigrex_event`**:

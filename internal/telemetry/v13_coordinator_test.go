@@ -31,8 +31,8 @@ package telemetry
 //     successful snapshot (zero when empty) and none on a failed one.
 //   - omnigrex.coordinator.handoffs: counter, unit {handoff}, attributes
 //     cause, one of the coordinator's Human Handoff causes, and role, the
-//     Role of the Handoff's activation (DEVELOPER, REVIEWER, PLANNER),
-//     none for an activation that runs no Turn, and unknown for any other
+//     Role of the Handoff's activation (DEVELOPER, REVIEWER, PLANNER,
+//     DISPATCHER), none for an activation that runs no Turn, and unknown for any other
 //     Role. A record with an unknown cause exports nothing. It replaces
 //     omnigrex.agent_turn.budget_handoffs, which stays gone.
 //   - the operations coordinator.submit_turn, coordinator.consume_result,
@@ -78,7 +78,7 @@ var v13HandoffCauses = []repository.HandoffCause{
 }
 
 // v13Roles are the role values of the Human Handoff counter.
-var v13Roles = []string{"DEVELOPER", "REVIEWER", "PLANNER", "none", "unknown"}
+var v13Roles = []string{"DEVELOPER", "REVIEWER", "PLANNER", "DISPATCHER", "none", "unknown"}
 
 // v13ForbiddenAttributes are the attribute keys no coordinator series
 // carries (LL4: Workflow and Stage names are no metric attributes; the
