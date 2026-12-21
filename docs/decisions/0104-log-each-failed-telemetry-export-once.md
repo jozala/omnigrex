@@ -1,6 +1,6 @@
 ---
-status: proposed
-date: 2026-12-21
+status: accepted
+date: 2026-12-22
 decision-makers: [Mariusz]
 ---
 # Log each failed telemetry export once

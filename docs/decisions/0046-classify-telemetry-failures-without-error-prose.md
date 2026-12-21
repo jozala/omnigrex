@@ -31,7 +31,7 @@ An SDK-reported export failure can produce both a signal-specific boundary recor
 Returned errors, retry policy, intervals, and provider shutdown semantics remain unchanged.
 
 ## Amendments
-[Record 0104](0104-log-each-failed-telemetry-export-once.md) proposes logging each failed export once and returning a marked error, which replaces the duplicate-record and unchanged-returned-error consequences above.
+[Record 0104](0104-log-each-failed-telemetry-export-once.md) logs each failed export once and returns a marked error, which replaces the duplicate-record and unchanged-returned-error consequences above.
 It also records that newer exporters return a partial-success response as an export error.
 
 ## Links
