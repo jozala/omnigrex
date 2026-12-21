@@ -353,6 +353,9 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	case effectDeliverEvent:
 		return coordinator.deliverToSource(ctx, item, effect)
+	case effectApplyIssueState:
+		_, err := coordinator.recordIssueState(ctx, referenceOf(item))
+		return err
 	}
 	if effect.Kind != effectSubmitTurn {
 		actionContext, err := coordinator.actionContext(ctx, item, effect)

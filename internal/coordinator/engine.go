@@ -46,6 +46,12 @@ const (
 	// Source Work Item (M7-Q24, Q78), whose ID is its own ID and its value,
 	// to the source's latest Attempt, exactly once (Coordinator.deliverToSource).
 	effectDeliverEvent = "deliver_event"
+	// effectApplyIssueState applies the Issue's state again
+	// (Coordinator.applyIssueState) after a Human Handoff ended an active
+	// activation of a Stage that may close the Issue, such as a
+	// github_merge Stage, before its poll: a closure that waits for that
+	// poll (Coordinator.close) would otherwise end nothing (M7-Q78, Q12).
+	effectApplyIssueState = "apply_issue_state"
 )
 
 // The effect lists of an activation, which name its effects' idempotency
@@ -66,6 +72,9 @@ const (
 	// emits, which marks that the Stage routed in the Attempt.
 	listRoute     = "on_limit_exhausted.%s"
 	listOnHandoff = "on_handoff"
+	// listIssueState names the effect that applies the Issue's state again
+	// after a Human Handoff ended the activation that a closure waits for.
+	listIssueState = "issue_state"
 	// listOnCancel names the Workflow's on_cancel hook that the closure of
 	// an Issue queues on its cancelled Attempt's latest activation.
 	listOnCancel = "on_cancel"
@@ -121,6 +130,10 @@ type engine struct {
 	// the Work Item has none: a queued activation of another revision is
 	// stale at dequeue (Q15).
 	head string
+	// polled is set while the change records the poll of the Attempt's
+	// active evaluated activation, which reads the Issue's state itself
+	// (integration.Evaluation.SubjectClosed).
+	polled bool
 }
 
 func (engine *engine) current() *repository.Attempt { return &engine.item.Attempts[engine.attempt] }
@@ -811,7 +824,11 @@ func exhaustedDetail(stage definition.Stage, event repository.Event) string {
 // the refused Stage's on_limit_exhausted hook, if any, without its event,
 // then the Workflow's on_handoff hook queue once, in order, on the
 // activation it names (Q19), its events with to: source sent to the Source
-// Work Item (M7-Q39); and the handoff is projected.
+// Work Item (M7-Q39); and the handoff is projected. A Human Handoff that
+// ends an active activation of a Stage that may close the Issue other than
+// by its poll then queues the Issue's state to be applied again
+// (effectApplyIssueState), since a closure may wait for that poll, which no
+// longer runs.
 //
 // The Handoff records the activation it interrupts, unless its caller
 // named it: the ACTIVE one, or else the first PENDING one (V5 r1 D4). A
@@ -826,6 +843,10 @@ func exhaustedDetail(stage definition.Stage, event repository.Event) string {
 // after the skip (V5 r2 nit).
 func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition.Action) {
 	attempt := engine.current()
+	closing := ""
+	if activation, found := engine.closingActivation(); found && !engine.polled {
+		closing = activation.ID
+	}
 	handoff.Detail = bounded(handoff.Detail, repository.MaxHandoffDetail)
 	if handoff.Interrupted == "" && handoff.Occurrence == "" {
 		if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
@@ -893,6 +914,9 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			continue
 		}
 		engine.enqueueAction(handoff.Activation, listOnHandoff, position, action)
+	}
+	if closing != "" {
+		engine.enqueue(closing, listIssueState, 0, effectApplyIssueState, "")
 	}
 	engine.project()
 }

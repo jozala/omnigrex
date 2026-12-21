@@ -689,6 +689,7 @@ Otherwise the closure cancels the Attempt after `merged`: the actions of `merged
 The Stage reads the Issue on every poll and again right before it merges, so when a human closes the Issue while the Stage polls a Pull Request that is not merged, nothing is merged and the closure cancels the Attempt.
 A human who closes the Issue between that last read and the merge cannot stop the merge, which ends with `merged`.
 A human who closes the Issue and reopens it before the deferred poll runs leaves nothing to end: that poll reads the Issue open and merges.
+When a Human Handoff ends the Stage before the deferred poll runs, such as for an earlier action that failed for good, Omnigrex reads the Issue again after the Handoff, and the closure ends the Work Item, which stays in Human Handoff.
 When a read that the poll needs before it can tell the Issue closed, of the Developer App's credential, of the Definition snapshot, of the approved head, or of the Issue, fails until the deadline, the Stage hands off with `MERGE_TIMED_OUT` instead, and a closure that arrived meanwhile ends nothing: the Work Item stays in Human Handoff on the closed Issue until the Issue is reopened and closed again.
 When the poll reads the Issue closed but the read of the Pull Request then fails until the deadline, the closure cancels the Attempt without `merged` and nothing hands off, even when the Pull Request was merged.
 A poll whose merge landed but whose result was discarded, because the closure took over its claim, relies on that same read of the Pull Request.

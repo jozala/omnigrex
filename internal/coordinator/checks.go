@@ -156,7 +156,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			}
 			head = read
 		}
-		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head}
+		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head, polled: true}
 		switch {
 		case evaluation.Handoff != nil:
 			engine.handOff(repository.Handoff{Cause: evaluation.Handoff.Cause, Activation: activation.ID, Detail: evaluation.Handoff.Detail}, nil)
