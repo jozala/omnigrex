@@ -236,6 +236,18 @@ func TestAPIClientClassifiesGitHubFailures(t *testing.T) {
 			},
 		},
 		{
+			name:    "rate limit named in a 403 without its headers",
+			status:  http.StatusForbidden,
+			message: "API rate limit exceeded for installation ID 7.",
+			assertions: func(t *testing.T, err error) {
+				var target *githubapi.RateLimitError
+				var permission *githubapi.PermissionError
+				if !errors.As(err, &target) || errors.As(err, &permission) || !target.Transient() {
+					t.Errorf("error = %T %#v, want a transient 403 RateLimitError", err, err)
+				}
+			},
+		},
+		{
 			name:   "too many requests",
 			status: http.StatusTooManyRequests,
 			assertions: func(t *testing.T, err error) {
