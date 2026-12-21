@@ -138,6 +138,10 @@ Every delivered input must be assessed before a Role completes work, and unresol
 Assessment effects, including confirmation invalidation, are bound to their exact reservation; identical historical content from another operation is not recovery proof.
 Human-facing references do not replace internal reconciliation identities.
 
+## Agent plan reads
+
+Developer, Reviewer, Planner, and Dispatcher can call the read tool `get_plan`, which returns the Work Item's plan revisions and the [Pinned plans](repository-configuration.md#pinned-plans-and-get_plan) it was started under.
+
 ## `omnigrex image-maintenance`
 
 Bounded, read-only native image protection inventory for Microsandbox deployments.

@@ -39,8 +39,9 @@ A Workflow Stage names the Profile of its Turns; the coordinator reads it at the
 Several Profiles may share a Role, and each Stage names one of them.
 A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md) or the `planning` Stage of the [new-Issue planning](../repository-owners/new-issue-planning.md) template.
 A Dispatcher Profile serves a Stage whose outcomes are of kind `done`, `needs_human_input`, or `blocked`, and manages Work Items on the human's behalf by [starting Work Items](#started-work-items) with `create_work_item` and reading their state with [`list_work_items`](#reading-started-work-items).
-Its Role Policy holds `get_issue`, `list_issue_comments`, `comment_on_issue`, `create_work_item`, `list_work_items`, `complete_stage`, and the clarification tools, and no repository write or Change Proposal tool; it edits no files and discards its workspace.
+Its Role Policy holds `get_issue`, `list_issue_comments`, `comment_on_issue`, `create_work_item`, `list_work_items`, `complete_stage`, `get_plan`, and the clarification tools, and no repository write or Change Proposal tool; it edits no files and discards its workspace.
 Only the Dispatcher holds `create_work_item`.
+Every Role holds [`get_plan`](#pinned-plans-and-get_plan), which reads the Work Item's plan revisions and the plans it was started under.
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition with the rules of its labels and [state indicators](#state-indicators), and every Agent Profile, whether or not a Stage names it.
 A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
@@ -234,6 +235,29 @@ When any of them is open, Omnigrex comments on the closed Issue with a link to e
 A Started Work Item counts as open unless Omnigrex recorded its Issue closed.
 Each closure posts one such comment; with none open, it posts nothing.
 The comment is presentation only: when GitHub refuses it, such as on a locked Issue, Omnigrex logs the failure and moves nothing to Human Handoff.
+
+### Pinned plans and `get_plan`
+
+A Started Work Item references, from its creation, the plans it was started under: its Pinned plans.
+When `create_work_item` creates the Issue of a Started Work Item, the Work Item pins the Source Work Item's current plan, which is its latest [plan revision](#other-definition-rules), if it has one, and every plan the Source Work Item pinned, up to the Work Item that no Dispatcher started, at the revisions the Source Work Item pinned.
+A Source Work Item without a plan of its own passes its Pinned plans on unchanged, so a Work Item nested under a Dispatcher-only Workflow still reads the milestone plan above it.
+Each call that may create the Issue records the pins as they stand for that call before it creates anything, so a call again of a key whose earlier call created no Issue, for example after a GitHub failure or a refusal, pins the plans as they stand for the call again, also after the source replanned.
+Once Omnigrex records the Issue, the pins never change: a later plan revision of a source, such as after `/omnigrex replan`, never moves an existing pin, and only the Work Items created after it pin the newer revision.
+When a call was cut off after GitHub created the Issue, the pins are those of the latest call: the effect worker that completes the Started Work Item keeps them, and a call again that finds the Issue by its marker, since Omnigrex cannot tell which call created it, records its own.
+A pin is a reference to the revision that Omnigrex already keeps with its declaration, so nothing is copied into the new Issue.
+
+Every Role's agent reads them with the read tool `get_plan`:
+
+| Call | Returns |
+| --- | --- |
+| No arguments | An index of the Work Item's own plan revisions, newest first, with its current plan marked `current`, and of its Pinned plans, nearest source first, each numbered by its `level` from 1; every entry names its Issue, its revision, such as `P2`, and the default-branch commit its Planner's Turn investigated. The answer also holds the text of the Work Item's current plan, or a note when it has no plan of its own. |
+| `level` | The text of one Pinned plan, `1` for the nearest pinned plan, as the index numbers it; a source without a plan of its own pins nothing and has no level |
+| `revision` | The text of one of the Work Item's own revisions, named as the index names it, such as `P1` |
+
+A call returns one plan at most: a call with both `level` and `revision` is refused, and one that names a plan the Work Item does not hold returns no plan and says what the Work Item holds.
+The texts are the Stage outputs as declared, without the deployment's credentials, as Omnigrex publishes them by default.
+A plan is Omnigrex-authored text: the built-in Role guidance treats it as context unless the Stage instructions name it as the requirement, so a Stage that must follow its source's plan says so, for example "Implement the slice of the milestone plan that `get_plan` returns at level 1".
+Plan revisions and pins are kept as long as their Work Item's records, also after the Issues are closed; Omnigrex has no plan-specific retention.
 
 ## Outcome guidance and published output
 

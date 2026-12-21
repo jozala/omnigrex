@@ -93,8 +93,8 @@ func GrantScope(now time.Time, roleID role.ID) Scope {
 
 // Policies is the Role Policy of the gateway fixtures, which serve the tool
 // set of Capabilities: the built-in Role Policy with the clarification group
-// for every Role, and without complete_stage, which only the configurable
-// coordinator's Turn ports serve and its own tests cover. The built-in Role
+// for every Role, and without complete_stage and get_plan, which only the
+// configurable coordinator's Turn ports serve and their own tests cover. The built-in Role
 // Policy grants the clarification group to the Developer and the Reviewer
 // only.
 func Policies() role.PolicyCatalog {
@@ -103,7 +103,7 @@ func Policies() role.PolicyCatalog {
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
 		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool {
-			return tool == "complete_stage" || slices.Contains(clarificationTools(), tool)
+			return tool == "complete_stage" || tool == "get_plan" || slices.Contains(clarificationTools(), tool)
 		})
 		policy.MCPTools = append(clarificationTools(), tools...)
 		policies = append(policies, policy)
@@ -132,15 +132,15 @@ func BuiltinRoleGrant(roleID role.ID) []string {
 
 // ProductionRoleGrant is the explicit grant of every tool that the built-in
 // Role Policy grants roleID in production, which these fixtures serve:
-// without complete_stage, create_work_item, and list_work_items, which only
-// the configurable coordinator's Turn ports serve.
+// without complete_stage, create_work_item, get_plan, and list_work_items,
+// which only the configurable coordinator's Turn ports serve.
 func ProductionRoleGrant(roleID role.ID) []string {
 	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
 	if !ok {
 		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
 	}
 	return slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool {
-		return tool == "complete_stage" || tool == "create_work_item" || tool == "list_work_items"
+		return tool == "complete_stage" || tool == "create_work_item" || tool == "get_plan" || tool == "list_work_items"
 	})
 }
 

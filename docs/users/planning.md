@@ -23,6 +23,9 @@ Write your feedback as a comment, or edit the plan in the description, then comm
 You can also put the feedback in the same comment, on the lines after `/omnigrex replan`.
 The Planner reads the current Issue, its description and its newest comments that fit 16,000 characters, and can read older ones with `list_issue_comments`; it replaces the description with its new plan.
 A new plan overwrites the description, including any edit you made to it while the Planner worked.
+Each plan is also kept as a plan revision, P1, P2, and so on, which the Work Item's agents read with `get_plan`.
+If your repository configures a Workflow that starts Work Items from this one, each started Work Item keeps reading the plan revision that was current when its Issue was created, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
+A replan updates this Work Item's own plan, and the Work Items whose Issues are created after it pin the new revision.
 The Planner may plan five times per Attempt, the first plan and four replans; the next `/omnigrex replan` moves the Work Item to [Human Handoff](human-handoffs.md).
 
 Replan only before `/omnigrex implement`.

@@ -67,6 +67,12 @@ Its Issue is shown as a GitHub sub-issue of its Source Work Item's Issue; that i
 Closing its Source Work Item's Issue leaves it open, and its Work Item continues.
 _Avoid_: Child, sub-issue, slice
 
+**Pinned plan**:
+A plan revision of a Source Work Item, or of one higher in the chain, that a Started Work Item references from its creation.
+When a Dispatcher starts a Work Item, Omnigrex pins the source's current plan, if any, and every plan the source pinned, at the revisions the source pinned; a later revision of a source never changes an existing pin, and nothing is copied.
+Every Role reads its Work Item's own plan revisions and its Pinned plans through `get_plan`.
+_Avoid_: Copied plan, plan version
+
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.

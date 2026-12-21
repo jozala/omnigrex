@@ -81,7 +81,7 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	}
 	wantRejected("moving a retirement", changeTrigger, update("S1", `settled_at = now()`))
 	calledAgain := reserved.Add(4 * time.Hour)
-	if got, err := links.Call(t.Context(), source.ID, "S1", calledAgain); err != nil || got.Settled != "" || !got.Called.Equal(calledAgain) {
+	if got, err := links.Call(t.Context(), source.ID, "S1", calledAgain, nil); err != nil || got.Settled != "" || !got.Called.Equal(calledAgain) {
 		t.Fatalf("Call() of a retired key = (%+v, %v), want its call to end the retirement", got, err)
 	}
 	wantRejected("moving a call back", changeTrigger, update("S1", `called_at = called_at - interval '1 second'`))

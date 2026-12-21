@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -69,9 +70,13 @@ const (
 // the integration's reference to it once its subject exists, empty until
 // then. Settled and SettledAt are why and when the link stopped needing a
 // binding, and Linked the state of its linking comment, empty until then.
-// A link records its Started Work Item once, a final settlement once, and
-// its linking comment's state once, and a Work Item has at most one source
-// (M7-Q14, Q71).
+// Pins are the Pinned plans of the Started Work Item, nearest source first,
+// nil for none (M7-Q34, Q42): those of the latest call that may create its
+// subject, recorded with the reservation and replaced by each call again
+// before it creates anything, and never changed once the link records its
+// Started Work Item. A link records its Started Work Item once, a final
+// settlement once, and its linking comment's state once, and a Work Item
+// has at most one source (M7-Q14, Q71).
 type StartedWorkItem struct {
 	Source, Key, Workflow, Title, Content string
 	DependsOn                             []string
@@ -81,6 +86,17 @@ type StartedWorkItem struct {
 	Settled                               StartSettlement
 	SettledAt                             time.Time
 	Linked                                StartLink
+	Pins                                  []PlanPin
+}
+
+// PlanPin is a Pinned plan (M7-Q34, Q42): the plan revision Revision,
+// counted from 1 as P1, P2, and so on (M6-Q6), of the Work Item WorkItem,
+// which a Started Work Item references from its creation. It copies
+// nothing: the plan's text, commit, and Issue are read from the pinned Work
+// Item's records, which are kept as long as the Work Item's (M7-Q35).
+type PlanPin struct {
+	WorkItem string
+	Revision int
 }
 
 // Started reports whether the link records its Started Work Item.
@@ -104,7 +120,8 @@ func (link StartedWorkItem) Fits(settlement StartSettlement) bool {
 type StartedWorkItems interface {
 	// Reserve records link, which records no Started Work Item, no
 	// settlement, and no linking comment yet, and whose Called is its
-	// Reserved or zero for it, as the Source Work Item's link of its key,
+	// Reserved or zero for it, with its Pins, as the Source Work Item's
+	// link of its key,
 	// unless the source already holds a link of that key, which it returns
 	// unchanged with reserved false. A new link is reserved only while the
 	// source holds fewer than limit links into the link's Workflow;
@@ -117,11 +134,13 @@ type StartedWorkItems interface {
 	// unknown link is ErrInvalid or ErrNotFound.
 	Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (StartedWorkItem, error)
 	// Call records at, unless it is earlier, as the latest call of the
-	// source's link of key that may create its subject and ends the link's
-	// retirement, in one write, before the call creates anything, and
-	// returns the link. A link that records its Started Work Item is
-	// returned unchanged. An unknown link is ErrNotFound.
-	Call(ctx context.Context, source, key string, at time.Time) (StartedWorkItem, error)
+	// source's link of key that may create its subject, with pins as the
+	// link's Pins, and ends the link's retirement, in one write, before the
+	// call creates anything, and returns the link. A call earlier than the
+	// latest one changes no Pins. A link that records its Started Work
+	// Item is returned unchanged. An unknown link is ErrNotFound, and
+	// invalid pins ErrInvalid.
+	Call(ctx context.Context, source, key string, at time.Time, pins []PlanPin) (StartedWorkItem, error)
 	// Get returns the source's link of key, or ErrNotFound.
 	Get(ctx context.Context, source, key string) (StartedWorkItem, error)
 	// List returns every link of the source, the one reserved last first
@@ -172,6 +191,27 @@ func ValidateStartedWorkItem(link StartedWorkItem) error {
 		return invalid("a Started Work Item link records when it was settled, BOUND or CLOSED with its Started Work Item, RETIRED without it")
 	case link.Linked != "" && (link.Linked != StartLinked && link.Linked != StartUnlinkable || !link.Started()):
 		return invalid("a Started Work Item link records its linking comment as POSTED or ABANDONED, and only with its Started Work Item")
+	case !validPins(link):
+		return invalid("a Started Work Item link pins plan revisions numbered from 1 of distinct Work Items other than itself")
+	}
+	return nil
+}
+
+// validPins reports whether the Pins of link are valid (ValidatePlanPins)
+// and name another Work Item than the Started Work Item.
+func validPins(link StartedWorkItem) bool {
+	return ValidatePlanPins(link.Pins) == nil && !slices.ContainsFunc(link.Pins, func(pin PlanPin) bool { return pin.WorkItem == link.WorkItem })
+}
+
+// ValidatePlanPins checks that pins name each a plan revision, numbered
+// from 1, of a Work Item, and no Work Item twice.
+func ValidatePlanPins(pins []PlanPin) error {
+	seen := make(map[string]bool, len(pins))
+	for _, pin := range pins {
+		if pin.WorkItem == "" || len(pin.WorkItem) > 256 || pin.Revision < 1 || seen[pin.WorkItem] {
+			return invalid("Pinned plans name plan revisions numbered from 1 of distinct Work Items")
+		}
+		seen[pin.WorkItem] = true
 	}
 	return nil
 }

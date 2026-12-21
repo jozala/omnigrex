@@ -56,8 +56,8 @@ func (links *calledLinks) Get(ctx context.Context, source, key string) (reposito
 	return links.StartedWorkItems.Get(ctx, source, key)
 }
 
-func (links *calledLinks) Call(ctx context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
-	link, err := links.StartedWorkItems.Call(ctx, source, key, at)
+func (links *calledLinks) Call(ctx context.Context, source, key string, at time.Time, pins []repository.PlanPin) (repository.StartedWorkItem, error) {
+	link, err := links.StartedWorkItems.Call(ctx, source, key, at, pins)
 	links.mutex.Lock()
 	onCall := links.onCall
 	links.mutex.Unlock()
