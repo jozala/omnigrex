@@ -88,8 +88,9 @@ func (client *APIClient) CommitsBehind(ctx context.Context, installationToken, o
 		Status   string `json:"status"`
 		BehindBy *int   `json:"behind_by"`
 	}
-	// One commit per page keeps the response small: behind_by counts every
-	// commit regardless.
+	// per_page=1 lists at most one of the compared commits, while behind_by
+	// still counts every one; the response also lists the changed files,
+	// which no query parameter limits.
 	path := fmt.Sprintf("/repos/%s/%s/compare/%s...%s?per_page=1", url.PathEscape(owner), url.PathEscape(repository), escapeRef(base), head)
 	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &comparison); err != nil {
 		return 0, err

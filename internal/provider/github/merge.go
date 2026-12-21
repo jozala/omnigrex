@@ -33,8 +33,8 @@ const (
 // then waits, polling, until GitHub has computed the Pull Request's
 // mergeability; one that conflicts is conflicted, and so is one that the
 // comparison of its base branch with the approved head finds behind a base
-// branch that requires up-to-date branches or whose policy cannot be read.
-// Otherwise it merges.
+// branch that requires up-to-date branches. A comparison or policy read
+// that can never succeed hands off with MERGE_REFUSED. Otherwise it merges.
 //
 // It reads the Work Item's Issue first. For an Issue that is closed, which
 // the merge of a Change Proposal that references it closes, it merges
@@ -156,24 +156,37 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	// Behind is decided from the base branch and the approved head
 	// themselves, whatever mergeable_state says: GitHub may report blocked,
 	// or merge past a strict policy that a bypass covers. A behind head on a
-	// base that requires up-to-date branches, or whose policy can never be
-	// read, is conflicted, since a needless resolution is safe and a merge
-	// of an untested behind head is not. A policy read that failed for now
-	// waits for the next poll.
+	// base that requires up-to-date branches is conflicted. A comparison or
+	// policy read that failed for now waits for the next poll, and one that
+	// can never succeed hands off with MERGE_REFUSED (M7-Q25).
+	base := Sanitize(association.BaseRef)
 	behind, err := github.CommitsBehind(ctx, credential, target.Owner, target.Name, association.BaseRef, approved)
-	if err != nil {
-		return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, Sanitize(association.BaseRef)), err)
+	switch {
+	case err != nil && retryable(err):
+		return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, base), err)
+	case err != nil:
+		return evaluation.handOff(repository.HandoffMergeRefused,
+			fmt.Sprintf("GitHub refused the comparison of %s at %s with %s, which tells whether it is behind: %s", number, approved, base, refusal(err)))
 	}
 	if behind > 0 {
 		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
-		switch {
-		case slices.ContainsFunc(inventory.Failures, transientFailure):
-			return evaluation.wait("the branch policy of "+Sanitize(association.BaseRef), nil)
-		case len(inventory.Failures) > 0:
-			return evaluation.decide(mergeOutcomeConflicted, fmt.Sprintf("%s at %s is behind %s, whose branch policy could not be read to tell whether it requires branches to be up to date: merge %s into %s.",
-				number, approved, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef)))
-		case inventory.UpToDate:
+		// A read that found the requirement decides, whatever another
+		// read of the policy failed with.
+		if inventory.UpToDate {
 			return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, approved, association))
+		}
+		failures := make([]error, 0, len(inventory.Failures))
+		for _, failure := range inventory.Failures {
+			failures = append(failures, failure.Err)
+		}
+		lasting := slices.IndexFunc(failures, func(err error) bool { return err != nil && !retryable(err) })
+		switch {
+		case lasting >= 0:
+			return evaluation.handOff(repository.HandoffMergeRefused,
+				fmt.Sprintf("%s at %s is behind %s, whose branch policy GitHub refused to read, so whether it requires branches to be up to date is unknown: %s",
+					number, approved, base, refusal(failures[lasting])))
+		case len(failures) > 0:
+			return evaluation.wait("the branch policy of "+base, errors.Join(failures...))
 		}
 	}
 	closed, err := provider.issueClosed(ctx, credential, subject)
@@ -239,14 +252,23 @@ func retryable(err error) bool {
 	return !githubapi.ExtractSafeErrorMetadata(err).Permanent
 }
 
-// transientFailure reports a failed read of a branch policy that a later
-// read may succeed at: a server error, a rate limit, or a timeout.
-func transientFailure(failure githubapi.CIEvidenceFailure) bool {
-	switch failure.Code {
-	case "transient", "rate_limited", "deadline_exceeded":
-		return true
+// refusal describes a GitHub failure for a Handoff detail: its status and
+// sanitized message, or, for a failure without a response, its sanitized
+// text.
+func refusal(err error) string {
+	var permission *githubapi.PermissionError
+	var rateLimit *githubapi.RateLimitError
+	var apiError *githubapi.APIError
+	switch {
+	case errors.As(err, &permission) && permission.APIError != nil:
+		apiError = permission.APIError
+	case errors.As(err, &rateLimit) && rateLimit.APIError != nil:
+		apiError = rateLimit.APIError
+	case errors.As(err, &apiError):
+	default:
+		return Sanitize(err.Error())
 	}
-	return false
+	return fmt.Sprintf("HTTP %d %s", apiError.StatusCode, Sanitize(apiError.Message))
 }
 
 // mergeRaces are the messages of GitHub's 405 refusals of a merge that a
@@ -333,12 +355,18 @@ func (evaluation mergeEvaluation) decide(outcome, summary string) integration.Ev
 // unavailable names failed with failure; once the deadline has passed, it
 // hands off with cause MERGE_TIMED_OUT.
 func (evaluation mergeEvaluation) wait(unavailable string, failure error) integration.Evaluation {
+	detail := fmt.Sprintf("GitHub did not compute whether the Change Proposal can merge within %s.", evaluation.stage.Deadline())
+	if unavailable != "" {
+		detail = fmt.Sprintf("The Change Proposal could not be merged within %s: the read of %s was unavailable.", evaluation.stage.Deadline(), unavailable)
+	}
+	return evaluation.waitOr(detail, failure)
+}
+
+// waitOr waits for the next poll, or, once the deadline has passed, hands
+// off with cause MERGE_TIMED_OUT and detail.
+func (evaluation mergeEvaluation) waitOr(detail string, failure error) integration.Evaluation {
 	request := evaluation.request
 	if !request.Now().Before(request.Deadline) {
-		detail := fmt.Sprintf("GitHub did not compute whether the Change Proposal can merge within %s.", evaluation.stage.Deadline())
-		if unavailable != "" {
-			detail = fmt.Sprintf("The Change Proposal could not be merged within %s: the read of %s was unavailable.", evaluation.stage.Deadline(), unavailable)
-		}
 		decided := evaluation.handOff(repository.HandoffMergeTimedOut, detail)
 		decided.Failure = failure
 		return decided
@@ -368,8 +396,8 @@ func (evaluation mergeEvaluation) refused(number string, association PullRequest
 	case retryable(err):
 		return evaluation.wait("the merge of "+number, err)
 	case errors.As(err, &apiError) && raced(apiError):
-		// GitHub's message names the refusal in a MERGE_TIMED_OUT detail.
-		return evaluation.wait(fmt.Sprintf("the merge of %s, which GitHub refused (%s),", number, Sanitize(apiError.Message)), err)
+		return evaluation.waitOr(fmt.Sprintf("The Change Proposal could not be merged within %s: GitHub kept refusing the merge of %s (%s).",
+			evaluation.stage.Deadline(), number, Sanitize(apiError.Message)), err)
 	case errors.As(err, &apiError) && outOfDate(apiError):
 		return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, evaluation.head, association))
 	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusConflict:

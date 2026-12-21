@@ -56,6 +56,9 @@ type CIUnresolvedRule struct {
 type CIEvidenceFailure struct {
 	Operation string `json:"operation"`
 	Code      string `json:"code"`
+	// Err is the failure that Code classifies, for a caller that decides
+	// from it, such as whether a retry may cure it; it is never encoded.
+	Err error `json:"-"`
 }
 
 // CIInventory is what a branch requires of the checks of a Pull Request
@@ -142,7 +145,7 @@ func evidenceFailure(operation string, err error) CIEvidenceFailure {
 	case errors.Is(err, ErrInvalidAPIResponse):
 		code = "inconsistent_response"
 	}
-	return CIEvidenceFailure{Operation: operation, Code: code}
+	return CIEvidenceFailure{Operation: operation, Code: code, Err: err}
 }
 
 // ciArray reads the full collection with a finite safety bound. Continuations
