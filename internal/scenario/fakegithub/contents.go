@@ -24,7 +24,7 @@ func (server *Server) CommitMessage(sha string) (string, bool) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	written := server.commits[sha]
-	if written == nil || written.message == "" {
+	if written == nil || !written.app {
 		return "", false
 	}
 	return written.message, true
@@ -112,7 +112,7 @@ func (server *Server) writeContentsAsApp(call *request, path string) (int, any, 
 	if err != nil {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub: %v", err)
 	}
-	server.commits[head].message = input.Message
+	server.commits[head].message, server.commits[head].app = input.Message, true
 	server.advanceBranch(call.actor, branch, head, "push")
 	call.details = map[string]string{"branch": branch, "path": path, "message": input.Message}
 	status := http.StatusCreated

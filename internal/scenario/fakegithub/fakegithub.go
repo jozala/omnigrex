@@ -342,7 +342,10 @@ type Server struct {
 	mergeability map[int]mergeability
 	// headLags are the stale heads that reads of a Pull Request by number
 	// still report after its head moved (LagPullRequestHead).
-	headLags    map[int]*headLag
+	headLags map[int]*headLag
+	// listLags are the stale heads that lists of Pull Requests still
+	// report after a head moved (LagPullRequestListHead).
+	listLags    map[int]*headLag
 	checkRuns   []*checkRun
 	checkSuites []*checkSuite
 	activities  []*activity
@@ -377,7 +380,7 @@ func New(config Config) (*Server, error) {
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 		protections: map[string][]RequiredCheck{},
-		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{}, headLags: map[int]*headLag{},
+		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{}, headLags: map[int]*headLag{}, listLags: map[int]*headLag{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {

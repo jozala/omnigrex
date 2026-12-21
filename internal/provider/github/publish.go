@@ -95,6 +95,12 @@ func sidePullRequestLinkOperation(number int64) string {
 // PUBLISH_TIMED_OUT.
 func (provider *Integration) evaluatePublish(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) integration.Evaluation {
 	evaluation := publishEvaluation{request: request, stage: stage}
+	// The state is decoded first, so that every evaluation, even one that
+	// waits for a read the coordinator could not make, records the head the
+	// activation pushed again rather than clearing it from Publication.Pushed.
+	if err := json.Unmarshal(orEmpty(request.State), &evaluation.state); err != nil {
+		return evaluation.handOff("The publication state of the activation is not the GitHub provider's.")
+	}
 	if request.Unread != 0 {
 		unread := "the plan to publish"
 		if request.Unread == integration.UnreadDefinitionSnapshot {
@@ -105,9 +111,6 @@ func (provider *Integration) evaluatePublish(ctx context.Context, request integr
 	subject, err := DecodeSubject(request.WorkItem.Subject)
 	if err != nil {
 		return evaluation.handOff("The Subject of the Work Item is not a GitHub Issue.")
-	}
-	if err := json.Unmarshal(orEmpty(request.State), &evaluation.state); err != nil {
-		return evaluation.handOff("The publication state of the activation is not the GitHub provider's.")
 	}
 	evaluation.subject = subject
 	credential, err := provider.credential(ctx, subject.Repository)
@@ -195,7 +198,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		if open.Base.Ref != defaultBranch.Name {
 			return stop(evaluation.handOff(fmt.Sprintf("The Side Pull Request #%d targets %s instead of the default branch %s.", open.Number, Sanitize(open.Base.Ref), Sanitize(defaultBranch.Name))))
 		}
-		if decided := provider.verifyOwnHead(ctx, evaluation, credential, open, defaultBranch.CommitSHA, path, text); decided != nil {
+		if decided := provider.verifyOwnHead(ctx, evaluation, credential, open, defaultBranch.CommitSHA, path, message, text); decided != nil {
 			return stop(*decided)
 		}
 		written, decided := provider.commitPlan(ctx, evaluation, credential, branch, open.Head.SHA, path, message, text)
@@ -225,7 +228,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		}
 		if err := github.CreateBranch(ctx, credential, target.Owner, target.Name, branch, defaultBranch.CommitSHA); err != nil {
 			if githubapi.BranchExists(err) {
-				return stop(evaluation.wait("the branch "+branch, err))
+				return stop(provider.existingBranch(ctx, evaluation, credential, branch, err))
 			}
 			return stop(evaluation.waitOrRefused("the creation of the branch "+branch, err))
 		}
@@ -259,6 +262,26 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		return stop(evaluation.waitOrRefused("the comment that links the Side Pull Request", err))
 	}
 	return state, nil
+}
+
+// existingBranch is the evaluation after GitHub refused to create branch
+// because a reference exists, err: a branch of that name, which a
+// concurrent poll may have created, waits for the next poll, which finds
+// its Side Pull Request open or creates the branch again; with no such
+// branch, the name conflicts with another branch, which git cannot hold
+// beside it, such as omnigrex/publish or omnigrex/publish/issue-<number>,
+// and it hands off.
+func (provider *Integration) existingBranch(ctx context.Context, evaluation publishEvaluation, credential, branch string, err error) integration.Evaluation {
+	target := evaluation.subject.Repository
+	_, read := provider.config.GitHub.ResolveBranchHead(ctx, credential, target.Owner, target.Name, branch)
+	switch {
+	case read == nil:
+		return evaluation.wait("the branch "+branch, err)
+	case NotFound(read):
+		return evaluation.handOff(fmt.Sprintf("GitHub refused to create the branch %s of the Stage %s because another branch's name conflicts with it, such as a branch named by a prefix of it, "+
+			"which git cannot hold beside it. Rename or delete that branch and resume.", branch, evaluation.stage.Name()))
+	}
+	return evaluation.waitOrRefused("the branch "+branch, read)
 }
 
 // openSidePullRequest returns the open Side Pull Request of branch, which
@@ -298,16 +321,24 @@ func (provider *Integration) openSidePullRequest(ctx context.Context, evaluation
 
 // verifyOwnHead returns nil when the Stage may build on the head of its
 // open Side Pull Request, or the evaluation that hands off instead: the
-// Stage builds on, waits for, and merges only what its own activations
-// pushed (M7-Q54). The head is the Stage's own when an activation of the
-// Stage recorded it (integration.Publication.Pushed). A head whose
-// recording a lost response prevented is the Stage's own write when it is
-// one commit that adds or modifies only path, which holds text, on a single
-// parent that the Stage recorded or that the default branch, at
-// defaultHead, holds, as the commit that a branch created from the default
-// branch starts from. Who authored the commit decides nothing, since
-// whoever creates a commit asserts its author.
-func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publishEvaluation, credential string, open *githubapi.PullRequest, defaultHead, path string, text []byte) *integration.Evaluation {
+// Stage builds on, waits for, and merges only heads that its activations
+// recorded (M7-Q54), and a head of the exact shape and message of its own
+// write whose response GitHub lost. The head is the Stage's own when an
+// activation of the Stage recorded it (integration.Publication.Pushed).
+// Any other head is accepted only as such a lost write: one commit, with
+// message exactly, on a single parent that the Stage recorded or that the
+// default branch, at defaultHead, holds, as the commit that a branch
+// created from the default branch starts from, that adds or modifies only
+// path, which holds text.
+//
+// The rule cannot tell that write from a human's commit of the same shape
+// and message, so it accepts either, whoever pushed it: GitHub documents
+// that it signs a commit that an App makes through the API, but not whom it
+// records as that commit's committer, and a commit's author is whatever its
+// creator asserts, so neither its verification nor its author proves that
+// the Developer App wrote it. Such a commit carries only the plan and the
+// Stage's message onto the default branch (M7-Q74).
+func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publishEvaluation, credential string, open *githubapi.PullRequest, defaultHead, path, message string, text []byte) *integration.Evaluation {
 	target, github, head, pushed := evaluation.subject.Repository, provider.config.GitHub, open.Head.SHA, evaluation.request.Publication.Pushed
 	if slices.Contains(pushed, head) {
 		return nil
@@ -327,6 +358,9 @@ func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publi
 	}
 	if len(commit.Parents) != 1 {
 		return refuse("it is not one commit on a single parent")
+	}
+	if commit.Message != message {
+		return refuse("its commit message is not the Stage's message")
 	}
 	if len(commit.Files) != 1 || commit.Files[0].Filename != path ||
 		commit.Files[0].Status != githubapi.PullRequestFileAdded && commit.Files[0].Status != githubapi.PullRequestFileModified {
@@ -361,7 +395,10 @@ func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publi
 // pushed onto the branch meanwhile, hands off: the Stage never builds on
 // what it did not push. One that GitHub put on another head the Stage
 // pushed, as a list of Pull Requests that GitHub had not yet updated with
-// the head of the branch may leave it, is the Stage's own.
+// the head of the branch may leave it for a new file, is the Stage's own;
+// for a file it replaces, GitHub refuses such a write with 409 instead,
+// since the file it names is not the branch's, and the next poll tries
+// again.
 func (provider *Integration) commitPlan(ctx context.Context, evaluation publishEvaluation, credential, branch, parent, path, message string, text []byte) (githubapi.WrittenFile, *integration.Evaluation) {
 	target, github := evaluation.subject.Repository, provider.config.GitHub
 	held, err := fileAt(ctx, github, credential, target, path, parent)
@@ -377,7 +414,16 @@ func (provider *Integration) commitPlan(ctx context.Context, evaluation publishE
 		write.BlobSHA = githubapi.BlobSHA(held)
 	}
 	written, err := github.WriteRepositoryFile(ctx, credential, target.Owner, target.Name, write)
-	if err != nil {
+	var apiError *githubapi.APIError
+	switch {
+	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusConflict:
+		// The file at the head of the branch is not the one at parent, as
+		// when a list of Pull Requests that GitHub had not yet updated
+		// reported an earlier head: the next poll lists the Side Pull
+		// Request and verifies its head again.
+		decided := evaluation.wait(fmt.Sprintf("the write of %s onto the branch %s, whose head is not %s", Sanitize(path), branch, parent), err)
+		return githubapi.WrittenFile{}, &decided
+	case err != nil:
 		decided := evaluation.waitOrRefused(fmt.Sprintf("the write of %s onto the branch %s", Sanitize(path), branch), err)
 		return githubapi.WrittenFile{}, &decided
 	}

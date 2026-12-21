@@ -38,6 +38,12 @@ const (
 // {issue}.
 var placeholder = regexp.MustCompile(`\{[^{}]*\}`)
 
+// closingReference is a GitHub closing keyword followed by an Issue
+// reference, #N, owner/repository#N, or an Issue or Pull Request URL,
+// which closes that Issue when a commit with it reaches the default branch,
+// as a Side Pull Request's commit does.
+var closingReference = regexp.MustCompile(`(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s*(#\d|[\w.-]+/[\w.-]+#\d|https?://\S+/(issues|pull)/\d)`)
+
 // PublishSettings are the settings of a repository_publish Stage (M7-Q43,
 // Q54), which its kind configures and a Stage holds: the Omnigrex-held plan
 // it publishes, definition.DocumentPlan or definition.DocumentPinnedPlan,
@@ -190,6 +196,10 @@ func init() {
 			}
 			if strings.TrimSpace(message) == "" {
 				return fmt.Errorf("Stage %s: the message is blank", stage.Name())
+			}
+			if reference := closingReference.FindString(message); reference != "" {
+				return fmt.Errorf("Stage %s: the message %q holds the closing reference %q, which would close that Issue when the plan reaches the default branch; reword it, such as \"Add the plan for #{issue}\"",
+					stage.Name(), settings.Message, reference)
 			}
 			if merge := settings.Merge; merge != nil && (merge.Deadline < MinChecksDeadline || merge.Deadline > MaxChecksDeadline || merge.Deadline%time.Second != 0) {
 				return fmt.Errorf("Stage %s: the merge deadline %s is not whole seconds from %s to %s", stage.Name(), merge.Deadline, MinChecksDeadline, MaxChecksDeadline)

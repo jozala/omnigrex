@@ -45,3 +45,43 @@ func TestALaggedPullRequestHeadIsReportedForTheReadsAfterAPush(t *testing.T) {
 		t.Errorf("a read after the lag = %s, want the moved head %s", got, moved)
 	}
 }
+
+// A list of Pull Requests may lag too: a lag of the list holds for the
+// lists after the head moved only, as many as the scenario set, and leaves
+// the single Pull Request endpoint current.
+func TestALaggedPullRequestListReportsTheStaleHead(t *testing.T) {
+	fixture := newFixture(t)
+	opened, head := openPullRequest(fixture)
+	bob := fixture.fake.AddUser("bob", fakegithub.Write)
+	list := func() string {
+		var answer []pullHead
+		fixture.call(http.MethodGet, path("/pulls?head="+owner+":omnigrex/issue-1"), nil, &answer)
+		if len(answer) != 1 {
+			t.Fatalf("listed %d Pull Requests, want one", len(answer))
+		}
+		return answer[0].Head.SHA
+	}
+	single := func() string {
+		var answer pullHead
+		fixture.call(http.MethodGet, path("/pulls/2"), nil, &answer)
+		return answer.Head.SHA
+	}
+	if err := fixture.fake.LagPullRequestListHead(opened.Number, 0); err == nil {
+		t.Error("LagPullRequestListHead() of no reads succeeded")
+	}
+	fixture.must(fixture.fake.LagPullRequestListHead(opened.Number, 1))
+	if got := list(); got != head {
+		t.Errorf("a list before the head moved = %s, want the head %s", got, head)
+	}
+	moved, err := fixture.fake.PushBranch(bob, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets // moved\n"})
+	fixture.must(err)
+	if got := single(); got != moved {
+		t.Errorf("the single Pull Request after the push = %s, want the moved head %s", got, moved)
+	}
+	if got := list(); got != head {
+		t.Errorf("the list after the push = %s, want the stale head %s", got, head)
+	}
+	if got := list(); got != moved {
+		t.Errorf("a list after the lag = %s, want the moved head %s", got, moved)
+	}
+}

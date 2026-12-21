@@ -228,12 +228,12 @@ func TestAPIClientOpensASidePullRequestWithoutAClosingReference(t *testing.T) {
 	}
 }
 
-// A repository_publish Stage reads a commit's parents and the files it
-// changes, renames with the path they came from, to tell its own lost
+// A repository_publish Stage reads a commit's message, its parents, and
+// the files it changes, renames with the path they came from, to tell its own lost
 // write from someone else's commit (M7-Q54); a response that is not the
 // commit asked for, or that names a rename without its source, is invalid.
 func TestAPIClientReadsACommitWithItsParentsAndChangedFiles(t *testing.T) {
-	answer := fmt.Sprintf(`{"sha":%q,"parents":[{"sha":%q}],"files":[{"filename":"docs/plan.md","status":"modified"},{"filename":"docs/new.md","status":"renamed","previous_filename":"docs/old.md"}]}`, contentsNext, contentsBase)
+	answer := fmt.Sprintf(`{"sha":%q,"commit":{"message":"Add the plan\n\nfor #7"},"parents":[{"sha":%q}],"files":[{"filename":"docs/plan.md","status":"modified"},{"filename":"docs/new.md","status":"renamed","previous_filename":"docs/old.md"}]}`, contentsNext, contentsBase)
 	client := contentsClient(t, func(writer http.ResponseWriter, request *http.Request, _ map[string]any) {
 		if request.Method != http.MethodGet || request.URL.Path != "/repos/acme/widgets/commits/"+contentsNext {
 			writer.WriteHeader(http.StatusNotFound)
@@ -246,7 +246,7 @@ func TestAPIClientReadsACommitWithItsParentsAndChangedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCommit() error = %v", err)
 	}
-	want := githubapi.Commit{SHA: contentsNext, Parents: []string{contentsBase}, Files: []githubapi.CommitChange{
+	want := githubapi.Commit{SHA: contentsNext, Message: "Add the plan\n\nfor #7", Parents: []string{contentsBase}, Files: []githubapi.CommitChange{
 		{Filename: "docs/plan.md", Status: githubapi.PullRequestFileModified},
 		{Filename: "docs/new.md", Status: githubapi.PullRequestFileRenamed, PreviousFilename: "docs/old.md"},
 	}}

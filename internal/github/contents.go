@@ -143,16 +143,17 @@ type CommitChange struct {
 	PreviousFilename string                `json:"previous_filename,omitempty"`
 }
 
-// Commit is a commit with its parents and the files it changes from its
-// first parent.
+// Commit is a commit with its message, its parents, and the files it
+// changes from its first parent.
 type Commit struct {
 	SHA     string
+	Message string
 	Parents []string
 	Files   []CommitChange
 }
 
-// GetCommit reads the commit sha with its parents and the files it
-// changes. GitHub lists at most 300 changed files of a commit; a caller
+// GetCommit reads the commit sha with its message, its parents, and the
+// files it changes. GitHub lists at most 300 changed files of a commit; a caller
 // that needs no more, such as one that accepts a commit of one file, needs
 // no further page.
 func (client *APIClient) GetCommit(ctx context.Context, installationToken, owner, repository, sha string) (Commit, error) {
@@ -163,7 +164,10 @@ func (client *APIClient) GetCommit(ctx context.Context, installationToken, owner
 		return Commit{}, &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
 	var read struct {
-		SHA     string `json:"sha"`
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
 		Parents []struct {
 			SHA string `json:"sha"`
 		} `json:"parents"`
@@ -177,7 +181,7 @@ func (client *APIClient) GetCommit(ctx context.Context, installationToken, owner
 	if read.SHA != sha {
 		return Commit{}, invalid
 	}
-	commit := Commit{SHA: read.SHA, Files: read.Files}
+	commit := Commit{SHA: read.SHA, Message: read.Commit.Message, Files: read.Files}
 	for _, parent := range read.Parents {
 		if !validCommitSHA(parent.SHA) {
 			return Commit{}, invalid

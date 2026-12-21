@@ -18,13 +18,30 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 
 // commit is one snapshot of the repository's files.
 type commit struct {
-	sha         string
-	parent      string
+	sha    string
+	parent string
+	// merged is the second parent of a merge commit (MergeBranch), "" for
+	// a commit on one parent.
+	merged      string
 	files       map[string]string
 	committedAt time.Time
-	// message is the commit message of a commit an App wrote through the
-	// contents API, "" for the other commits.
+	// message is the commit message, "" for a commit that records none,
+	// such as the initial one; app marks a commit an App wrote through the
+	// contents API.
 	message string
+	app     bool
+}
+
+// parents are the commit's parents, the first one first.
+func (recorded *commit) parents() []string {
+	var parents []string
+	if recorded.parent != "" {
+		parents = append(parents, recorded.parent)
+	}
+	if recorded.merged != "" {
+		parents = append(parents, recorded.merged)
+	}
+	return parents
 }
 
 // recordCommit stores a commit of files on parent and returns its SHA. The
@@ -89,17 +106,34 @@ func (server *Server) compare(basehead string) (int, any, *apiError) {
 }
 
 // missing counts the commits of the history of from that the history of
-// other lacks. Callers hold the mutex.
+// other lacks, along every parent. Callers hold the mutex.
 func (server *Server) missing(from, other string) int {
-	history := map[string]bool{}
-	for commit := server.commits[other]; commit != nil; commit = server.commits[commit.parent] {
-		history[commit.sha] = true
-	}
+	history := server.history(other)
 	count := 0
-	for commit := server.commits[from]; commit != nil && !history[commit.sha]; commit = server.commits[commit.parent] {
-		count++
+	for sha := range server.history(from) {
+		if !history[sha] {
+			count++
+		}
 	}
 	return count
+}
+
+// history is the set of the commit sha and its ancestors, along every
+// parent. Callers hold the mutex.
+func (server *Server) history(sha string) map[string]bool {
+	seen := map[string]bool{}
+	pending := []string{sha}
+	for len(pending) > 0 {
+		next := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		recorded := server.commits[next]
+		if recorded == nil || seen[next] {
+			continue
+		}
+		seen[next] = true
+		pending = append(pending, recorded.parents()...)
+	}
+	return seen
 }
 
 // DefaultBranchHead returns the head commit of the default branch.
@@ -112,7 +146,7 @@ func (server *Server) DefaultBranchHead() string {
 // CommitDefaultBranch pushes one commit that writes files onto the default
 // branch as user and returns its SHA.
 func (server *Server) CommitDefaultBranch(user User, files map[string]string) (string, error) {
-	return server.push(user, server.defaultBranch, files)
+	return server.push(user, server.defaultBranch, "Update "+server.defaultBranch, files)
 }
 
 // RemoveDefaultBranchFiles pushes one commit that removes the files at paths
@@ -141,10 +175,16 @@ func (server *Server) RemoveDefaultBranchFiles(user User, paths ...string) (stri
 // returns its SHA. A new branch starts at the default branch head; an open
 // Pull Request from branch is synchronized to the new head.
 func (server *Server) PushBranch(user User, branch string, files map[string]string) (string, error) {
-	return server.push(user, branch, files)
+	return server.push(user, branch, "Update "+branch, files)
 }
 
-func (server *Server) push(user User, branch string, files map[string]string) (string, error) {
+// PushCommit pushes one commit with message that writes files onto branch
+// as user, as PushBranch does, and returns its SHA.
+func (server *Server) PushCommit(user User, branch, message string, files map[string]string) (string, error) {
+	return server.push(user, branch, message, files)
+}
+
+func (server *Server) push(user User, branch, message string, files map[string]string) (string, error) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	pusher, err := server.human(user)
@@ -165,6 +205,32 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	if err != nil {
 		return "", err
 	}
+	server.commits[head].message = message
+	server.advanceBranch(pusher, branch, head, "push")
+	return head, nil
+}
+
+// MergeBranch pushes onto branch, as user, a merge commit with message
+// whose first parent is the head of branch and whose second is the head of
+// from, as git merge --no-ff does, and returns its SHA. The merge holds the
+// files of branch with those of from written over them; the fake models no
+// deletion and no conflict.
+func (server *Server) MergeBranch(user User, branch, from, message string) (string, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	pusher, err := server.human(user)
+	if err != nil {
+		return "", err
+	}
+	parent, exists := server.branches[branch]
+	merged, found := server.branches[from]
+	if !exists || !found || parent == merged {
+		return "", fmt.Errorf("fakegithub: cannot merge %q into %q", from, branch)
+	}
+	snapshot := maps.Clone(server.commits[parent].files)
+	maps.Copy(snapshot, server.commits[merged].files)
+	head := server.recordCommit(parent, snapshot)
+	server.commits[head].merged, server.commits[head].message = merged, message
 	server.advanceBranch(pusher, branch, head, "push")
 	return head, nil
 }
@@ -370,9 +436,7 @@ func (server *Server) gitCommit(sha string) (map[string]any, bool) {
 	if merge, found := server.merges[sha]; found {
 		parents = merge[:]
 	} else if snapshot := server.commits[sha]; snapshot != nil {
-		if snapshot.parent != "" {
-			parents = []string{snapshot.parent}
-		}
+		parents = snapshot.parents()
 	} else {
 		return nil, false
 	}
@@ -384,17 +448,21 @@ func (server *Server) gitCommit(sha string) (map[string]any, bool) {
 }
 
 // commitPayload answers GET /commits/{ref} for the commit sha: a recorded
-// commit carries its committer's date, as GitHub's commit object does; a
-// test merge commit carries none, as nothing reads it. Callers hold the
-// mutex.
+// commit carries its message and its committer's date, as GitHub's commit
+// object does, its parents, and the files it changes from its first
+// parent; a test merge commit carries none, as nothing reads it. Callers
+// hold the mutex.
 func (server *Server) commitPayload(sha string) map[string]any {
 	payload := map[string]any{"sha": sha, "node_id": "C_" + sha}
 	if recorded := server.commits[sha]; recorded != nil {
-		payload["commit"] = map[string]any{"committer": map[string]any{"name": "GitHub", "date": recorded.committedAt.Format(time.RFC3339)}}
+		payload["commit"] = map[string]any{"message": recorded.message, "committer": map[string]any{"name": "GitHub", "date": recorded.committedAt.Format(time.RFC3339)}}
 		parents := []any{}
+		for _, parent := range recorded.parents() {
+			parents = append(parents, map[string]any{"sha": parent})
+		}
 		var base map[string]string
 		if parent := server.commits[recorded.parent]; parent != nil {
-			parents, base = append(parents, map[string]any{"sha": parent.sha}), parent.files
+			base = parent.files
 		}
 		payload["parents"], payload["files"] = parents, fileChanges(base, recorded.files)
 	}

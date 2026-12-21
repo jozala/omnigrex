@@ -452,7 +452,7 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		// The single Pull Request endpoint reports mergeability, which GitHub
 		// has computed by the time anyone reads it in a scenario.
 		payload := server.pullRequestPayload(target)
-		if head := server.laggedHead(target); head != target.pull.headSHA {
+		if head := server.laggedHead(server.headLags, target); head != target.pull.headSHA {
 			payload["head"].(map[string]any)["sha"] = head
 		}
 		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
@@ -540,7 +540,11 @@ func (server *Server) listPullRequests(query url.Values) (int, any, *apiError) {
 			head != "" && head != server.owner+":"+found.pull.headRef || base != "" && base != found.pull.baseRef {
 			continue
 		}
-		pulls = append(pulls, server.pullRequestSimplePayload(found))
+		payload := server.pullRequestSimplePayload(found)
+		if lagged := server.laggedHead(server.listLags, found); lagged != found.pull.headSHA {
+			payload["head"].(map[string]any)["sha"] = lagged
+		}
+		pulls = append(pulls, payload)
 	}
 	return ok(pulls)
 }

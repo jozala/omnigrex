@@ -59,6 +59,21 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 		t.Errorf("publish outcomes = %+v, want published only", outcomes)
 	}
 
+	// A message that would close an Issue when the plan reaches the default
+	// branch is refused, with the reference named.
+	for _, message := range []string{"Fix #{issue}: add its plan", "Plan for {issue}\\n\\nCloses: #{source_issue}",
+		"resolved acme/widgets#7 with the plan", "Fixes https://github.com/acme/widgets/issues/7"} {
+		_, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition("    document: plan\n    path: x.md\n    message: \""+message+"\"\n")))
+		if !errors.Is(err, definition.ErrInvalidDefinition) || !strings.Contains(err.Error(), "closing reference") {
+			t.Errorf("Parse() of the message %q error = %v, want the closing reference refused", message, err)
+		}
+	}
+	for _, message := range []string{"Add the plan for #{issue}", "Fix the plan of {issue}", "Prefix #{issue} closes nothing", "Closed-loop plan for #{issue}"} {
+		if _, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition("    document: plan\n    path: x.md\n    message: \""+message+"\"\n"))); err != nil {
+			t.Errorf("Parse() of the message %q error = %v, want it accepted: no closing keyword precedes an Issue reference", message, err)
+		}
+	}
+
 	pinned, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition(
 		"    document: pinned_plan\n    path: docs/plans/milestone-{source_issue}.md\n    message: Publish the pinned plan\n")))
 	if err != nil {
