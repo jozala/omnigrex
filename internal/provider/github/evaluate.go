@@ -59,6 +59,9 @@ type checksRead struct {
 // waiting for the next poll, and names what it could not read for a
 // timeout.
 //
+// A Stage on the default branch reads the checks of the default branch's
+// head instead (readDefaultBranchChecks, M7-Q66).
+//
 // A decided evaluation decides its Stage's outcome, with a bounded,
 // sanitized summary of the checks (Q17, Q18). A deadline that passes
 // decides timed_out, or, when the Stage defines none, hands the Attempt off
@@ -76,9 +79,14 @@ func (provider *Integration) Evaluate(ctx context.Context, request integration.E
 	if request.Unread != 0 {
 		return decide(stage, request, unread(request, unreadRead(request.Unread)), request.State)
 	}
-	read, failure := provider.readChecks(ctx, request, stage)
+	read, failure := checksRead{}, error(nil)
+	if OnDefaultBranch(stage) {
+		read, failure = provider.readDefaultBranchChecks(ctx, request, stage)
+	} else {
+		read, failure = provider.readChecks(ctx, request, stage)
+	}
 	state := request.State
-	if failure == nil && read.headRead {
+	if failure == nil && read.handoff == nil {
 		state, failure = json.Marshal(read.state)
 	}
 	if failure != nil {
@@ -110,7 +118,12 @@ func decide(stage definition.Stage, request integration.EvaluationRequest, read 
 	evaluation.Failing = len(read.evaluation.Failing) + read.evaluation.Omitted
 	if !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool { return outcome.Name == string(verdict) }) {
 		detail := fmt.Sprintf("The selected checks did not finish within %s.", stage.Deadline())
-		if len(read.unavailable) > 0 {
+		switch {
+		case OnDefaultBranch(stage):
+			// No Change Proposal shows the evaluated head, so the detail
+			// names it with the failed and the unfinished checks.
+			detail = checksSummary(stage, read.head, read)
+		case len(read.unavailable) > 0:
 			detail = fmt.Sprintf("The selected checks could not be read within %s: %s.", stage.Deadline(), unavailableReads(read.unavailable))
 		}
 		evaluation.Handoff = &integration.Handoff{Cause: repository.HandoffChecksTimedOut, Detail: detail}
@@ -203,6 +216,115 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 	return read, nil
 }
 
+// readDefaultBranchChecks reads the checks of the default branch's head for
+// the activation of stage, a Stage on the default branch (M7-Q66): the head
+// that the default branch had when the activation started, which its first
+// successful read tells from the branch's current head and its activity
+// since then (headAt), also when that read is a retry after a failed one,
+// and which the evaluation keeps whatever lands on the default branch
+// later, so it needs no Change Proposal. A required selection
+// reads the checks that the default branch requires, frozen as for a Change
+// Proposal, and a checks: all selection also reads the head's check suites
+// (EvaluateAll, M7-Q75). There is no test merge, so the head's own checks
+// alone decide. The head is no Change Proposal's, so the read never reports
+// one (checksRead.headRead), and a read that fails before the head is known
+// leaves it unread. A read that fails is an unavailableRead naming it.
+func (provider *Integration) readDefaultBranchChecks(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) (checksRead, error) {
+	read := checksRead{head: request.Head, started: request.Started}
+	subject, err := DecodeSubject(request.WorkItem.Subject)
+	if err != nil {
+		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The Subject of the Work Item is not a GitHub Issue."}
+		return read, nil
+	}
+	state, err := DecodeChecksState(request.State)
+	if err != nil {
+		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The checks state of the activation is not the GitHub provider's."}
+		return read, nil
+	}
+	target, github := subject.Repository, provider.config.GitHub
+	credential, err := provider.credential(ctx, target)
+	if err != nil {
+		return checksRead{}, unavailableRead{read: "the credential of the Developer App", err: err}
+	}
+	if read.head == "" {
+		branch, err := github.ResolveDefaultBranch(ctx, credential, target.Owner, target.Name)
+		if err != nil {
+			return checksRead{}, unavailableRead{read: "the head of the default branch", err: err}
+		}
+		activities, err := github.ListBranchActivity(ctx, credential, target.Owner, target.Name, target.ID, branch.Name, read.started)
+		if err == nil {
+			read.head, err = headAt(branch, activities, read.started)
+		}
+		if err != nil {
+			return checksRead{}, unavailableRead{read: "the activity of the default branch " + Sanitize(branch.Name), err: err}
+		}
+		state.Branch = branch.Name
+	}
+	selection := Checks(stage)
+	evidence := Evidence{Mapping: githubapi.CITargetMapping{RepositoryID: target.ID, ReviewedHead: read.head, State: "head_only"}}
+	if selection.Required {
+		if state.RequiredFrozen {
+			evidence.Inventory = frozenInventory(state.Required)
+		} else {
+			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, target.ID, state.Branch)
+			if inventory := evidence.Inventory; inventory.Availability == githubapi.CIAvailable && len(inventory.Failures) == 0 && len(inventory.Unresolved) == 0 {
+				state.RequiredFrozen, state.Required = true, requiredChecks(inventory)
+			}
+		}
+	}
+	observed := github.ObserveCI(ctx, credential, target.Owner, target.Name, read.head, target.ID)
+	evidence.Observations = []githubapi.CIObservation{observed}
+	window := Window{Started: read.started, Deadline: request.Deadline, Grace: Grace(stage)}
+	read.state = state
+	read.unavailable = unavailableEvidence(selection, state.Branch, evidence)
+	if !selection.All {
+		read.evaluation = Evaluate(selection, evidence, window, request.Now())
+		return read, nil
+	}
+	suites, err := github.GetCheckSuites(ctx, credential, target.Owner, target.Name, target.ID, read.head)
+	if err != nil {
+		read.unavailable = append(read.unavailable, "the check suites of "+Sanitize(read.head))
+	}
+	read.evaluation = EvaluateAll(observed, suites, err == nil, window, request.Now())
+	return read, nil
+}
+
+// headAt is the head that a branch had at started, from its current head
+// and its activity newest first back to its newest change at or before
+// started (githubapi.APIClient.ListBranchActivity): the head that its
+// newest change at or before started left, which is the head before its
+// oldest change after started. The activity must chain from the current
+// head back, each change starting from the head that the next older one
+// left, or GitHub has not recorded every change yet, and the read is
+// retried. A branch without any recorded change keeps its current head
+// only when that head was committed at or before started: a head committed
+// later, or at a time GitHub did not report, may have landed after started
+// without GitHub having recorded it yet, so the read is retried. GitHub
+// records the time of a change to the second, so a change in the same
+// second as started counts as before it.
+func headAt(current githubapi.DefaultBranch, activities []githubapi.BranchActivity, started time.Time) (string, error) {
+	if len(activities) == 0 {
+		if current.CommittedAt.IsZero() || current.CommittedAt.After(started) {
+			return "", fmt.Errorf("the branch records no change, and its head %s was committed after the activation started or at an unknown time: GitHub may not have recorded its change yet", current.CommitSHA)
+		}
+		return current.CommitSHA, nil
+	}
+	head := current.CommitSHA
+	for _, activity := range activities {
+		if activity.After != head {
+			return "", fmt.Errorf("the activity of the branch does not lead to its head %s: GitHub may not have recorded every change yet", head)
+		}
+		if !activity.Timestamp.After(started) {
+			return head, nil
+		}
+		head = activity.Before
+	}
+	if strings.Trim(head, "0") == "" {
+		return "", errors.New("the branch did not exist when the activation started")
+	}
+	return head, nil
+}
+
 // unavailableRead is a read of the checks that failed: read names what
 // could not be read.
 type unavailableRead struct {
@@ -240,7 +362,7 @@ func unreadRead(reason integration.Unread) string {
 // mapping, and the check runs or commit statuses of a commit, only of a
 // source that the selection reads.
 func unavailableEvidence(selection CheckSelection, baseRef string, evidence Evidence) []string {
-	read := map[string]bool{"repository": true, "checks": selection.Required, "statuses": selection.Required}
+	read := map[string]bool{"repository": true, "checks": selection.Required || selection.All, "statuses": selection.Required || selection.All}
 	for _, selector := range selection.Checks {
 		switch SelectedSource(selector) {
 		case CheckSourceRun:
@@ -337,44 +459,104 @@ func restartedAt(now, deadline time.Time) time.Time {
 // text, never parsed as a command or trigger (Q18). A failure lists the
 // failing selected checks only, each value sanitized, as many whole entries
 // as the bound allows, never cutting a link, and says how many failing
-// checks it omitted; a pass names no check.
+// checks it omitted; a pass names no check. A timeout of every check of the
+// default branch's head lists alike the checks that already failed and
+// those still unfinished (M7-Q66, Q76). A summary of a Stage on the default
+// branch names the default branch's head it evaluated (M7-Q66).
 func checksSummary(stage definition.Stage, head string, read checksRead) string {
 	evaluation := read.evaluation
+	all := Checks(stage).All
+	if OnDefaultBranch(stage) {
+		head = "the default branch's head " + head
+		if read.head == "" {
+			head = "the default branch, whose head could not be read"
+		}
+	}
+	checks := "The selected checks"
+	if all {
+		checks = "The checks"
+	}
+	failed := make([]string, 0, len(evaluation.Failing))
+	for _, failing := range evaluation.Failing {
+		failed = append(failed, failedEntry(all, failing))
+	}
 	switch evaluation.Verdict {
 	case Passed:
-		if evaluation.AllSuccessful {
+		switch {
+		case evaluation.AllSuccessful:
 			return fmt.Sprintf("Every selected check succeeded on %s.", head)
+		case all:
+			return fmt.Sprintf("Every check passed on %s, some as neutral or skipped, or it has none.", head)
 		}
 		return fmt.Sprintf("The selected checks passed on %s, some as neutral or skipped, or the base branch requires none.", head)
 	case TimedOut:
+		lead := fmt.Sprintf("%s did not finish within %s on %s.", checks, stage.Deadline(), head)
 		if len(read.unavailable) > 0 {
-			return bounded(fmt.Sprintf("The selected checks could not be read within %s on %s: %s.", stage.Deadline(), head, unavailableReads(read.unavailable)),
-				definition.MaxSummaryLength)
+			lead = fmt.Sprintf("%s could not be read within %s on %s: %s.", checks, stage.Deadline(), head, unavailableReads(read.unavailable))
 		}
-		return fmt.Sprintf("The selected checks did not finish within %s on %s.", stage.Deadline(), head)
+		entries := failed
+		for _, unfinished := range evaluation.Unfinished {
+			entries = append(entries, " Unfinished: "+unfinished+".")
+		}
+		return listed(lead, entries, evaluation.Omitted, func(omitted int) string {
+			return fmt.Sprintf(" %d more failed or unfinished checks omitted; read them with the CI tools.", omitted)
+		})
 	}
+	if all {
+		return listed(fmt.Sprintf("Checks failed on %s.", head), failed, evaluation.Omitted, func(omitted int) string {
+			return fmt.Sprintf(" %d more failed checks omitted; read them with the CI tools.", omitted)
+		})
+	}
+	return listed(fmt.Sprintf("Selected checks failed on %s.", head), failed, evaluation.Omitted, omittedChecks)
+}
+
+// failedEntry is the entry of a summary that names a failed check, with its
+// link, if any: a selected check, or for every check of the default
+// branch's head (all) a check run, commit status, or check suite.
+func failedEntry(all bool, failing FailingCheck) string {
+	var entry string
+	switch {
+	case !all:
+		entry = fmt.Sprintf(" Selected %s %s #%d on %s: %s.", failing.Name, failing.Source, failing.ID, failing.Commit, failing.Conclusion)
+	case failing.Source == CheckSourceRun:
+		entry = fmt.Sprintf(" Check run %s #%d on %s: %s.", failing.Name, failing.ID, failing.Commit, failing.Conclusion)
+	case failing.Source == CheckSourceStatus:
+		entry = fmt.Sprintf(" Commit status %s #%d on %s: %s.", failing.Name, failing.ID, failing.Commit, failing.Conclusion)
+	default:
+		entry = fmt.Sprintf(" Check suite #%d of %s on %s: %s.", failing.ID, failing.Name, failing.Commit, failing.Conclusion)
+	}
+	if failing.URL != "" {
+		entry += " Details: " + failing.URL
+	}
+	return entry
+}
+
+// listed is lead followed by as many whole entries as
+// definition.MaxSummaryLength allows, and then, when any entry, or omitted
+// more beyond them, did not fit, the sentence of omission that counts them.
+func listed(lead string, entries []string, omitted int, omission func(omitted int) string) string {
+	total := len(entries) + omitted
 	var summary strings.Builder
-	fmt.Fprintf(&summary, "Selected checks failed on %s.", head)
-	omitted, total := evaluation.Omitted, len(evaluation.Failing)+evaluation.Omitted
-	for position, failing := range evaluation.Failing {
-		entry := fmt.Sprintf(" Selected %s %s #%d on %s: %s.", failing.Name, failing.Source, failing.ID, failing.Commit, failing.Conclusion)
-		if failing.URL != "" {
-			entry += " Details: " + failing.URL
-		}
-		// Room is kept for the sentence that counts the omitted checks
+	if total > 0 {
+		summary.WriteString(bounded(lead, definition.MaxSummaryLength-len(omission(total))))
+	} else {
+		summary.WriteString(bounded(lead, definition.MaxSummaryLength))
+	}
+	for position, entry := range entries {
+		// Room is kept for the sentence that counts the omitted entries
 		// unless this is the last entry and none is omitted.
 		reserved := 0
-		if position < len(evaluation.Failing)-1 || omitted > 0 {
-			reserved = len(omittedChecks(total))
+		if position < len(entries)-1 || omitted > 0 {
+			reserved = len(omission(total))
 		}
 		if summary.Len()+len(entry)+reserved > definition.MaxSummaryLength {
-			omitted += len(evaluation.Failing) - position
+			omitted += len(entries) - position
 			break
 		}
 		summary.WriteString(entry)
 	}
 	if omitted > 0 {
-		summary.WriteString(omittedChecks(omitted))
+		summary.WriteString(omission(omitted))
 	}
 	return summary.String()
 }

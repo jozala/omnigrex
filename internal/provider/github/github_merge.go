@@ -77,7 +77,7 @@ func init() {
 			schema["description"] = "The outcomes the coordinator decides from its own read of the Change Proposal and its merge (M7-Q25)."
 			return schema
 		},
-		OutcomesVerifyHead: true,
+		OutcomesVerifyHead: func(definition.Stage) bool { return true },
 		Evaluated:          true,
 		// The merge of a Change Proposal into the default branch closes the
 		// Issue that its body references, which must not cancel the Attempt

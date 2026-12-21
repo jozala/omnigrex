@@ -139,6 +139,23 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		if evaluation.HeadRead {
 			head = checks.Head
 		}
+		// A Stage that evaluates no Change Proposal head, such as a
+		// github_checks Stage on the default branch, read none, so an
+		// outcome of it that dequeues, one that neither ends the Attempt nor
+		// hands off, checks a queued request's revision against the live
+		// head that the coordinator reads, as an agent outcome does; a read
+		// that fails checks none, as a poll that could not read the Pull
+		// Request does (Q15, M7-Q66). It is read again on every save retry,
+		// as for an agent outcome, since the change that made the save stale
+		// may be a push that queued a request at the new head.
+		if outcome, defined := stageOutcome(stage, evaluation.Outcome); defined && evaluation.Handoff == nil && !outcome.EndsAttempt && !stage.OutcomesVerifyHead() {
+			read, err := coordinator.queueHead(ctx, item, false)
+			if err != nil {
+				coordinator.config.Logger.WarnContext(ctx, "the coordinator could not read the Change Proposal head for the queue after an evaluated outcome",
+					"work_item", workItem, "activation", claimed.ID, "stage", activation.Stage, "error", err)
+			}
+			head = read
+		}
 		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head}
 		switch {
 		case evaluation.Handoff != nil:
@@ -150,10 +167,18 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if !defined {
 				return fmt.Errorf("the provider decided the outcome %s, which the Stage %s does not define", evaluation.Outcome, stage.Name())
 			}
-			activation.Outcome, activation.OutcomeHead = outcome.Name, checks.Head
+			// The outcome of a Stage that evaluates no Change Proposal, such
+			// as a github_checks Stage on the default branch, verifies no
+			// Change Proposal head, so its events carry none; its summary
+			// names the head it evaluated (M7-Q66).
+			verified := ""
+			if stage.OutcomesVerifyHead() {
+				verified = checks.Head
+			}
+			activation.Outcome, activation.OutcomeHead = outcome.Name, verified
 			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
-			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: checks.Head, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
+			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: verified, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
 		if evaluation.SubjectClosed {
 			if _, err := coordinator.close(ctx, &item, false); err != nil {

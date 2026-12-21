@@ -10,6 +10,7 @@
 package github
 
 import (
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -76,17 +77,23 @@ type Window struct {
 // Failing are the selected checks that failed, in selection order, at most
 // MaxFailingChecks, each with its first failed result and each value
 // sanitized, and Omitted counts the failed selected checks beyond them. A
-// check counts once, however many of its results failed.
+// check counts once, however many of its results failed. Unfinished names,
+// sanitized, what a waiting or timed-out evaluation of every check still
+// waits for (EvaluateAll), beside the checks that already failed.
 type Evaluation struct {
 	Verdict       Verdict
 	AllSuccessful bool
 	Failing       []FailingCheck
 	Omitted       int
+	Unfinished    []string
 }
 
 // FailingCheck is one failed selected result: the check run name or status
 // context, its source (check or status), its GitHub ID, the commit it ran
 // on, the check run conclusion or status state, and its https link, or "".
+// For every check of the default branch's head it may also be a check suite
+// that failed without a failed check run, named by its App, with the source
+// checkSourceSuite and no link (EvaluateAll).
 type FailingCheck struct {
 	Name, Source string
 	ID           int64
@@ -235,6 +242,153 @@ func Evaluate(selection CheckSelection, evidence Evidence, window Window, now ti
 		return Evaluation{Verdict: TimedOut}
 	}
 	return Evaluation{Verdict: Waiting}
+}
+
+// EvaluateAll decides checks: all on the default branch's head at now
+// (M7-Q75) from the observation of its check runs and commit statuses and
+// its check suites, which suitesRead reports read. It waits until every
+// check suite on the head has completed, every latest check run of a name
+// and App has completed, and no latest commit status of a context is
+// pending; only then it decides, so it never fails early while a suite is
+// still in progress. It passes when every latest check run concluded
+// success, neutral, or skipped, as GitHub's branch protection counts them,
+// and every latest commit status succeeded; otherwise it fails, naming the
+// failed check runs and commit statuses, and a completed check suite that
+// failed without a failed check run of its own, such as a workflow that
+// never started. A head without any check suite, check run, or commit
+// status passes only once the registration grace since window.Started has
+// passed, since GitHub creates the suites of a commit shortly after it is
+// pushed. Incomplete evidence never decides, and waiting at window.Deadline
+// or later times out, naming what was unfinished and keeping what already
+// failed, so a timeout reports both (M7-Q66, Q76).
+func EvaluateAll(observed githubapi.CIObservation, suites []githubapi.CheckSuite, suitesRead bool, window Window, now time.Time) Evaluation {
+	latestRuns := map[string]githubapi.CheckRun{}
+	var runKeys []string
+	for _, check := range observed.Checks {
+		app := int64(0)
+		if check.App != nil {
+			app = check.App.ID
+		}
+		key := fmt.Sprintf("%d\x00%s", app, check.Name)
+		prior, seen := latestRuns[key]
+		if !seen {
+			runKeys = append(runKeys, key)
+		}
+		if !seen || check.ID > prior.ID {
+			latestRuns[key] = check
+		}
+	}
+	latestStatuses := map[string]githubapi.CommitStatus{}
+	var contexts []string
+	for _, status := range observed.Statuses {
+		prior, seen := latestStatuses[status.Context]
+		if !seen {
+			contexts = append(contexts, status.Context)
+		}
+		if !seen || status.ID > prior.ID {
+			latestStatuses[status.Context] = status
+		}
+	}
+
+	evaluation := Evaluation{Verdict: Waiting, AllSuccessful: true}
+	unfinishedSuites, failedSuites := map[int64]bool{}, map[int64]bool{}
+	for _, key := range runKeys {
+		check := latestRuns[key]
+		suite := int64(0)
+		if check.CheckSuite != nil {
+			suite = check.CheckSuite.ID
+		}
+		// A completed check run that is not eligible failed, also with a
+		// conclusion GitHub may add later, which is no success.
+		eligible, _ := disposition(githubapi.CIRequirementResult{Source: CheckSourceRun, State: runState(check), Conclusion: check.Conclusion})
+		switch {
+		case check.Status != "completed":
+			evaluation.Unfinished = append(evaluation.Unfinished, fmt.Sprintf("%s (check run, %s)", Sanitize(check.Name), Sanitize(check.Status)))
+			unfinishedSuites[suite] = true
+		case !eligible:
+			evaluation.addFailing(FailingCheck{
+				Name: Sanitize(check.Name), Source: CheckSourceRun, ID: check.ID, Commit: Sanitize(observed.HeadSHA),
+				Conclusion: Sanitize(check.Conclusion), URL: httpsLink(check.HTMLURL),
+			})
+			failedSuites[suite] = true
+		}
+		if check.Conclusion != "success" {
+			evaluation.AllSuccessful = false
+		}
+	}
+	for _, context := range contexts {
+		status := latestStatuses[context]
+		switch status.State {
+		case "pending":
+			evaluation.Unfinished = append(evaluation.Unfinished, fmt.Sprintf("%s (commit status, pending)", Sanitize(context)))
+			evaluation.AllSuccessful = false
+		case "success":
+		default:
+			evaluation.addFailing(FailingCheck{
+				Name: Sanitize(context), Source: CheckSourceStatus, ID: status.ID, Commit: Sanitize(observed.HeadSHA),
+				Conclusion: Sanitize(status.State), URL: httpsLink(status.TargetURL),
+			})
+			evaluation.AllSuccessful = false
+		}
+	}
+	for _, suite := range suites {
+		app := "an unknown App"
+		if suite.App != nil && suite.App.Name != "" {
+			app = suite.App.Name
+		}
+		switch {
+		case suite.Status != "completed":
+			if !unfinishedSuites[suite.ID] {
+				evaluation.Unfinished = append(evaluation.Unfinished, fmt.Sprintf("check suite #%d of %s (%s)", suite.ID, Sanitize(app), Sanitize(suite.Status)))
+			}
+		case !failedSuites[suite.ID] && !slices.Contains([]string{"success", "neutral", "skipped"}, suite.Conclusion):
+			evaluation.addFailing(FailingCheck{Name: Sanitize(app), Source: checkSourceSuite, ID: suite.ID, Commit: Sanitize(observed.HeadSHA), Conclusion: Sanitize(suite.Conclusion)})
+			evaluation.AllSuccessful = false
+		}
+	}
+
+	complete := suitesRead && observed.Availability == githubapi.CIAvailable && len(observed.Failures) == 0
+	none := len(suites) == 0 && len(observed.Checks) == 0 && len(observed.Statuses) == 0
+	grace := window.Grace
+	if grace == 0 {
+		grace = RegistrationGrace
+	}
+	switch {
+	case !complete || len(evaluation.Unfinished) > 0 || none && now.Before(window.Started.Add(grace)):
+		if !now.Before(window.Deadline) {
+			evaluation.Verdict = TimedOut
+		}
+		evaluation.AllSuccessful = false
+	case len(evaluation.Failing) > 0 || evaluation.Omitted > 0:
+		evaluation.Verdict, evaluation.AllSuccessful, evaluation.Unfinished = Failed, false, nil
+	default:
+		evaluation.Verdict, evaluation.AllSuccessful = Passed, evaluation.AllSuccessful && !none
+	}
+	return evaluation
+}
+
+// addFailing reports a failed check, beyond MaxFailingChecks only by count.
+func (evaluation *Evaluation) addFailing(check FailingCheck) {
+	if len(evaluation.Failing) < MaxFailingChecks {
+		evaluation.Failing = append(evaluation.Failing, check)
+		return
+	}
+	evaluation.Omitted++
+}
+
+// checkSourceSuite is the source of a failed check suite of every check
+// of the default branch's head (EvaluateAll), named by its App.
+const checkSourceSuite = "check suite"
+
+// runState is the result state of a check run.
+func runState(check githubapi.CheckRun) githubapi.CIResultState {
+	switch {
+	case check.Status != "completed":
+		return githubapi.CIPending
+	case check.Conclusion == "success":
+		return githubapi.CITerminalSuccess
+	}
+	return githubapi.CITerminalNonSuccess
 }
 
 // NextPoll is when the next read of the checks is due after a read at now:
