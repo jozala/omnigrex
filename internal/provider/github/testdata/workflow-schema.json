@@ -1,7 +1,7 @@
 {
   "$defs": {
     "action": {
-      "description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail, and redact where the action carries the agent's text.",
+      "description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail, redact where the action carries the agent's text, and to where its event may go to the Source Work Item.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -253,6 +253,13 @@
             "redact": {
               "description": "Whether the event carries the outcome's summary and Stage output without the deployment's credentials, which it does unless false (LL3).",
               "type": "boolean"
+            },
+            "to": {
+              "description": "Where the event goes: source sends it to the Source Work Item that started this Work Item, where it activates the Stage whose from: started trigger names it (M7-Q16, Q24); without it, the event stays within this Work Item.",
+              "enum": [
+                "source"
+              ],
+              "type": "string"
             }
           },
           "required": [
@@ -791,7 +798,7 @@
     },
     "trigger": {
       "additionalProperties": false,
-      "description": "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers.",
+      "description": "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, or for an omnigrex_event trigger, from.",
       "oneOf": [
         {
           "required": [
@@ -826,6 +833,13 @@
             "write",
             "maintain",
             "admin"
+          ],
+          "type": "string"
+        },
+        "from": {
+          "description": "Where the omnigrex_event trigger's event comes from (M7-Q67): started subscribes to the event that a Work Item this Work Item started sends with to: source; without it, the event of this Work Item.",
+          "enum": [
+            "started"
           ],
           "type": "string"
         },

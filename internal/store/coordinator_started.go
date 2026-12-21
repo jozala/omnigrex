@@ -19,7 +19,7 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked, plan_pins`
+const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked, plan_pins, reported`
 
 // storedPin is the stored form of a Pinned plan in plan_pins.
 type storedPin struct {
@@ -55,7 +55,7 @@ func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var subject, pins []byte
 	var settledAt *time.Time
 	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.DependsOn, &link.Reserved, &link.Called,
-		&workItem, &subject, &settled, &settledAt, &linked, &pins); err != nil {
+		&workItem, &subject, &settled, &settledAt, &linked, &pins, &link.Reported); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
 	if len(link.DependsOn) == 0 {
@@ -298,6 +298,22 @@ RETURNING `+startedColumns, source, key, string(linked)))
 	return link, true, nil
 }
 
+// Report records the report of a CLOSED link once, in one statement, and
+// otherwise returns the stored link.
+func (links coordinatorStarted) Report(ctx context.Context, source, key string) (repository.StartedWorkItem, error) {
+	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
+UPDATE coordinator_started_work_items SET reported = true
+WHERE source_work_item_id = $1 AND key = $2 AND settled = 'CLOSED' AND NOT reported
+RETURNING `+startedColumns, source, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return links.Get(ctx, source, key)
+	}
+	if err != nil {
+		return repository.StartedWorkItem{}, fmt.Errorf("record the report of the closed Started Work Item %s of Work Item %s: %w", key, source, err)
+	}
+	return link, nil
+}
+
 // Unfinished reads the partial index of the links the coordinator has yet
 // to finish, whose predicate its first condition repeats, so its cost does
 // not grow with the finished links.
@@ -308,7 +324,7 @@ func (links coordinatorStarted) Unfinished(ctx context.Context, calledBefore tim
 	rows, err := links.store.pool.Query(ctx, `
 SELECT `+startedColumns+`
 FROM coordinator_started_work_items
-WHERE (settled IS NULL OR (work_item_id IS NOT NULL AND linked IS NULL))
+WHERE (settled IS NULL OR (settled = 'CLOSED' AND NOT reported) OR (work_item_id IS NOT NULL AND linked IS NULL))
   AND (work_item_id IS NOT NULL OR called_at <= $1)
 ORDER BY reserved_at, source_work_item_id, key
 LIMIT $2`, calledBefore, limit)

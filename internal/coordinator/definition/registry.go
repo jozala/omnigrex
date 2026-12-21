@@ -217,7 +217,7 @@ func TriggerProvidesChangeProposal(kind string) bool {
 func RegisterActionKind(kind ActionKind) {
 	if kind.Context != nil {
 		for name := range kind.Context.Members {
-			if slices.Contains([]string{memberText, memberAgentOutput, memberHandoffCause, memberRedact, ignoreFailure, memberOn}, name) {
+			if slices.Contains([]string{memberText, memberAgentOutput, memberHandoffCause, memberRedact, ignoreFailure, memberOn, memberTo}, name) {
 				panic(fmt.Sprintf("definition: action kind %s declares the core's member %s", kind.Name, name))
 			}
 		}
@@ -402,6 +402,10 @@ type actionKind struct {
 	// Work Item's current Change Proposal, or is "" for a kind that takes
 	// no target.
 	target string
+	// to describes the member to of a kind whose action may send its event
+	// to the Source Work Item, omnigrex_event (M7-Q16), or is "" for a kind
+	// whose action stays within its Work Item.
+	to string
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {

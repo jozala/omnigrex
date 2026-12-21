@@ -554,6 +554,11 @@ const (
 	// RefusalAttemptCompleted refuses the activation by an event that the
 	// outcome which completed its Attempt emitted.
 	RefusalAttemptCompleted Refusal = "ATTEMPT_COMPLETED"
+	// RefusalAttemptInactive refuses the activation by an event that a
+	// Started Work Item sent to its Source Work Item while the source's
+	// latest Attempt was not active: in Human Handoff, completed, completing,
+	// or cancelled (M7-Q24, Q36). The event is recorded and starts nothing.
+	RefusalAttemptInactive Refusal = "ATTEMPT_INACTIVE"
 )
 
 // Event is one event emitted by an omnigrex_event action (plan section
@@ -567,6 +572,16 @@ const (
 // routed to its handling Stage (M7-Q39), such as its webhook delivery, or
 // "" for any other event; it is unique in the Work Item among events and
 // activations, so an occurrence delivered again requests nothing more.
+//
+// ToSource marks an event that the Work Item sends to its Source Work Item
+// (M7-Q24): an omnigrex_event action with to: source, or the built-in
+// work_item.closed (M7-Q78). It activates nothing in its own Work Item; an
+// effect of its own delivers it (exactly once, by its ID). Sender is the
+// Started Work Item that sent the event to this Work Item, its Source Work
+// Item, or "" for an event of this Work Item: such an event names no source
+// activation of this Work Item, and its SourceStage is the sender's Stage,
+// or "" when the sender has none, such as a Started Work Item that was never
+// bound. The payload of a received event names the sender.
 type Event struct {
 	ID               string
 	Attempt          int
@@ -578,6 +593,8 @@ type Event struct {
 	Activation       string
 	Refusal          Refusal
 	Occurrence       string
+	ToSource         bool
+	Sender           string
 }
 
 // EffectState is the state of one effect.
@@ -1451,9 +1468,11 @@ func validateHandoffs(next WorkItem) error {
 }
 
 // validateEvents checks that every event names an Attempt, has a unique ID,
-// a name, and its provenance, records a trigger occurrence that no other
-// event or activation records, if any, and activated an activation of its
-// Attempt or recorded why not, and that events are append-only.
+// a name, and its provenance (its source activation and Stage, or for an
+// event a Started Work Item sent, its sender), records a trigger occurrence
+// that no other event or activation records, if any, and activated an
+// activation of its Attempt or recorded why not, an event sent to the
+// Source Work Item neither, and that events are append-only.
 func validateEvents(stored *WorkItem, next WorkItem) error {
 	ids, occurrences := map[string]bool{}, map[string]bool{}
 	for _, attempt := range next.Attempts {
@@ -1464,10 +1483,19 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		}
 	}
 	for _, event := range next.Events {
-		if event.ID == "" || event.Name == "" || event.SourceActivation == "" || event.SourceStage == "" || ids[event.ID] {
-			return invalid("an event needs a unique ID, a name, and its source activation and Stage")
+		if event.ID == "" || event.Name == "" || ids[event.ID] {
+			return invalid("an event needs a unique ID and a name")
 		}
 		ids[event.ID] = true
+		if event.Sender == "" && (event.SourceActivation == "" || event.SourceStage == "") {
+			return invalid("an event of the Work Item needs its source activation and Stage")
+		}
+		if event.Sender != "" && (event.Sender == next.ID || event.SourceActivation != "" || event.ToSource || event.Occurrence != "" || event.Revision != "") {
+			return invalid("an event that a Started Work Item sent names another Work Item as its sender, no source activation, no revision, and no trigger occurrence, and is not sent on")
+		}
+		if event.ToSource && (event.Activation != "" || event.Refusal != "" || event.Occurrence != "") {
+			return invalid("an event sent to the Source Work Item activates nothing in its own Work Item")
+		}
 		if event.Occurrence != "" {
 			if occurrences[event.Occurrence] {
 				return invalid("a trigger occurrence requests at most one activation or routed event")
@@ -1482,9 +1510,12 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		}
 		switch event.Refusal {
 		case "":
-		case RefusalBudgetExhausted, RefusalAttemptCompleted:
+		case RefusalBudgetExhausted, RefusalAttemptCompleted, RefusalAttemptInactive:
 			if event.Activation != "" {
 				return invalid("a refused event activated nothing")
+			}
+			if event.Refusal == RefusalAttemptInactive && event.Sender == "" || event.Refusal == RefusalAttemptCompleted && event.Sender != "" {
+				return invalid("only an event that a Started Work Item sent is refused for an inactive Attempt, and only an event of the Work Item for its completion")
 			}
 		default:
 			return invalid("unknown event refusal")
@@ -1503,7 +1534,8 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		after := next.Events[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Name != before.Name || after.SourceActivation != before.SourceActivation ||
 			after.SourceStage != before.SourceStage || after.Revision != before.Revision || !sameOptionalJSON(after.Payload, before.Payload) ||
-			after.Activation != before.Activation || after.Refusal != before.Refusal || after.Occurrence != before.Occurrence {
+			after.Activation != before.Activation || after.Refusal != before.Refusal || after.Occurrence != before.Occurrence ||
+			after.ToSource != before.ToSource || after.Sender != before.Sender {
 			return invalid("an emitted event never changes")
 		}
 	}

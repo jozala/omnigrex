@@ -63,6 +63,7 @@ Closing the Issue ends its Work Item from any state: Omnigrex stops a running Ag
 Closing the Issue of a Source Work Item closes none of the Work Items that a Dispatcher started from it: they continue, and Omnigrex comments on the closed Issue with a link to each one that is open, so you can close those whose work should stop; see [Closing a Source Work Item](../reference/repository-configuration.md#closing-a-source-work-item).
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
+Closing the Issue of a Started Work Item, one that a Dispatcher started, sends `work_item.closed` to its Source Work Item, whatever the state of its Attempt; see [Events to the Source Work Item](../reference/repository-configuration.md#events-to-the-source-work-item).
 When a merge Stage's merge into the default branch closes the Issue, which the pull request's `Closes #<number>` makes GitHub do, the merge's outcome is still recorded and runs its actions: it completes the Attempt when the Workflow lets it end the Attempt, and otherwise the closure then cancels the Attempt, runs `on_cancel`, and starts no further Stage; see [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages).
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
 Closing the Issue ends its Workflow, so the reopened Issue can be bound again, to the same Workflow or to another one.

@@ -123,7 +123,9 @@ func (completion *startCompletion) forget(kept []string) {
 // is bound directly, or settled CLOSED when its subject was closed
 // (bindStarted), or gone, deleted or transferred, which takes a second
 // read that finds it gone since the latest call, both once that call can
-// no longer be live, as for a retirement (settleGone). A link of a
+// no longer be live, as for a retirement (settleGone). A CLOSED link that
+// has not reported its closure delivers work_item.closed to its source
+// first, without reading its subject again (reportClosed). A link of a
 // reserved key that records none, whose latest
 // call has ended, is completed when the provider finds the subject that
 // call created (Provider.FindStartedWorkItem), which never creates one.
@@ -198,7 +200,8 @@ func completionKey(link repository.StartedWorkItem) string { return link.Source 
 
 // completeStart finishes the Started Work Item of link, finding its
 // subject first when the link records none, and reports whether the link
-// is finished: settled and, when it records its Started Work Item, with
+// is finished: settled, a CLOSED one with its closure reported to its
+// source (reportClosed), and, when it records its Started Work Item, with
 // its linking comment's state recorded.
 func (coordinator *Coordinator) completeStart(ctx context.Context, link repository.StartedWorkItem) (bool, error) {
 	logger := coordinator.config.Logger.With("source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow)
@@ -217,9 +220,10 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 		}
 	}
 	if link.Settled != "" {
-		// Only its linking comment is left.
+		// Only the report of its closure and its linking comment are left.
+		link = coordinator.reportClosed(ctx, link)
 		link, err = coordinator.linkStarted(ctx, referenceOf(source), link)
-		return err == nil && link.Settled != "", err
+		return err == nil && link.Finished(), err
 	}
 	reads, err := coordinator.reads(ctx, "", referenceOf(source))
 	if err != nil {
@@ -264,14 +268,15 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 	if link.Settled != repository.StartClosed {
 		logger.InfoContext(ctx, "the coordinator completed a Started Work Item that its create_work_item call left unbound", "work_item", link.WorkItem)
 	}
-	return linkFailure == nil && link.Settled != "", linkFailure
+	return linkFailure == nil && link.Finished(), linkFailure
 }
 
 // settleGone settles CLOSED the link of a recorded Started Work Item whose
 // subject the provider reported as gone (errStartedGone), deleted or
 // transferred, once a second read since its latest call found it gone
-// too, both after that call can no longer be live (callLiveness), and
-// reports whether it settled it, logging it once. GitHub can answer 404
+// too, both after that call can no longer be live (callLiveness), and then
+// reports the closure to its source (closeStarted, M7-Q78), and reports
+// whether it finished the link, logging the settlement once. GitHub can answer 404
 // for a moment right after it created an Issue, or while its installation
 // briefly loses the repository, and 410 while the repository's Issues are
 // disabled, so an earlier answer only logs a warning and the link is read
@@ -282,11 +287,11 @@ func (coordinator *Coordinator) settleGone(ctx context.Context, logger *slog.Log
 			"work_item", link.WorkItem, "called", link.Called, "error", failure)
 		return false
 	}
-	closed := coordinator.settleStarted(ctx, link, repository.StartClosed)
+	closed := coordinator.closeStarted(ctx, link)
 	if closed.Settled == repository.StartClosed {
 		logger.WarnContext(ctx, "the Issue of a Started Work Item is gone; it starts no work", "work_item", link.WorkItem, "error", failure)
 	}
-	return closed.Settled != ""
+	return closed.Finished()
 }
 
 // retireStart settles RETIRED the link of a reserved key whose subject a

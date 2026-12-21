@@ -258,8 +258,6 @@ func TestParseAcceptsV4Constructs(t *testing.T) {
 		"a compound deadline":     withDeadline(t, "    deadline: 1h30m\n"),
 		"a timed_out outcome": v3Replace(t, ciGate, ciOutcomes,
 			ciOutcomes+"      timed_out:\n        actions:\n          - github_comment: CI did not finish in time.\n          - omnigrex_event: ci.failed\n"),
-		"passed ends the Attempt": v3Replace(t, ciGate, "      passed:\n        actions:\n",
-			"      passed:\n        ends_attempt: true\n        actions:\n"),
 		// A checks outcome need not emit an Omnigrex event. ci_fix, which
 		// subscribes to ci.failed, goes too: a trigger on an event that
 		// nothing emits is rejected (plan 3.4), and review_fix still emits
@@ -392,6 +390,10 @@ func TestParseRejectsInvalidGithubChecksStages(t *testing.T) {
 			"      failed:\n        actions:\n          - omnigrex_event: fix.published\n"),
 		"a checks outcome triggering another checks Stage": v3Replace(t, v3Replace(t, ciGate, "  ci_fix:\n", secondChecksStage+"  ci_fix:\n"),
 			"          - omnigrex_event: ci.passed\n", "          - omnigrex_event: ci.passed\n          - omnigrex_event: ci.rerun\n"),
+		// An ending outcome starts no Stage of its own Work Item, so its
+		// event that the review Stage subscribes to is refused (M7-Q38).
+		"passed ends the Attempt with a subscribed event": v3Replace(t, ciGate, "      passed:\n        actions:\n",
+			"      passed:\n        ends_attempt: true\n        actions:\n"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)

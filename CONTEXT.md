@@ -76,6 +76,7 @@ _Avoid_: Copied plan, plan version
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.
+An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item's Issue closes; no event goes from a Source Work Item to its Started Work Items.
 _Avoid_: Transition, successor, webhook event
 
 **Idle Attempt**:
