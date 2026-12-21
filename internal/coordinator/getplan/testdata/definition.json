@@ -1,0 +1,23 @@
+{
+  "name": "get_plan",
+  "description": "Read the plans of the current Work Item: its own plan revisions and the Pinned plans it was started under. Without arguments it returns an index, the current Work Item's own revisions, newest first, and its pinned chain, nearest source first, each with its Issue, revision, and commit, and the text of the current Work Item's current plan. A pinned plan is the revision its source held when this Work Item was started; later revisions of a source never change it. Pass level to read the text of one pinned plan, 1 for the nearest source, or revision, such as P1, to read one of the current Work Item's own revisions; one plan per call.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "level": {
+        "description": "The pinned plan to read, counted from the nearest source, 1, as the index lists them.",
+        "maximum": 2147483647,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "revision": {
+        "description": "The current Work Item's own revision to read, such as P1, as the index lists it.",
+        "maxLength": 10,
+        "minLength": 2,
+        "pattern": "^P[1-9][0-9]{0,8}$",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  }
+}

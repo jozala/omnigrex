@@ -58,8 +58,10 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 // can (linkStarted), and binds the Work Item directly at the
 // default-branch commit it checked, starting its first Attempt at the
 // Stage of workflow.started (M7-Q13), unless its subject was closed by
-// then (bindStarted). The binding passes through no label
-// event, so Omnigrex still ignores the events it causes (M7-Q41). A call
+// then (bindStarted). The reservation records the Pinned plans of the
+// Started Work Item, which never change (pinsOf, M7-Q34, Q42). The binding
+// passes through no label event, so Omnigrex still ignores the events it
+// causes (M7-Q41). A call
 // with a reserved key, retired or not, looks for the subject an earlier
 // call created and finishes its binding, so a lost response never creates
 // a second (M7-Q6); the effect worker completes a call that ended before
@@ -135,8 +137,13 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			return createworkitem.Started{}, refuse(reason)
 		}
 		if !reserved {
+			pins, err := coordinator.pinsOf(ctx, source)
+			if err != nil {
+				return createworkitem.Started{}, err
+			}
 			stored, first, err := links.Reserve(ctx, repository.StartedWorkItem{
 				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: start.Title, Content: content, Reserved: coordinator.config.Now(),
+				Pins: pins,
 			}, limit)
 			if errors.Is(err, repository.ErrStartLimit) {
 				return createworkitem.Started{}, createworkitem.Refusal{Reason: fmt.Sprintf(
@@ -294,7 +301,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 		return link, fmt.Errorf("create Work Item %s: %w", item.ID, err)
 	}
 	coordinator.config.Logger.InfoContext(ctx, "the coordinator started a Work Item from its Source Work Item",
-		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow)
+		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow, "plan_pins", describePins(link.Pins))
 	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
 	return coordinator.settleBound(ctx, link), nil
