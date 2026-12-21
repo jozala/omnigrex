@@ -97,9 +97,10 @@ func TestMergeStageRetriesAMergeThatTimedOut(t *testing.T) {
 
 // A head behind a base that requires up-to-date branches reads as blocked
 // when another requirement of the base, such as the approving review that
-// the Developer App's bypass makes unneeded, is also unmet; the merge Stage
-// merges, GitHub refuses the merge as out of date, and the Stage decides
-// conflicted instead of waiting for a behind that never reads.
+// the Developer App's bypass makes unneeded, is also unmet; the merge
+// Stage's comparison of the base with the approved head finds it behind and
+// decides conflicted without trying the merge, instead of waiting for a
+// behind that never reads.
 func TestMergeStageDecidesConflictedForABehindHeadThatReadsAsBlocked(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -181,14 +182,15 @@ func TestMergeStageDecidesConflictedForABlockedHeadBehindAStrictBase(t *testing.
 	})
 }
 
-// A behind head whose base's branch policy cannot be read is conflicted:
-// a needless resolution is safe, and a merge of an untested behind head
-// onto a base that may require up-to-date branches is not.
+// A behind head whose base's branch policy can never be read, such as for a
+// denied permission, is conflicted: a needless resolution is safe, and a
+// merge of an untested behind head onto a base that may require up-to-date
+// branches is not.
 func TestMergeStageDecidesConflictedForABehindHeadWhenThePolicyIsUnreadable(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(conflictEndingMergeWorkflow))
-		unreadable := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusBadGateway, Times: -1})
+		unreadable := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusForbidden, Message: "Resource not accessible by integration", Times: -1})
 		scriptProposal(run)
 		approveWith(run, moveDefaultBranch(run, maintainer))
 		run.AddLabel(maintainer, issue, bindingLabelX)
@@ -198,6 +200,36 @@ func TestMergeStageDecidesConflictedForABehindHeadWhenThePolicyIsUnreadable(t *t
 			t.Error("the branch policy was never read, want its read to fail")
 		}
 		wantConflictedWithoutMerge(t, run, read, "could not be read")
+	})
+}
+
+// A read of a behind head's branch policy that fails for now, such as for a
+// server error, waits for the next poll, which reads a base without the
+// up-to-date requirement and merges.
+func TestMergeStageWaitsWhenThePolicyReadFailsForNow(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		failed := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusBadGateway, Times: 1})
+		scriptProposal(run)
+		approved := approveWith(run, moveDefaultBranch(run, maintainer))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		if failed() != 1 {
+			t.Fatalf("failed policy reads = %d, want one", failed())
+		}
+		wantNotMerged(t, run)
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s after the failed policy read, want the Attempt ACTIVE until the next poll", described(attempts))
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		wantMergedAt(t, run, *approved)
+		if outcomes := outcomesOf(wantCompleted(t, run, read), "merge"); !slices.Equal(outcomes, []string{"merged"}) {
+			t.Errorf("merge outcomes = %q, want one merged", outcomes)
+		}
 	})
 }
 
@@ -279,7 +311,7 @@ func TestMergeStageWaitsForAMergeAlreadyInProgress(t *testing.T) {
 
 // A merge that GitHub keeps refusing as not mergeable while it reports the
 // Pull Request mergeable polls until the deadline, which hands off with
-// MERGE_TIMED_OUT naming the merge.
+// MERGE_TIMED_OUT naming the merge and GitHub's refusal.
 func TestMergeStageTimesOutAMergeThatStaysNotMergeable(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -298,6 +330,6 @@ func TestMergeStageTimesOutAMergeThatStaysNotMergeable(t *testing.T) {
 			t.Errorf("refused merge tries = %d, want the merge tried again", hits())
 		}
 		wantNotMerged(t, run)
-		wantMergeHandoff(t, run, read, repository.HandoffMergeTimedOut, "the merge of Pull Request #2")
+		wantMergeHandoff(t, run, read, repository.HandoffMergeTimedOut, "the merge of Pull Request #2, which GitHub refused (Pull Request is not mergeable)")
 	})
 }

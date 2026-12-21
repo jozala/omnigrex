@@ -156,9 +156,10 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	// Behind is decided from the base branch and the approved head
 	// themselves, whatever mergeable_state says: GitHub may report blocked,
 	// or merge past a strict policy that a bypass covers. A behind head on a
-	// base that requires up-to-date branches, or whose policy cannot be
+	// base that requires up-to-date branches, or whose policy can never be
 	// read, is conflicted, since a needless resolution is safe and a merge
-	// of an untested behind head is not.
+	// of an untested behind head is not. A policy read that failed for now
+	// waits for the next poll.
 	behind, err := github.CommitsBehind(ctx, credential, target.Owner, target.Name, association.BaseRef, approved)
 	if err != nil {
 		return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, Sanitize(association.BaseRef)), err)
@@ -166,6 +167,8 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	if behind > 0 {
 		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
 		switch {
+		case slices.ContainsFunc(inventory.Failures, transientFailure):
+			return evaluation.wait("the branch policy of "+Sanitize(association.BaseRef), nil)
 		case len(inventory.Failures) > 0:
 			return evaluation.decide(mergeOutcomeConflicted, fmt.Sprintf("%s at %s is behind %s, whose branch policy could not be read to tell whether it requires branches to be up to date: merge %s into %s.",
 				number, approved, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef)))
@@ -234,6 +237,16 @@ func retryable(err error) bool {
 		return false
 	}
 	return !githubapi.ExtractSafeErrorMetadata(err).Permanent
+}
+
+// transientFailure reports a failed read of a branch policy that a later
+// read may succeed at: a server error, a rate limit, or a timeout.
+func transientFailure(failure githubapi.CIEvidenceFailure) bool {
+	switch failure.Code {
+	case "transient", "rate_limited", "deadline_exceeded":
+		return true
+	}
+	return false
 }
 
 // mergeRaces are the messages of GitHub's 405 refusals of a merge that a
@@ -352,8 +365,11 @@ func (evaluation mergeEvaluation) refused(number string, association PullRequest
 	case errors.As(err, &permission) && permission.APIError != nil && permission.StatusCode == http.StatusForbidden:
 		return evaluation.handOff(repository.HandoffMergeRefused,
 			fmt.Sprintf("GitHub denied the Developer App permission to merge %s: %s", number, Sanitize(permission.Message)))
-	case retryable(err), errors.As(err, &apiError) && raced(apiError):
+	case retryable(err):
 		return evaluation.wait("the merge of "+number, err)
+	case errors.As(err, &apiError) && raced(apiError):
+		// GitHub's message names the refusal in a MERGE_TIMED_OUT detail.
+		return evaluation.wait(fmt.Sprintf("the merge of %s, which GitHub refused (%s),", number, Sanitize(apiError.Message)), err)
 	case errors.As(err, &apiError) && outOfDate(apiError):
 		return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, evaluation.head, association))
 	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusConflict:
