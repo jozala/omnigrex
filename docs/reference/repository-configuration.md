@@ -731,20 +731,24 @@ publish_plan:
 | Member | Contract |
 | --- | --- |
 | `document` | The plan to publish: `plan`, the Work Item's own latest plan revision, or `pinned_plan`, its nearest [Pinned plan](#pinned-plans-and-get_plan) |
-| `path` | The repository file the plan is written to, relative to the repository root, up to 1024 bytes, with the placeholders below |
-| `message` | The commit message, whose first line is also the Side Pull Request's title, up to 1024 bytes, with the placeholders below |
+| `path` | The repository file the plan is written to, relative to the repository root, up to 1024 characters, with the placeholders below |
+| `message` | The commit message, whose first line is also the Side Pull Request's title, up to 1024 characters, with the placeholders below |
 | `merge` | Optional: `method`, `merge`, `squash`, or `rebase`, and `deadline`, how long after its activation starts the Stage waits for the required checks and the mergeability of the Side Pull Request, a duration of whole seconds from `1s` to `2h` |
 | `outcomes` | `published` only, with optional `actions` and `ends_attempt` and no `kind` |
 
 `path` and `message` take three fixed placeholders: `{issue}`, the number of the Work Item's Issue, `{source_issue}`, the number of its Source Work Item's Issue, and `{revision}`, the number of the published revision, such as `2` for P2.
 Quote a `message` that contains ` #`, as the example does, since YAML ends a plain value at ` #`.
-A placeholder outside these three, a path that leaves the repository, such as an absolute path, one with an empty, `.`, `..`, or `.git` segment, or a backslash, and a blank message reject the Definition.
+A placeholder outside these three, a path that leaves the repository, such as an absolute path, one with an empty, `.`, `..`, or `.git` segment, a backslash, or a control character, and a blank message reject the Definition.
 A `repository_publish` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
 
 The Stage writes the plan text exactly as Omnigrex holds it, without the deployment's credentials, as Omnigrex publishes Stage outputs by default.
 It writes with the Developer App through GitHub's contents API onto its own branch, `omnigrex/issue-<number>/publish-<stage>`, and opens the Side Pull Request from it onto the default branch with its own marker and without a closing reference, so merging it never closes the Issue.
 A comment on the Issue links each Side Pull Request.
-A later activation adds a commit to the Stage's Side Pull Request while it is still open, never force-pushing, and opens a new Side Pull Request when the earlier one was merged or closed; the branch is then created again from the default branch's head.
+A later activation adds a commit to the Stage's Side Pull Request while it is still open, never force-pushing, and opens a new Side Pull Request when the earlier one was merged or closed.
+The branch is then deleted and created again from the default branch's head, which drops any commit pushed to it after the Side Pull Request closed, and also replaces a branch of the same name that someone created without a pull request.
+The Stage builds on, waits for, and merges only a head that its own activations pushed.
+It adds a commit only to a Side Pull Request whose head an activation of the Stage recorded, or which changes only the plan's file and holds the plan there, as a write whose response GitHub lost leaves it, and a write that GitHub put on a commit someone pushed to the branch meanwhile hands off.
+After it added a commit, the Stage waits while GitHub, which updates a pull request after a push with a delay, still reports the head it wrote onto.
 When the file on the default branch already holds the plan and no Side Pull Request is open, the Stage opens none and ends with `published`.
 A plan reaches the default branch only through a Pull Request, never through a direct push.
 
@@ -752,15 +756,17 @@ A Side Pull Request is never the Change Proposal: CI gates, `github_pull_request
 
 Without `merge`, the Stage ends with `published` once the Side Pull Request is open or holds the new commit, and a human merges it.
 With `merge`, the Stage polls every 15 seconds until the required checks of the default branch pass on the head it pushed and GitHub reports the Side Pull Request mergeable, then merges only that head with `method`, deletes the branch, and ends with `published`.
-A deletion that fails for now is retried by the next polls until the deadline; when GitHub refuses it, or it still fails at the deadline, the branch stays, `published` still follows, and its summary says the branch could not be deleted.
+A deletion that fails for now is retried by the next polls until the deadline; when GitHub refuses it, or it still fails at the deadline, the branch stays, `published` still follows, its summary says the branch could not be deleted, and the coordinator logs the [warning](../observability/application.md) that it left something undone.
+A human merge of the Side Pull Request at the head the Stage pushed also ends the Stage with `published`.
 With `document: plan`, the revision that `published` wrote becomes the Work Item's [current plan](#other-definition-rules); its summary names the head it pushed and the revision.
 
 Every failure moves the Work Item to Human Handoff with its cause:
 
-- `PUBLISH_REFUSED` when the Work Item holds no plan to publish, its own revision or a Pinned plan, when a placeholder has no value for the Work Item, such as `{source_issue}` on a Work Item that no Dispatcher started, or the rendered path is invalid, when GitHub refuses the branch, the write, the Side Pull Request, or the merge, with GitHub's answer, when another Pull Request uses the Stage's branch, when a required check fails, when the Side Pull Request conflicts with the default branch, and when someone else closes, merges, retargets, or pushes to it before the Stage merges it;
+- `PUBLISH_REFUSED` when the Work Item holds no plan to publish, its own revision or a Pinned plan, when a placeholder has no value for the Work Item, such as `{source_issue}` on a Work Item that no Dispatcher started, or the rendered path is invalid, when GitHub refuses the branch, the write, the Side Pull Request, or the merge, with GitHub's answer, when another Pull Request uses the Stage's branch, when a required check fails, when the Side Pull Request conflicts with the default branch or is behind one that requires up-to-date branches, when an open Side Pull Request holds commits that no activation of the Stage pushed, when someone pushes to the Stage's branch while the Stage writes the plan, and when someone else closes it, merges it at another head, retargets it, or pushes to it before the Stage merges it; for a Side Pull Request the Stage cannot build on or merge, the detail says to close it and resume, which publishes the plan anew from the default branch's head, or to merge it yourself;
 - `PUBLISH_TIMED_OUT` when the deadline passes while a required check has not passed, while GitHub still computes whether the Side Pull Request can merge, or while a GitHub read or write keeps failing for now; without `merge`, the deadline is 15 minutes.
 
 A GitHub read or write that fails for now, such as a server error, only delays the Stage to a later poll, which finds what an earlier poll whose response was lost did: the open Side Pull Request, a file that already holds the plan, or a merged Side Pull Request.
+When GitHub lost the response that opened a Side Pull Request and its list of pull requests does not show it yet, the next poll recreates the branch, which closes that Side Pull Request, and opens another one.
 A Stage missing from the Attempt's Definition snapshot hands off with `CHECKS_UNREADABLE`, as for a CI gate.
 
 With `merge`, a default branch that requires approving reviews needs the Developer App's approvals bypass, as for a [merge Stage](#merge-stage-github_merge-stages), and doctor reports its absence the same way; a publish Stage without `merge` needs no bypass, since a human merges.

@@ -16,7 +16,8 @@ A `repository_publish` Stage kind writes an Omnigrex-held plan, the Work Item's 
 It pushes to its own branch and opens a Side Pull Request with its own marker, which is never the Change Proposal: CI gates, review and push triggers, `github_merge`, and the merged Change Proposal rule ignore it.
 With `merge` configured, it waits for the required checks and merges only the head it pushed, which on a branch that requires approving reviews needs the Developer App's bypass of [decision 0099](0099-merge-change-proposals-through-a-github-merge-stage.md); without it, a human merges.
 The revision it publishes becomes the Work Item's current plan for pins and `get_plan`.
-Any failure hands off with its cause, and a repeated activation adds a commit to its open Side Pull Request or opens a new one.
+Any failure hands off with its cause, and a repeated activation adds a commit to its open Side Pull Request, only while that holds nothing the Stage did not push, or opens a new one.
+The Stage never builds on or merges a commit it did not push, so a human recovers a Side Pull Request it cannot merge by closing it and resuming, which publishes the plan anew from the default branch, or by merging it.
 A plan reaches `main` only through a Pull Request.
 
 ## Rationale
