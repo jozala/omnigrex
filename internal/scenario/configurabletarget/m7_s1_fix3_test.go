@@ -78,10 +78,11 @@ func wantClosedStartedWorkItem(t *testing.T, run *scenario.Run, links *recordedL
 	}
 }
 
-// The call is cut off after GitHub created and linked the Issue and before
-// the link recorded it, and a human closes the Issue. Once the call can no
-// longer be live, the effect worker finds the Issue, records it, and finds
-// it closed: it records a closed Started Work Item and starts no Turn,
+// The call is cut off after GitHub created the Issue and before the link
+// recorded it, so it never posted the linking comment, and a human closes
+// the Issue. Once the call can no longer be live, the effect worker finds
+// the Issue, records it, links it from the Source Issue, and finds it
+// closed: it records a closed Started Work Item and starts no Turn,
 // then and a day later. A human who reopens the Issue and adds its binding
 // label again starts it, although the slice Workflow admits no human
 // binding, since a Dispatcher started it into that Workflow.

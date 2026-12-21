@@ -65,7 +65,10 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 // a second (M7-Q6); the effect worker completes a call that ended before
 // it bound its Work Item (completeStarted). The reservation counts
 // against max_per_source once. A call again of a link that records its
-// Started Work Item binds it without any check (M7-Q71), and one whose
+// Started Work Item binds it without a started_by or max_per_source check
+// (M7-Q71), though the binding still loads the default branch's
+// Definitions, so invalid Definitions or a Workflow the default branch no
+// longer defines refuse it as pending; one whose Work Item exists or whose
 // link is settled returns it as it is. A call of a reserved key whose
 // subject is not recorded is checked again, started_by included (M7-Q49),
 // and one that cannot go on, such as one whose Workflow the default branch

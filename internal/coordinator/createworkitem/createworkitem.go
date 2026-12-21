@@ -75,8 +75,10 @@ type Ports interface {
 // ports of a live and of a recovered Turn serve them.
 type RecordPorts interface {
 	// StartedWorkItem returns the Started Work Item that the Turn's Work
-	// Item started under the key of request, found only once it is bound.
-	// A key that names a Started Work Item of other content is a Refusal.
+	// Item started under the key of request, found once it is bound, or
+	// once its link is settled CLOSED because its subject was closed or
+	// gone when the coordinator would have bound it. A key that names a
+	// Started Work Item of other content is a Refusal.
 	StartedWorkItem(ctx context.Context, request Request) (started Started, found bool, err error)
 }
 
@@ -256,14 +258,16 @@ func stripped(text string, multiline bool) string {
 
 // ReconcileMutation implements mcp.MutationReconciler from the links the
 // coordinator recorded, and never creates: the operation is FOUND when the
-// Turn's Work Item started and bound a Work Item of the call's content
-// under its key. Otherwise it DEFINITELY_FAILED: with the refusal of
-// changed content when the key names other content, and else with the
-// record of an unavailable call, which says that Omnigrex binds an Issue
-// the lost execution created by itself and tells the agent to call again
-// with the same key and content, which returns the Work Item, or creates
-// it if no Issue was created. A record that cannot be read proves nothing
-// and is returned as an error.
+// Turn's Work Item started a Work Item of the call's content under its key
+// and either bound it or settled its link CLOSED, as for a subject that
+// was closed or gone before the binding, which returns the same Started
+// Work Item that a call again would. Otherwise it DEFINITELY_FAILED: with
+// the refusal of changed content when the key names other content, and
+// else with the record of an unavailable call, which says that Omnigrex
+// binds an Issue the lost execution created by itself and tells the agent
+// to call again with the same key and content, which returns the Work
+// Item, or creates it if no Issue was created. A record that cannot be
+// read proves nothing and is returned as an error.
 func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocation, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
 	if reservation.ID != invocation.OperationID || reservation.Metadata != tool.metadata(invocation.Scope) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidInvocation
