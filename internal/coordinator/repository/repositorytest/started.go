@@ -240,6 +240,20 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Errorf("Settle(BOUND) of the recorded key = (%+v, %v), want it BOUND", got, err)
 		}
 
+		// The record of the Started Work Item of a retired key ends its
+		// retirement by itself, as when the effect worker records the
+		// subject that a call created.
+		s3 := linkOf("source-1", "S3", "slice")
+		if got, err := links.Settle(t.Context(), s3, repository.StartRetired, settledAt); err != nil || got.Settled != repository.StartRetired {
+			t.Fatalf("Settle(RETIRED) of S3 = (%+v, %v), want it RETIRED", got, err)
+		}
+		if got, err := links.Start(t.Context(), "source-1", "S3", "started-3", json.RawMessage(`{"issue":4}`)); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || got.WorkItem != "started-3" {
+			t.Errorf("Start() of a retired key = (%+v, %v), want it recorded and no longer settled", got, err)
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S3"); err != nil || got.Settled != "" || got.WorkItem != "started-3" {
+			t.Errorf("Get() of the retired key after Start() = (%+v, %v), want it recorded and not settled", got, err)
+		}
+
 		missing := linkOf("source-1", "S9", "slice")
 		if _, err := links.Settle(t.Context(), missing, repository.StartBound, settledAt); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Settle() of an unknown key error = %v, want ErrNotFound", err)
@@ -247,7 +261,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, err := links.Call(t.Context(), "source-1", "S9", settledAt); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Call() of an unknown key error = %v, want ErrNotFound", err)
 		}
-		if _, err := links.Settle(t.Context(), linkOf("source-1", "S3", "slice"), "DONE", settledAt); !errors.Is(err, repository.ErrInvalid) {
+		if _, err := links.Settle(t.Context(), s3, "DONE", settledAt); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Settle() of an unknown settlement error = %v, want ErrInvalid", err)
 		}
 	})

@@ -150,53 +150,69 @@ func TestCoordinatorRecordsAStartedWorkItemClosedBeforeItsBindingAsClosed(t *tes
 	wantClosedStartedWorkItem(t, run, links, intake, source)
 }
 
-// M7 S1 fix round 4 (N1): the call records the Issue before it links it,
-// and GitHub refuses the linking comment for good, as on a locked
-// conversation (422). The call still succeeds and binds the Work Item; the
+// M7 S1 fix rounds 4 and 5 (N1): the call records the Issue before it
+// links it, and GitHub refuses the linking comment for good, as on a
+// locked conversation (422) or a Source Issue that was deleted or
+// transferred (404). The call still succeeds and binds the Work Item; the
 // coordinator logs that it cannot link it, records that it gave up, and
 // never tries again.
 func TestCreateWorkItemBindsAStartedWorkItemThatCannotBeLinked(t *testing.T) {
 	t.Parallel()
-	repositories := repositorymemory.New()
-	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
-	repositories.StartedWorkItems = links
-	var intake *configurabletarget.Intake
-	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
-	comments := issuesPath + "/" + strconv.Itoa(source) + "/comments"
-	var refused func() int
-	run.Script(dispatcher,
-		scriptedagent.Hook(func(context.Context) error {
-			refused = run.GitHub().InjectFault(fakegithub.Fault{
-				Method: http.MethodPost, Path: comments, Body: linkingCommentMatch, Status: http.StatusUnprocessableEntity, Message: "Unable to create comment because issue is locked.", Times: -1,
-			})
-			return nil
-		}),
-		createSlice(),
-		scriptedagent.Finish("dispatched", dispatchedSum),
-	)
-	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
-	startMilestone(t, run, maintainer, source)
-	run.AdvanceClock(reservedLookup)
-	run.Step()
-	settleForADay(run)
+	for _, refusal := range []struct {
+		name    string
+		status  int
+		message string
+	}{
+		{name: "locked", status: http.StatusUnprocessableEntity, message: "Unable to create comment because issue is locked."},
+		{name: "gone", status: http.StatusNotFound, message: "Not Found"},
+	} {
+		t.Run(refusal.name, func(t *testing.T) {
+			t.Parallel()
+			repositories := repositorymemory.New()
+			links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+			repositories.StartedWorkItems = links
+			var intake *configurabletarget.Intake
+			run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+			comments := issuesPath + "/" + strconv.Itoa(source) + "/comments"
+			var refused func() int
+			run.Script(dispatcher,
+				scriptedagent.Hook(func(context.Context) error {
+					refused = run.GitHub().InjectFault(fakegithub.Fault{
+						Method: http.MethodPost, Path: comments, Body: linkingCommentMatch, Status: refusal.status, Message: refusal.message, Times: -1,
+					})
+					return nil
+				}),
+				createSlice(),
+				scriptedagent.Finish("dispatched", dispatchedSum),
+			)
+			run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+			startMilestone(t, run, maintainer, source)
+			run.AdvanceClock(reservedLookup)
+			run.Step()
+			settleForADay(run)
 
-	created := onlyCreatedIssue(t, run)
-	calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
-	if !mentionsIssue(created.Number).MatchString(calls[0].Text) {
-		t.Errorf("create_work_item for S1 = %q, want the Started Work Item #%d", calls[0].Text, created.Number)
-	}
-	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
-	if backLinks := backLinks(t, run, created.Number); len(backLinks) != 0 {
-		t.Errorf("the Source Issue's comments that link to #%d = %q, want none", created.Number, backLinks)
-	}
-	if hits := refused(); hits != 1 {
-		t.Errorf("refused linking comments = %d, want one: the coordinator never tries again", hits)
-	}
-	if records := logged(intake, unlinkedMessage, "S1"); len(records) != 1 || records[0].Level != slog.LevelWarn {
-		t.Errorf("coordinator log records %q of S1 = %+v, want one warning", unlinkedMessage, records)
-	}
-	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartBound || link.Linked != repository.StartUnlinkable {
-		t.Errorf("the link of S1 = (%+v, %v), want it BOUND and ABANDONED", link, err)
+			created := onlyCreatedIssue(t, run)
+			calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
+			if !mentionsIssue(created.Number).MatchString(calls[0].Text) {
+				t.Errorf("create_work_item for S1 = %q, want the Started Work Item #%d", calls[0].Text, created.Number)
+			}
+			wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+			if backLinks := backLinks(t, run, created.Number); len(backLinks) != 0 {
+				t.Errorf("the Source Issue's comments that link to #%d = %q, want none", created.Number, backLinks)
+			}
+			if hits := refused(); hits != 1 {
+				t.Errorf("refused linking comments = %d, want one: the coordinator never tries again", hits)
+			}
+			if records := logged(intake, unlinkedMessage, "S1"); len(records) != 1 || records[0].Level != slog.LevelWarn {
+				t.Errorf("coordinator log records %q of S1 = %+v, want one warning", unlinkedMessage, records)
+			}
+			if records := logged(intake, linkRetryMessage, "S1"); len(records) != 0 {
+				t.Errorf("coordinator log records %q of S1 = %+v, want none", linkRetryMessage, records)
+			}
+			if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartBound || link.Linked != repository.StartUnlinkable {
+				t.Errorf("the link of S1 = (%+v, %v), want it BOUND and ABANDONED", link, err)
+			}
+		})
 	}
 }
 

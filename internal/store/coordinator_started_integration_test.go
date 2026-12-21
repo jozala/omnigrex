@@ -69,6 +69,16 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	if got, err := links.Settle(t.Context(), get("S1"), repository.StartRetired, reserved.Add(3*time.Hour)); err != nil || got.Settled != repository.StartRetired {
 		t.Fatalf("Settle(RETIRED) = (%+v, %v)", got, err)
 	}
+	if got, err := links.Settle(t.Context(), get("S2"), repository.StartRetired, reserved.Add(3*time.Hour)); err != nil || got.Settled != repository.StartRetired {
+		t.Fatalf("Settle(RETIRED) of S2 = (%+v, %v)", got, err)
+	}
+	if got, err := links.Start(t.Context(), source.ID, "S2", "started-2", json.RawMessage(`{"issue":3}`)); err != nil || got.Settled != "" || !got.SettledAt.IsZero() {
+		t.Fatalf("Start() of a retired key = (%+v, %v), want its record to end the retirement", got, err)
+	}
+	var settled *string
+	if err := pool.QueryRow(t.Context(), `SELECT settled FROM coordinator_started_work_items WHERE source_work_item_id = $1 AND key = 'S2'`, source.ID).Scan(&settled); err != nil || settled != nil {
+		t.Errorf("the stored settlement of S2 after Start() = (%v, %v), want NULL", settled, err)
+	}
 	wantRejected("moving a retirement", changeTrigger, update("S1", `settled_at = now()`))
 	calledAgain := reserved.Add(4 * time.Hour)
 	if got, err := links.Call(t.Context(), source.ID, "S1", calledAgain); err != nil || got.Settled != "" || !got.Called.Equal(calledAgain) {

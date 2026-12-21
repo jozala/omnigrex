@@ -116,6 +116,88 @@ func TestCoordinatorBindsTheIssueOfACutCallAgainOfARetiredKey(t *testing.T) {
 	wantBoundAfterACutCallAgain(t, links, intake)
 }
 
+// M7 S1 fix round 5: the key S1 was retired, since its first call failed
+// before GitHub created the Issue. GitHub applies the Dispatcher's call
+// again and loses every response, so the call fails after the Issue
+// exists. The call again recorded itself before it created anything,
+// which ended the retirement, so the effect worker finds the Issue and
+// binds it with no further call.
+func TestCoordinatorBindsTheIssueOfAFailedCallAgainOfARetiredKey(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, failFirstIssue(run), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	startMilestone(t, run, maintainer, source)
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != repository.StartRetired {
+		t.Fatalf("the link of S1 = (%+v, %v), want it RETIRED", link, err)
+	}
+
+	lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusBadGateway, AfterApply: true, Times: -1})
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	redispatch(run, maintainer, source)
+	if hits := lost(); hits == 0 {
+		t.Fatal("lost Issue creation responses = 0, want the call again to create the Issue")
+	}
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != "" || link.Started() {
+		t.Fatalf("the link of S1 after the failed call again = (%+v, %v), want it reserved and no longer retired", link, err)
+	}
+
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+
+	created := onlyCreatedIssue(t, run)
+	wantIssueAdmissions(t, run,
+		fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source),
+		fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	wantBoundAfterACutCallAgain(t, links, intake)
+}
+
+// M7 S1 fix round 5: both the first call and the call again of S1 fail
+// before GitHub created the Issue, and one lookup after the first call
+// found none. A lookup after the call again is the first since that call,
+// so it does not retire the key: a miss before a call again never counts.
+// The effect worker also forgets that miss while the call again keeps the
+// key out of its lookups, so TestStartCompletionCountsMissesSinceTheLatestCall
+// pins the count by the latest call on its own.
+func TestCoordinatorCountsLookupsFromTheLatestCall(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, failFirstIssue(run), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	startMilestone(t, run, maintainer, source)
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != "" {
+		t.Fatalf("the link of S1 after one lookup = (%+v, %v), want it reserved", link, err)
+	}
+
+	run.Script(dispatcher, failFirstIssue(run), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Comment(maintainer, source, "/omnigrex dispatch")
+	run.Step()
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+
+	if link, err := links.link(t, "S1"); err != nil || link.Settled != "" {
+		t.Errorf("the link of S1 after one lookup since the call again = (%+v, %v), want it reserved", link, err)
+	}
+	if records := logged(intake, retiredMessage, "S1"); len(records) != 0 {
+		t.Errorf("coordinator log records %q of S1 = %+v, want none", retiredMessage, records)
+	}
+	if creations := issueCreations(run); len(creations) != 0 {
+		t.Errorf("the Developer App's Issue creations = %+v, want none", creations)
+	}
+}
+
 // cutCallAgain runs the scenario B setup: the first call of S1 failed
 // before GitHub created the Issue, and one lookup found none. The
 // Dispatcher's call again of S1 is then cut off after GitHub created the
