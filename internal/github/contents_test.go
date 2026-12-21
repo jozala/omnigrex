@@ -227,3 +227,43 @@ func TestAPIClientOpensASidePullRequestWithoutAClosingReference(t *testing.T) {
 		t.Errorf("OpenSidePullRequest() without a marker: error = %v after %d requests, want a refusal before any request", err, len(bodies))
 	}
 }
+
+// A repository_publish Stage reads a commit's parents and the files it
+// changes, renames with the path they came from, to tell its own lost
+// write from someone else's commit (M7-Q54); a response that is not the
+// commit asked for, or that names a rename without its source, is invalid.
+func TestAPIClientReadsACommitWithItsParentsAndChangedFiles(t *testing.T) {
+	answer := fmt.Sprintf(`{"sha":%q,"parents":[{"sha":%q}],"files":[{"filename":"docs/plan.md","status":"modified"},{"filename":"docs/new.md","status":"renamed","previous_filename":"docs/old.md"}]}`, contentsNext, contentsBase)
+	client := contentsClient(t, func(writer http.ResponseWriter, request *http.Request, _ map[string]any) {
+		if request.Method != http.MethodGet || request.URL.Path != "/repos/acme/widgets/commits/"+contentsNext {
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(writer, answer)
+	})
+	ctx := context.Background()
+	commit, err := client.GetCommit(ctx, "installation-token", "acme", "widgets", contentsNext)
+	if err != nil {
+		t.Fatalf("GetCommit() error = %v", err)
+	}
+	want := githubapi.Commit{SHA: contentsNext, Parents: []string{contentsBase}, Files: []githubapi.CommitChange{
+		{Filename: "docs/plan.md", Status: githubapi.PullRequestFileModified},
+		{Filename: "docs/new.md", Status: githubapi.PullRequestFileRenamed, PreviousFilename: "docs/old.md"},
+	}}
+	if fmt.Sprint(commit) != fmt.Sprint(want) {
+		t.Errorf("GetCommit() = %+v, want %+v", commit, want)
+	}
+	if _, err := client.GetCommit(ctx, "installation-token", "acme", "widgets", "not-a-sha"); err == nil {
+		t.Error("GetCommit() of an invalid SHA succeeded")
+	}
+	for _, invalid := range []string{
+		fmt.Sprintf(`{"sha":%q,"parents":[],"files":[]}`, contentsBase),
+		fmt.Sprintf(`{"sha":%q,"parents":[],"files":[{"filename":"docs/new.md","status":"renamed"}]}`, contentsNext),
+		fmt.Sprintf(`{"sha":%q,"parents":[],"files":[{"filename":"docs/new.md","status":"moved"}]}`, contentsNext),
+	} {
+		answer = invalid
+		if _, err := client.GetCommit(ctx, "installation-token", "acme", "widgets", contentsNext); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+			t.Errorf("GetCommit() of %s error = %v, want ErrInvalidAPIResponse", invalid, err)
+		}
+	}
+}

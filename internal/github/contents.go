@@ -134,3 +134,62 @@ func (client *APIClient) WriteRepositoryFile(ctx context.Context, installationTo
 	}
 	return WrittenFile{Commit: written.Commit.SHA, Parent: written.Commit.Parents[0].SHA}, nil
 }
+
+// CommitChange is one file that a commit changes from its parent: its
+// path, how it changed, and, for a rename or a copy, the path it came from.
+type CommitChange struct {
+	Filename         string                `json:"filename"`
+	Status           PullRequestFileStatus `json:"status"`
+	PreviousFilename string                `json:"previous_filename,omitempty"`
+}
+
+// Commit is a commit with its parents and the files it changes from its
+// first parent.
+type Commit struct {
+	SHA     string
+	Parents []string
+	Files   []CommitChange
+}
+
+// GetCommit reads the commit sha with its parents and the files it
+// changes. GitHub lists at most 300 changed files of a commit; a caller
+// that needs no more, such as one that accepts a commit of one file, needs
+// no further page.
+func (client *APIClient) GetCommit(ctx context.Context, installationToken, owner, repository, sha string) (Commit, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return Commit{}, err
+	}
+	if !validCommitSHA(sha) {
+		return Commit{}, &ConfigurationError{Cause: ErrInvalidCommitSHA}
+	}
+	var read struct {
+		SHA     string `json:"sha"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+		Files []CommitChange `json:"files"`
+	}
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/commits/" + sha
+	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &read); err != nil {
+		return Commit{}, err
+	}
+	invalid := fmt.Errorf("%w: commit response is incomplete or does not match request", ErrInvalidAPIResponse)
+	if read.SHA != sha {
+		return Commit{}, invalid
+	}
+	commit := Commit{SHA: read.SHA, Files: read.Files}
+	for _, parent := range read.Parents {
+		if !validCommitSHA(parent.SHA) {
+			return Commit{}, invalid
+		}
+		commit.Parents = append(commit.Parents, parent.SHA)
+	}
+	for _, file := range read.Files {
+		renamed := file.Status == PullRequestFileRenamed || file.Status == PullRequestFileCopied
+		if !validRepositoryPath(file.Filename) || !validPullRequestFileStatus(file.Status) ||
+			renamed != (file.PreviousFilename != "") || renamed && !validRepositoryPath(file.PreviousFilename) {
+			return Commit{}, invalid
+		}
+	}
+	return commit, nil
+}
