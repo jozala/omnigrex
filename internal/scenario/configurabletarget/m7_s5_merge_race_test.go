@@ -203,7 +203,7 @@ func TestMergeStageHandsOffABehindHeadWhenThePolicyIsUnreadable(t *testing.T) {
 			t.Error("the branch policy was never read, want its read to fail")
 		}
 		wantNotMerged(t, run)
-		handoff := wantMergeHandoff(t, run, read, repository.HandoffMergeRefused, "whose branch policy GitHub refused to read")
+		handoff := wantMergeHandoff(t, run, read, repository.HandoffMergeRefused, "whose branch policy can never be read")
 		if !strings.Contains(handoff.Detail, "Resource not accessible by integration") {
 			t.Errorf("Handoff detail = %q, want GitHub's refusal", handoff.Detail)
 		}
@@ -227,7 +227,7 @@ func TestMergeStageHandsOffWhenGitHubRefusesTheComparison(t *testing.T) {
 		settle(run)
 
 		wantNotMerged(t, run)
-		wantMergeHandoff(t, run, read, repository.HandoffMergeRefused, "GitHub refused the comparison of Pull Request #2")
+		wantMergeHandoff(t, run, read, repository.HandoffMergeRefused, "The comparison of Pull Request #2")
 	})
 }
 
@@ -255,6 +255,96 @@ func TestMergeStageDecidesConflictedOnAStrictRulesetWhenTheClassicReadFails(t *t
 			t.Error("the classic protection was never read, want its read to fail")
 		}
 		wantConflictedWithoutMerge(t, run, read, "which requires branches to be up to date")
+	})
+}
+
+// A classic protection read that GitHub refuses for good, while the ruleset
+// read failed for now, waits instead of handing off: the next poll reads
+// the ruleset, which requires up-to-date branches, and decides conflicted.
+func TestMergeStageWaitsOnARefusedClassicReadWhileTheRulesetReadFailsForNow(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(conflictEndingMergeWorkflow))
+		rule := fakegithub.RulesetRule{Type: "required_status_checks", RulesetID: 41, Required: []fakegithub.RequiredCheck{{Context: baseline.CheckName}}}
+		if err := run.GitHub().SetBranchRules("main", rule); err != nil {
+			t.Fatal(err)
+		}
+		if err := run.GitHub().RequireUpToDateBranches("main"); err != nil {
+			t.Fatal(err)
+		}
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusForbidden, Message: "Resource not accessible by integration", Times: -1})
+		rulesets := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/rules/branches/main", Status: http.StatusBadGateway, Times: 1})
+		scriptProposal(run)
+		approveWith(run, moveDefaultBranch(run, maintainer))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		if rulesets() != 1 {
+			t.Fatalf("failed ruleset reads = %d, want one", rulesets())
+		}
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s after the failed ruleset read, want the Attempt ACTIVE until the next poll", described(attempts))
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		wantConflictedWithoutMerge(t, run, read, "which requires branches to be up to date")
+	})
+}
+
+// A policy read that fails as a 401, whose credential a later try mints
+// again, or with a response that does not decode, as a reset connection
+// can leave, waits for the next poll, which merges on a base without the
+// up-to-date requirement.
+func TestMergeStageWaitsOnAPolicyReadThatMayPass(t *testing.T) {
+	t.Parallel()
+	for name, fault := range map[string]fakegithub.Fault{
+		"401":         {Status: http.StatusUnauthorized, Message: "Bad credentials"},
+		"undecodable": {Truncated: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onReadableTargets(t, func(t *testing.T, target readableTarget) {
+				run, maintainer, issue, read := mergeRun(t, target)
+				fault.Method, fault.Path, fault.Times = http.MethodGet, "/repos/acme/widgets/branches/main", 1
+				failed := run.GitHub().InjectFault(fault)
+				scriptProposal(run)
+				approved := approveWith(run, moveDefaultBranch(run, maintainer))
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+
+				if failed() != 1 {
+					t.Fatalf("failed policy reads = %d, want one", failed())
+				}
+				if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+					t.Fatalf("Attempts = %s after the failed policy read, want the Attempt ACTIVE until the next poll", described(attempts))
+				}
+				run.AdvanceClock(mergePollInterval)
+				run.Step()
+
+				wantMergedAt(t, run, *approved)
+				wantCompleted(t, run, read)
+			})
+		})
+	}
+}
+
+// GitHub's refusal in a MERGE_REFUSED detail is sanitized, so it never
+// renders as markup, a mention, a link, or code.
+func TestMergeStageSanitizesTheRefusalInAHandoff(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusForbidden, Message: "Denied `x` @alice <b>[y]</b>", Times: -1})
+		scriptProposal(run)
+		approveWith(run, moveDefaultBranch(run, maintainer))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		settle(run)
+
+		handoff := wantMergeHandoff(t, run, read, repository.HandoffMergeRefused, "GitHub answered HTTP 403 Denied")
+		if strings.ContainsAny(handoff.Detail, "`@<>[]") {
+			t.Errorf("Handoff detail = %q, want GitHub's message without markup characters", handoff.Detail)
+		}
 	})
 }
 
@@ -390,8 +480,8 @@ func TestMergeStageTimesOutAMergeThatStaysNotMergeable(t *testing.T) {
 }
 
 // A read of a behind head's branch policy that keeps failing for now logs
-// the failed read on each poll and hands off at the deadline with
-// MERGE_TIMED_OUT naming the policy.
+// the failed read on each poll, the deadline's included, and hands off at
+// the deadline with MERGE_TIMED_OUT naming the policy.
 func TestMergeStageTimesOutWhenThePolicyReadKeepsFailing(t *testing.T) {
 	t.Parallel()
 	logged := &recordedLog{}
@@ -399,7 +489,7 @@ func TestMergeStageTimesOutWhenThePolicyReadKeepsFailing(t *testing.T) {
 		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
 	}}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(mergeWorkflow))
-	run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusBadGateway, Times: -1})
+	failed := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusBadGateway, Times: -1})
 	scriptProposal(run)
 	approveWith(run, moveDefaultBranch(run, maintainer))
 	run.AddLabel(maintainer, issue, bindingLabelX)
@@ -414,8 +504,11 @@ func TestMergeStageTimesOutWhenThePolicyReadKeepsFailing(t *testing.T) {
 	logged.mutex.Lock()
 	warnings := strings.Count(logged.buffer.String(), "a read of the checks of a Work Item failed")
 	logged.mutex.Unlock()
-	if warnings < 2 {
-		t.Errorf("failed-read warnings = %d, want one for each poll whose policy read failed", warnings)
+	// Every poll read the policy once, the deadline's poll included, so
+	// a warning for each failed read shows that the deadline's handoff
+	// carried the failure too.
+	if hits := failed(); hits < 2 || warnings != hits {
+		t.Errorf("failed-read warnings = %d for %d failed policy reads, want one for each, the deadline's included", warnings, hits)
 	}
 }
 

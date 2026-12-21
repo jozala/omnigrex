@@ -166,7 +166,7 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 		return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, base), err)
 	case err != nil:
 		return evaluation.handOff(repository.HandoffMergeRefused,
-			fmt.Sprintf("GitHub refused the comparison of %s at %s with %s, which tells whether it is behind: %s", number, approved, base, refusal(err)))
+			fmt.Sprintf("The comparison of %s at %s with %s, which tells whether it is behind, can never be read: %s", number, approved, base, refusal(err)))
 	}
 	if behind > 0 {
 		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
@@ -179,12 +179,14 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 		for _, failure := range inventory.Failures {
 			failures = append(failures, failure.Err)
 		}
-		lasting := slices.IndexFunc(failures, func(err error) bool { return err != nil && !retryable(err) })
+		// A read that failed for now may yet find the requirement, so the
+		// policy is unreadable for good only when no failure may pass.
+		passing := slices.ContainsFunc(failures, func(err error) bool { return err == nil || retryable(err) })
 		switch {
-		case lasting >= 0:
+		case len(failures) > 0 && !passing:
 			return evaluation.handOff(repository.HandoffMergeRefused,
-				fmt.Sprintf("%s at %s is behind %s, whose branch policy GitHub refused to read, so whether it requires branches to be up to date is unknown: %s",
-					number, approved, base, refusal(failures[lasting])))
+				fmt.Sprintf("%s at %s is behind %s, whose branch policy can never be read, so whether it requires branches to be up to date is unknown: %s",
+					number, approved, base, refusal(failures[0])))
 		case len(failures) > 0:
 			return evaluation.wait("the branch policy of "+base, errors.Join(failures...))
 		}
@@ -252,9 +254,9 @@ func retryable(err error) bool {
 	return !githubapi.ExtractSafeErrorMetadata(err).Permanent
 }
 
-// refusal describes a GitHub failure for a Handoff detail: its status and
-// sanitized message, or, for a failure without a response, its sanitized
-// text.
+// refusal describes a failure for a Handoff detail: GitHub's status and
+// sanitized message when GitHub answered, and otherwise the failure's
+// sanitized text, such as of a configuration that cannot be used.
 func refusal(err error) string {
 	var permission *githubapi.PermissionError
 	var rateLimit *githubapi.RateLimitError
@@ -268,7 +270,7 @@ func refusal(err error) string {
 	default:
 		return Sanitize(err.Error())
 	}
-	return fmt.Sprintf("HTTP %d %s", apiError.StatusCode, Sanitize(apiError.Message))
+	return fmt.Sprintf("GitHub answered HTTP %d %s", apiError.StatusCode, Sanitize(apiError.Message))
 }
 
 // mergeRaces are the messages of GitHub's 405 refusals of a merge that a
@@ -406,5 +408,5 @@ func (evaluation mergeEvaluation) refused(number string, association PullRequest
 	case errors.As(err, &apiError):
 		return evaluation.handOff(repository.HandoffMergeRefused, fmt.Sprintf("GitHub refused to merge %s: %s", number, Sanitize(apiError.Message)))
 	}
-	return evaluation.handOff(repository.HandoffMergeRefused, fmt.Sprintf("GitHub refused to merge %s.", number))
+	return evaluation.handOff(repository.HandoffMergeRefused, fmt.Sprintf("%s could not be merged: %s", number, refusal(err)))
 }
