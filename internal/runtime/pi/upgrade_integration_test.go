@@ -131,7 +131,7 @@ func TestPiControlledStateUpgrade(t *testing.T) {
 		}
 	}
 	retainedSessionID := sessionID
-	launch := func(storage string, p profile.Profile, version string, epoch int64, mustExist bool) (agent.Connection, func(), *diagnosticOutput, error) {
+	launch := func(storage string, p profile.Profile, version string, epoch int64, mustExist bool) (agent.Connection, func(), *launchOutput, error) {
 		t.Helper()
 		key := execution.Key{AssignmentID: participant, AgentSessionID: sessionID, AgentTurnID: uuid.NewString(), ExecutionEpoch: epoch, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
 		request, err := (pi.TurnAdapter{}).BuildProcess(p, key, "", 512<<20, nil)
@@ -167,8 +167,8 @@ func TestPiControlledStateUpgrade(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stderr := &diagnosticOutput{}
-		process, err := engine.Create(ctx, request, stderr)
+		output := &launchOutput{}
+		process, err := engine.Create(ctx, request, &output.stderr)
 		if err != nil {
 			_ = engine.Close()
 			t.Fatal(err)
@@ -193,19 +193,19 @@ func TestPiControlledStateUpgrade(t *testing.T) {
 				t.Error(err)
 			}
 			if t.Failed() {
-				t.Log(stderr.String())
+				t.Log(output.stderr.String())
 			}
 		}
 		t.Cleanup(cleanup)
 		if err := process.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
-		c, err := pi.Start(ctx, process.Transport(), pi.Configuration{Selection: agent.ModelSelection{Model: "upgrade/controlled"}, Tools: []string{}, Instructions: "Verify retained upgrade context.", MCP: agent.MCPEndpoint{Name: "omnigrex", URL: "http://127.0.0.1:8845/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer upgrade-only-mcp"}}}, MCPTools: []string{"get_issue"}, Auth: json.RawMessage(`{"upgrade":{"type":"api_key","key":"upgrade-only-provider"}}`), Session: &agent.SessionIdentity{AgentSessionID: sessionID, RuntimeSessionID: sessionID, MustExist: mustExist}}, pi.Options{RequestTimeout: 20 * time.Second, EventContext: agentevent.Context{AssignmentID: participant, AgentSessionID: sessionID, TurnID: key.AgentTurnID, ExecutionEpoch: uint64(epoch)}})
+		c, err := pi.Start(ctx, protocolRecorder{ReadWriteCloser: process.Transport(), read: &output.protocol}, pi.Configuration{Selection: agent.ModelSelection{Model: "upgrade/controlled"}, Tools: []string{}, Instructions: "Verify retained upgrade context.", MCP: agent.MCPEndpoint{Name: "omnigrex", URL: "http://127.0.0.1:8845/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer upgrade-only-mcp"}}}, MCPTools: []string{"get_issue"}, Auth: json.RawMessage(`{"upgrade":{"type":"api_key","key":"upgrade-only-provider"}}`), Session: &agent.SessionIdentity{AgentSessionID: sessionID, RuntimeSessionID: sessionID, MustExist: mustExist}}, pi.Options{RequestTimeout: 20 * time.Second, EventContext: agentevent.Context{AssignmentID: participant, AgentSessionID: sessionID, TurnID: key.AgentTurnID, ExecutionEpoch: uint64(epoch)}})
 		if err != nil {
-			return nil, cleanup, stderr, err
+			return nil, cleanup, output, err
 		}
 		t.Cleanup(func() { _ = c.Close() })
-		return c, func() { _ = c.Close(); cleanup() }, stderr, nil
+		return c, func() { _ = c.Close(); cleanup() }, output, nil
 	}
 	start := func(storage string, p profile.Profile, version string, epoch int64, mustExist bool) (agent.Connection, func()) {
 		t.Helper()
@@ -332,13 +332,17 @@ func TestPiControlledStateUpgrade(t *testing.T) {
 			if err := states("candidate").Ensure(ctx, ref); err != nil {
 				t.Fatal(err)
 			}
-			rejected, remove, diagnostics, err := launch("candidate", target, targetVersion, 5, true)
+			rejected, remove, output, err := launch("candidate", target, targetVersion, 5, true)
 			if err == nil {
 				_, err = rejected.Prepare(ctx)
 			}
 			remove()
-			if err == nil || !strings.Contains(diagnostics.String(), "fixture refuses previous-image Session") {
-				t.Fatalf("incompatible R2 probe did not reject the R1 Session: %v: %s", err, diagnostics.String())
+			// The refusal is proven by the protocol record that failed the
+			// connection. Closing the transport on that record can drop the
+			// fixture's stderr line, which is kept only as evidence.
+			refusal := `{"type":"omnigrex_configuration_error","fixtureRefusal":"previous-image-session"}` + "\n"
+			if !errors.Is(err, pi.ErrConfiguration) || !strings.Contains(output.protocol.String(), refusal) {
+				t.Fatalf("incompatible R2 probe did not reject the R1 Session: %v: protocol %q: stderr %q", err, output.protocol.String(), output.stderr.String())
 			}
 		}
 		// A newly created Reviewer may use R2 independently of the old Developer.
@@ -401,6 +405,25 @@ func TestPiControlledStateUpgrade(t *testing.T) {
 		}
 	}
 	t.Logf("PASS: Pi %s to %s, provider-free exact replay, isolated compatible-host restore and unchanged source archive", sourceVersion, targetVersion)
+}
+
+// launchOutput keeps a launched Runtime Process's separate stderr and the
+// protocol records its connection read.
+type launchOutput struct {
+	stderr   diagnosticOutput
+	protocol diagnosticOutput
+}
+
+// protocolRecorder copies what the connection reads from the transport.
+type protocolRecorder struct {
+	io.ReadWriteCloser
+	read io.Writer
+}
+
+func (r protocolRecorder) Read(data []byte) (int, error) {
+	n, err := r.ReadWriteCloser.Read(data)
+	_, _ = r.read.Write(data[:n])
+	return n, err
 }
 
 func foreignUpgradeImage(source string) string {

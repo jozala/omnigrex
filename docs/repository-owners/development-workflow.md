@@ -71,6 +71,7 @@ Write `reactivates: true` to let a push also resume a Work Item in Human Handoff
 
 `max_activations_per_attempt` limits how often each agent Stage runs in one Attempt.
 A Stage whose budget is used up moves the Work Item to Human Handoff, and resuming with `omnigrex:run` starts a new Attempt with fresh budgets.
+A Stage's `on_limit_exhausted` may instead route its first exhaustion in an Attempt to another Stage; see [Routing an exhausted budget](../reference/repository-configuration.md#routing-an-exhausted-budget).
 Budgets are never reset within an Attempt, also not by a passing CI run.
 
 - `ci_fix: 3` allows three CI repairs; the fourth CI failure hands off.

@@ -108,5 +108,5 @@ After the fix, `omnigrex:run` restarts the merge Stage, which merges the approve
 `omnigrex:run` alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as a review command the Workflow subscribes to, so the new head is reviewed and then merged.
 A pull request merged at another head needs a new Issue for further work, and a closed pull request must be reopened before anything merges.
 `MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read or the merge call kept failing; check the pull request on GitHub, then resume.
-Its detail may also name a read that GitHub refused, such as a denied branch policy read, which goes to the operator as for `MERGE_REFUSED` before you resume.
+Its detail may also name a read that GitHub refused, such as a denied branch policy read, which is fixed as for `MERGE_REFUSED` before you resume.
 A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.

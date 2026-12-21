@@ -136,7 +136,8 @@ type Stage struct {
 	status  Indicator
 	// maxActivations is the Stage's activation budget per Attempt (Q11),
 	// and onLimitExhausted the hook run once when an activation of the
-	// Stage is refused because the budget is used up (Q19).
+	// Stage is refused because the budget is used up (Q19), which may route
+	// the exhaustion to a handling Stage with an event (M7-Q39).
 	maxActivations   int
 	onLimitExhausted []Action
 	// The members of the agent Stage kind.
@@ -338,9 +339,11 @@ func (definition Definition) validate() error {
 
 // validateEmittedEvents checks the events the Definition's actions emit.
 // No action emits a built-in event, which only the coordinator emits (Q11),
-// and no hook of a Human Handoff emits an event at all: an Attempt in Human
+// and the Workflow's on_handoff emits no event at all: an Attempt in Human
 // Handoff activates no Stage, so the event could only be lost; nor does the
-// on_cancel hook of a cancelled Attempt, which activates no Stage either.
+// on_cancel hook of a cancelled Attempt, which activates no Stage either. A
+// Stage's on_limit_exhausted may emit the event that routes its exhausted
+// budget (validateExhaustionRoute).
 func (definition Definition) validateEmittedEvents() error {
 	if events := emittedEvents(definition.onHandoff); len(events) != 0 {
 		return fmt.Errorf("on_handoff emits the event %s, but an Attempt in Human Handoff activates no Stage", events[0])
@@ -357,9 +360,33 @@ func (definition Definition) validateEmittedEvents() error {
 				}
 			}
 		}
-		if events := emittedEvents(stage.onLimitExhausted); len(events) != 0 {
-			return fmt.Errorf("Stage %s: on_limit_exhausted emits the event %s, but an Attempt in Human Handoff activates no Stage", stageName, events[0])
+		if err := definition.validateExhaustionRoute(stage); err != nil {
+			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
+	}
+	return nil
+}
+
+// validateExhaustionRoute checks the event that a Stage's on_limit_exhausted
+// emits to route its exhausted budget within the Work Item instead of
+// handing it off (M7-Q39): at most one, which a Stage of the Definition
+// subscribes to, the handling Stage. The handling Stage's own exhaustion
+// hands off as today, so its own on_limit_exhausted emits no event; the
+// routing of a budget therefore never chains into another.
+func (definition Definition) validateExhaustionRoute(stage Stage) error {
+	events := emittedEvents(stage.onLimitExhausted)
+	if len(events) == 0 {
+		return nil
+	}
+	if len(events) > 1 {
+		return fmt.Errorf("on_limit_exhausted emits the events %s; it may emit at most one, which starts the Stage that handles the exhausted budget", strings.Join(events, ", "))
+	}
+	handler, subscribed := definition.Activated(events[0])
+	if !subscribed {
+		return fmt.Errorf("on_limit_exhausted emits the event %s, which no Stage subscribes to; the event replaces the Human Handoff, so a Stage must handle it", events[0])
+	}
+	if routed := emittedEvents(handler.onLimitExhausted); len(routed) != 0 {
+		return fmt.Errorf("on_limit_exhausted emits the event %s, whose Stage %s itself routes its exhausted budget with the event %s; the exhaustion of a Stage that handles an exhausted budget hands off, so its on_limit_exhausted emits no event", events[0], handler.name, routed[0])
 	}
 	return nil
 }
@@ -433,7 +460,7 @@ func (stage Stage) actionLists() [][]Action {
 }
 
 // emitter is one action list that emits an event: an outcome's actions, or
-// the on_start hook when outcome is empty.
+// the on_start or on_limit_exhausted hook when outcome is empty.
 type emitter struct {
 	stage, outcome string
 	// budgeted marks an action list of a Stage whose kind is budgeted.
@@ -449,7 +476,7 @@ func (definition Definition) emitters() map[string][]emitter {
 	for _, stageName := range definition.StageNames() {
 		stage := definition.stages[stageName]
 		kind := stageKinds[stage.kind]
-		for _, event := range emittedEvents(stage.onStart) {
+		for _, event := range append(emittedEvents(stage.onStart), emittedEvents(stage.onLimitExhausted)...) {
 			emitters[event] = append(emitters[event], emitter{stage: stageName, budgeted: kind.budgeted})
 		}
 		for _, outcome := range stage.Outcomes() {
@@ -659,7 +686,9 @@ func (stage Stage) MaxActivationsPerAttempt() int { return stage.maxActivations 
 
 // OnLimitExhausted returns the actions run, in order, once when an
 // activation of the Stage is refused because its budget is used up, before
-// the Workflow's on_handoff (Q11, Q19), or nil.
+// the Workflow's on_handoff (Q11, Q19), or nil. When it emits an event, the
+// first exhaustion of the Stage in an Attempt runs it without a Human
+// Handoff, and the event starts the handling Stage (M7-Q39).
 func (stage Stage) OnLimitExhausted() []Action { return slices.Clone(stage.onLimitExhausted) }
 
 // OutcomeActions returns the actions run, in order, after a declaration of

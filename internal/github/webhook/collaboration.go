@@ -43,9 +43,12 @@ type CollaborationCredentials interface {
 
 // TriggerCommands reports whether a Work Item's Workflow subscribes a
 // trigger command (plan section 3.5): a Stage of the Definition it matches
-// triggers on it.
+// triggers on it. WorkflowTriggerCommands lists every trigger command of
+// the Work Item's Workflow with the Stage it runs, which the feedback for an
+// invalid command lists (M7-Q61).
 type TriggerCommands interface {
 	SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error)
+	WorkflowTriggerCommands(ctx context.Context, workItemID string) ([]collaboration.TriggerCommand, error)
 }
 
 // IssueCollaboration translates new Issue commands to the same application
@@ -54,8 +57,9 @@ type TriggerCommands interface {
 // Triggers, if set, decides which trigger commands are the coordinator's: a
 // trigger command that the Work Item's Workflow subscribes passes on to
 // Normalize, and any other one is an invalid command that gets the
-// collaboration feedback, as before V5 (V5 r1 D11). Without it every
-// trigger command passes on.
+// collaboration feedback, as before V5 (V5 r1 D11), which also lists the
+// Workflow's trigger commands (M7-Q61). Without it every trigger command
+// passes on.
 type IssueCollaboration struct {
 	Store       CollaborationStore
 	API         CollaborationAPI
@@ -164,7 +168,15 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if !authorized {
 		return true, nil
 	}
-	receipt, err := adapter.Store.AdmitHumanInput(ctx, collaboration.HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, At: claim.ReceivedAt})
+	input := collaboration.HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, At: claim.ReceivedAt}
+	// The feedback for an invalid command lists the trigger commands of the
+	// Work Item's Workflow (M7-Q61).
+	if command.Kind == "invalid" && adapter.Triggers != nil {
+		if input.TriggerCommands, err = adapter.Triggers.WorkflowTriggerCommands(ctx, workItemID); err != nil {
+			return true, err
+		}
+	}
+	receipt, err := adapter.Store.AdmitHumanInput(ctx, input)
 	if err != nil {
 		return true, err
 	}

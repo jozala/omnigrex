@@ -56,7 +56,12 @@ const (
 	listEnd              = "end"
 	listOutcome          = "outcome"
 	listOnLimitExhausted = "on_limit_exhausted"
-	listOnHandoff        = "on_handoff"
+	// listRoute names the on_limit_exhausted hook of the Stage it names when
+	// the hook routed the Stage's exhausted budget to its handling Stage
+	// instead of a Human Handoff (M7-Q39): its actions, and the event it
+	// emits, which marks that the Stage routed in the Attempt.
+	listRoute     = "on_limit_exhausted.%s"
+	listOnHandoff = "on_handoff"
 	// listOnCancel names the Workflow's on_cancel hook that the closure of
 	// an Issue queues on its cancelled Attempt's latest activation.
 	listOnCancel = "on_cancel"
@@ -100,9 +105,10 @@ type engine struct {
 	// completing is set while the outcome that ends the Attempt emits its
 	// events, which activate nothing (Q28).
 	completing bool
-	// exhausted is the first event of the change whose activation the
-	// Stage's budget refused (Q11), if any.
-	exhausted *repository.Event
+	// exhausted are the events of the change whose activations their
+	// Stages' budgets refused (Q11), in order, until handOffExhausted
+	// handles them.
+	exhausted []repository.Event
 	// head is the Change Proposal's head when the change began, or "" when
 	// the Work Item has none: a queued activation of another revision is
 	// stale at dequeue (Q15).
@@ -198,7 +204,8 @@ func (engine *engine) project() { requestProjection(engine.item) }
 // projected, its on_start hook queues in order, with its events emitted
 // now, and its Turn submission follows with the operator's step budget
 // fallback of now (Q19). An event of the hook that the budget refuses
-// hands the Attempt off instead of submitting the Turn (Q11). An activation
+// routes through on_limit_exhausted or hands the Attempt off instead of
+// submitting the Turn (Q11, M7-Q39). An activation
 // of an evaluated Stage, such as github_checks, submits no Turn: its
 // evaluation starts now, with its deadline from now and its first poll due
 // at once (Q10).
@@ -258,11 +265,14 @@ func (engine *engine) startNext() {
 // the whole declaration, the outcome with its summary and its Stage output,
 // if any (M6-Q22), which are reported text and never parsed as a command or
 // trigger (Q18): their redacted copies, unless the action sets redact:
-// false (LL3).
+// false (LL3). The event that an on_limit_exhausted hook emits to route an
+// exhausted budget carries only the reason, the detail that a Human Handoff
+// would have recorded (M7-Q39).
 type eventPayload struct {
-	Outcome string `json:"outcome"`
-	Summary string `json:"summary"`
+	Outcome string `json:"outcome,omitempty"`
+	Summary string `json:"summary,omitempty"`
 	Output  string `json:"output,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // emit records the event that action position of an activation's list
@@ -270,13 +280,13 @@ type eventPayload struct {
 // subscribes to it as a pending activation. An event that the outcome
 // completing the Attempt emits activates nothing, and neither does one
 // whose Stage used up its activation budget in the Attempt (Q11): the
-// event records why, and the first refusal of the budget hands the
-// Attempt off once the change queued its effects. An event already
-// recorded is not emitted again.
-func (engine *engine) emit(source, sourceStage, list string, position int, name, revision string, payload json.RawMessage) {
+// event records why, and the refusals of the budget are handled once the
+// change queued its effects (handOffExhausted). An event already recorded
+// is not emitted again. It returns the recorded event.
+func (engine *engine) emit(source, sourceStage, list string, position int, name, revision string, payload json.RawMessage) repository.Event {
 	id := fmt.Sprintf("%s:%s:%d", source, list, position)
-	if slices.ContainsFunc(engine.item.Events, func(event repository.Event) bool { return event.ID == id }) {
-		return
+	if index := slices.IndexFunc(engine.item.Events, func(event repository.Event) bool { return event.ID == id }); index >= 0 {
+		return engine.item.Events[index]
 	}
 	attempt := engine.current()
 	event := repository.Event{
@@ -289,12 +299,11 @@ func (engine *engine) emit(source, sourceStage, list string, position int, name,
 			event.Activation = id
 		} else {
 			event.Refusal = repository.RefusalBudgetExhausted
-			if engine.exhausted == nil {
-				engine.exhausted = &event
-			}
+			engine.exhausted = append(engine.exhausted, event)
 		}
 	}
 	engine.item.Events = append(engine.item.Events, event)
+	return event
 }
 
 // budgetUsed counts the activations of a Stage in the Attempt that use its
@@ -347,6 +356,14 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 // The refused trigger is never replayed, but when none was active its
 // request is the one that the resume restarts, so the Handoff records what
 // the trigger supplied to the Stage's inputs, input, for it (Q11, Q17).
+//
+// When the refused Stage's on_limit_exhausted routes the exhaustion instead
+// (M7-Q39, route), no Human Handoff happens: the routed event records the
+// occurrence, so a redelivery changes nothing more, and the next pending
+// activation starts. When the handling Stage's own budget
+// refuses the routed event, the Attempt hands off for the handling Stage as
+// for this refusal, recording the occurrence and the routed event, with no
+// trigger input, since the handling Stage's request was no human trigger's.
 func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string, input json.RawMessage) {
 	attempt := engine.current()
 	named, interrupted := attempt.Activations[len(attempt.Activations)-1].ID, ""
@@ -361,10 +378,66 @@ func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string,
 	}
 	detail := fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the trigger %s would activate it again.",
 		stage.Name(), stage.MaxActivationsPerAttempt(), trigger)
-	engine.handOff(repository.Handoff{
+	handoff := repository.Handoff{
 		Cause: repository.HandoffLimitExhausted, Activation: named, Stage: stage.Name(), Occurrence: occurrence, Interrupted: interrupted,
 		TriggerInput: refusedInput, Detail: detail,
-	}, stage.OnLimitExhausted())
+	}
+	event, routed := engine.route(stage, named, detail)
+	if !routed {
+		engine.handOff(handoff, stage.OnLimitExhausted())
+		return
+	}
+	recorded := slices.IndexFunc(engine.item.Events, func(emitted repository.Event) bool { return emitted.ID == event.ID })
+	engine.item.Events[recorded].Occurrence = occurrence
+	if event.Activation != "" {
+		engine.startNext()
+		return
+	}
+	engine.exhausted = slices.DeleteFunc(engine.exhausted, func(refused repository.Event) bool { return refused.ID == event.ID })
+	handler, _ := engine.definition.Activated(event.Name)
+	handoff.Stage, handoff.Event, handoff.TriggerInput = handler.Name(), event.ID, ""
+	handoff.Detail = exhaustedDetail(handler, event)
+	engine.handOff(handoff, handler.OnLimitExhausted())
+}
+
+// route routes the exhaustion of stage, whose budget refused an activation
+// for the reason detail, to its handling Stage instead of a Human Handoff
+// (M7-Q39), when the Stage's on_limit_exhausted emits an event and the Stage
+// has not routed in the Attempt: the hook's actions queue in order on
+// activation, the one that a Human Handoff would name, and its event,
+// which carries detail as its reason, requests the handling Stage like any
+// event, so the handling Stage's budget applies. It returns that event and
+// reports whether it routed. A Stage routes at most once per Attempt, so
+// its next exhaustion hands off as today; and the handling Stage's own
+// exhaustion hands off, since its on_limit_exhausted emits no event
+// (definition validation).
+func (engine *engine) route(stage definition.Stage, activation, detail string) (repository.Event, bool) {
+	hook := stage.OnLimitExhausted()
+	if !slices.ContainsFunc(hook, func(action definition.Action) bool { return action.Kind == definition.ActionEvent }) || engine.routed(stage.Name()) {
+		return repository.Event{}, false
+	}
+	list := fmt.Sprintf(listRoute, stage.Name())
+	var event repository.Event
+	for position, action := range hook {
+		if action.Kind == definition.ActionEvent {
+			payload, _ := json.Marshal(eventPayload{Reason: detail})
+			event = engine.emit(activation, stage.Name(), list, position, action.Value, "", payload)
+			continue
+		}
+		engine.enqueueAction(activation, list, position, action)
+	}
+	return event, true
+}
+
+// routed reports whether the Stage's on_limit_exhausted already routed its
+// exhausted budget in the Attempt: an event of the Attempt came from its
+// routing hook (route).
+func (engine *engine) routed(stage string) bool {
+	list := fmt.Sprintf(listRoute, stage)
+	return slices.ContainsFunc(engine.item.Events, func(event repository.Event) bool {
+		return event.Attempt == engine.current().Number && event.SourceStage == stage &&
+			strings.HasPrefix(strings.TrimPrefix(event.ID, event.SourceActivation+":"), list+":")
+	})
 }
 
 // activate appends a pending activation of stage by trigger, with the
@@ -405,7 +478,8 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // activation, whose declaration records the reason (Q5, Q12), as the one
 // the Handoff interrupted, as an ending without an outcome does: a resume
 // redoes the blocked Stage, never a request queued behind it (V7 r3 P3).
-// An event that the budget refused hands the Attempt off (Q11); otherwise
+// An event that the budget refused routes through on_limit_exhausted or
+// hands the Attempt off (Q11, M7-Q39); otherwise
 // the next pending activation starts.
 func (engine *engine) end(index int, declaration *definition.Declaration, ending handoffEnding) {
 	attempt := engine.current()
@@ -511,28 +585,42 @@ func (engine *engine) waits(activation string) int {
 	return count
 }
 
-// handOffExhausted moves the Attempt to Human Handoff when an event of the
-// change was refused because its Stage used up its budget (Q11), naming
-// the event and the activation that emitted it, and reports whether it
-// did.
+// handOffExhausted handles the events of the change that were refused
+// because their Stages used up their budgets (Q11), in order: a refused
+// Stage whose on_limit_exhausted routes the exhaustion activates its
+// handling Stage instead (M7-Q39, route), on the activation that emitted the
+// refused event; the first that does not route moves the Attempt to Human
+// Handoff, naming the event and that activation. It reports whether the
+// Attempt moved to Human Handoff.
 func (engine *engine) handOffExhausted() bool {
-	event := engine.exhausted
-	if event == nil || engine.current().State != repository.AttemptActive {
-		return false
+	for len(engine.exhausted) > 0 && engine.current().State == repository.AttemptActive {
+		event := engine.exhausted[0]
+		engine.exhausted = engine.exhausted[1:]
+		stage, _ := engine.definition.Activated(event.Name)
+		detail := exhaustedDetail(stage, event)
+		if _, routed := engine.route(stage, event.SourceActivation, detail); routed {
+			continue
+		}
+		engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: event.SourceActivation, Event: event.ID, Stage: stage.Name(), Detail: detail}, stage.OnLimitExhausted())
+		return true
 	}
-	stage, _ := engine.definition.Activated(event.Name)
-	detail := fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the event %s of Stage %s would activate it again.",
+	return false
+}
+
+// exhaustedDetail is why the budget of stage refused the activation that
+// event requested.
+func exhaustedDetail(stage definition.Stage, event repository.Event) string {
+	return fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the event %s of Stage %s would activate it again.",
 		stage.Name(), stage.MaxActivationsPerAttempt(), event.Name, event.SourceStage)
-	engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: event.SourceActivation, Event: event.ID, Stage: stage.Name(), Detail: detail}, stage.OnLimitExhausted())
-	return true
 }
 
 // handOff moves the active Attempt to Human Handoff with its record (Q12):
 // its pending and active activations end, so no Stage runs any more, and
 // the open wait of a waiting one is closed, so no answer continues it; the
 // effects queued after the FAILED effect it names, if any, end SKIPPED;
-// the refused Stage's on_limit_exhausted hook, if any, then the Workflow's
-// on_handoff hook queue once, in order, on the activation it names (Q19);
+// the refused Stage's on_limit_exhausted hook, if any, without its event,
+// then the Workflow's on_handoff hook queue once, in order, on the
+// activation it names (Q19);
 // and the handoff is projected.
 //
 // The Handoff records the activation it interrupts, unless its caller
@@ -596,6 +684,12 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		engine.consumeTrigger(activation)
 	}
 	for position, action := range limitHook {
+		// The hook's event routes only the Stage's first exhaustion in the
+		// Attempt (route); an Attempt in Human Handoff activates no Stage, so
+		// it is not emitted.
+		if action.Kind == definition.ActionEvent {
+			continue
+		}
 		engine.enqueueAction(handoff.Activation, listOnLimitExhausted, position, action)
 	}
 	for position, action := range engine.definition.OnHandoff() {
