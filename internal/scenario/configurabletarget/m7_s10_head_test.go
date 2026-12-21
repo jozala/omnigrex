@@ -16,15 +16,21 @@ package configurabletarget_test
 //     activation starts.
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -418,12 +424,10 @@ const reviewAfterDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + 
 `
 
 // queueReviewBehindDefaultBranchChecks queues review behind main_checks at
-// the head that the published outcome verified, lets a maintainer push to
-// the Change Proposal, and lets main_checks pass after the push, with
-// prepare run just before that poll. It returns the Attempt then.
-func queueReviewBehindDefaultBranchChecks(t *testing.T, target readableTarget, prepare func(run *scenario.Run)) (*scenario.Run, repository.Attempt) {
+// the head that the published outcome verified, runs prepare, and lets
+// main_checks pass. It returns the Attempt then.
+func queueReviewBehindDefaultBranchChecks(t *testing.T, run *scenario.Run, maintainer fakegithub.User, issue int, read workItemReader, prepare func()) repository.Attempt {
 	t.Helper()
-	run, maintainer, issue, read := readableRun(t, target, workflowFile(reviewAfterDefaultBranchWorkflow))
 	scriptProposal(run)
 	scriptApproval(run)
 	run.AddLabel(maintainer, issue, bindingLabelX)
@@ -434,14 +438,10 @@ func queueReviewBehindDefaultBranchChecks(t *testing.T, target readableTarget, p
 		t.Fatalf("review activations = %+v, want one queued at the published head", review)
 	}
 
-	moved := run.PushBranch(maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
-	if moved == review[0].Revision {
-		t.Fatalf("the maintainer's push left the Change Proposal head at %s", moved)
-	}
 	head := run.GitHub().DefaultBranchHead()
 	run.SetCheckSuite(head, "CI", "completed", "success")
 	run.SetCheckRun(head, "check", "completed", "success")
-	prepare(run)
+	prepare()
 	run.AdvanceClock(baseline.CIPollInterval)
 	run.Step()
 
@@ -449,7 +449,13 @@ func queueReviewBehindDefaultBranchChecks(t *testing.T, target readableTarget, p
 	if checks := activationsOf(attempt, "main_checks"); len(checks) != 1 || checks[0].Outcome != "passed" {
 		t.Fatalf("main_checks activations = %+v, want one that passed", checks)
 	}
-	return run, attempt
+	return attempt
+}
+
+// pushToTheChangeProposal pushes a maintainer's commit to the Change
+// Proposal and returns the new head.
+func pushToTheChangeProposal(run *scenario.Run, maintainer fakegithub.User) string {
+	return run.PushBranch(maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
 }
 
 // review waits in the queue behind main_checks at the head that the
@@ -461,7 +467,8 @@ func queueReviewBehindDefaultBranchChecks(t *testing.T, target readableTarget, p
 func TestADefaultBranchOutcomeDropsAStaleQueuedRequest(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, attempt := queueReviewBehindDefaultBranchChecks(t, target, func(*scenario.Run) {})
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(reviewAfterDefaultBranchWorkflow))
+		attempt := queueReviewBehindDefaultBranchChecks(t, run, maintainer, issue, read, func() { pushToTheChangeProposal(run, maintainer) })
 		if review := activationsOf(attempt, "review"); len(review) != 1 || review[0].Dropped != repository.DropStaleRevision {
 			t.Errorf("review activations = %+v, want the request dropped as STALE_REVISION", review)
 		}
@@ -476,22 +483,134 @@ func TestADefaultBranchOutcomeDropsAStaleQueuedRequest(t *testing.T) {
 
 // A read of the Change Proposal head that fails after a default-branch
 // outcome checks no queued request, as a poll that could not read the Pull
-// Request does: review starts at its revision.
+// Request does: review starts at its revision, and the coordinator logs
+// the failed read.
 func TestAnUnreadableHeadAfterADefaultBranchOutcomeChecksNoQueuedRequest(t *testing.T) {
 	t.Parallel()
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		var hits func() int
-		run, attempt := queueReviewBehindDefaultBranchChecks(t, target, func(run *scenario.Run) {
-			hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: 1})
+	logged := &recordedLog{}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
+	}}
+	run, maintainer, issue := composedRun(t, composed, workflowFile(reviewAfterDefaultBranchWorkflow))
+	var hits func() int
+	attempt := queueReviewBehindDefaultBranchChecks(t, run, maintainer, issue, composed.items.read, func() {
+		pushToTheChangeProposal(run, maintainer)
+		hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: 1})
+	})
+	if hits() != 1 {
+		t.Fatalf("the injected failure of the Change Proposal read was hit %d times, want once", hits())
+	}
+	review := activationsOf(attempt, "review")
+	if len(review) != 1 || review[0].Dropped != "" {
+		t.Errorf("review activations = %+v, want the request started, unchecked", review)
+	}
+	if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "review"}) {
+		t.Errorf("admitted Stages = %q, want development, then review", stages)
+	}
+	checks := activationsOf(attempt, "main_checks")
+	logged.mutex.Lock()
+	lines := slices.DeleteFunc(strings.Split(logged.buffer.String(), "\n"), func(line string) bool {
+		return !strings.Contains(line, "the coordinator could not read the Change Proposal head for the queue after an evaluated outcome")
+	})
+	logged.mutex.Unlock()
+	if len(lines) != 1 {
+		t.Fatalf("failed head read warnings = %q, want one", lines)
+	}
+	for _, want := range []string{"level=WARN", "work_item=" + mustRead(t, composed.items.read).ID, "activation=" + checks[0].ID, "stage=main_checks", "error="} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("the failed head read warning %q lacks %q", lines[0], want)
+		}
+	}
+}
+
+// pushRacingWorkItems lets race act once, just before the coordinator
+// saves the outcome of main_checks, so that save is stale when race
+// changes the Work Item, and counts the stale saves.
+type pushRacingWorkItems struct {
+	repository.WorkItems
+	mutex sync.Mutex
+	race  func(ctx context.Context)
+	raced bool
+	stale int
+}
+
+func (items *pushRacingWorkItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	items.mutex.Lock()
+	race := items.race
+	if race != nil && !items.raced && decidesMainChecks(ctx, items.WorkItems, item) {
+		items.raced = true
+	} else {
+		race = nil
+	}
+	items.mutex.Unlock()
+	if race != nil {
+		race(ctx)
+	}
+	saved, err := items.WorkItems.Save(ctx, item)
+	if errors.Is(err, repository.ErrStale) {
+		items.mutex.Lock()
+		items.stale++
+		items.mutex.Unlock()
+	}
+	return saved, err
+}
+
+// decidesMainChecks reports whether item records an outcome of main_checks
+// that the stored Work Item lacks.
+func decidesMainChecks(ctx context.Context, items repository.WorkItems, item repository.WorkItem) bool {
+	decided := func(item repository.WorkItem) bool {
+		attempt, active := item.ActiveAttempt()
+		return active && slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool {
+			return activation.Stage == "main_checks" && activation.Outcome != ""
 		})
-		if hits() != 1 {
-			t.Fatalf("the injected failure of the Change Proposal read was hit %d times, want once", hits())
-		}
-		if review := activationsOf(attempt, "review"); len(review) != 1 || review[0].Dropped != "" {
-			t.Errorf("review activations = %+v, want the request started, unchecked", review)
-		}
-		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "review"}) {
-			t.Errorf("admitted Stages = %q, want development, then review", stages)
+	}
+	stored, err := items.Get(ctx, item.ID)
+	return err == nil && decided(item) && !decided(stored)
+}
+
+// reviewOnPushAfterDefaultBranchWorkflow also requests review on a
+// maintainer's push to the Change Proposal.
+var reviewOnPushAfterDefaultBranchWorkflow = strings.Replace(reviewAfterDefaultBranchWorkflow,
+	"    triggers:\n      - omnigrex_event: review.requested\n", "    triggers:\n      - omnigrex_event: review.requested\n      - github_push: change_proposal\n", 1)
+
+// Just before the coordinator saves the passed outcome of main_checks, a
+// maintainer pushes to the Change Proposal, and the intake of the push
+// queues a newer review request at the pushed head, which replaces the
+// queued one, so the save is stale. The retry reads the Change Proposal
+// head again, so the request at the live head is not dropped and review
+// runs (Q15, M7-Q66).
+func TestADefaultBranchOutcomeReadsTheLiveHeadAgainAfterAStaleSave(t *testing.T) {
+	t.Parallel()
+	if reviewOnPushAfterDefaultBranchWorkflow == reviewAfterDefaultBranchWorkflow {
+		t.Fatal("the Workflow has no review trigger to extend")
+	}
+	racing := &pushRacingWorkItems{}
+	composed := &composition{repositories: repositorymemory.New()}
+	racing.WorkItems = composed.repositories.WorkItems
+	composed.repositories.WorkItems = racing
+	run, maintainer, issue := composedRun(t, composed, workflowFile(reviewOnPushAfterDefaultBranchWorkflow))
+	var moved string
+	attempt := queueReviewBehindDefaultBranchChecks(t, run, maintainer, issue, composed.items.read, func() {
+		racing.mutex.Lock()
+		defer racing.mutex.Unlock()
+		racing.race = func(ctx context.Context) {
+			moved = pushToTheChangeProposal(run, maintainer)
+			if err := run.StepOthers(ctx); err != nil {
+				t.Errorf("take the push in while main_checks' outcome is saved: %v", err)
+			}
 		}
 	})
+	racing.mutex.Lock()
+	raced, stale := racing.raced, racing.stale
+	racing.mutex.Unlock()
+	if !raced || stale == 0 {
+		t.Fatalf("raced = %t with %d stale saves, want the save of main_checks' outcome made stale", raced, stale)
+	}
+	review := activationsOf(attempt, "review")
+	if len(review) != 2 || review[0].Dropped != repository.DropSuperseded || review[1].Dropped != "" || review[1].Revision != moved {
+		t.Errorf("review activations = %+v, want the first request superseded by one at the live head %s, which started", review, moved)
+	}
+	if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "review"}) {
+		t.Errorf("admitted Stages = %q, want development, then review", stages)
+	}
 }
