@@ -156,12 +156,57 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	}
 	parent, exists := server.branches[branch]
 	if !exists {
+		if conflict := server.refConflict(branch); conflict != "" {
+			return "", fmt.Errorf("fakegithub: cannot lock ref 'refs/heads/%s': 'refs/heads/%s' exists", branch, conflict)
+		}
 		parent = server.branches[server.defaultBranch]
 	}
 	head, err := server.writeCommit(parent, files)
 	if err != nil {
 		return "", err
 	}
+	server.advanceBranch(pusher, branch, head, "push")
+	return head, nil
+}
+
+// ResetBranch force-pushes branch, as user, to the commit sha, which any
+// branch may hold, as a human resets a branch to another commit.
+func (server *Server) ResetBranch(user User, branch, sha string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	pusher, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	if _, exists := server.branches[branch]; !exists || server.commits[sha] == nil {
+		return fmt.Errorf("fakegithub: cannot reset %q to %q", branch, sha)
+	}
+	server.advanceBranch(pusher, branch, sha, "force_push")
+	return nil
+}
+
+// RenameFile pushes onto branch, as user, a commit that moves the file
+// from to the path to, unchanged, and returns its SHA; GitHub lists the
+// move as a rename.
+func (server *Server) RenameFile(user User, branch, from, to string) (string, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	pusher, err := server.human(user)
+	if err != nil {
+		return "", err
+	}
+	parent, exists := server.branches[branch]
+	if !exists {
+		return "", fmt.Errorf("fakegithub: no branch %q", branch)
+	}
+	snapshot := maps.Clone(server.commits[parent].files)
+	content, found := snapshot[from]
+	if !found || !validPath(to) || from == to {
+		return "", fmt.Errorf("fakegithub: cannot move %q to %q", from, to)
+	}
+	delete(snapshot, from)
+	snapshot[to] = content
+	head := server.recordCommit(parent, snapshot)
 	server.advanceBranch(pusher, branch, head, "push")
 	return head, nil
 }
@@ -346,11 +391,30 @@ func (server *Server) commitPayload(sha string) map[string]any {
 	payload := map[string]any{"sha": sha, "node_id": "C_" + sha}
 	if recorded := server.commits[sha]; recorded != nil {
 		payload["commit"] = map[string]any{"committer": map[string]any{"name": "GitHub", "date": recorded.committedAt.Format(time.RFC3339)}}
+		parents := []any{}
+		var base map[string]string
+		if parent := server.commits[recorded.parent]; parent != nil {
+			parents, base = append(parents, map[string]any{"sha": parent.sha}), parent.files
+		}
+		payload["parents"], payload["files"] = parents, fileChanges(base, recorded.files)
 	}
 	return payload
 }
 
 var errNotFound = errors.New("not found")
+
+// refConflict is the existing branch that git cannot hold beside a new
+// branch name, since one names a directory of the other, as
+// omnigrex/issue-1 and omnigrex/issue-1/notes do, or "" for none. Callers
+// hold the mutex.
+func (server *Server) refConflict(name string) string {
+	for existing := range server.branches {
+		if strings.HasPrefix(name, existing+"/") || strings.HasPrefix(existing, name+"/") {
+			return existing
+		}
+	}
+	return ""
+}
 
 func validBranch(value string) bool {
 	if value == "" || strings.TrimSpace(value) != value || strings.HasPrefix(value, "/") || strings.HasSuffix(value, "/") ||
@@ -378,25 +442,43 @@ func validPath(value string) bool {
 }
 
 // changedFiles are the files a Pull Request changes from its base commit to
-// its head, in path order. The fake reports no textual patch, as GitHub does
-// for files without a diff, so they offer no commentable lines. Callers hold
-// the mutex.
+// its head (fileChanges). Callers hold the mutex.
 func (server *Server) changedFiles(target *item) []any {
-	base, head := server.commits[target.pull.baseSHA].files, server.commits[target.pull.headSHA].files
+	return fileChanges(server.commits[target.pull.baseSHA].files, server.commits[target.pull.headSHA].files)
+}
+
+// fileChanges are the files that head changes from base, in path order,
+// as GitHub lists them: added, modified, removed, and, for a removed file
+// whose content an added one holds, renamed with its previous_filename.
+// The fake reports no textual patch, as GitHub does for files without a
+// diff, so they offer no commentable lines.
+func fileChanges(base, head map[string]string) []any {
+	removed := map[string]string{}
+	for _, path := range slices.Sorted(maps.Keys(base)) {
+		if _, present := head[path]; !present {
+			removed[path] = base[path]
+		}
+	}
 	changed := []any{}
 	for _, path := range slices.Sorted(maps.Keys(head)) {
 		previous, present := base[path]
 		switch {
 		case !present:
-			changed = append(changed, map[string]any{"filename": path, "status": "added", "patch": nil})
+			change := map[string]any{"filename": path, "status": "added", "patch": nil}
+			for _, from := range slices.Sorted(maps.Keys(removed)) {
+				if removed[from] == head[path] {
+					change["status"], change["previous_filename"] = "renamed", from
+					delete(removed, from)
+					break
+				}
+			}
+			changed = append(changed, change)
 		case previous != head[path]:
 			changed = append(changed, map[string]any{"filename": path, "status": "modified", "patch": nil})
 		}
 	}
-	for _, path := range slices.Sorted(maps.Keys(base)) {
-		if _, present := head[path]; !present {
-			changed = append(changed, map[string]any{"filename": path, "status": "removed", "patch": nil})
-		}
+	for _, path := range slices.Sorted(maps.Keys(removed)) {
+		changed = append(changed, map[string]any{"filename": path, "status": "removed", "patch": nil})
 	}
 	return changed
 }

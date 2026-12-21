@@ -50,7 +50,10 @@ func (server *Server) createBranchAsApp(call *request) (int, any, *apiError) {
 	if server.commits[input.SHA] == nil {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Object does not exist")
 	}
-	if _, exists := server.branches[branch]; exists {
+	// GitHub refuses a branch that git cannot hold beside an existing one,
+	// whose name is a directory of it or the other way round, as it
+	// refuses an existing branch.
+	if _, exists := server.branches[branch]; exists || server.refConflict(branch) != "" {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Reference already exists")
 	}
 	server.advanceBranch(call.actor, branch, input.SHA, "push")
