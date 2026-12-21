@@ -4,25 +4,25 @@ package configurabletarget_test
 
 // M7 S1 fix rounds 1 and 2, PostgreSQL part.
 //
-// I1 and N1 (round 1) and the coordinator-side completion (round 2): the
-// create_work_item call cut off after it recorded the Started Work Item's
-// link and before it bound the Work Item stays UNKNOWN when the
+// I1 and N1 (round 1) and the coordinator-side completion (rounds 2 and
+// 3): the create_work_item call cut off after it recorded the Started Work
+// Item's link and before it bound the Work Item stays UNKNOWN when the
 // Dispatcher's Turn ends. Mutation reconciliation recovers it through the
-// production binding and the create_work_item reconciler finds the link
-// without its Work Item, so it is DEFINITELY_FAILED with the unavailable
-// record, never FOUND, unless the effect worker bound the Work Item
-// first. Without any further call, the effect worker binds the Work Item
-// that the link records and starts its first Stage.
+// production binding, before the effect worker looks for unbound Started
+// Work Items, and the create_work_item reconciler finds the link without
+// its Work Item, so it is DEFINITELY_FAILED with the unavailable record,
+// never FOUND. Without any further call, the effect worker then binds the
+// Work Item that the link records and starts its first Stage.
 //
 // Integrity nit A (round 2): a reconciled call whose content differs from
 // the content the key's link records is the refusal of changed content.
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -50,6 +50,7 @@ func probedM7Run(t *testing.T) (*scenario.Run, fakegithub.User, int, *postgresta
 func TestPostgresReconcilesCreateWorkItemCutBeforeBinding(t *testing.T) {
 	t.Parallel()
 	run, maintainer, source, probe, intake := probedM7Run(t)
+	probe.HoldStartedWorkItemCompletion()
 	run.Script(dispatcher,
 		arm(probe.CutWorkItemCreation),
 		createSlice(),
@@ -58,26 +59,39 @@ func TestPostgresReconcilesCreateWorkItemCutBeforeBinding(t *testing.T) {
 	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
 	startMilestone(t, run, maintainer, source)
 
-	// Reconciliation finds the call only once the Work Item is bound: it
-	// is FOUND after the effect worker bound it, and before that
-	// DEFINITELY_FAILED with the unavailable record.
+	// Reconciliation ran while the effect worker saw no unbound Started
+	// Work Item, so the Work Item was never bound: the link without its
+	// Work Item is DEFINITELY_FAILED with the unavailable record, never
+	// FOUND.
 	cutCall := onlyMutation(t, probe, toolCreateWorkItem)
 	wantReconciledThroughTheBinding(t, probe, toolCreateWorkItem)
-	bound := slices.Contains(issueAdmissions(run), "implement DEVELOPER #2")
-	if cutCall.state == "SUCCEEDED" && !bound || cutCall.state == "FAILED" && !strings.HasPrefix(cutCall.lastError, "create_work_item_unavailable") ||
-		cutCall.state != "SUCCEEDED" && cutCall.state != "FAILED" {
-		t.Fatalf("the cut create_work_item = %+v, Work Item bound %t, want FOUND only of a bound Work Item, and otherwise FAILED with the unavailable record", cutCall, bound)
+	if cutCall.state != "FAILED" || !strings.HasPrefix(cutCall.lastError, "create_work_item_unavailable") {
+		t.Fatalf("the cut create_work_item = %+v, want FAILED with the unavailable record: its Work Item was never bound", cutCall)
 	}
 	created := wantOneIssueCreatedAndLinked(t, run)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
 
-	// The effect worker completes the Started Work Item once the Turn's
-	// result is consumed, without any create_work_item call.
+	// The effect worker looks after the next consumed Turn result, here of
+	// a Dispatcher Turn that makes no call, and completes the Started Work
+	// Item without any create_work_item call.
+	probe.ReleaseStartedWorkItemCompletion()
+	run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Comment(maintainer, source, "/omnigrex dispatch")
+	run.Step()
 	settle(run)
 
-	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	wantIssueAdmissions(t, run,
+		fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source),
+		fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	onlyMutation(t, probe, toolCreateWorkItem)
 	wantCompletionLogged(t, intake, "S1")
 	if creations := issueCreations(run); len(creations) != 1 {
 		t.Errorf("the Developer App's Issue creations = %+v, want only the first", creations)
+	}
+	var settled *string
+	if err := probe.Pool().QueryRow(t.Context(), `SELECT settled FROM coordinator_started_work_items WHERE key = 'S1'`).Scan(&settled); err != nil ||
+		settled == nil || *settled != string(repository.StartBound) {
+		t.Errorf("the settlement of the link of S1 = (%v, %v), want BOUND", settled, err)
 	}
 }
 

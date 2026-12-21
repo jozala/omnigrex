@@ -43,6 +43,7 @@ type Probe struct {
 	declaration              *declarationFault
 	cutCreation              bool
 	cancelLinkRead           bool
+	holdCompletion           bool
 	saveFault                SaveFault
 
 	claims     []store.TurnExecution
@@ -130,6 +131,30 @@ func (probe *Probe) CancelStartedWorkItemRead() {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.cancelLinkRead = true
+}
+
+// HoldStartedWorkItemCompletion keeps the effect worker from seeing any
+// unbound Started Work Item until ReleaseStartedWorkItemCompletion, as an
+// effect worker that has not looked yet: the coordinator's list of them
+// is empty meanwhile.
+func (probe *Probe) HoldStartedWorkItemCompletion() {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.holdCompletion = true
+}
+
+// ReleaseStartedWorkItemCompletion lets the effect worker see the unbound
+// Started Work Items again.
+func (probe *Probe) ReleaseStartedWorkItemCompletion() {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.holdCompletion = false
+}
+
+func (probe *Probe) completionHeld() bool {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	return probe.holdCompletion
 }
 
 // SaveFault decides whether a write of the coordinator's Work Items fails:
@@ -266,6 +291,13 @@ func (links faultyStartedWorkItems) Get(ctx context.Context, source, key string)
 		return repository.StartedWorkItem{}, fmt.Errorf("postgrestarget: read the Started Work Item %s: %w", key, context.Canceled)
 	}
 	return links.StartedWorkItems.Get(ctx, source, key)
+}
+
+func (links faultyStartedWorkItems) Unbound(ctx context.Context, reservedBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
+	if links.probe.completionHeld() {
+		return nil, nil
+	}
+	return links.StartedWorkItems.Unbound(ctx, reservedBefore, limit)
 }
 
 // observedExecutions is the production binding of the coordinator, which
