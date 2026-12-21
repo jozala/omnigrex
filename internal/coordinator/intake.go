@@ -406,8 +406,9 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 }
 
 // close ends the Work Item of a closed Issue (Q12): its ACTIVE Attempt, if
-// any, ends (engine.closeAttempt), and the retention of its Participants is
-// scheduled. When deferrable, the closure defers to an active activation of
+// any, ends (engine.closeAttempt), the built-in work_item.closed of a
+// Started Work Item is sent to its source, whatever the Attempt's state
+// (M7-Q78), and the retention of its Participants is scheduled. When deferrable, the closure defers to an active activation of
 // a Stage that may close the Issue (definition.Stage.Closes), such as a
 // github_merge Stage whose merge closed it (M7-Q25): it ends nothing and
 // reports deferred, and the activation's poll is due now, its claim, if a
@@ -431,6 +432,11 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 		changed.closeAttempt()
 	}
 	item.Closed, item.Dormant = true, false
+	if _, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, item.ID); err == nil {
+		changed.sendClosed()
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return false, fmt.Errorf("read the source of Work Item %s: %w", item.ID, err)
+	}
 	if coordinator.config.Retention == nil || !retainable(*item, item.Effects) {
 		return false, nil
 	}

@@ -270,8 +270,9 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 // settleGone settles CLOSED the link of a recorded Started Work Item whose
 // subject the provider reported as gone (errStartedGone), deleted or
 // transferred, once a second read since its latest call found it gone
-// too, both after that call can no longer be live (callLiveness), and
-// reports whether it settled it, logging it once. GitHub can answer 404
+// too, both after that call can no longer be live (callLiveness), and once
+// work_item.closed reached its source (closeStarted, M7-Q78), and reports
+// whether it settled it, logging it once. GitHub can answer 404
 // for a moment right after it created an Issue, or while its installation
 // briefly loses the repository, and 410 while the repository's Issues are
 // disabled, so an earlier answer only logs a warning and the link is read
@@ -282,7 +283,7 @@ func (coordinator *Coordinator) settleGone(ctx context.Context, logger *slog.Log
 			"work_item", link.WorkItem, "called", link.Called, "error", failure)
 		return false
 	}
-	closed := coordinator.settleStarted(ctx, link, repository.StartClosed)
+	closed := coordinator.closeStarted(ctx, link)
 	if closed.Settled == repository.StartClosed {
 		logger.WarnContext(ctx, "the Issue of a Started Work Item is gone; it starts no work", "work_item", link.WorkItem, "error", failure)
 	}
