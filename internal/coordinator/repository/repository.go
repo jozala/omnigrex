@@ -428,6 +428,10 @@ type Activation struct {
 	Stopping    bool
 	Occurrence  string
 	Dropped     DropReason
+	// Ended is when the activation ended, stored to the microsecond, or
+	// zero while it has not ended or when its end was not recorded. It
+	// never changes once the activation ended.
+	Ended time.Time
 	// TriggerInput is the provider's opaque record of what the human
 	// trigger occurrence that requested the activation supplies to its
 	// Stage's inputs (integration.Trigger.Input), such as the text after a
@@ -510,6 +514,9 @@ type Wait struct {
 	Continuation                string
 	Answers                     []Answer
 	Closed                      bool
+	// Began is when the wait began, stored to the microsecond, or zero when
+	// it was not recorded. It never changes.
+	Began time.Time
 }
 
 // Answer is one accepted human input that ended a wait: its short reference
@@ -1206,6 +1213,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.ID == "" || activation.Stage == "" || activation.Trigger == "" {
 				return invalid("an activation needs an ID, a Stage, and a trigger")
 			}
+			if !activation.Ended.IsZero() && activation.State != ActivationEnded {
+				return invalid("only an ended activation records when it ended")
+			}
 			if activationIDs[activation.ID] || activation.TurnRequestID != "" && turnRequests[activation.TurnRequestID] {
 				return invalid("activation IDs and Turn request IDs are unique")
 			}
@@ -1408,7 +1418,7 @@ func sameActivation(left, right Activation) bool {
 		sameState(left.EvidenceState, right.EvidenceState) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
 		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped &&
-		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal
+		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal && left.Ended.Equal(right.Ended)
 }
 
 // sameState reports whether two opaque provider states are equal, byte for
@@ -1623,8 +1633,8 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Waits {
 		after := next.Waits[index]
 		if after.Activation != before.Activation || after.TurnRequestID != before.TurnRequestID || after.AgentTurn != before.AgentTurn ||
-			waitDeclaration(after) != waitDeclaration(before) {
-			return invalid("a wait's Turn request and declaration never change")
+			waitDeclaration(after) != waitDeclaration(before) || !after.Began.Equal(before.Began) {
+			return invalid("a wait's Turn request, declaration, and beginning never change")
 		}
 		if !before.Open() && (after.Continuation != before.Continuation || !slices.Equal(after.Answers, before.Answers) || after.Closed != before.Closed) {
 			return invalid("a continued or closed wait never changes")

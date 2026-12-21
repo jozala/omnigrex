@@ -61,12 +61,17 @@ const (
 )
 
 // Attempt is the latest Attempt of a Started Work Item: its state, the
-// cause of its Human Handoff, and its active Stage, the one running,
-// waiting for an answer, or queued first, if any.
+// cause of its Human Handoff, its active Stage, the one running, waiting
+// for an answer, or queued first, or, in Human Handoff, the one that a
+// resume restarts, if any, and StateSince, an RFC 3339 time, since when it
+// waits for an answer, is in Human Handoff, or is idle, when the
+// coordinator recorded it: a second wait or stop of the same Stage has
+// another StateSince than the first.
 type Attempt struct {
 	State        string `json:"state"`
 	HandoffCause string `json:"handoff_cause,omitempty"`
 	ActiveStage  string `json:"active_stage,omitempty"`
+	StateSince   string `json:"state_since,omitempty"`
 }
 
 // ChangeProposal is the Change Proposal of a Started Work Item as its
@@ -113,7 +118,8 @@ func (tool) Definition() mcp.ToolDefinition {
 		Description: "List the Work Items that the current Work Item started with create_work_item, the one started last first. " +
 			"Each shows its key, Issue, title, Workflow, depends_on, whether its Issue is open or closed, " +
 			"its latest Attempt's state (active, idle, waiting_for_input, human_handoff with its cause, completed, or cancelled) " +
-			"with its active Stage, and its Change Proposal's number, head, and state (open, merged, closed, or replaced when its number names another), if any. " +
+			"with its active Stage, or in human_handoff the Stage that a resume restarts, and state_since, the RFC 3339 time since when it waits, is in human_handoff, or is idle, which tells a second wait or stop from the first, " +
+			"and its Change Proposal's number, head, and state (open, merged, closed, or replaced when its number names another), if any. " +
 			"It shows no comments, bodies, or agent outputs: read the state here each time you wake.",
 		InputSchema: mcp.ObjectSchema(map[string]any{}),
 		Class:       mcp.ReadTool,

@@ -150,6 +150,19 @@ type engine struct {
 
 func (engine *engine) current() *repository.Attempt { return &engine.item.Attempts[engine.attempt] }
 
+// stamp is the time of the change as the store keeps it, to the
+// microsecond, or zero for a change that records no time.
+func (engine *engine) stamp() time.Time { return engine.now.UTC().Truncate(time.Microsecond) }
+
+// endActivation ends an activation that has not ended yet and records when
+// it ended; an ended activation never changes.
+func (engine *engine) endActivation(activation *repository.Activation) {
+	if activation.State == repository.ActivationEnded {
+		return
+	}
+	activation.State, activation.Ended = repository.ActivationEnded, engine.stamp()
+}
+
 // enqueue appends an effect of an activation's list to the queue. Its ID,
 // the activation's ID, the list, and the index, is its deterministic
 // idempotency key, which a comment's Omnigrex marker carries.
@@ -285,7 +298,8 @@ func (engine *engine) startNext() {
 			continue
 		}
 		if activation.Revision != "" && engine.head != "" && activation.Revision != engine.head {
-			activation.State, activation.Dropped = repository.ActivationEnded, repository.DropStaleRevision
+			engine.endActivation(activation)
+			activation.Dropped = repository.DropStaleRevision
 			engine.consumeTrigger(*activation)
 			continue
 		}
@@ -505,7 +519,8 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 	attempt := engine.current()
 	for index := range attempt.Activations {
 		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
-			activation.State, activation.Dropped = repository.ActivationEnded, repository.DropSuperseded
+			engine.endActivation(activation)
+			activation.Dropped = repository.DropSuperseded
 			engine.consumeTrigger(*activation)
 		}
 	}
@@ -667,7 +682,7 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 func (engine *engine) end(index int, declaration *definition.Declaration, ending handoffEnding) {
 	attempt := engine.current()
 	activation := attempt.Activations[index]
-	attempt.Activations[index].State = repository.ActivationEnded
+	engine.endActivation(&attempt.Activations[index])
 	engine.project()
 	if declaration == nil {
 		engine.handOff(repository.Handoff{Cause: ending.cause, Activation: activation.ID, Interrupted: activation.ID, Detail: ending.detail}, nil)
@@ -677,7 +692,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		engine.completing = true
 		for position := range attempt.Activations {
 			if attempt.Activations[position].State == repository.ActivationPending {
-				attempt.Activations[position].State = repository.ActivationEnded
+				engine.endActivation(&attempt.Activations[position])
 				engine.consumeTrigger(attempt.Activations[position])
 			}
 		}
@@ -742,7 +757,7 @@ func (engine *engine) wait(index int, agentTurn string) {
 	engine.item.Waits = append(engine.item.Waits, repository.Wait{
 		Activation: activation.ID, TurnRequestID: activation.TurnRequestID, AgentTurn: agentTurn,
 		Outcome: outcome, Summary: activation.OutcomeSummary, RedactedSummary: activation.RedactedOutcomeSummary, Operation: activation.OutcomeOperation,
-		Output: activation.OutcomeOutput, RedactedOutput: activation.RedactedOutcomeOutput,
+		Output: activation.OutcomeOutput, RedactedOutput: activation.RedactedOutcomeOutput, Began: engine.stamp(),
 	})
 	activation.Outcome, activation.OutcomeHead, activation.OutcomeOperation = "", "", ""
 	activation.OutcomeSummary, activation.RedactedOutcomeSummary = "", ""
@@ -877,7 +892,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 	// What Users write from now on reaches the Turn that omnigrex:run
 	// resumes (LL5); the time is stored to the microsecond, as the store
 	// keeps it.
-	handoff.At = engine.now.UTC().Truncate(time.Microsecond)
+	handoff.At = engine.stamp()
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	var stopping, queued []repository.Activation
 	for position := range attempt.Activations {
@@ -889,7 +904,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			activation.Stopping = true
 			stopping = append(stopping, *activation)
 		}
-		attempt.Activations[position].State = repository.ActivationEnded
+		engine.endActivation(&attempt.Activations[position])
 		for index := range engine.item.Waits {
 			if wait := &engine.item.Waits[index]; wait.Activation == attempt.Activations[position].ID && wait.Open() {
 				wait.Closed = true
@@ -976,7 +991,7 @@ func (engine *engine) cancel() {
 			activation.Stopping = true
 			stopping = append(stopping, *activation)
 		}
-		activation.State = repository.ActivationEnded
+		engine.endActivation(activation)
 		for index := range engine.item.Waits {
 			if wait := &engine.item.Waits[index]; wait.Activation == activation.ID && wait.Open() {
 				wait.Closed = true

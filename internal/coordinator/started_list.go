@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
@@ -100,7 +101,11 @@ func (coordinator *Coordinator) listStarted(ctx context.Context, source string) 
 // activation active or queued and no completion pending, as its
 // presentation shows it (presentedAttempt), and active otherwise; its
 // active Stage is that of its active activation, or else of its first
-// queued one.
+// queued one, and in Human Handoff the one that a resume restarts
+// (resumedStage). It reports since when the Attempt waits, from when its
+// open wait began, is in Human Handoff, from the Handoff's time, or is
+// idle, from when its last activation ended, when the coordinator recorded
+// that time.
 func latestAttempt(item repository.WorkItem) *listworkitems.Attempt {
 	if len(item.Attempts) == 0 {
 		return nil
@@ -114,7 +119,8 @@ func latestAttempt(item repository.WorkItem) *listworkitems.Attempt {
 	case repository.AttemptHumanHandoff:
 		listed := &listworkitems.Attempt{State: listworkitems.AttemptHumanHandoff}
 		if attempt.Handoff != nil {
-			listed.HandoffCause = string(attempt.Handoff.Cause)
+			listed.HandoffCause, listed.ActiveStage = string(attempt.Handoff.Cause), resumedStage(attempt)
+			listed.StateSince = stateSince(attempt.Handoff.At)
 		}
 		return listed
 	}
@@ -127,8 +133,8 @@ func latestAttempt(item repository.WorkItem) *listworkitems.Attempt {
 		switch activation.State {
 		case repository.ActivationActive:
 			listed.State, listed.ActiveStage = listworkitems.AttemptActive, activation.Stage
-			if _, waiting := item.Waiting(activation.ID); waiting {
-				listed.State = listworkitems.AttemptWaitingForInput
+			if wait, waiting := item.Waiting(activation.ID); waiting {
+				listed.State, listed.StateSince = listworkitems.AttemptWaitingForInput, stateSince(wait.Began)
 			}
 			return listed
 		case repository.ActivationPending:
@@ -140,7 +146,26 @@ func latestAttempt(item repository.WorkItem) *listworkitems.Attempt {
 	if queued != "" {
 		listed.State, listed.ActiveStage = listworkitems.AttemptActive, queued
 	}
+	if listed.State == listworkitems.AttemptIdle {
+		// An idle Attempt went idle when its last activation ended.
+		var ended time.Time
+		for _, activation := range attempt.Activations {
+			if activation.Ended.After(ended) {
+				ended = activation.Ended
+			}
+		}
+		listed.StateSince = stateSince(ended)
+	}
 	return listed
+}
+
+// stateSince is the RFC 3339 form of a recorded time, "" for a time that
+// was not recorded.
+func stateSince(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339Nano)
 }
 
 // queueStartedReport queues, on the latest activation of the Work Item that
