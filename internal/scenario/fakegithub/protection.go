@@ -131,6 +131,17 @@ func (server *Server) branchRules(branch string) []any {
 	return rules
 }
 
+// ReportBlockedOverBehind makes a Pull Request whose head is behind a base
+// that requires up-to-date branches read as blocked instead of behind, as
+// GitHub reports when another requirement of the base, such as an approving
+// review that a bypassing App does not need, is also unmet. A merge of it
+// through the REST API is still refused as out of date.
+func (server *Server) ReportBlockedOverBehind() {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.blockedOverBehind = true
+}
+
 // RequireUpToDateBranches makes the required status checks of branch, of
 // its classic protection and of its required_status_checks ruleset rules,
 // require head branches to be up to date with it before merging: GitHub's

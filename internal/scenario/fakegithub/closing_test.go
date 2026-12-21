@@ -80,3 +80,26 @@ func TestAHookRunsOnceBeforeTheMatchingCall(t *testing.T) {
 		t.Errorf("hook runs = %d, want 1", runs)
 	}
 }
+
+// With ReportBlockedOverBehind, a head behind a base that requires
+// up-to-date branches reads as blocked, and its merge is still refused as
+// out of date.
+func TestABehindHeadCanReadAsBlocked(t *testing.T) {
+	fixture := newFixture(t)
+	opened, head := openPullRequest(fixture)
+	fixture.must(fixture.fake.ProtectBranch("main", fakegithub.RequiredCheck{Context: "ci"}))
+	fixture.must(fixture.fake.RequireUpToDateBranches("main"))
+	fixture.must(fixture.fake.SetMergeability(opened.Number, "behind"))
+	fixture.fake.ReportBlockedOverBehind()
+	var state mergeState
+	fixture.call(http.MethodGet, path("/pulls/2"), nil, &state)
+	if state.MergeableState != "blocked" || state.Mergeable == nil || !*state.Mergeable {
+		t.Errorf("mergeability of a behind head = %+v, want blocked and mergeable", state)
+	}
+	if status, _ := fixture.call(http.MethodPut, path("/pulls/2/merge"), map[string]string{"sha": head}, nil); status != http.StatusMethodNotAllowed {
+		t.Errorf("merge of a behind head read as blocked = HTTP %d, want 405", status)
+	}
+	if pulls := fixture.fake.Projection().PullRequests; len(pulls) != 1 || pulls[0].Merged {
+		t.Errorf("projected Pull Requests = %+v, want #2 not merged", pulls)
+	}
+}

@@ -147,18 +147,16 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 		return evaluation.decide(mergeOutcomeConflicted, fmt.Sprintf("%s at %s conflicts with %s: merge %s into %s and resolve the conflicts.",
 			number, approved, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef)))
 	case pullRequest.MergeableState == mergeableBehind:
+		// A policy that cannot be read is no reason to wait: the merge
+		// tries, and GitHub's answer decides (outOfDate).
 		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
-		if len(inventory.Failures) > 0 {
-			return evaluation.wait("the branch protection of "+Sanitize(association.BaseRef), errors.New("the read of the branch protection was unavailable"))
-		}
-		if inventory.UpToDate {
-			return evaluation.decide(mergeOutcomeConflicted, fmt.Sprintf("%s at %s is behind %s, which requires branches to be up to date before merging: merge %s into %s.",
-				number, approved, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef)))
+		if len(inventory.Failures) == 0 && inventory.UpToDate {
+			return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, approved, association))
 		}
 	}
 	method := Merge(stage).Method
 	if _, err := github.MergePullRequest(ctx, credential, target.Owner, target.Name, int(association.Number), approved, method); err != nil {
-		return evaluation.refused(number, err)
+		return evaluation.refused(number, association, err)
 	}
 	return provider.deleteMerged(ctx, evaluation, credential, target, association)
 }
@@ -207,18 +205,38 @@ func retryable(err error) bool {
 }
 
 // mergeRaces are the messages of GitHub's 405 refusals of a merge that a
-// later read may explain: the Pull Request became unmergeable, or its head
-// fell behind, after the read that found it mergeable, or its base branch
-// moved during the merge.
-var mergeRaces = []string{"not mergeable", "head branch is out of date", "base branch was modified"}
+// later read may explain: the Pull Request became unmergeable after the
+// read that found it mergeable, or its base branch moved during the merge.
+var mergeRaces = []string{"not mergeable", "base branch was modified"}
 
 // raced reports a 405 refusal of a merge that a later read may explain
 // (mergeRaces): the next poll reads the mergeability again and decides
 // conflicted, or merges.
 func raced(apiError *githubapi.APIError) bool {
+	return refusedWith(apiError, mergeRaces...)
+}
+
+// outOfDate reports GitHub's 405 refusal of a merge whose head is behind a
+// base branch that requires up-to-date branches: GitHub's own statement,
+// whatever mergeable_state it reported, such as blocked for a base with
+// another unmet requirement.
+func outOfDate(apiError *githubapi.APIError) bool {
+	return refusedWith(apiError, "head branch is out of date")
+}
+
+// refusedWith reports a 405 refusal of a merge whose message contains one
+// of messages, compared without case.
+func refusedWith(apiError *githubapi.APIError, messages ...string) bool {
 	message := strings.ToLower(apiError.Message)
 	return apiError.StatusCode == http.StatusMethodNotAllowed &&
-		slices.ContainsFunc(mergeRaces, func(race string) bool { return strings.Contains(message, race) })
+		slices.ContainsFunc(messages, func(race string) bool { return strings.Contains(message, race) })
+}
+
+// behindSummary is the summary of conflicted for the Pull Request number at
+// head, behind a base branch that requires up-to-date branches.
+func behindSummary(number, head string, association PullRequest) string {
+	return fmt.Sprintf("%s at %s is behind %s, which requires branches to be up to date before merging: merge %s into %s.",
+		number, head, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef))
 }
 
 // mergeEvaluation builds the evaluation of a github_merge activation: on
@@ -285,12 +303,14 @@ func (evaluation mergeEvaluation) wait(unavailable string, failure error) integr
 // refused is the evaluation of a merge of the Pull Request number that
 // GitHub did not perform: a head that moved since the read hands off with
 // cause CHANGE_PROPOSAL_CHANGED; a denied permission or a refusal, with
-// cause MERGE_REFUSED and GitHub's message. A refusal that a later read may
+// cause MERGE_REFUSED and GitHub's message. A refusal because the head is
+// behind a base that requires up-to-date branches decides conflicted
+// (outOfDate). A refusal that a later read may
 // explain (raced), such as a conflict or a head behind its base that arose
 // after the read, or any failure for now, waits for the next poll, which
 // decides conflicted, merges, or finds the Pull Request merged if the merge
 // happened after all.
-func (evaluation mergeEvaluation) refused(number string, err error) integration.Evaluation {
+func (evaluation mergeEvaluation) refused(number string, association PullRequest, err error) integration.Evaluation {
 	var permission *githubapi.PermissionError
 	var apiError *githubapi.APIError
 	switch {
@@ -299,6 +319,8 @@ func (evaluation mergeEvaluation) refused(number string, err error) integration.
 			fmt.Sprintf("GitHub denied the Developer App permission to merge %s: %s", number, Sanitize(permission.Message)))
 	case retryable(err), errors.As(err, &apiError) && raced(apiError):
 		return evaluation.wait("the merge of "+number, err)
+	case errors.As(err, &apiError) && outOfDate(apiError):
+		return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, evaluation.head, association))
 	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusConflict:
 		return evaluation.handOff(repository.HandoffChangeProposalChanged,
 			fmt.Sprintf("GitHub refused to merge %s at %s, which the Reviewer approved: its head moved.", number, evaluation.head))

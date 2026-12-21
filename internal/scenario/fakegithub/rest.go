@@ -425,6 +425,9 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
 		if target.state == "open" {
 			state, mergeable := server.mergeableState(target)
+			if state == "behind" && server.blockedOverBehind && server.upToDate[target.pull.baseRef] {
+				state = "blocked"
+			}
 			payload["mergeable"], payload["mergeable_state"] = mergeable, state
 			if mergeable == true {
 				payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)

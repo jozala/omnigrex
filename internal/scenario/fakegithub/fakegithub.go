@@ -322,6 +322,9 @@ type Server struct {
 	// upToDate are the branches whose required status checks require
 	// head branches to be up to date with them before merging.
 	upToDate map[string]bool
+	// blockedOverBehind makes a behind head on a branch of upToDate read
+	// as blocked (ReportBlockedOverBehind).
+	blockedOverBehind bool
 	// mergeability is the mergeable state a scenario set for an open Pull
 	// Request by number, for the head it was set on.
 	mergeability map[int]mergeability
