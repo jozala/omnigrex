@@ -6,25 +6,9 @@ The labels and loops below are those of the [development Workflow](../repository
 
 ## Read the labels
 
-| Label | Meaning |
-| --- | --- |
-| `omnigrex:workflow:development` | Binding label: a human adds it to start the Workflow on the Issue |
-| `omnigrex:run` | Human command, on the Issue or on the Work Item's pull request, that resumes a Work Item in Human Handoff, starts a new Attempt of a completed one, or restarts a dormant one |
-| `omnigrex:developing` | A Developer Stage (`development`, `ci_fix`, or `review_fix`) is working |
-| `omnigrex:waiting-for-ci` | The `ci` Stage waits for the Pull Request's checks; no agent runs |
-| `omnigrex:reviewing` | The Reviewer is working |
-| `omnigrex:waiting-for-input` | An agent waits for your answer to its question |
-| `omnigrex:pr-ready` | The Attempt completed: the Reviewer approved the current head |
-| `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff |
-| `omnigrex:workflow:planned-development` | Binding label of the [planned-development Workflow](planning.md), which plans before it implements |
-| `omnigrex:workflow:planning` | Binding label of the [new-Issue planning](planning.md#plan-in-a-new-issue) Workflow, which publishes the plan as a new Issue |
-| `omnigrex:planning` | In the planned-development and new-Issue planning Workflows: the Planner is writing the plan |
-| `omnigrex:plan-ready` | In the planned-development Workflow: the plan is in the Issue description, and nothing runs until you comment `/omnigrex implement` or `/omnigrex replan` |
-
-Omnigrex shows every label on the Issue only, not on the Pull Request.
-The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:plan-ready`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it, and adds back one that you remove while its state lasts.
-The Workflow Definition declares these labels as its [state indicators](../reference/repository-configuration.md#state-indicators).
-GitHub is the human-facing interface; PostgreSQL is the operational ledger.
+[Commands and labels](commands.md) lists every label that you add and every label that Omnigrex shows, with what each means and which templates use it, and every `/omnigrex` command.
+The development Workflow starts with its binding label `omnigrex:workflow:development`, shows its active Stage and state through the labels that its Definition declares as [state indicators](../reference/repository-configuration.md#state-indicators), and resumes with `omnigrex:run`.
+These labels are observations maintained by Omnigrex, not commands to force a transition.
 
 ## Start or resume work
 
@@ -60,7 +44,7 @@ See the [CI gate reference](../reference/repository-configuration.md#ci-gate-git
 ## Side Pull Requests
 
 A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/issue-<number>/<stage>`, and a comment on the Issue links it.
-A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, the [command reference](../reference/commands.md#work-item-collaboration-commands) says what `/omnigrex` commands and `omnigrex:run` on it do, and merging it closes no Issue and does not stop the Work Item.
+A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, [Commands and labels](commands.md#write-a-command) says what `/omnigrex` commands on it do, `omnigrex:run` on it resumes nothing, and merging it closes no Issue and does not stop the Work Item.
 When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
 
 ## Close and reopen an Issue

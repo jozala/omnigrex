@@ -209,7 +209,7 @@ stages:
       that no earlier slice used, with the keys of the slices it depends on.
     inputs: [issue, event]
     status: {github_label: omnigrex:planning}
-    # Two rounds of follow-up slices, then a Human Handoff.
+    # Three acceptances per Attempt; the fourth hands off.
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: main.passed

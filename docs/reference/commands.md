@@ -99,7 +99,7 @@ A command on a Work Item without one, by an actor below repository write permiss
 An answer addresses the agent that asked its round, an amendment the agent of the input it amends, and steering the agent of the active Stage.
 Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
 Input for any other agent is queued and delivered when that agent next runs on the Work Item.
-There are no built-in planning commands: the [planned-development Workflow](../repository-owners/planning-workflow.md) defines `/omnigrex replan` and `/omnigrex implement` as its own trigger commands.
+There are no built-in planning or delivery commands: the shipped templates define their own trigger commands, such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
 These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
 On a pull request, these commands are ignored without an acknowledgment: the conversation with the agents is on the Issue.
 
