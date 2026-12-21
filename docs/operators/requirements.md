@@ -19,6 +19,7 @@ A source build or synthetic fixture alone does not establish release qualificati
 - `curl` for pinned deployment files, `openssl` for secret generation, `jq` for inspection, `tar` for archives, and `shasum` for recovery checksums.
 - Capacity for the orchestrator, PostgreSQL, admitted Agent Turns, tool compilation, storage growth, and any native VMM overhead.
 - For Microsandbox: Linux/amd64, usable `/dev/kvm`, the native control-plane image, and its device group.
+- A host clock synchronized with NTP: a [`github_checks` Stage on the default branch](../reference/repository-configuration.md#checks-on-the-default-branch) compares the orchestrator's clock with the times of GitHub's repository activity to tell the default branch's head when the Stage started, so a slow clock can take the head from before a merge that landed after the start, and a fast one a head that landed after it.
 
 Git and mise are not required on the no-clone deployment host.
 Runtime Profile qualification uses a separate source checkout.
