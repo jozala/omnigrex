@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
@@ -32,7 +33,7 @@ func TestAPIClientResolvesDefaultBranchCommitAndFetchesExactFile(t *testing.T) {
 			if request.Method != http.MethodGet || request.URL.EscapedPath() != "/repos/acme/widgets/commits/trunk%2Fproduction" {
 				t.Errorf("commit request = %s %s", request.Method, request.URL.EscapedPath())
 			}
-			_, _ = fmt.Fprintf(writer, `{"sha":%q}`, commitSHA)
+			_, _ = fmt.Fprintf(writer, `{"sha":%q,"commit":{"committer":{"name":"GitHub","date":"2026-12-21T12:00:00Z"}}}`, commitSHA)
 		case 3:
 			if request.Method != http.MethodGet || request.URL.EscapedPath() != "/repos/acme/widgets/contents/.omnigrex/team/developer.md" {
 				t.Errorf("contents request = %s %s", request.Method, request.URL.EscapedPath())
@@ -57,8 +58,8 @@ func TestAPIClientResolvesDefaultBranchCommitAndFetchesExactFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveDefaultBranch() error = %v", err)
 	}
-	if defaultBranch.Name != "trunk/production" || defaultBranch.CommitSHA != commitSHA {
-		t.Errorf("default branch = %#v, want trunk/production at %s", defaultBranch, commitSHA)
+	if defaultBranch.Name != "trunk/production" || defaultBranch.CommitSHA != commitSHA || !defaultBranch.CommittedAt.Equal(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)) {
+		t.Errorf("default branch = %#v, want trunk/production at %s, committed at 2026-12-21T12:00:00Z", defaultBranch, commitSHA)
 	}
 	commit := defaultBranch.CommitSHA
 	content, err := client.FetchRepositoryFile(context.Background(), "installation-token", "acme", "widgets", ".omnigrex/team/developer.md", commit)

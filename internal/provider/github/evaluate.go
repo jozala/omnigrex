@@ -253,7 +253,7 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 		}
 		activities, err := github.ListBranchActivity(ctx, credential, target.Owner, target.Name, target.ID, branch.Name, read.started)
 		if err == nil {
-			read.head, err = headAt(branch.CommitSHA, activities, read.started)
+			read.head, err = headAt(branch, activities, read.started)
 		}
 		if err != nil {
 			return checksRead{}, unavailableRead{read: "the activity of the default branch " + Sanitize(branch.Name), err: err}
@@ -293,14 +293,23 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 // and its activity newest first back to its newest change at or before
 // started (githubapi.APIClient.ListBranchActivity): the head that its
 // newest change at or before started left, which is the head before its
-// oldest change after started, or its current head when it has no recorded
-// change. The activity must chain from the current head back, each change
-// starting from the head that the next older one left, or GitHub has not
-// recorded every change yet, and the read is retried. GitHub records the
-// time of a change to the second, so a change in the same second as
-// started counts as before it.
-func headAt(current string, activities []githubapi.BranchActivity, started time.Time) (string, error) {
-	head := current
+// oldest change after started. The activity must chain from the current
+// head back, each change starting from the head that the next older one
+// left, or GitHub has not recorded every change yet, and the read is
+// retried. A branch without any recorded change keeps its current head
+// only when that head was committed at or before started: a head committed
+// later, or at a time GitHub did not report, may have landed after started
+// without GitHub having recorded it yet, so the read is retried. GitHub
+// records the time of a change to the second, so a change in the same
+// second as started counts as before it.
+func headAt(current githubapi.DefaultBranch, activities []githubapi.BranchActivity, started time.Time) (string, error) {
+	if len(activities) == 0 {
+		if current.CommittedAt.IsZero() || current.CommittedAt.After(started) {
+			return "", fmt.Errorf("the branch records no change, and its head %s was committed after the activation started or at an unknown time: GitHub may not have recorded its change yet", current.CommitSHA)
+		}
+		return current.CommitSHA, nil
+	}
+	head := current.CommitSHA
 	for _, activity := range activities {
 		if activity.After != head {
 			return "", fmt.Errorf("the activity of the branch does not lead to its head %s: GitHub may not have recorded every change yet", head)

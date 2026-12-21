@@ -27,10 +27,13 @@ var (
 	ErrBranchRenamed         = errors.New("the Git branch was renamed")
 )
 
-// DefaultBranch identifies the repository's current default branch and exact head commit.
+// DefaultBranch identifies the repository's current default branch and
+// exact head commit, with the committer date of that commit, or zero when
+// GitHub reported none.
 type DefaultBranch struct {
-	Name      string
-	CommitSHA string
+	Name        string
+	CommitSHA   string
+	CommittedAt time.Time
 }
 
 func (client *APIClient) ResolveDefaultBranchCommit(ctx context.Context, installationToken, owner, repository string) (string, error) {
@@ -54,7 +57,12 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 	}
 
 	var commit struct {
-		SHA string `json:"sha"`
+		SHA    string `json:"sha"`
+		Commit struct {
+			Committer struct {
+				Date time.Time `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
 	}
 	commitPath := repositoryPath + "/commits/" + url.PathEscape(metadata.DefaultBranch)
 	if err := client.doJSON(ctx, http.MethodGet, commitPath, installationToken, nil, &commit); err != nil {
@@ -63,7 +71,7 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 	if !validCommitSHA(commit.SHA) {
 		return DefaultBranch{}, fmt.Errorf("%w: default branch commit SHA is invalid", ErrInvalidAPIResponse)
 	}
-	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA}, nil
+	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA, CommittedAt: commit.Commit.Committer.Date}, nil
 }
 
 // ResolveBranchHead returns the commit SHA at the head of branch. A branch
