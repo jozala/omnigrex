@@ -57,14 +57,17 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 // Attempt at the Stage of workflow.started (M7-Q13). The binding passes
 // through no label event, so Omnigrex still ignores the events it causes
 // (M7-Q41). A call with a reserved key looks for the subject an earlier
-// call created and finishes its binding, so a crash or a lost response
-// leaves no unbound subject and never creates a second (M7-Q6). Only the
-// first call of a key is checked against started_by and max_per_source:
-// a call again finishes what was admitted. A call of a reserved key that
-// cannot go on, such as one whose Workflow the default branch no longer
-// defines, is a pending refusal: an earlier call may have created the
-// subject, so the agent is told to call again with the same key once the
-// reason is resolved, never that nothing exists. A call that loses the
+// call created and finishes its binding, so a lost response never creates
+// a second (M7-Q6); the effect worker completes a call that ended before
+// it bound its Work Item (completeStarted). The reservation counts
+// against max_per_source once. A call again of a link that records its
+// Started Work Item binds it without any check (M7-Q71). A call of a
+// reserved key whose subject is not recorded is checked again, started_by
+// included (M7-Q49), and one that cannot go on, such as one whose Workflow
+// the default branch no longer defines or no longer admits the source's,
+// is a pending refusal: an earlier call may have created the subject, so
+// the agent is told to call again with the same key once the reason is
+// resolved, never that nothing exists. A call that loses the
 // reservation of its key to a concurrent call creates nothing, since the
 // winner may be creating the subject, and is unavailable, so it is made
 // again.
@@ -113,9 +116,9 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			Title: coordinator.redact(request.Title, secrets...), Body: coordinator.redact(request.Body, secrets...),
 		}
 		limit, admitted := target.MaxPerSource(source.Workflow)
-		if !reserved && !admitted {
-			return createworkitem.Started{}, createworkitem.Refusal{Reason: fmt.Sprintf(
-				"the started_by of the Workflow `%s` does not admit the Workflow `%s`, so a Dispatcher of `%s` may not start it", request.Workflow, source.Workflow, source.Workflow)}
+		if !admitted {
+			return createworkitem.Started{}, refuse(fmt.Sprintf(
+				"the started_by of the Workflow `%s` does not admit the Workflow `%s`, so a Dispatcher of `%s` may not start it", request.Workflow, source.Workflow, source.Workflow))
 		}
 		if reason := coordinator.config.Provider.CheckStart(start); reason != "" {
 			return createworkitem.Started{}, refuse(reason)

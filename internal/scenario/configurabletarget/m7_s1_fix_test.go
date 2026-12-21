@@ -359,3 +359,33 @@ func TestCoordinatorLeavesAReservedKeyWithoutAnIssueReserved(t *testing.T) {
 	}
 }
 
+// M7 S1 fix round 2 (nit 2, M7-Q49): an earlier call reserved S1 and failed
+// before GitHub created its Issue, and the slice Workflow's started_by then
+// stopped admitting milestone. A call again with the same key is checked
+// against started_by again and refused as pending, since its Issue may
+// exist, and creates nothing.
+func TestCreateWorkItemOfAReservedKeyRechecksStartedBy(t *testing.T) {
+	t.Parallel()
+	run, maintainer, source := m7Run(t, targets["memory"], m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher,
+		scriptedagent.Hook(func(context.Context) error {
+			run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusBadGateway, Times: 1})
+			return nil
+		}),
+		createSlice(),
+		scriptedagent.Hook(func(context.Context) error {
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/slice.yaml": sliceDefinition(startedBy("github_label"))})
+			return nil
+		}),
+		createSlice(),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	startMilestone(t, run, maintainer, source)
+
+	revoked := regexp.MustCompile(`(?is)did not finish the Work Item.*may already exist.*started_by of the Workflow ` + "`slice`" + ` does not admit.*same key`)
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall, revoked)
+	if creations := issueCreations(run); len(creations) != 0 {
+		t.Errorf("the Developer App's Issue creations = %+v, want none", creations)
+	}
+}
+
