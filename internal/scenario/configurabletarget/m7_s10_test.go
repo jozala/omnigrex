@@ -37,8 +37,9 @@ package configurabletarget_test
 //   - The Workflow is the end of the milestone template (plan section 3.11)
 //     on its own: an agent Stage of the Developer Profile, here delivery,
 //     stands in for the Dispatcher, whose done outcome all_resolved starts
-//     main_checks; acceptance runs on the Reviewer Profile instead of the
-//     Planner's, since only the inputs and the outcome routing matter here.
+//     main_checks; acceptance runs on the Planner Profile, as in the
+//     template, whose accepted outcome of kind plan_published ends the
+//     Attempt.
 //   - The evaluated head reaches acceptance through its event input, as the
 //     evaluated Change Proposal head does today (Q17); the scenarios look for
 //     the head anywhere in the rendered event.
@@ -97,7 +98,7 @@ stages:
         actions:
           - omnigrex_event: main.timed_out
   acceptance:
-    profile: reviewer
+    profile: planner
     instructions: Check the default branch against the plan; report failing or unfinished checks as gaps.
     inputs: [issue, event]
     triggers:
@@ -106,7 +107,7 @@ stages:
       - omnigrex_event: main.timed_out
     outcomes:
       accepted:
-        kind: done
+        kind: plan_published
         ends_attempt: true
 `
 
@@ -126,9 +127,9 @@ type defaultBranchRun struct {
 // main_checks, which waits.
 func startDefaultBranchChecks(t *testing.T, target readableTarget, workflow string) defaultBranchRun {
 	t.Helper()
-	run, maintainer, issue, read := readableRun(t, target, workflowFile(workflow))
+	run, maintainer, issue, read := readableRun(t, target, map[string]string{".omnigrex/workflows/x.yaml": workflow, ".omnigrex/team/planner.md": plannerProfile})
 	run.Script(baseline.Developer, scriptedagent.Finish("resolved", "Every part of the Issue has merged."))
-	run.Script(baseline.Reviewer, scriptedagent.Finish("accepted", "The default branch delivers the Issue."))
+	run.Script(planner, scriptedagent.FinishWithOutput("accepted", "The default branch delivers the Issue.", "## Status\n\nDelivered and accepted."))
 	run.AddLabel(maintainer, issue, bindingLabelX)
 	run.Step()
 	if stages := admittedStages(run); !slices.Equal(stages, []string{"delivery"}) {
@@ -179,7 +180,7 @@ func (run defaultBranchRun) wantAcceptance(t *testing.T, event, outcome string, 
 		t.Errorf("Attempt = %+v, want COMPLETED by acceptance", attempt)
 	}
 	wantNoHumanHandoff(t, run.Run)
-	prompts := profilePrompts(run.Run, baseline.Reviewer)
+	prompts := profilePrompts(run.Run, planner)
 	if len(prompts) != 1 {
 		t.Fatalf("acceptance prompts = %q, want one", prompts)
 	}

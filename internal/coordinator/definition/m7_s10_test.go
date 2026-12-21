@@ -116,8 +116,9 @@ func TestDefaultBranchChecksPass(t *testing.T) {
 		"the required checks of the default branch": v3Replace(t, defaultBranchGate, "    checks: all\n", "    checks: required\n"),
 		"explicit checks": v3Replace(t, defaultBranchGate, "    checks: all\n",
 			"    checks:\n      - name: deploy-smoke\n      - { name: Website check, source: status }\n"),
-		"no timed_out outcome": v3Replace(t, defaultBranchGate,
+		"no timed_out outcome": v3Replace(t, v3Replace(t, defaultBranchGate,
 			"      timed_out:\n        actions:\n          - omnigrex_event: main.timed_out\n", ""),
+			"      - omnigrex_event: main.timed_out\n", ""),
 		"an optional change_proposal input": v3Replace(t, defaultBranchGate, "    inputs: [issue, event]\n", "    inputs: [issue, event, {change_proposal: {optional: true}}]\n"),
 	})
 	wantRefused(t, map[string]struct{ content, want string }{
