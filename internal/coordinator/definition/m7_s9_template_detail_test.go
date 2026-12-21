@@ -1,0 +1,88 @@
+package definition_test
+
+// Details of the milestone and slice templates that the S9 acceptance tests
+// leave open (M7 plan sections 3.11 and 3.12): what the outcomes publish on
+// the Issue, and slice budgets that never refuse a review before the fix
+// budgets that lead to it are used up.
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+)
+
+// s9PostsAgentOutput reports whether the actions post a comment on the
+// Issue that appends the agent's output.
+func s9PostsAgentOutput(actions []definition.Action) bool {
+	return slices.ContainsFunc(actions, func(action definition.Action) bool {
+		return action.Kind == "github_comment" && action.IncludeAgentOutput && !action.OnChangeProposal
+	})
+}
+
+// design replaces the Issue description with the plan and says how to go
+// on (M7-Q9, Q55); dispatched posts the Dispatcher's status comment, which
+// waiting does not (M7-Q58); planned posts the slice plan (section 3.12);
+// and atdd's publication posts the ATDD commit on the slice Issue for the
+// integrity reviewer (M7-Q53).
+func TestMilestoneDeliveryOutcomesPublishOnTheIssue(t *testing.T) {
+	milestone := s9Template(t, milestoneTemplatePath)
+	slice := s9Template(t, sliceTemplatePath)
+
+	design := s9Stage(t, milestone, "design", "agent", "planner")
+	designed := design.OutcomeActions("designed")
+	if !slices.ContainsFunc(designed, func(action definition.Action) bool {
+		return action.Kind == "github_issue_description_update" && action.IncludeAgentOutput
+	}) {
+		t.Errorf("designed actions = %+v, want the plan in the Issue description", designed)
+	}
+	for _, command := range []string{"/omnigrex dispatch", "/omnigrex redesign"} {
+		if !slices.ContainsFunc(designed, func(action definition.Action) bool {
+			return action.Kind == "github_comment" && strings.Contains(action.Value, command)
+		}) {
+			t.Errorf("designed actions = %+v, want a comment that names %s", designed, command)
+		}
+	}
+
+	dispatch := s9Stage(t, milestone, "dispatch", "agent", "dispatcher")
+	if !s9PostsAgentOutput(dispatch.OutcomeActions("dispatched")) {
+		t.Errorf("dispatched actions = %+v, want the status comment from the Dispatcher's output (M7-Q58)", dispatch.OutcomeActions("dispatched"))
+	}
+	if actions := dispatch.OutcomeActions("waiting"); len(actions) != 0 {
+		t.Errorf("waiting actions = %+v, want none (M7-Q58)", actions)
+	}
+
+	planning := s9Stage(t, slice, "planning", "agent", "planner")
+	if !s9PostsAgentOutput(planning.OutcomeActions("planned")) {
+		t.Errorf("planned actions = %+v, want the slice plan posted as a comment", planning.OutcomeActions("planned"))
+	}
+	atdd := s9Stage(t, slice, "atdd", "agent", "atdd")
+	published := s9OutcomesOfKind(atdd, "change_proposal_published")
+	if len(published) != 1 || !s9PostsAgentOutput(atdd.OutcomeActions(published[0])) {
+		t.Errorf("atdd outcomes %q, want the publication to post the ATDD commit on the slice Issue (M7-Q53)", published)
+	}
+	if instructions := atdd.Instructions(); !strings.Contains(instructions, "ATDD commit") {
+		t.Errorf("atdd instructions do not ask for the ATDD commit in the output:\n%s", instructions)
+	}
+}
+
+// Every fix that reaches CI can lead to one more integrity review and one
+// more correctness review, so each review's budget covers the first review
+// and every review fix and conflict resolution of the Attempt: a review
+// fix or a resolution that its own budget allows is never refused at the
+// review that follows it. A CI repair replaces a failed CI run, so it adds
+// no review.
+func TestSliceReviewBudgetsCoverEveryFix(t *testing.T) {
+	slice := s9Template(t, sliceTemplatePath)
+	fixes := 1
+	for _, name := range []string{"review_fix", "resolve_conflict"} {
+		fix := s9Stage(t, slice, name, "agent", "developer")
+		fixes += fix.MaxActivationsPerAttempt()
+	}
+	for name, profile := range map[string]string{"integrity_review": "integrity-reviewer", "correctness_review": "correctness-reviewer"} {
+		if budget := s9Stage(t, slice, name, "agent", profile).MaxActivationsPerAttempt(); budget < fixes {
+			t.Errorf("%s max_activations_per_attempt = %d, want at least %d, the first review and every review fix and conflict resolution", name, budget, fixes)
+		}
+	}
+}
