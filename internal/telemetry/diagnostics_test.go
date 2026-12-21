@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -138,10 +139,16 @@ func TestOTLPDiagnosticFixtures(t *testing.T) {
 					kind = "partial_success"
 					stage = "response"
 				}
-				if (scenario == "partial") != (exportErr == nil) {
-					t.Fatalf("export error behavior changed: %v", exportErr != nil)
+				// Every fixture, partial success included, fails the export. The SDK
+				// hands each returned export error to the global handler.
+				if exportErr == nil {
+					t.Fatal("export error behavior changed: export succeeded")
 				}
+				otel.Handle(exportErr)
 				text := logs.String()
+				if n := strings.Count(text, "telemetry SDK failure"); n != 1 {
+					t.Fatalf("export failure logged %d times: %s", n, text)
+				}
 				for _, field := range []string{`"signal":"` + signal + `"`, `"stage":"` + stage + `"`, `"error_kind":"` + kind + `"`} {
 					if !strings.Contains(text, field) {
 						t.Fatalf("missing %s: %s", field, text)
@@ -169,11 +176,11 @@ func TestGlobalSDKFailureIsNotAnExportFailure(t *testing.T) {
 
 type failingMetricExporter struct {
 	err   error
-	calls int
+	calls atomic.Int64
 }
 
 func (e *failingMetricExporter) Export(context.Context, *metricdata.ResourceMetrics) error {
-	e.calls++
+	e.calls.Add(1)
 	return e.err
 }
 
@@ -191,12 +198,142 @@ func TestExportDiagnosticsPreserveErrors(t *testing.T) {
 		logs := captureDiagnosticLogs(t)
 		raw := &failingMetricExporter{err: err}
 		got := (diagnosticMetricExporter{raw}).Export(context.Background(), &metricdata.ResourceMetrics{})
-		if got != err || raw.calls != 1 {
+		if !errors.Is(got, err) || raw.calls.Load() != 1 {
 			t.Fatal("diagnostics changed export propagation or retried")
 		}
 		if !strings.Contains(logs.String(), `"signal":"metrics"`) || !strings.Contains(logs.String(), `"stage":"export"`) {
 			t.Fatalf("missing export context: %s", logs)
 		}
+	}
+}
+
+func TestPeriodicExportFailureIsLoggedOncePerExport(t *testing.T) {
+	cleanEnvironment(t)
+	logs := captureDiagnosticLogs(t)
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logTelemetryFailure(err, "unknown", "unknown") }))
+	raw := &failingMetricExporter{err: io.EOF}
+	reader := sdkmetric.NewPeriodicReader(diagnosticMetricExporter{raw}, sdkmetric.WithInterval(time.Millisecond))
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	deadline := time.Now().Add(10 * time.Second)
+	for raw.calls.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("periodic export never ran")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Shutdown stops the periodic loop, so every export's global handler call
+	// has finished, and returns the final export's failure to its caller.
+	logTelemetryFailure(provider.Shutdown(context.Background()), "metrics", "shutdown")
+	text := logs.String()
+	if n, calls := int64(strings.Count(text, "telemetry SDK failure")), raw.calls.Load(); n != calls {
+		t.Fatalf("%d failed exports logged %d times: %s", calls, n, text)
+	}
+	if strings.Contains(text, `"stage":"unknown"`) || strings.Contains(text, `"stage":"shutdown"`) {
+		t.Fatalf("export failure repeated without its export context: %s", text)
+	}
+}
+
+func TestReportedExportFailureDoesNotHideOtherFailures(t *testing.T) {
+	reported := (diagnosticMetricExporter{&failingMetricExporter{err: io.EOF}}).Export(context.Background(), &metricdata.ResourceMetrics{})
+	for name, tc := range map[string]struct {
+		err  error
+		logs int
+	}{
+		"reported":                    {reported, 0},
+		"wrapped reported":            {fmt.Errorf("shutdown: %w", reported), 0},
+		"joined reported":             {errors.Join(reported, reported), 0},
+		"joined with another failure": {errors.Join(reported, syscall.ECONNRESET), 1},
+		"many joined reported":        {manyJoined(reported, 100), 0},
+		"unreported":                  {io.EOF, 1},
+		"join without failures":       {noFailures{}, 1},
+		"broken wrap":                 {brokenDiagnosticError{}, 1},
+		"cyclic wrap":                 {&cyclicError{}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureDiagnosticLogs(t)
+			logTelemetryFailure(tc.err, "metrics", "shutdown")
+			if n := strings.Count(logs.String(), "telemetry SDK failure"); n != tc.logs {
+				t.Fatalf("logged %d times, want %d: %s", n, tc.logs, logs)
+			}
+		})
+	}
+	logs := captureDiagnosticLogs(t)
+	logTelemetryFailure(errors.Join(reported, syscall.ECONNRESET), "metrics", "shutdown")
+	if !strings.Contains(logs.String(), `"error_kind":"connection_reset"`) {
+		t.Fatalf("reported failure leaked into another failure's diagnostic: %s", logs)
+	}
+}
+
+// manyJoined builds the left-deep join the SDK's metric reader produces when it
+// exports one collection in n batches.
+func manyJoined(err error, n int) error {
+	var joined error
+	for range n {
+		joined = errors.Join(joined, err)
+	}
+	return joined
+}
+
+type noFailures struct{}
+
+func (noFailures) Error() string   { return diagnosticSecret }
+func (noFailures) Unwrap() []error { return []error{nil} }
+
+type cyclicError struct{}
+
+func (e *cyclicError) Error() string { return diagnosticSecret }
+func (e *cyclicError) Unwrap() error { return e }
+
+func TestReportedExportFailureKeepsItsCause(t *testing.T) {
+	captureDiagnosticLogs(t)
+	raw := &failingMetricExporter{err: fmt.Errorf("final export: %w", sdkmetric.ErrReaderShutdown)}
+	got := (diagnosticMetricExporter{raw}).Export(context.Background(), &metricdata.ResourceMetrics{})
+	if !errors.Is(got, sdkmetric.ErrReaderShutdown) {
+		t.Fatal("the SDK can no longer recognize the cause of a reported export failure")
+	}
+}
+
+type failingSpanExporter struct {
+	err   error
+	calls atomic.Int64
+}
+
+func (e *failingSpanExporter) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error {
+	e.calls.Add(1)
+	return e.err
+}
+func (*failingSpanExporter) Shutdown(context.Context) error { return nil }
+
+func TestBatchedSpanExportFailureIsLoggedOncePerExport(t *testing.T) {
+	// cleanEnvironment would set an empty OTEL_TRACES_SAMPLER, which the SDK
+	// reports to the global handler as a failure of its own.
+	previous := otel.GetErrorHandler()
+	t.Cleanup(func() { otel.SetErrorHandler(previous) })
+	logs := captureDiagnosticLogs(t)
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logTelemetryFailure(err, "unknown", "unknown") }))
+	raw := &failingSpanExporter{err: io.EOF}
+	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(diagnosticTraceExporter{raw}, sdktrace.WithBatchTimeout(time.Millisecond), sdktrace.WithMaxExportBatchSize(2)))
+	tracer := provider.Tracer("fixture")
+	// Three spans cover a size-triggered export and one left to the timer, the
+	// flush, or the shutdown drain.
+	for range 3 {
+		_, span := tracer.Start(context.Background(), "fixture")
+		span.End()
+	}
+	logTelemetryFailure(provider.ForceFlush(context.Background()), "traces", "export")
+	// Shutdown stops the batch loop, so every export's global handler call has
+	// finished.
+	logTelemetryFailure(provider.Shutdown(context.Background()), "traces", "shutdown")
+	text := logs.String()
+	calls := raw.calls.Load()
+	if calls == 0 {
+		t.Fatal("no span export ran")
+	}
+	if n := int64(strings.Count(text, "telemetry SDK failure")); n != calls {
+		t.Fatalf("%d failed exports logged %d times: %s", calls, n, text)
+	}
+	if n := int64(strings.Count(text, `"signal":"traces","stage":"export","error_kind":"eof"`)); n != calls {
+		t.Fatalf("export failure repeated without its export context: %s", text)
 	}
 }
 
@@ -225,7 +362,7 @@ func TestSDKCollectionFailureBeforeExportStaysUnknown(t *testing.T) {
 	}
 	logTelemetryFailure(err, "unknown", "unknown")
 	text := logs.String()
-	if raw.calls != 0 || strings.Contains(text, "export") || strings.Contains(text, diagnosticSecret) || !strings.Contains(text, `"error_kind":"eof"`) || !strings.Contains(text, `"stage":"unknown"`) || !strings.Contains(text, `"signal":"unknown"`) {
+	if raw.calls.Load() != 0 || strings.Contains(text, "export") || strings.Contains(text, diagnosticSecret) || !strings.Contains(text, `"error_kind":"eof"`) || !strings.Contains(text, `"stage":"unknown"`) || !strings.Contains(text, `"signal":"unknown"`) {
 		t.Fatalf("collection was misclassified: %s", text)
 	}
 }

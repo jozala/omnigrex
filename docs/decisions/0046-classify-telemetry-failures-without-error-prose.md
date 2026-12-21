@@ -30,6 +30,10 @@ Uninstrumented collection callbacks remain unknown at the global handler rather 
 An SDK-reported export failure can produce both a signal-specific boundary record and an unknown global record; deduplication by timing or mutable shared state is deliberately avoided.
 Returned errors, retry policy, intervals, and provider shutdown semantics remain unchanged.
 
+## Amendments
+[Record 0104](0104-log-each-failed-telemetry-export-once.md) proposes logging each failed export once and returning a marked error, which replaces the duplicate-record and unchanged-returned-error consequences above.
+It also records that newer exporters return a partial-success response as an export error.
+
 ## Links
 - [Work Item 143](https://github.com/jozala/omnigrex/issues/143)
 - [Operator observability](../operators/observability.md#telemetry-sdk-diagnostics)

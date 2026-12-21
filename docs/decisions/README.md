@@ -52,7 +52,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0043: Coordinate Microsandbox payload and catalog upgrades](0043-coordinate-microsandbox-catalog-upgrades.md) | Accepted | 2026-10-25 |
 | [0044: Retain bounded provider-failure observations](0044-retain-bounded-provider-failure-observations.md) | Accepted | 2026-10-25 |
 | [0045: Enforce hidden per-Turn model-iteration ceilings](0045-enforce-hidden-per-turn-step-budgets.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-24 |
-| [0046: Classify telemetry failures without error prose](0046-classify-telemetry-failures-without-error-prose.md) | Accepted | 2026-10-28 |
+| [0046: Classify telemetry failures without error prose](0046-classify-telemetry-failures-without-error-prose.md) | Accepted; amendment proposed by 0104 | 2026-10-28 |
 | [0047: Verify CI read provenance independently of review authority](0047-verify-ci-read-provenance.md) | Accepted | 2026-10-27 |
 | [0048: Retain Participant-local Human Handoff provenance](0048-retain-participant-handoff-provenance.md) | Superseded by [0082](0082-keep-one-participant-per-workflow-and-agent-profile.md) | 2026-10-27 |
 | [0049: Gate Reviewer admission on CI completion](0049-gate-reviewer-admission-on-ci-completion.md) | Superseded by [0068](0068-qualify-review-admission-and-bound-ci-repair.md) | 2026-10-27 |
@@ -180,3 +180,5 @@ Do not copy an existing ADR into a second record.
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
 
 - [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amended the same day for the ceiling of 2129 series after `get_plan`, again when `list_work_items` takes the tool that ceiling reserved, so the current vocabulary reaches the ceiling and the next MCP tool needs a new budget, and for the ceiling of 2141 series after the `repository_publish` Stage's Handoff causes; amends the series target of 0062.
+
+- [0104: Log each failed telemetry export once](0104-log-each-failed-telemetry-export-once.md) - Proposed, 2026-12-21; amends 0046.
