@@ -399,7 +399,7 @@ func TestMilestoneDeliveryProfiles(t *testing.T) {
 		if string(profile.Name()) != name || profile.Role() != want {
 			t.Errorf("Agent Profile %s is %s with Role %s, want %s with Role %s", path, profile.Name(), profile.Role(), name, want)
 		}
-		if name == "dispatcher" && !regexp.MustCompile(`(?i)\b(4|four)\b`).MatchString(profile.Instructions()) {
+		if name == "dispatcher" && !regexp.MustCompile(`(?i)\b(at most|no more than|up to)\s+(4|four)\s+slices\b`).MatchString(profile.Instructions()) {
 			t.Errorf("the dispatcher Profile's instructions set no limit of 4 Started Work Items in flight (M7-Q70):\n%s", profile.Instructions())
 		}
 	}
