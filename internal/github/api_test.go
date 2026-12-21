@@ -1258,6 +1258,55 @@ func TestAPIClientGetsCheckRunsForExactCommitAcrossAllPages(t *testing.T) {
 	}
 }
 
+// GetCheckSuites reads every check suite of the exact commit across pages,
+// with a conclusion exactly when a suite completed (M7-Q75).
+func TestAPIClientGetsCheckSuitesForExactCommitAcrossAllPages(t *testing.T) {
+	const headSHA = "0123456789abcdef0123456789abcdef01234567"
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/repos/acme/widgets/commits/"+headSHA+"/check-suites" || request.URL.Query().Get("per_page") != "100" {
+			t.Errorf("request = %s %s?%s", request.Method, request.URL.Path, request.URL.RawQuery)
+		}
+		if request.URL.Query().Get("page") == "2" {
+			_, _ = fmt.Fprintf(writer, `{"total_count":2,"check_suites":[{"id":602,"node_id":"CS_602","head_sha":%q,"status":"in_progress","conclusion":null,"app":{"id":15368,"slug":"github-actions","name":"GitHub Actions"}}]}`, headSHA)
+			return
+		}
+		writer.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/widgets/commits/%s/check-suites?per_page=100&page=2>; rel="next"`, server.URL, headSHA))
+		_, _ = fmt.Fprintf(writer, `{"total_count":2,"check_suites":[{"id":601,"node_id":"CS_601","head_sha":%q,"status":"completed","conclusion":"success","app":{"id":15368,"slug":"github-actions","name":"GitHub Actions"}}]}`, headSHA)
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatalf("NewAPIClient() error = %v", err)
+	}
+
+	suites, err := client.GetCheckSuites(context.Background(), "installation-token", "acme", "widgets", headSHA)
+	if err != nil {
+		t.Fatalf("GetCheckSuites() error = %v", err)
+	}
+	if len(suites) != 2 || suites[0].Conclusion != "success" || suites[1].Status != "in_progress" || suites[1].Conclusion != "" || suites[1].App == nil || suites[1].App.Name != "GitHub Actions" {
+		t.Errorf("GetCheckSuites() = %#v", suites)
+	}
+
+	for name, body := range map[string]string{
+		"a conclusion before the end": fmt.Sprintf(`{"total_count":1,"check_suites":[{"id":601,"node_id":"CS_601","head_sha":%q,"status":"in_progress","conclusion":"success"}]}`, headSHA),
+		"no conclusion at the end":    fmt.Sprintf(`{"total_count":1,"check_suites":[{"id":601,"node_id":"CS_601","head_sha":%q,"status":"completed","conclusion":null}]}`, headSHA),
+		"another commit":              `{"total_count":1,"check_suites":[{"id":601,"node_id":"CS_601","head_sha":"1123456789abcdef0123456789abcdef01234567","status":"queued","conclusion":null}]}`,
+		"a missing count":             fmt.Sprintf(`{"check_suites":[{"id":601,"node_id":"CS_601","head_sha":%q,"status":"queued","conclusion":null}]}`, headSHA),
+		"a count beyond the suites":   fmt.Sprintf(`{"total_count":2,"check_suites":[{"id":601,"node_id":"CS_601","head_sha":%q,"status":"queued","conclusion":null}]}`, headSHA),
+	} {
+		invalid := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(writer, body) }))
+		client, err := githubapi.NewAPIClient(invalid.Client(), invalid.URL)
+		if err != nil {
+			t.Fatalf("NewAPIClient() error = %v", err)
+		}
+		if _, err := client.GetCheckSuites(context.Background(), "token", "acme", "widgets", headSHA); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+			t.Errorf("GetCheckSuites() with %s error = %v, want ErrInvalidAPIResponse", name, err)
+		}
+		invalid.Close()
+	}
+}
+
 func TestAPIClientRejectsIncompletePaginatedResponses(t *testing.T) {
 	const headSHA = "0123456789abcdef0123456789abcdef01234567"
 	tests := []struct {
