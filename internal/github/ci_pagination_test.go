@@ -45,6 +45,10 @@ func TestCIReadsFollowPagesLinkedByTheRepositoryID(t *testing.T) {
 			`[{"path":"a.go","start_line":1,"end_line":1,"annotation_level":"failure","message":"first"}]`,
 			`[{"path":"b.go","start_line":2,"end_line":2,"annotation_level":"warning","message":"second"}]`,
 		},
+		"/rules/branches/main": {
+			`[{"type":"required_status_checks","ruleset_id":1,"ruleset_source_type":"Repository","ruleset_source":"acme/widgets","parameters":{"required_status_checks":[{"context":"build"}],"strict_required_status_checks_policy":false}}]`,
+			`[{"type":"pull_request","ruleset_id":2,"ruleset_source_type":"Repository","ruleset_source":"acme/widgets","parameters":{"required_approving_review_count":1,"require_code_owner_review":false}}]`,
+		},
 	}
 	client, done := ciClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -53,6 +57,17 @@ func TestCIReadsFollowPagesLinkedByTheRepositoryID(t *testing.T) {
 			return
 		case "/repos/acme/widgets/actions/runs/601":
 			fmt.Fprintf(w, `{"id":601,"head_sha":%q,"status":"queued","html_url":"https://github.test/run/601","run_number":1,"run_attempt":1}`, ciHeadSHA)
+			return
+		case "/repos/acme/widgets/branches/main":
+			fmt.Fprintf(w, `{"name":"main","protected":false,"commit":{"sha":%q}}`, ciHeadSHA)
+			return
+		case "/repos/acme/widgets/branches/main/protection":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"message":"Branch not protected"}`)
+			return
+		case "/repos/acme/widgets/rulesets/2":
+			fmt.Fprint(w, `{"id":2,"name":"reviews","current_user_can_bypass":"never"}`)
 			return
 		}
 		for rest, page := range pages {
@@ -93,6 +108,16 @@ func TestCIReadsFollowPagesLinkedByTheRepositoryID(t *testing.T) {
 	diagnostics, err := client.GetCheckRunDiagnostics(ctx, "token", "acme", "widgets", 501, "", ciRepositoryID, ciHeadSHA)
 	if err != nil || len(diagnostics.Annotations) != 2 || diagnostics.Annotations[0].Message != "first" || diagnostics.Annotations[1].Message != "second" {
 		t.Errorf("GetCheckRunDiagnostics() = %+v, %v, want the annotations of both pages", diagnostics, err)
+	}
+	// The status-check rule is on the first page of the branch's rules, and
+	// the approving-review rule on the second.
+	inventory := client.DiscoverRequiredCI(ctx, "token", "acme", "widgets", ciRepositoryID, "main")
+	if len(inventory.Failures) != 0 || len(inventory.Requirements) != 1 || inventory.Requirements[0].Context != "build" {
+		t.Errorf("DiscoverRequiredCI() = %+v, want the required check build and both pages of the branch's rules read", inventory)
+	}
+	approvals, err := client.BranchApprovalRules(ctx, "token", "acme", "widgets", ciRepositoryID, "main", 101)
+	if err != nil || len(approvals) != 1 || approvals[0].RulesetID != 2 || approvals[0].Approvals != 1 {
+		t.Errorf("BranchApprovalRules() = %+v, %v, want the approving-review rule of the second page", approvals, err)
 	}
 }
 

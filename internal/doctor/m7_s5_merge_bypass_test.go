@@ -279,6 +279,36 @@ func TestDoctorReportsMissingMergeBypass(t *testing.T) {
 	}
 }
 
+// Doctor reads the branch's rules with the repository's ID, which pins the
+// pages GitHub links by it. A repository whose ID it cannot read leaves the
+// bypass unconfirmed: the check passes with a Notice that says so and why.
+func TestDoctorReportsAnUnreadableRepositoryIDAsAnUnconfirmedMergeBypass(t *testing.T) {
+	state, contents, _ := repositoryPreflight(t, mergeFiles(mergeDefinition))
+	github := &mergeBypassGitHub{contents: contents, policy: rulesetRequiringApprovals(1, "never")}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/repos/"+preflightOwner+"/"+preflightRepository {
+			// The repository's default branch without its identity.
+			writeJSON(response, map[string]any{"default_branch": "main"})
+			return
+		}
+		github.ServeHTTP(response, request)
+	}))
+	t.Cleanup(server.Close)
+	state.settings.GitHubAPIURL = server.URL
+	state.settings.GitHubDeveloperAppID = mergeBypassDeveloperAppID
+	err := state.checkAgentProfiles(context.Background())
+	var notice Notice
+	if !errors.As(err, &notice) {
+		t.Fatalf("agent-profiles check error = %v, want it to pass with a Notice", err)
+	}
+	text := string(notice)
+	for _, want := range []string{"could not read the repository's ID", "bypass", "repository response is incomplete"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Notice %q lacks %q", text, want)
+		}
+	}
+}
+
 // doctor-accepts-any-merge-bypass: any bypass that lets the Developer App
 // merge past the required approvals is accepted, the narrow pull-requests-
 // only mode and the wider ones alike, through a ruleset or classic branch

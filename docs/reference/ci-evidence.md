@@ -73,7 +73,7 @@ A frozen Reviewer cannot follow a new PR head through these tools.
 
 All CI tool paths first verify the current repository ID at the scoped owner/name, so a transferred or deleted repository name cannot authorize reads from a different repository with the same commit SHA.
 `ObserveCI` also verifies repository identity for direct orchestrator consumers.
-GitHub links the next page of a collection by the repository's ID (`/repositories/<id>/...`), so every paginated read follows a page link only to the same collection and query of the scoped repository, by its name or by its ID, and refuses any other repository ID, path or query without requesting it.
+GitHub links the next page of a collection by the repository's ID (`/repositories/<id>/...`), so every paginated CI evidence read follows a page link only to the same collection and query of the scoped repository, by its name or by its ID, and refuses any other repository ID, path or query without requesting it.
 `get_check_run_diagnostics`, `get_ci_run`, whole-job logs and log search authorize the resource's actual reported commit against this mapping before returning diagnostics.
 Job paths validate the parent run even when the job reports a head, and reject conflicting repository, source, head or attempt metadata.
 Distinct test-merge Actions resources must report the scoped repository and `pull_request` event; missing producer/source identity cannot prove alternate authority.
