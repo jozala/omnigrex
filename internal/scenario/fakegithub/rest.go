@@ -212,11 +212,6 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 // repository and records successful mutations.
 func (server *Server) serveRepository(call *request, path string) (int, any, *apiError) {
 	segments := call.segments
-	if len(segments) == 3 && segments[0] == "repositories" && segments[1] == strconv.FormatInt(server.repositoryID, 10) && segments[2] == "activity" {
-		// GitHub links the pages of the repository activity by the
-		// repository's ID.
-		return server.route(call, segments[2:])
-	}
 	if len(segments) < 3 || segments[0] != "repos" || segments[1] != server.owner || segments[2] != server.repository {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}

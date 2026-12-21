@@ -29,6 +29,10 @@ func TestCIReadsFollowPagesLinkedByTheRepositoryID(t *testing.T) {
 			fmt.Sprintf(`{"total_count":2,"check_runs":[{"id":501,"node_id":"CR_501","name":"test","head_sha":%q,"status":"in_progress","conclusion":null,"html_url":"https://github.test/acme/widgets/runs/501"}]}`, ciHeadSHA),
 			fmt.Sprintf(`{"total_count":2,"check_runs":[{"id":502,"node_id":"CR_502","name":"lint","head_sha":%q,"status":"completed","conclusion":"success","html_url":"https://github.test/acme/widgets/runs/502","completed_at":"2026-10-06T11:00:00Z"}]}`, ciHeadSHA),
 		},
+		"/commits/" + ciHeadSHA + "/check-suites": {
+			fmt.Sprintf(`{"total_count":2,"check_suites":[{"id":801,"node_id":"CS_801","head_sha":%q,"status":"queued","conclusion":null}]}`, ciHeadSHA),
+			fmt.Sprintf(`{"total_count":2,"check_suites":[{"id":802,"node_id":"CS_802","head_sha":%q,"status":"completed","conclusion":"success"}]}`, ciHeadSHA),
+		},
 		"/commits/" + ciHeadSHA + "/statuses": {
 			fmt.Sprintf(`[{"id":1,"node_id":"CS_1","context":"legacy","state":"success","url":"https://api.github.test/repos/acme/widgets/statuses/%s","created_at":"2026-10-06T10:00:00Z","updated_at":"2026-10-06T10:00:00Z"}]`, ciHeadSHA),
 			fmt.Sprintf(`[{"id":2,"node_id":"CS_2","context":"docs","state":"pending","url":"https://api.github.test/repos/acme/widgets/statuses/%s","created_at":"2026-10-06T11:00:00Z","updated_at":"2026-10-06T11:00:00Z"}]`, ciHeadSHA),
@@ -92,6 +96,10 @@ func TestCIReadsFollowPagesLinkedByTheRepositoryID(t *testing.T) {
 	checks, err := client.GetCheckRuns(ctx, "token", "acme", "widgets", ciRepositoryID, ciHeadSHA)
 	if err != nil || len(checks) != 2 || checks[0].ID != 501 || checks[1].ID != 502 {
 		t.Errorf("GetCheckRuns() = %+v, %v, want check runs 501 and 502 of both pages", checks, err)
+	}
+	suites, err := client.GetCheckSuites(ctx, "token", "acme", "widgets", ciRepositoryID, ciHeadSHA)
+	if err != nil || len(suites) != 2 || suites[0].ID != 801 || suites[1].ID != 802 {
+		t.Errorf("GetCheckSuites() = %+v, %v, want check suites 801 and 802 of both pages", suites, err)
 	}
 	statuses, err := client.GetCommitStatuses(ctx, "token", "acme", "widgets", ciRepositoryID, ciHeadSHA)
 	if err != nil || len(statuses) != 2 || statuses[0].ID != 1 || statuses[1].ID != 2 {
@@ -168,6 +176,9 @@ func TestCIReadsRequireTheRepositoryID(t *testing.T) {
 	var configuration *githubapi.ConfigurationError
 	if _, err := client.GetCheckRuns(ctx, "token", "acme", "widgets", 0, ciHeadSHA); !errors.As(err, &configuration) || !errors.Is(err, githubapi.ErrInvalidRepositoryID) {
 		t.Errorf("GetCheckRuns() without a repository ID error = %v, want ErrInvalidRepositoryID", err)
+	}
+	if _, err := client.GetCheckSuites(ctx, "token", "acme", "widgets", 0, ciHeadSHA); !errors.Is(err, githubapi.ErrInvalidRepositoryID) {
+		t.Errorf("GetCheckSuites() without a repository ID error = %v, want ErrInvalidRepositoryID", err)
 	}
 	if _, err := client.GetCommitStatuses(ctx, "token", "acme", "widgets", 0, ciHeadSHA); !errors.Is(err, githubapi.ErrInvalidRepositoryID) {
 		t.Errorf("GetCommitStatuses() without a repository ID error = %v, want ErrInvalidRepositoryID", err)
