@@ -119,6 +119,8 @@ type Definition struct {
 	// states are the indicators that present the Workflow's states, by
 	// state (Q31); a state without one shows nothing (Q32).
 	states map[string]Indicator
+	// startedBy is what may start the Workflow (M7-Q23).
+	startedBy startedBy
 }
 
 // Stage is one validated Stage of a Definition.
@@ -227,6 +229,13 @@ func decode(name string, document any) (Definition, error) {
 	}
 	if states, present := members[memberStates]; present {
 		definition.states = decodeStates(states)
+	}
+	if entries, present := members[memberStartedBy]; present {
+		admission, err := decodeStartedBy(entries)
+		if err != nil {
+			return Definition{}, err
+		}
+		definition.startedBy = admission
 	}
 	return definition, nil
 }

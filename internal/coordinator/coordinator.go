@@ -185,12 +185,14 @@ type Coordinator struct {
 	// resumptions backs off the Work Items whose resumption failed in the
 	// effect worker.
 	resumptions *resumptionBackoff
+	// completion is the effect worker's completion of Started Work Items.
+	completion *startCompletion
 }
 
 // New validates config and returns the coordinator.
 func New(config Config) (*Coordinator, error) {
 	switch {
-	case config.Repositories.Snapshots == nil || config.Repositories.WorkItems == nil:
+	case config.Repositories.Snapshots == nil || config.Repositories.WorkItems == nil || config.Repositories.StartedWorkItems == nil:
 		return nil, errors.New("coordinator: repositories are required")
 	case len(config.Policies.Roles()) == 0 || len(config.Roles.IDs()) == 0:
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
@@ -215,6 +217,7 @@ func New(config Config) (*Coordinator, error) {
 		definitions: definition.NewLoader(config.Policies, config.Provider.DefinitionProvider()),
 		profiles:    agentprofile.NewLoader(config.Policies, config.PathEnvironmentAllowlist...),
 		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
+		completion:  &startCompletion{backoff: &resumptionBackoff{failed: map[string]resumptionFailure{}}, missed: map[string]time.Time{}, gone: map[string]time.Time{}},
 	}, nil
 }
 

@@ -123,7 +123,7 @@ func TestAgentBudgetMetrics(t *testing.T) {
 }
 func TestBudgetSeriesBudgetAndFiltering(t *testing.T) {
 	reader := budgetReader(t)
-	for _, role := range []string{"DEVELOPER", "REVIEWER", "PLANNER", "private-profile"} {
+	for _, role := range []string{"DEVELOPER", "REVIEWER", "PLANNER", "DISPATCHER", "private-profile"} {
 		for _, termination := range []string{"completed", "failed", "cancelled", "transport", "private-error"} {
 			for _, limit := range []string{"1", "unlimited", ""} {
 				for _, complete := range []bool{false, true} {
@@ -167,9 +167,10 @@ func TestBudgetSeriesBudgetAndFiltering(t *testing.T) {
 			}
 		}
 	}
-	// 140 coverage + 208 usage + 52 limit + 72 ratio + 4 pressure.
-	if series != 476 {
-		t.Fatalf("budget series=%d want 476", series)
+	// Five role values (DEVELOPER, REVIEWER, PLANNER, DISPATCHER, unknown):
+	// 175 coverage + 260 usage + 65 limit + 90 ratio + 5 pressure.
+	if series != 595 {
+		t.Fatalf("budget series=%d want 595", series)
 	}
 }
 func TestBudgetReplayInvalidAndDisabled(t *testing.T) {

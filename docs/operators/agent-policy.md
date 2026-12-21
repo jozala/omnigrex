@@ -19,6 +19,7 @@ agent-instructions/
   common.md
   roles/
     DEVELOPER.md
+    DISPATCHER.md
     PLANNER.md
     REVIEWER.md
 ```

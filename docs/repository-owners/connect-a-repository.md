@@ -39,7 +39,7 @@ All preflight checks must pass before starting work.
 Doctor validates configuration and prerequisites but does not prove that the project's complete build or tests pass.
 
 Granting App access no longer provisions repository labels.
-A Work Item starts when a maintainer adds the binding label of a Workflow Definition on the default branch; see the [current status](../README.md#current-status).
+A Work Item starts when a maintainer adds the binding label of a Workflow Definition on the default branch, or when a Dispatcher Stage starts it as a [Started Work Item](../reference/repository-configuration.md#started-work-items); see the [current status](../README.md#current-status).
 
 Configure GitHub branch protection if CI checks must be mandatory before merge.
 Omnigrex does not enforce required CI checks.

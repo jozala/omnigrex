@@ -50,8 +50,19 @@ _Avoid_: Plan version, checkpoint, requirements brief
 
 **Planned Issue**:
 A new Issue that a `github_issue_create` action created from a Work Item's Issue, whose body holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text; the two Issues link each other.
-It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the source Work Item never moves to it.
+It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
 _Avoid_: Child Issue, sub-issue, moved Work Item
+
+**Source Work Item**:
+The Work Item that started another one.
+_Avoid_: Parent
+
+**Started Work Item**:
+A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
+When its Issue is closed, or GitHub keeps answering that it is gone (as for a deleted or transferred Issue), by the time Omnigrex would bind it, Omnigrex records it as a closed Started Work Item that starts no work instead of binding it.
+It can still be bound by a human: removing its binding label and adding it again on its open, readable Issue, such as after the Issue is reopened, binds it in the Workflow it was started into, without a `started_by` check.
+A deleted or transferred Issue can never be bound that way.
+_Avoid_: Child, sub-issue, slice
 
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
@@ -96,6 +107,10 @@ _Avoid_: Nit, suggestion
 **Role**:
 A named set of responsibilities, goals, permissions, and decision boundaries within a Workflow.
 _Avoid_: Job title, prompt
+
+**Dispatcher**:
+The Role that manages Work Items on the human's behalf.
+_Avoid_: Orchestrator, coordinator, lead
 
 **Agent Profile**:
 A repository-owned named, versioned set of instructions and configuration that declares the Role performed by an agent.

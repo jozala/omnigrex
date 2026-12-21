@@ -236,7 +236,7 @@ type Adapter struct {
 
 // NewAdapter composes the configurable coordinator over platform with the
 // current Role Policy (Policies), recording the deliveries that the
-// Processor fails permanently in observed.
+// Processor fails permanently, and the coordinator's log, in observed.
 func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if observed == nil {
 		return nil, errors.New("configurabletarget: an observed Intake is required")
@@ -257,6 +257,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
 			Redact:                   turnexecution.AgentTextRedactor(platform.ProviderCredential, nil),
+			Logger:                   observed.logger(),
 		},
 	})
 	if err != nil {

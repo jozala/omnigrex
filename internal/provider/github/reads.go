@@ -3,7 +3,9 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,13 +81,25 @@ func (reads *reads) Open(ctx context.Context) (bool, error) {
 	repository, issue := reads.subject.Repository, reads.subject.Issue
 	read, err := reads.github().GetIssue(ctx, reads.credential, repository.Owner, repository.Name, int(issue.Number))
 	if err != nil {
-		return false, fmt.Errorf("read the state of Issue #%d: %w", issue.Number, err)
+		err = fmt.Errorf("read the state of Issue #%d: %w", issue.Number, err)
+		var apiError *githubapi.APIError
+		if errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone) {
+			return false, gone{err}
+		}
+		return false, err
 	}
 	if read.ID != issue.ID {
-		return false, fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)
+		return false, gone{fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)}
 	}
 	return read.State == "open", nil
 }
+
+// gone is the failure to read a subject that no longer exists as the one
+// referenced, which is integration.ErrPermanent with the message of the
+// failure alone.
+type gone struct{ error }
+
+func (failure gone) Unwrap() []error { return []error{integration.ErrPermanent, failure.error} }
 
 // ChangeProposal reads the Pull Request of a Change Proposal reference
 // (PullRequest): one whose number names another Pull Request now is

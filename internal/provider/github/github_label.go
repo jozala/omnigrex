@@ -15,6 +15,10 @@ const TriggerLabel = "github_label"
 // (plan section 3.11, Q31).
 const IndicatorLabel = "github_label"
 
+// StartedByLabel is the started_by entry that admits a human's binding
+// label, omnigrex:workflow:<name>, on an Issue (M7-Q23).
+const StartedByLabel = "github_label"
+
 // The github_label trigger is edge-triggered: the addition of the label
 // fires it, never the label's presence, and the coordinator removes the
 // label from where it was added, the Issue or the Pull Request, once it
@@ -27,6 +31,7 @@ const IndicatorLabel = "github_label"
 // case. GitHub compares label names without regard to case, and so does the
 // one-Stage-per-label rule.
 func init() {
+	definition.RegisterHumanBinding(StartedByLabel)
 	definition.RegisterIndicatorKind(definition.IndicatorKind{
 		Name: IndicatorLabel,
 		Value: func() map[string]any {

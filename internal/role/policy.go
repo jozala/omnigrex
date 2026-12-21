@@ -76,7 +76,7 @@ func NewPolicyCatalog(referenced []ID, policies []Policy) (PolicyCatalog, error)
 
 // BuiltinPolicyCatalog returns the startup policy for the built-in Workflow Definition.
 func BuiltinPolicyCatalog() PolicyCatalog {
-	catalog, err := NewBuiltinPolicyCatalog([]ID{Planner, Developer, Reviewer})
+	catalog, err := NewBuiltinPolicyCatalog([]ID{Planner, Developer, Reviewer, Dispatcher})
 	if err != nil {
 		panic(err)
 	}
@@ -120,6 +120,19 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 			RequiresChangeProposal: true, RepositoryCredentialAuthority: OrchestratorAuthority,
 			ToolCredentialAuthorities: map[string]CredentialAuthority{"submit_review": ReviewerAuthority},
 			DiscardWorkspace:          true, AllowHumanSessionControl: true,
+		},
+		// The Dispatcher starts Work Items and reads and comments on its own
+		// Issue (M7-Q19); it alone holds create_work_item (M7-Q11), writes
+		// no repository content, and has no tool that resumes, answers for,
+		// or closes another Work Item (M7-Q4).
+		Dispatcher: {
+			Role: Dispatcher,
+			MCPTools: []string{
+				"get_issue", "list_issue_comments", "comment_on_issue", "create_work_item", "complete_stage",
+				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
+			},
+			RepositoryCredentialAuthority: OrchestratorAuthority,
+			DiscardWorkspace:              true, AllowHumanSessionControl: true,
 		},
 	}
 	policies := make([]Policy, 0, len(referenced))

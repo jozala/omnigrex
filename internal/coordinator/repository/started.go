@@ -1,0 +1,164 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+	"unicode/utf8"
+)
+
+// ErrStartLimit reports a reservation of a Started Work Item over the
+// started Workflow's max_per_source (M7-Q23).
+var ErrStartLimit = errors.New("the Source Work Item started as many Work Items into the Workflow as it may")
+
+// MaxStartKeyLength bounds the key of a Started Work Item.
+const MaxStartKeyLength = 64
+
+// StartSettlement is why a link of a Started Work Item needs no binding
+// any more (StartedWorkItems.Unfinished).
+type StartSettlement string
+
+const (
+	// StartBound settles a link whose Started Work Item is bound. It is
+	// final.
+	StartBound StartSettlement = "BOUND"
+	// StartClosed settles a link whose Started Work Item's subject was
+	// closed, or gone, when the coordinator would have bound it: a closed
+	// subject starts no work (Q12), so the coordinator never binds it, and
+	// it stays a closed Started Work Item of its Source Work Item. It is
+	// final. It says nothing about whether the Work Item exists: a human
+	// who reopens the subject can bind it with its binding label, and a
+	// binding that raced the settlement can have created it.
+	StartClosed StartSettlement = "CLOSED"
+	// StartRetired settles a link of a reserved key whose subject the
+	// coordinator did not find once no call of the key could still create
+	// it, so it stops looking. A call again with the same key ends the
+	// retirement before it creates anything (StartedWorkItems.Call).
+	StartRetired StartSettlement = "RETIRED"
+)
+
+// StartLink is the state of the comment that links a Started Work Item
+// from its Source Work Item's subject.
+type StartLink string
+
+const (
+	// StartLinked records that the linking comment exists.
+	StartLinked StartLink = "POSTED"
+	// StartUnlinkable records that the linking comment failed for good,
+	// such as on a Source Work Item's subject that is gone, so the
+	// coordinator stopped trying.
+	StartUnlinkable StartLink = "ABANDONED"
+)
+
+// StartedWorkItem is the link of a Started Work Item to its Source Work
+// Item (M7-Q22): the Source Work Item, the key that names the work within
+// it, the Workflow it was started into, its title, and the SHA-256 of its
+// content, by which a repeated create_work_item with the same key is the
+// same Work Item (M7-Q6). Reserved is when the key was reserved, on the
+// coordinator's clock, before the Work Item's subject was created, and
+// Called when the latest call that may create the subject began, Reserved
+// until a call again. WorkItem and Subject are the Started Work Item and
+// the integration's reference to it once its subject exists, empty until
+// then. Settled and SettledAt are why and when the link stopped needing a
+// binding, and Linked the state of its linking comment, empty until then.
+// A link records its Started Work Item once, a final settlement once, and
+// its linking comment's state once, and a Work Item has at most one source
+// (M7-Q14, Q71).
+type StartedWorkItem struct {
+	Source, Key, Workflow, Title, Content string
+	Reserved, Called                      time.Time
+	WorkItem                              string
+	Subject                               json.RawMessage
+	Settled                               StartSettlement
+	SettledAt                             time.Time
+	Linked                                StartLink
+}
+
+// Started reports whether the link records its Started Work Item.
+func (link StartedWorkItem) Started() bool { return link.WorkItem != "" }
+
+// Fits reports whether settlement can settle the link: BOUND and CLOSED
+// one that records its Started Work Item, and RETIRED one that records
+// none.
+func (link StartedWorkItem) Fits(settlement StartSettlement) bool {
+	switch settlement {
+	case StartBound, StartClosed:
+		return link.Started()
+	case StartRetired:
+		return !link.Started()
+	}
+	return false
+}
+
+// StartedWorkItems stores the links of Started Work Items to their Source
+// Work Items (M7-Q22).
+type StartedWorkItems interface {
+	// Reserve records link, which records no Started Work Item, no
+	// settlement, and no linking comment yet, and whose Called is its
+	// Reserved or zero for it, as the Source Work Item's link of its key,
+	// unless the source already holds a link of that key, which it returns
+	// unchanged with reserved false. A new link is reserved only while the
+	// source holds fewer than limit links into the link's Workflow;
+	// otherwise it is ErrStartLimit. An invalid link is ErrInvalid.
+	Reserve(ctx context.Context, link StartedWorkItem, limit int) (stored StartedWorkItem, reserved bool, err error)
+	// Start records the Started Work Item and its subject on the source's
+	// link of key, which ends its retirement, and returns the link.
+	// Recording the same ones again changes nothing; a link that records
+	// another Work Item, a Work Item that another link records, or an
+	// unknown link is ErrInvalid or ErrNotFound.
+	Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (StartedWorkItem, error)
+	// Call records at, unless it is earlier, as the latest call of the
+	// source's link of key that may create its subject and ends the link's
+	// retirement, in one write, before the call creates anything, and
+	// returns the link. A link that records its Started Work Item is
+	// returned unchanged. An unknown link is ErrNotFound.
+	Call(ctx context.Context, source, key string, at time.Time) (StartedWorkItem, error)
+	// Get returns the source's link of key, or ErrNotFound.
+	Get(ctx context.Context, source, key string) (StartedWorkItem, error)
+	// Source returns the link that records workItem as its Started Work
+	// Item, or ErrNotFound for a Work Item that no Dispatcher started.
+	Source(ctx context.Context, workItem string) (StartedWorkItem, error)
+	// Settle records settlement at the time at on the stored link of
+	// link's source and key, as the caller read it, and returns the stored
+	// link. A link that is settled already, that settlement does not fit
+	// (StartedWorkItem.Fits), or, for RETIRED, whose latest call is no
+	// longer link.Called, is returned unchanged, so a concurrent change,
+	// such as a call again, wins. An unknown link is ErrNotFound, and an
+	// unknown settlement ErrInvalid.
+	Settle(ctx context.Context, link StartedWorkItem, settlement StartSettlement, at time.Time) (StartedWorkItem, error)
+	// Link records linked on the source's link of key, which records its
+	// Started Work Item and no linking comment's state yet, and returns the
+	// link; any other link is returned unchanged. An unknown link is
+	// ErrNotFound, and an unknown state ErrInvalid.
+	Link(ctx context.Context, source, key string, linked StartLink) (StartedWorkItem, error)
+	// Unfinished returns at most limit links that the coordinator has yet
+	// to finish, oldest reservation first: every unsettled one that records
+	// its Started Work Item, every unsettled one that records none whose
+	// latest call began at or before calledBefore, and every one that
+	// records its Started Work Item without its linking comment's state.
+	Unfinished(ctx context.Context, calledBefore time.Time, limit int) ([]StartedWorkItem, error)
+}
+
+// ValidateStartedWorkItem checks a link before a binding stores it.
+func ValidateStartedWorkItem(link StartedWorkItem) error {
+	switch {
+	case link.Source == "" || len(link.Source) > 256:
+		return invalid("a Started Work Item link needs its Source Work Item")
+	case link.Key == "" || len(link.Key) > MaxStartKeyLength:
+		return invalid("a Started Work Item link needs a key of at most 64 bytes")
+	case link.Workflow == "" || link.Title == "" || !utf8.ValidString(link.Title):
+		return invalid("a Started Work Item link needs its Workflow and title")
+	case !sha256Hex(link.Content):
+		return invalid("a Started Work Item link needs the SHA-256 of its content")
+	case link.Reserved.IsZero() || link.Called.Before(link.Reserved):
+		return invalid("a Started Work Item link needs the time its key was reserved, and its latest call began no earlier")
+	case (link.WorkItem == "") != (len(link.Subject) == 0) || len(link.Subject) != 0 && !jsonObject(link.Subject) || link.WorkItem == link.Source:
+		return invalid("a Started Work Item link records its Started Work Item with its subject, a JSON object, and never its source")
+	case (link.Settled == "") != link.SettledAt.IsZero() || link.Settled != "" && !link.Fits(link.Settled):
+		return invalid("a Started Work Item link records when it was settled, BOUND or CLOSED with its Started Work Item, RETIRED without it")
+	case link.Linked != "" && (link.Linked != StartLinked && link.Linked != StartUnlinkable || !link.Started()):
+		return invalid("a Started Work Item link records its linking comment as POSTED or ABANDONED, and only with its Started Work Item")
+	}
+	return nil
+}

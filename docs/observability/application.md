@@ -77,6 +77,31 @@ A queued activation that ends without running logs `a queued activation ended wi
 When the coordinator records a declaration of kind `plan_published`, it logs `the coordinator recorded a plan revision of a Work Item` with `work_item`, `attempt`, `activation`, `stage`, `outcome`, `plan_revision` (`P1`, `P2`, and so on), and `investigated_commit`, the default-branch commit the Planner's Turn investigated.
 The activation's `coordinator_activations` row records the same values in `plan_revision`, as a number, and `investigated_commit`.
 This log and these columns are the only places the plan revision and the investigated commit appear, since no action shows them on GitHub.
+When a Dispatcher's `create_work_item` or the effect worker binds a Started Work Item, the coordinator logs `the coordinator started a Work Item from its Source Work Item` with `work_item`, `source_work_item`, `key`, and `workflow`.
+The `coordinator_started_work_items` table holds one row per Source Work Item and key, with the Workflow, the title, the SHA-256 of the call's content, the reservation time `reserved_at`, and `called_at`, the start of the latest call that may create its Issue, which a call again moves forward before it creates anything.
+A reserved key whose Issue was not yet recorded has NULL `work_item_id` and `subject`; the row records them once, when the call or the effect worker records the Started Work Item, and never changes them after that.
+A NULL `work_item_id` means that no linking comment was posted yet, since Omnigrex posts it only after it records the Issue.
+Its `settled` and `settled_at` columns record why and when the row stopped needing a binding by the effect worker: `BOUND` once its Work Item is bound, `CLOSED` when its Issue was closed when the call's binding or the effect worker would have bound it, or gone, deleted or transferred, at two reads by the effect worker after the call can no longer be running, and `RETIRED` when no Issue of its reserved key was found once no call of the key could still create it.
+`CLOSED` means only "settled because the Issue was closed or gone when the binding looked", not that no Work Item exists; the call's binding or the effect worker settles a closed Issue, and only the effect worker settles a gone one, since the call never does: a human's binding label after a reopening, or a binding that raced the settlement, can bind it, so a reader of the links, such as the later slices that show a Dispatcher its Started Work Items, looks `work_item_id` up in `coordinator_work_items` rather than inferring it from `settled`.
+`BOUND` and `CLOSED` never change, while a call again with a `RETIRED` key, or the record of its Started Work Item, clears its settlement.
+Its `linked` column records the linking comment on the Source Work Item's Issue: `POSTED`, or `ABANDONED` after a failure that no retry cures, such as a deleted, transferred, or locked Issue.
+It stays NULL on a `RETIRED` row, and on a recorded row until the comment is posted or abandoned, so a recorded row may lack the comment after a transient failure and is `ABANDONED` without it after a permanent one.
+The effect worker reads only rows whose `settled` is NULL, or that record a Started Work Item with NULL `linked`, through a partial index.
+A row with NULL `settled` whose `work_item_id` names no row of `coordinator_work_items` is a Started Work Item whose binding its call did not finish; the effect worker binds it after the next consumed Turn result, or within a minute.
+When the effect worker completes such a Started Work Item, or finds the Issue of a reserved key whose call can no longer be running and binds it, it logs `the coordinator completed a Started Work Item that its create_work_item call left unbound` with `source_work_item`, `key`, `workflow`, and `work_item`.
+When the Issue is closed before the binding, it logs `the Issue of a Started Work Item was closed before its binding; it starts no work` with `work_item`, `source_work_item`, `key`, and `workflow` instead.
+When GitHub answers the call's binding that the Issue is gone, with 404 or 410 or an Issue number that names another Issue, the call logs a warning `the Issue of a Started Work Item was not found for its binding; the effect worker binds it later` with the same attributes and `error`, settles nothing, and fails as unavailable.
+When GitHub answers the effect worker so, it logs a warning `the Issue of a Started Work Item was not found; the coordinator reads it again before it gives up` with `source_work_item`, `key`, `workflow`, `work_item`, `called`, and `error`, until the call can no longer be running and a second read since then finds the Issue gone too.
+It then settles the row `CLOSED` and logs a warning once, `the Issue of a Started Work Item is gone; it starts no work`, with `source_work_item`, `key`, `workflow`, `work_item`, and `error`.
+When the call or the effect worker cannot comment on the Source Work Item's Issue for good, as for a deleted, transferred, or locked Issue, it logs a warning `a Started Work Item cannot be linked from its Source Work Item; the coordinator stops trying` with `source_work_item`, `key`, `workflow`, `work_item`, and `error`.
+When the call's comment fails otherwise, it logs a warning `the linking comment of a Started Work Item failed; the effect worker tries again` with `source_work_item`, `key`, `work_item`, and `error`, and binds the Started Work Item anyway.
+When a second lookup since the latest call finds no Issue of a reserved key either, it retires the key and logs a warning once, `a reserved Started Work Item has no subject; the coordinator stops looking, and a create_work_item call again with the same key still starts it`, with `source_work_item`, `key`, `workflow`, `reserved`, and `called`.
+Before it settles a row `BOUND`, the call or the effect worker reads the Issue's state again and ends the Work Item if the Issue was closed meanwhile, as for any closure.
+A failed read or closure logs a warning `the state of a bound Started Work Item's Issue was not applied; the effect worker applies it before it settles the link` with `work_item`, `source_work_item`, `key`, and `error`, and leaves `settled` NULL, so the effect worker reads the state again.
+An Issue that GitHub answers as gone to that read is the exception: its Work Item exists and nothing is left to bind, so the row is settled `BOUND` with a warning `the Issue of a bound Started Work Item is gone; the coordinator settles its link as bound` with `work_item`, `source_work_item`, `key`, and `error`.
+A Started Work Item whose Definitions are invalid or whose Workflow the default branch no longer defines logs a warning `a Started Work Item that its create_work_item call left unbound cannot be bound now; the coordinator tries again` with `source_work_item`, `key`, `workflow`, `work_item`, and `reason`.
+Any other failure, such as a GitHub failure of the lookup or the comment, logs a warning `the coordinator could not finish a Started Work Item; it tries again later` with `source_work_item`, `key`, `workflow`, `work_item`, and `error`; either way the effect worker tries again with a growing delay of up to an hour, and the effects of other Work Items go on meanwhile.
+A failed write of the settlement logs a warning `the link of a Started Work Item was not settled; the effect worker settles it` with `source_work_item`, `key`, `settlement`, and `error`.
 A resume or reactivation logs `a Work Item started a new Attempt` with `work_item`, `attempt`, `stage`, and `activation`.
 A reactivating review or push whose revision is no longer the Change Proposal head logs `a reactivation by a stale revision started no Attempt` with `work_item`, `stage`, `revision`, and `head`.
 When the labels an earlier Attempt projected cannot be read, a warning `the labels an earlier Attempt projected were not read; the projection leaves them alone` names `attempt` and `error`, and the latest Attempt is projected regardless.
@@ -112,7 +137,7 @@ Each instrument exports its declared unit, such as `s` or `{attempt}`, which bac
 The Human Handoff `cause` is one of the causes the coordinator records on the Attempt, listed in the [application contract](#application-contract); the step budget is `STEP_BUDGET_EXHAUSTED`.
 The `role` is the Role bound to the Handoff's Stage: the Stage whose activation budget a `LIMIT_EXHAUSTED` Handoff names, and otherwise the Stage of the activation the Handoff names.
 An Attempt records the Role of each agent Stage's Agent Profile at its commit when it starts, so counting a Handoff reads nothing from GitHub.
-The value is `DEVELOPER`, `REVIEWER`, or `PLANNER`, `none` for a Stage that runs no Turn, such as a `github_checks` Stage, and `unknown` for any other Role.
+The value is `DEVELOPER`, `REVIEWER`, `PLANNER`, or `DISPATCHER`, `none` for a Stage that runs no Turn, such as a `github_checks` Stage, and `unknown` for any other Role.
 A duplicate delivery of a Turn result never counts a Handoff again, a write that failed counts nothing until its retry, and a write whose commit outcome is unknown may lose its count but never counts it twice.
 Workflow and Stage names, repositories, Issues, and Work Items are never metric attributes; the Human Handoff warning log names the Work Item and its activation.
 
@@ -196,9 +221,9 @@ For one resource identity and classic histogram translation:
 | 6 pending categories × count and age | 12 |
 | Active turns and two unresolved-mutation gauges | 3 |
 | 4 Attempt states | 4 |
-| 13 Human Handoff causes × 5 roles | 65 |
+| 13 Human Handoff causes × 6 roles | 78 |
 | Observation failures | 1 |
-| **Application subtotal** | **247** |
+| **Application subtotal** | **260** |
 
 The calculation includes all possible outcome combinations even though attempt series appear only after observation.
 Durable categories and the observation-failure counter emit zeros when healthy and empty.
@@ -247,7 +272,7 @@ The owned budget module remains the only iteration counter; failed/cancelled req
 | `omnigrex.agent_turn.budget_observations` | Counter / `{turn}` | Same plus `termination` | Usage coverage and runtime ending, including unknown usage. |
 | `omnigrex.agent_turn.budget_summary` | Counter / `{turn}` | `role` | Summary-only entry, independent of completion verdict. |
 
-Role is `DEVELOPER`, `REVIEWER`, `PLANNER`, or `unknown`, never a Profile name.
+Role is `DEVELOPER`, `REVIEWER`, `PLANNER`, `DISPATCHER`, or `unknown`, never a Profile name.
 Budget mode is `finite`, `unlimited`, or `unknown`; completeness is `complete`, `partial`, or `unknown`.
 Unknown usage produces a coverage counter but no synthetic zero usage or ratio; known finite configuration can still produce a ceiling value.
 Unlimited budgets expose actual usage without a fabricated ceiling or utilization.
@@ -281,10 +306,10 @@ Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledg
 
 ### Extended series budget
 
-The 247-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series and 237 before the `github_merge` Stage's two Human Handoff causes.
-This extension adds at most 476 classic series per resource: 140 coverage categories (4 Role categories × 7 mode/completeness combinations × 5 terminations), 208 usage series (16 combinations × 13), 52 finite-ceiling series (4 × 13), 72 ratio series (8 × 9), and 4 summary counters.
+The 260-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series, 237 before the `github_merge` Stage's two Human Handoff causes, and 247 before the `DISPATCHER` role.
+This extension adds at most 595 classic series per resource: 175 coverage categories (5 Role categories × 7 mode/completeness combinations × 5 terminations), 260 usage series (20 combinations × 13), 65 finite-ceiling series (5 × 13), 90 ratio series (10 × 9), and 5 summary counters.
 The seven coverage combinations are finite/unlimited with complete/partial/unknown usage, plus unknown mode and unknown usage.
-The step-budget subtotal is **723** (247 + 476); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target below.
+The step-budget subtotal is **855** (260 + 595); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target and then the 2150 target below.
 The [prompt/tool/storage extension](#revised-bounded-series-budget) defines the current combined target.
 Termination is deliberately excluded from histogram dimensions; compare ending-category counts and correlated logs rather than individually joining aggregate histogram samples.
 Resource identity churn still multiplies retained backend series.
@@ -385,9 +410,10 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 
 ### Revised bounded series budget
 
-The existing 723 application series remain compatible.
-This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (24 MCP tools on the `mcp_server` and `mcp_client` layers, `complete_stage` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **1961** (723 + 1238), with the existing reviewed **2050 total target** allowing 89 backend metadata series, replacing the preceding 750 target.
+The existing 855 application series remain compatible.
+This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (at most 24 MCP tools on the `mcp_server` and `mcp_client` layers, of which the current vocabulary has 23, `complete_stage` and `create_work_item` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
+The combined application ceiling is **2093** (855 + 1238), with the reviewed **2150 total target** of [decision 0103](../decisions/0103-count-the-dispatcher-role-in-a-2150-series-target.md) allowing 57 backend metadata series; it replaced the 2050 target, which replaced the preceding 750 target.
+The current vocabulary of 23 MCP tools makes the enumerated total 2057 (855 + 1202).
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 

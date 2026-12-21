@@ -25,9 +25,13 @@ var updateToolsListSnapshots = flag.Bool("update-tools-list-snapshots", false, "
 // for the production grant of each built-in Role (mcptest.ProductionRoleGrant),
 // so a Role's snapshot shows exactly the tools it is served in production. It
 // uses only the shared gateway test composition (NewTestGateway, GrantScope,
-// Initialize, RPCRequest) that every gateway test uses.
+// Initialize, RPCRequest) that every gateway test uses. The Dispatcher's
+// snapshot holds its read and clarification tools; create_work_item, like
+// complete_stage, is served only by the coordinator's Turn ports, which
+// these fixtures do not compose, and the createworkitem package tests its
+// definition.
 func TestToolsListSnapshotPerBuiltinRole(t *testing.T) {
-	for _, roleID := range []role.ID{role.Planner, role.Developer, role.Reviewer} {
+	for _, roleID := range []role.ID{role.Planner, role.Developer, role.Reviewer, role.Dispatcher} {
 		t.Run(string(roleID), func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 			gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, mcptest.FakeBackend{})
