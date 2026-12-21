@@ -46,11 +46,15 @@ const (
 	// Source Work Item (M7-Q24, Q78), whose ID is its own ID and its value,
 	// to the source's latest Attempt, exactly once (Coordinator.deliverToSource).
 	effectDeliverEvent = "deliver_event"
-	// effectApplyIssueState applies the Issue's state again
-	// (Coordinator.applyIssueState) after a Human Handoff ended an active
-	// activation of a Stage that may close the Issue, such as a
-	// github_merge Stage, before its poll: a closure that waits for that
-	// poll (Coordinator.close) would otherwise end nothing (M7-Q78, Q12).
+	// effectApplyIssueState applies the Issue's state again after a Human
+	// Handoff ended an active activation of a Stage that may close the
+	// Issue, such as a github_merge Stage, before its poll: a closure that
+	// waits for that poll (Coordinator.close) would otherwise end nothing
+	// (M7-Q78, Q12). It records the state through
+	// Coordinator.recordIssueState, not applyIssueState, since the effect
+	// runs inside a drain, which goes on to run the effects that the state
+	// queues, and applyIssueState would drain again from inside it. An
+	// Issue that is gone fails it for good at once.
 	effectApplyIssueState = "apply_issue_state"
 	// effectReportStarted comments on the subject of a Source Work Item
 	// that was closed with the Started Work Items that stay open
