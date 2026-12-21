@@ -168,8 +168,8 @@ func TestReconcileMutationReadsTheCoordinatorsLinks(t *testing.T) {
 	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {
 		t.Fatalf("ReconcileMutation() of a key without a bound Work Item = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
 	}
-	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "same key and content") {
-		t.Errorf("the reconciled failure renders (%q, %t), want the message to call again with the same key and content", message, known)
+	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "same key and content") || !strings.Contains(message, "binds an Issue that it already created by itself") {
+		t.Errorf("the reconciled failure renders (%q, %t), want the message to say that Omnigrex binds a created Issue itself and to call again with the same key and content", message, known)
 	}
 	reconciled, err = reconciler.ReconcileMutation(t.Context(), invocation(t, ports, arguments("S3", "Body.")), reservation)
 	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {

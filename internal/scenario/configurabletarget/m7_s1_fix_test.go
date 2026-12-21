@@ -12,12 +12,15 @@ package configurabletarget_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
@@ -193,3 +196,166 @@ func TestCreateWorkItemOfAReservedKeyIsRefusedAsPending(t *testing.T) {
 	wantSameStartedWorkItem(t, run, created.Number)
 	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
 }
+
+// M7 S1 fix round 2: the effect worker completes the Started Work Items
+// that their create_work_item call left unbound, without any further call
+// (M7-Q6, Q13). It looks for them once a minute, and for the subject of a
+// reserved key only once the key's call can no longer be live: after the
+// gateway's mutation operation timeout, two hours by default, and a
+// margin.
+const (
+	completionLook = time.Minute
+	reservedLookup = 3 * time.Hour
+)
+
+// observingMemory is the memory target over repositories whose Intake
+// is recorded in observed.
+func observingMemory(repositories repository.Repositories, observed **configurabletarget.Intake) newTarget {
+	return func(_ testing.TB, intake *configurabletarget.Intake) scenario.TargetFactory {
+		*observed = intake
+		return configurabletarget.MemoryObserved(repositories, intake)
+	}
+}
+
+// logged returns the coordinator's log records with message whose key
+// attribute is key.
+func logged(intake *configurabletarget.Intake, message, key string) []configurabletarget.LogRecord {
+	var found []configurabletarget.LogRecord
+	for _, record := range intake.CoordinatorLogs() {
+		if record.Message == message && record.Attrs["key"] == key {
+			found = append(found, record)
+		}
+	}
+	return found
+}
+
+const (
+	completedMessage  = "the coordinator completed a Started Work Item that its create_work_item call left unbound"
+	noSubjectMessage  = "a reserved Started Work Item has no subject; its key stays reserved for a create_work_item call again with the same key"
+	completionWarning = "a Started Work Item that its create_work_item call left unbound cannot be bound now; the coordinator tries again"
+)
+
+func wantCompletionLogged(t *testing.T, intake *configurabletarget.Intake, key string) {
+	t.Helper()
+	if records := logged(intake, completedMessage, key); len(records) != 1 {
+		t.Errorf("coordinator log records %q of %s = %+v, want one", completedMessage, key, records)
+	}
+}
+
+// cutLinks cuts off, once, the first record of a Started Work Item on its
+// link: the provider created and linked the Issue, and the call stops
+// before the link records it.
+type cutLinks struct {
+	repository.StartedWorkItems
+	mutex sync.Mutex
+	cut   bool
+}
+
+func (links *cutLinks) Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (repository.StartedWorkItem, error) {
+	links.mutex.Lock()
+	cut := !links.cut
+	links.cut = true
+	links.mutex.Unlock()
+	if cut {
+		return repository.StartedWorkItem{}, fmt.Errorf("the coordinator stopped: %w", context.Canceled)
+	}
+	return links.StartedWorkItems.Start(ctx, source, key, workItem, subject)
+}
+
+// The call is cut off after it recorded the link and before the binding,
+// and the Dispatcher never calls again: the effect worker binds the Work
+// Item that the link records, by its next look at the latest, and starts
+// its first Stage.
+func TestCoordinatorBindsAStartedWorkItemCutBeforeItsBinding(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	repositories.WorkItems = &cutWorkItems{WorkItems: repositories.WorkItems}
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	startMilestone(t, run, maintainer, source)
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unresolvedCall)
+
+	run.AdvanceClock(completionLook)
+	run.Step()
+	settle(run)
+
+	created := wantOneIssueCreatedAndLinked(t, run)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	wantCompletionLogged(t, intake, "S1")
+}
+
+// The call is cut off after GitHub created and linked the Issue and before
+// the link recorded it, and the Dispatcher never calls again: once the
+// call can no longer be live, the effect worker finds the Issue by its
+// marker, never creating one, records it on the link, binds it, and starts
+// its first Stage.
+func TestCoordinatorFindsAndBindsAStartedWorkItemCutBeforeItsLink(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	repositories.StartedWorkItems = &cutLinks{StartedWorkItems: repositories.StartedWorkItems}
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	startMilestone(t, run, maintainer, source)
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unresolvedCall)
+
+	// A look before the call can have ended leaves the reserved key alone.
+	run.AdvanceClock(completionLook)
+	run.Step()
+	settle(run)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
+
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+
+	created := wantOneIssueCreatedAndLinked(t, run)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+	if unbound, err := repositories.StartedWorkItems.Unbound(t.Context(), run.Now(), 10); err != nil || len(unbound) != 0 {
+		t.Errorf("unbound Started Work Items = (%+v, %v), want none: the link of S1 records its bound Work Item", unbound, err)
+	}
+	wantCompletionLogged(t, intake, "S1")
+}
+
+// The call failed before GitHub created the Issue, and the Dispatcher
+// never calls again: the effect worker finds no Issue, creates none, and
+// leaves the key reserved for a call again with the same key, which it
+// logs.
+func TestCoordinatorLeavesAReservedKeyWithoutAnIssueReserved(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher,
+		scriptedagent.Hook(func(context.Context) error {
+			run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusBadGateway, Times: 1})
+			return nil
+		}),
+		createSlice(),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	startMilestone(t, run, maintainer, source)
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall)
+
+	run.AdvanceClock(reservedLookup)
+	run.Step()
+	settle(run)
+
+	if creations := issueCreations(run); len(creations) != 0 {
+		t.Errorf("the Developer App's Issue creations = %+v, want none: the coordinator never creates an Issue", creations)
+	}
+	if unbound, err := repositories.StartedWorkItems.Unbound(t.Context(), run.Now(), 10); err != nil || len(unbound) != 1 || unbound[0].Key != "S1" || unbound[0].Started() {
+		t.Errorf("unbound Started Work Items = (%+v, %v), want S1 still reserved", unbound, err)
+	}
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
+	if records := logged(intake, noSubjectMessage, "S1"); len(records) == 0 || records[0].Level != slog.LevelWarn {
+		t.Errorf("coordinator log records %q of S1 = %+v, want a warning", noSubjectMessage, records)
+	}
+	if records := logged(intake, completedMessage, "S1"); len(records) != 0 {
+		t.Errorf("coordinator log records %q of S1 = %+v, want none", completedMessage, records)
+	}
+}
+

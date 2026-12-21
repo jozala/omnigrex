@@ -18,7 +18,10 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, work_item_id, subject`
+const (
+	startedColumns          = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, work_item_id, subject`
+	qualifiedStartedColumns = `started.source_work_item_id, started.key, started.workflow, started.title, started.content_sha256, started.reserved_at, started.work_item_id, started.subject`
+)
 
 func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var link repository.StartedWorkItem
@@ -139,6 +142,35 @@ func (links coordinatorStarted) Source(ctx context.Context, workItem string) (re
 		return repository.StartedWorkItem{}, fmt.Errorf("read the source of Work Item %s: %w", workItem, err)
 	}
 	return link, nil
+}
+
+func (links coordinatorStarted) Unbound(ctx context.Context, reservedBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: a positive limit of unbound Started Work Items", repository.ErrInvalid)
+	}
+	rows, err := links.store.pool.Query(ctx, `
+SELECT `+qualifiedStartedColumns+`
+FROM coordinator_started_work_items started
+LEFT JOIN coordinator_work_items bound ON bound.id = started.work_item_id
+WHERE bound.id IS NULL AND (started.work_item_id IS NOT NULL OR started.reserved_at <= $1)
+ORDER BY started.reserved_at, started.source_work_item_id, started.key
+LIMIT $2`, reservedBefore, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read the unbound Started Work Items: %w", err)
+	}
+	defer rows.Close()
+	var unbound []repository.StartedWorkItem
+	for rows.Next() {
+		link, err := scanStarted(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read an unbound Started Work Item: %w", err)
+		}
+		unbound = append(unbound, link)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the unbound Started Work Items: %w", err)
+	}
+	return unbound, nil
 }
 
 // sameSubject reports whether two subjects are the same JSON value, since

@@ -15,7 +15,8 @@ import (
 // slice S1, M7-Q6, Q14, Q22, Q23, Q71): a key is reserved once per Source
 // Work Item, a reservation over max_per_source of the link's Workflow is
 // refused, a link records its Started Work Item once and never changes, and
-// a Work Item has at most one source.
+// a Work Item has at most one source. Unbound lists the links whose Started
+// Work Item is not bound.
 func RunStartedWorkItems(t *testing.T, open Open) {
 	reserved := time.Date(2026, 12, 20, 10, 0, 0, 123456000, time.UTC)
 	linkOf := func(source, key, workflow string) repository.StartedWorkItem {
@@ -97,6 +98,48 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		if _, err := links.Source(t.Context(), "started-2"); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Source() of a Work Item without a source error = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("UnboundListsTheLinksWithoutABoundWorkItem", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		create(t, repositories, "started-bound")
+		links := repositories.StartedWorkItems
+		at := func(key string, offset time.Duration) repository.StartedWorkItem {
+			link := linkOf("source-1", key, "slice")
+			link.Reserved = reserved.Add(offset)
+			return link
+		}
+		for _, link := range []repository.StartedWorkItem{at("old", 0), at("recent", 2*time.Hour), at("bound", time.Minute), at("unbound", 3*time.Hour)} {
+			if _, _, err := links.Reserve(t.Context(), link, 10); err != nil {
+				t.Fatalf("Reserve(%s) error = %v", link.Key, err)
+			}
+		}
+		if _, err := links.Start(t.Context(), "source-1", "bound", "started-bound", subject); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := links.Start(t.Context(), "source-1", "unbound", "started-unbound", json.RawMessage(`{"issue":3}`)); err != nil {
+			t.Fatal(err)
+		}
+		keys := func(got []repository.StartedWorkItem) []string {
+			var names []string
+			for _, link := range got {
+				names = append(names, link.Key)
+			}
+			return names
+		}
+		got, err := links.Unbound(t.Context(), reserved.Add(time.Hour), 10)
+		if want := []string{"old", "unbound"}; err != nil || !reflect.DeepEqual(keys(got), want) {
+			t.Errorf("Unbound() = (%q, %v), want %q: a reserved key older than the bound and a link whose Work Item does not exist, oldest first", keys(got), err, want)
+		}
+		if len(got) == 2 && (got[1].WorkItem != "started-unbound" || !sameJSONValue(got[1].Subject, json.RawMessage(`{"issue":3}`))) {
+			t.Errorf("Unbound() link = %+v, want it to record its Started Work Item", got[1])
+		}
+		if got, err := links.Unbound(t.Context(), reserved.Add(time.Hour), 1); err != nil || !reflect.DeepEqual(keys(got), []string{"old"}) {
+			t.Errorf("Unbound() with limit 1 = (%q, %v), want the oldest", keys(got), err)
+		}
+		if _, err := links.Unbound(t.Context(), reserved, 0); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Unbound() with limit 0 error = %v, want ErrInvalid", err)
 		}
 	})
 	t.Run("ReserveRejectsAnInvalidLink", func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
@@ -94,4 +95,25 @@ func (links started) Source(_ context.Context, workItem string) (repository.Star
 		}
 	}
 	return repository.StartedWorkItem{}, fmt.Errorf("the source of Work Item %s: %w", workItem, repository.ErrNotFound)
+}
+
+func (links started) Unbound(_ context.Context, reservedBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: a positive limit of unbound Started Work Items", repository.ErrInvalid)
+	}
+	links.store.mutex.Lock()
+	defer links.store.mutex.Unlock()
+	var unbound []repository.StartedWorkItem
+	for _, link := range links.store.started {
+		if link.Started() {
+			if _, bound := links.store.workItems[link.WorkItem]; bound {
+				continue
+			}
+		} else if link.Reserved.After(reservedBefore) {
+			continue
+		}
+		unbound = append(unbound, cloneLink(link))
+	}
+	slices.SortStableFunc(unbound, func(left, right repository.StartedWorkItem) int { return left.Reserved.Compare(right.Reserved) })
+	return unbound[:min(len(unbound), limit)], nil
 }

@@ -96,8 +96,39 @@ func (provider *Integration) StartWorkItem(ctx context.Context, start integratio
 			return integration.WorkItemReference{}, err
 		}
 	}
+	return source.linkStarted(ctx, subject, start, created)
+}
+
+// FindStartedWorkItem implements integration.Provider: it looks for the
+// Issue of the reserved start among the repository's newest Issues back to
+// the reservation (createdIssue), as StartWorkItem does on a call again,
+// and links it from the Source Issue once; it never creates an Issue.
+func (provider *Integration) FindStartedWorkItem(ctx context.Context, start integration.WorkItemStart) (integration.WorkItemReference, bool, error) {
+	if start.Reserved.IsZero() {
+		return integration.WorkItemReference{}, false, fmt.Errorf("find the Started Work Item %s: the start was never reserved", start.Key)
+	}
+	subject, err := DecodeSubject(start.Source.Subject)
+	if err != nil {
+		return integration.WorkItemReference{}, false, err
+	}
+	source, err := provider.issue(ctx, "", start.Source, 0)
+	if err != nil {
+		return integration.WorkItemReference{}, false, err
+	}
+	created, found, err := source.createdIssue(ctx, string(start.Source.ID), startOperation(start.Key), start.Reserved)
+	if err != nil || !found {
+		return integration.WorkItemReference{}, false, err
+	}
+	reference, err := source.linkStarted(ctx, subject, start, created)
+	return reference, err == nil, err
+}
+
+// linkStarted comments on the Source Issue with a link to the Started Work
+// Item's Issue created, once, and returns the Started Work Item's
+// reference.
+func (issue issueOf) linkStarted(ctx context.Context, subject Subject, start integration.WorkItemStart, created githubapi.Issue) (integration.WorkItemReference, error) {
 	link := fmt.Sprintf("Omnigrex started #%d from this Issue in the Workflow `%s`.", created.Number, start.Definition.Name())
-	if err := source.comment(ctx, string(start.Source.ID), operation, fixedText(link)); err != nil {
+	if err := issue.comment(ctx, string(start.Source.ID), startOperation(start.Key), fixedText(link)); err != nil {
 		return integration.WorkItemReference{}, err
 	}
 	return NewSubject(subject.Repository, Issue{ID: created.ID, Number: int64(created.Number)}).Reference()

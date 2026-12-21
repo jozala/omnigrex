@@ -259,11 +259,11 @@ func stripped(text string, multiline bool) string {
 // Turn's Work Item started and bound a Work Item of the call's content
 // under its key. Otherwise it DEFINITELY_FAILED: with the refusal of
 // changed content when the key names other content, and else with the
-// record of an unavailable call, which tells the agent to call again with
-// the same key and content, since that call finishes and binds whatever
-// the lost execution began, such as an Issue it created and linked but did
-// not bind. A record that cannot be read proves nothing and is returned as
-// an error.
+// record of an unavailable call, which says that Omnigrex binds an Issue
+// the lost execution created by itself and tells the agent to call again
+// with the same key and content, which returns the Work Item, or creates
+// it if no Issue was created. A record that cannot be read proves nothing
+// and is returned as an error.
 func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocation, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
 	if reservation.ID != invocation.OperationID || reservation.Metadata != tool.metadata(invocation.Scope) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidInvocation
@@ -363,8 +363,8 @@ func (tool) FailureRecordMessage(record string) (string, bool) {
 // same call again finishes it.
 type unavailable struct{}
 
-const unavailableMessage = "Omnigrex could not finish create_work_item now, so the Work Item may be partly created. " +
-	"Call create_work_item again with the same key and content under a new operation_id: it finishes the same Work Item and never creates a second."
+const unavailableMessage = "Omnigrex could not finish create_work_item now, so the Work Item may be partly created; Omnigrex binds an Issue that it already created by itself. " +
+	"Call create_work_item again with the same key and content under a new operation_id to get the Work Item, or to create it if its Issue was never created: it never creates a second."
 
 func classify(err error) error {
 	var refusal Refusal

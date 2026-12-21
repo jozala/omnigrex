@@ -56,6 +56,11 @@ type StartedWorkItems interface {
 	// Source returns the link that records workItem as its Started Work
 	// Item, or ErrNotFound for a Work Item that no Dispatcher started.
 	Source(ctx context.Context, workItem string) (StartedWorkItem, error)
+	// Unbound returns at most limit links whose Started Work Item is not
+	// bound, oldest reservation first: every link that records its Started
+	// Work Item whose Work Item does not exist, and every link that records
+	// none yet whose key was reserved at or before reservedBefore.
+	Unbound(ctx context.Context, reservedBefore time.Time, limit int) ([]StartedWorkItem, error)
 }
 
 // ValidateStartedWorkItem checks a link before a binding stores it.
