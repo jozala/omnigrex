@@ -88,17 +88,22 @@ func (run defaultBranchRun) wantHeadAtStart(t *testing.T, later string) {
 }
 
 // The first poll of main_checks cannot read the default branch's head, and
-// a commit lands on the default branch before the next poll. The retried
+// two commits land on the default branch before the next poll. The retried
 // read still evaluates the head as it was when main_checks started, whose
-// checks pass, and not the newer one, whose checks fail (M7-Q66).
+// checks pass, and neither newer one, whose checks fail (M7-Q66).
 func TestDefaultBranchChecksKeepTheHeadAtTheStartAfterAFailedRead(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run := startWithFailedHeadRead(t, target)
 		later := run.landLater()
+		run.AdvanceClock(5 * time.Second)
+		latest := run.CommitDefaultBranch(run.maintainer, map[string]string{"docs/latest.md": "Another change that landed after main_checks started.\n"})
+		run.SetCheckSuite(latest, "CI", "completed", "failure")
+		run.SetCheckRun(latest, "check", "completed", "failure")
 		run.poll()
 
 		run.wantHeadAtStart(t, later)
+		run.wantHeadAtStart(t, latest)
 	})
 }
 
