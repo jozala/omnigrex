@@ -102,7 +102,9 @@ func (coordinator *Coordinator) claimPoll(ctx context.Context, workItem string) 
 // drain took over after its lease records nothing.
 func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string, claimed repository.Activation, request integration.EvaluationRequest, evaluation integration.Evaluation) error {
 	// liveHead is the Change Proposal head that the coordinator read for an
-	// outcome that evaluated none, read once across the save retries.
+	// outcome that evaluated none. It is read once, not again on a save
+	// retry, and whether or not a request is queued yet, so a retry that
+	// finds one queued checks it against the same head.
 	var liveHead *string
 	for range staleRetries {
 		stored, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
@@ -151,7 +153,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		// Request does (Q15, M7-Q66).
 		if outcome, defined := stageOutcome(stage, evaluation.Outcome); defined && evaluation.Handoff == nil && !outcome.EndsAttempt && !stage.OutcomesVerifyHead() {
 			if liveHead == nil {
-				read, err := coordinator.queueHead(ctx, item, false)
+				read, err := coordinator.queueHead(ctx, item, true)
 				if err != nil {
 					coordinator.config.Logger.WarnContext(ctx, "the coordinator could not read the Change Proposal head for the queue after an evaluated outcome",
 						"work_item", workItem, "activation", claimed.ID, "stage", activation.Stage, "error", err)
