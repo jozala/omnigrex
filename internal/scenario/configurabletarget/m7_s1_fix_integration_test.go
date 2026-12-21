@@ -22,7 +22,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -71,10 +70,8 @@ func TestPostgresReconcilesCreateWorkItemCutBeforeBinding(t *testing.T) {
 	}
 	created := wantOneIssueCreatedAndLinked(t, run)
 
-	// The effect worker completes the Started Work Item by its next look
-	// at the latest, without any create_work_item call.
-	run.AdvanceClock(time.Minute)
-	run.Step()
+	// The effect worker completes the Started Work Item once the Turn's
+	// result is consumed, without any create_work_item call.
 	settle(run)
 
 	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))

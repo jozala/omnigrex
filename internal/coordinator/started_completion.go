@@ -14,7 +14,8 @@ import (
 
 const (
 	// startCompletionInterval is how often the effect worker looks for
-	// Started Work Items that their create_work_item call left unbound.
+	// Started Work Items that their create_work_item call left unbound,
+	// besides once after every consumed Turn result (expedite).
 	startCompletionInterval = time.Minute
 	// startCompletionMargin is how long after the longest live
 	// create_work_item call (the gateway's mutation operation timeout) the
@@ -45,6 +46,15 @@ func (completion *startCompletion) due(now time.Time) bool {
 	}
 	completion.next = now.Add(startCompletionInterval)
 	return true
+}
+
+// expedite makes the next completion run due at once, as after a Turn
+// ended, whose create_work_item calls may have left a Started Work Item
+// unbound.
+func (completion *startCompletion) expedite() {
+	completion.mutex.Lock()
+	defer completion.mutex.Unlock()
+	completion.next = time.Time{}
 }
 
 // completeStarted completes the Started Work Items that their

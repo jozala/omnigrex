@@ -199,10 +199,10 @@ func TestCreateWorkItemOfAReservedKeyIsRefusedAsPending(t *testing.T) {
 
 // M7 S1 fix round 2: the effect worker completes the Started Work Items
 // that their create_work_item call left unbound, without any further call
-// (M7-Q6, Q13). It looks for them once a minute, and for the subject of a
-// reserved key only once the key's call can no longer be live: after the
-// gateway's mutation operation timeout, two hours by default, and a
-// margin.
+// (M7-Q6, Q13). It looks for them after every consumed Turn result and
+// once a minute, and for the subject of a reserved key only once the key's
+// call can no longer be live: after the gateway's mutation operation
+// timeout, two hours by default, and a margin.
 const (
 	completionLook = time.Minute
 	reservedLookup = 3 * time.Hour
@@ -263,9 +263,9 @@ func (links *cutLinks) Start(ctx context.Context, source, key, workItem string, 
 }
 
 // The call is cut off after it recorded the link and before the binding,
-// and the Dispatcher never calls again: the effect worker binds the Work
-// Item that the link records, by its next look at the latest, and starts
-// its first Stage.
+// and the Dispatcher never calls again: once the Turn's result is
+// consumed, the effect worker binds the Work Item that the link records
+// and starts its first Stage.
 func TestCoordinatorBindsAStartedWorkItemCutBeforeItsBinding(t *testing.T) {
 	t.Parallel()
 	repositories := repositorymemory.New()
@@ -276,10 +276,6 @@ func TestCoordinatorBindsAStartedWorkItemCutBeforeItsBinding(t *testing.T) {
 	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
 	startMilestone(t, run, maintainer, source)
 	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unresolvedCall)
-
-	run.AdvanceClock(completionLook)
-	run.Step()
-	settle(run)
 
 	created := wantOneIssueCreatedAndLinked(t, run)
 	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
