@@ -228,6 +228,9 @@ Omnigrex itself sends the built-in event `work_item.closed` to the Source Work I
 It also sends it when the Issue was closed, or is gone, before Omnigrex bound the Started Work Item, which then has no Work Item.
 Omnigrex records that closure first, so the event still reaches the Source Work Item after a failed delivery, even when the Issue is reopened meanwhile.
 The event names no Stage.
+Two narrow edges remain.
+An Issue that is closed and reopened before Omnigrex binds it and before any read of it records the closure sends no `work_item.closed`, since Omnigrex never saw it closed.
+A closure that races the binding of a Started Work Item can send `work_item.closed` twice: once for the closed Issue that Omnigrex recorded before the Work Item existed, and once for the closure of that Work Item.
 
 A Stage of the Source Work Item's Workflow subscribes to these events with a trigger that sets `from: started`:
 
