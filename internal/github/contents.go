@@ -16,13 +16,13 @@ import (
 var ErrInvalidCommitMessage = errors.New("invalid Git commit message")
 
 // ValidRepositoryPath reports whether value is a file path that the
-// contents API reads and writes: relative, slash-separated, valid UTF-8,
+// contents API reads and a tree holds: relative, slash-separated, valid UTF-8,
 // without empty, ".", or ".." segments, backslashes, or control
 // characters.
 func ValidRepositoryPath(value string) bool { return validRepositoryPath(value) }
 
-// BlobSHA is the Git blob SHA of content, which the contents API reports
-// for a file and expects back to replace it.
+// BlobSHA is the Git blob SHA of content, which GitHub reports for a file
+// and returns for a blob it created (CreateFileCommit checks it).
 func BlobSHA(content []byte) string {
 	digest := sha1.New()
 	fmt.Fprintf(digest, "blob %d\x00", len(content))

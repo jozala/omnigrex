@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,8 @@ import (
 // whose snapshot made a Stage of the same name a github_checks Stage
 // recorded a Change Proposal head, which the publish Stage never pushed,
 // so a Side Pull Request reset to it is no head of its own (M7-Q54).
+// Fix round 5: the states of the same activations come along, so the
+// provider finds the commits they recorded before a branch pointed at them.
 func TestPushedHeadsCountOnlyTheActivationsOfAStageThatPublishes(t *testing.T) {
 	const workflow = `version: 1
 stages:
@@ -67,19 +71,24 @@ stages:
 		}
 		hashes[name] = snapshot.Hash
 	}
-	headed := func(head string) repository.Activation {
-		return repository.Activation{Stage: "publish_plan", Checks: &repository.ChecksEvaluation{Head: head}}
+	headed := func(head string, state string) repository.Activation {
+		return repository.Activation{Stage: "publish_plan", Checks: &repository.ChecksEvaluation{Head: head, State: json.RawMessage(state)}}
 	}
 	item := repository.WorkItem{ID: "milestone", Attempts: []repository.Attempt{
-		{Number: 1, Definition: hashes["checks"], Activations: []repository.Activation{headed("change-proposal-head")}},
-		{Number: 2, Definition: hashes["publishes"], Activations: []repository.Activation{headed("side-head"), {Stage: "planning"}}},
+		{Number: 1, Definition: hashes["checks"], Activations: []repository.Activation{headed("change-proposal-head", `{"checks":1}`)}},
+		{Number: 2, Definition: hashes["publishes"], Activations: []repository.Activation{
+			headed("side-head", `{"head":"side-head"}`), headed("", `{"pending":"pending-commit"}`), headed("", ""), {Stage: "planning"},
+		}},
 	}}
 	coordinator := &Coordinator{config: Config{Repositories: repositories}}
-	heads, err := coordinator.pushedHeads(t.Context(), item, "publish_plan")
+	heads, states, err := coordinator.pushedHeads(t.Context(), item, "publish_plan")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(heads, []string{"side-head"}) {
-		t.Errorf("pushedHeads() = %q, want only the head of the repository_publish Attempt", heads)
+		t.Errorf("pushedHeads() heads = %q, want only the head of the repository_publish Attempt", heads)
+	}
+	if got := fmt.Sprintf("%s", states); got != `[{"head":"side-head"} {"pending":"pending-commit"}]` {
+		t.Errorf("pushedHeads() states = %s, want the states of the repository_publish Attempt's activations only", got)
 	}
 }

@@ -27,7 +27,7 @@ type commit struct {
 	committedAt time.Time
 	// message is the commit message, "" for a commit that records none,
 	// such as the initial one; app marks a commit an App wrote through the
-	// contents API.
+	// contents API or created through the git data API.
 	message string
 	app     bool
 }

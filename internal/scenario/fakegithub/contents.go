@@ -19,7 +19,8 @@ func blobSHA(content string) string {
 }
 
 // CommitMessage returns the message of the commit sha that an App wrote
-// through the contents API, and whether it is such a commit.
+// through the contents API or created through the git data API, and
+// whether it is such a commit.
 func (server *Server) CommitMessage(sha string) (string, bool) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()

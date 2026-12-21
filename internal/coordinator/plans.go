@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -133,7 +134,7 @@ func (coordinator *Coordinator) publicationFor(ctx context.Context, item reposit
 	default:
 		return nil, fmt.Errorf("the Stage %s publishes %q, which is no plan the coordinator holds", stage, publishing.Publishes())
 	}
-	if publication.Pushed, err = coordinator.pushedHeads(ctx, item, stage); err != nil {
+	if publication.Pushed, publication.States, err = coordinator.pushedHeads(ctx, item, stage); err != nil {
 		return nil, err
 	}
 	publication.Revision = revision.PlanRevision
@@ -144,17 +145,21 @@ func (coordinator *Coordinator) publicationFor(ctx context.Context, item reposit
 // pushedHeads are the heads that the Work Item's activations of the Stage
 // stage recorded in any Attempt whose Definition snapshot makes stage a
 // Stage that publishes, such as repository_publish: the heads that Stage
-// pushed (M7-Q54). An activation of a Stage of another kind by the same
+// pushed (M7-Q54), and the evaluation states those activations recorded,
+// which the core passes on without reading them, so the provider also
+// trusts a commit that an activation recorded but ended before it saw the
+// branch point at it. An activation of a Stage of another kind by the same
 // name in an earlier snapshot pushed nothing.
-func (coordinator *Coordinator) pushedHeads(ctx context.Context, item repository.WorkItem, stage string) ([]string, error) {
+func (coordinator *Coordinator) pushedHeads(ctx context.Context, item repository.WorkItem, stage string) ([]string, []json.RawMessage, error) {
 	publishes := map[string]bool{}
 	var heads []string
+	var states []json.RawMessage
 	for _, attempt := range item.Attempts {
 		known, read := publishes[attempt.Definition]
 		if !read {
 			snapshot, err := coordinator.restore(ctx, attempt.Definition)
 			if err != nil {
-				return nil, fmt.Errorf("read the Definition snapshot of Attempt %d of Work Item %s: %w", attempt.Number, item.ID, err)
+				return nil, nil, fmt.Errorf("read the Definition snapshot of Attempt %d of Work Item %s: %w", attempt.Number, item.ID, err)
 			}
 			publishing, found := snapshot.Stage(stage)
 			known = found && publishing.Publishes() != ""
@@ -164,12 +169,18 @@ func (coordinator *Coordinator) pushedHeads(ctx context.Context, item repository
 			continue
 		}
 		for _, activation := range attempt.Activations {
-			if activation.Stage == stage && activation.Checks != nil && activation.Checks.Head != "" {
+			if activation.Stage != stage || activation.Checks == nil {
+				continue
+			}
+			if activation.Checks.Head != "" {
 				heads = append(heads, activation.Checks.Head)
+			}
+			if len(activation.Checks.State) != 0 {
+				states = append(states, slices.Clone(activation.Checks.State))
 			}
 		}
 	}
-	return heads, nil
+	return heads, states, nil
 }
 
 // pinsOf returns the Pinned plans of a Work Item that source starts now,

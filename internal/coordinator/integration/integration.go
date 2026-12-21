@@ -497,13 +497,17 @@ type EvaluationRequest struct {
 // of the Work Item the Stage runs for, or nil when no Dispatcher started it.
 //
 // Pushed are the heads that the Work Item's activations of the Stage
-// recorded, in any Attempt: the heads the Stage pushed, the only ones it
-// builds on or merges (M7-Q54).
+// recorded, in any Attempt: the heads the Stage pushed. States are the
+// evaluation states that those activations recorded
+// (Evaluation.State), opaque to the core, in which the provider finds the
+// commits an activation recorded before a branch pointed at them. The Stage
+// builds on and merges only the heads these record (M7-Q54).
 type Publication struct {
 	Revision int
 	Text     string
 	Source   json.RawMessage
 	Pushed   []string
+	States   []json.RawMessage
 }
 
 // Unread is what the core could not read for a poll of an evaluated Stage

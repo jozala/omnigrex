@@ -2,7 +2,9 @@ package fakegithub_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -30,7 +32,8 @@ func TestAnAppCreatesABlob(t *testing.T) {
 }
 
 // A tree is its base tree with the blob entries the request sets; an
-// unknown base tree or blob is refused.
+// unknown base tree or blob is refused, and so is a file that would share
+// its name with a directory.
 func TestAnAppCreatesATreeOnABaseTree(t *testing.T) {
 	fixture := newFixture(t)
 	var parent struct {
@@ -54,6 +57,17 @@ func TestAnAppCreatesATreeOnABaseTree(t *testing.T) {
 	}
 	if status, _ := fixture.call(http.MethodPost, path("/git/trees"), map[string]any{"base_tree": parent.Tree.SHA, "tree": entry(parent.Tree.SHA)}, nil); status != http.StatusUnprocessableEntity {
 		t.Errorf("tree with an unknown blob = HTTP %d, want 422", status)
+	}
+	// git holds no file and directory of one name: README.md is a file of
+	// the base tree, and .omnigrex/team a directory.
+	for _, conflicting := range []string{"README.md/plan.md", ".omnigrex/team"} {
+		_, err := fixture.client.CreateFileCommit(context.Background(), fixture.token, owner, repository, githubapi.CommitFileRequest{
+			Parent: fixture.fake.DefaultBranchHead(), Path: conflicting, Message: "Add the plan", Content: []byte("Plan.\n"),
+		})
+		var refused *githubapi.APIError
+		if !errors.As(err, &refused) || refused.StatusCode != http.StatusUnprocessableEntity || !strings.HasPrefix(refused.Message, "GitError") {
+			t.Errorf("commit of %s: error = %v, want 422 GitError", conflicting, err)
+		}
 	}
 }
 

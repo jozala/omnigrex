@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 // The git data API: blobs, trees, commits, and branch updates, as GitHub
@@ -89,11 +90,36 @@ func (server *Server) createTree(call *request) (int, any, *apiError) {
 		if !validPath(entry.Path) || entry.Mode != "100644" || entry.Type != "blob" || !known {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Invalid tree info")
 		}
+		if conflict := pathConflict(files, entry.Path); conflict != "" {
+			// git holds no file and directory of one name, and GitHub
+			// refuses such a tree with 422; its exact message here is
+			// unverified.
+			return 0, nil, failure(http.StatusUnprocessableEntity, "GitError: %s and %s cannot both be in a tree", entry.Path, conflict)
+		}
 		files[entry.Path] = content
 	}
 	sha := server.treeOf(files)
 	call.details = map[string]string{"sha": sha}
 	return http.StatusCreated, map[string]any{"sha": sha, "url": server.apiURL("/git/trees/" + sha)}, nil
+}
+
+// pathConflict is a path of files that a file at path cannot sit beside
+// in a git tree: a file at one of its parent directories, or a file under
+// path as a directory; "" when there is none.
+func pathConflict(files map[string]string, path string) string {
+	for index := range len(path) {
+		if path[index] == '/' {
+			if _, file := files[path[:index]]; file {
+				return path[:index]
+			}
+		}
+	}
+	for existing := range files {
+		if strings.HasPrefix(existing, path+"/") {
+			return existing
+		}
+	}
+	return ""
 }
 
 // createGitCommit answers POST /git/commits with a commit of the tree on
