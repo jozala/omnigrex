@@ -6,7 +6,9 @@ package configurabletarget_test
 //
 //   - The Stage evaluates the default branch's head as it was when its
 //     activation started, also when its first read of the head failed and
-//     a commit landed before the read was retried (M7-Q66).
+//     a commit landed before the read was retried, when the read of the
+//     branch's activity failed, and while the activity lags behind the
+//     branch (M7-Q66).
 //   - A timeout keeps the checks that already failed: the summary of
 //     timed_out names the failed and the unfinished checks (M7-Q66, Q76).
 //   - A resume of such a Stage starts an Attempt without a Change Proposal,
@@ -26,45 +28,117 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
-// The first poll of main_checks, in the Step that starts it, cannot read
-// the default branch's head; a commit lands on the default branch before
-// the next poll. The retried read still evaluates the head as it was when
-// main_checks started, whose checks pass, and not the newer one, whose
-// checks fail (M7-Q66).
+// startWithFailedHeadRead starts main_checks on target, whose first poll,
+// in the Step that starts it, cannot read the default branch's head.
+func startWithFailedHeadRead(t *testing.T, target readableTarget) defaultBranchRun {
+	t.Helper()
+	run, maintainer, issue, read := readableRun(t, target, map[string]string{".omnigrex/workflows/x.yaml": defaultBranchChecksWorkflow, ".omnigrex/team/planner.md": plannerProfile})
+	run.Script(baseline.Developer, scriptedagent.Finish("resolved", "Every part of the Issue has merged."))
+	run.Script(planner, scriptedagent.FinishWithOutput("accepted", "The default branch delivers the Issue.", "## Status\n\nDelivered and accepted."))
+	head := run.GitHub().DefaultBranchHead()
+	// delivery's Turn reads the Issue's comments last before its outcome
+	// starts main_checks, whose first poll then reads the default branch's
+	// head.
+	var hits func() int
+	run.GitHub().BeforeCall(http.MethodGet, "/repos/acme/widgets/issues/1/comments", func() {
+		hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/commits/main", Status: http.StatusBadGateway, Times: 1})
+	})
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	defaultBranch := defaultBranchRun{Run: run, maintainer: maintainer, read: read, head: head}
+	if hits == nil || hits() != 1 {
+		t.Fatal("the first poll of main_checks read the default branch's head, want the read to fail")
+	}
+	defaultBranch.wantUnpinned(t, "after its first read of the head failed")
+	return defaultBranch
+}
+
+// wantUnpinned checks that main_checks still waits without a head to
+// evaluate.
+func (run defaultBranchRun) wantUnpinned(t *testing.T, while string) {
+	t.Helper()
+	run.wantWaiting(t, while)
+	checks := activationsOf(mustRead(t, run.read).Attempts[0], "main_checks")
+	if checks[0].Checks == nil || checks[0].Checks.Head != "" {
+		t.Fatalf("main_checks activation %s = %+v, want it without a head yet", while, checks[0])
+	}
+}
+
+// landLater lands a commit on the default branch 5s after main_checks
+// started, whose checks fail, while the checks of the head at the start
+// pass, and returns it.
+func (run defaultBranchRun) landLater() string {
+	run.AdvanceClock(5 * time.Second)
+	later := run.CommitDefaultBranch(run.maintainer, map[string]string{"docs/later.md": "A change that landed after main_checks started.\n"})
+	run.SetCheckSuite(later, "CI", "completed", "failure")
+	run.SetCheckRun(later, "check", "completed", "failure")
+	run.SetCheckSuite(run.head, "CI", "completed", "success")
+	run.SetCheckRun(run.head, "check", "completed", "success")
+	return later
+}
+
+// wantHeadAtStart checks that main_checks passed on the head at its start
+// and started acceptance, never evaluating later.
+func (run defaultBranchRun) wantHeadAtStart(t *testing.T, later string) {
+	t.Helper()
+	run.wantAcceptance(t, "main.passed", "passed", nil, []string{later})
+	if checks := activationsOf(mustRead(t, run.read).Attempts[0], "main_checks"); checks[0].Checks.Head != run.head {
+		t.Errorf("main_checks evaluated %s, want the head %s at its start, not %s", checks[0].Checks.Head, run.head, later)
+	}
+}
+
+// The first poll of main_checks cannot read the default branch's head, and
+// a commit lands on the default branch before the next poll. The retried
+// read still evaluates the head as it was when main_checks started, whose
+// checks pass, and not the newer one, whose checks fail (M7-Q66).
 func TestDefaultBranchChecksKeepTheHeadAtTheStartAfterAFailedRead(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := readableRun(t, target, map[string]string{".omnigrex/workflows/x.yaml": defaultBranchChecksWorkflow, ".omnigrex/team/planner.md": plannerProfile})
-		run.Script(baseline.Developer, scriptedagent.Finish("resolved", "Every part of the Issue has merged."))
-		run.Script(planner, scriptedagent.FinishWithOutput("accepted", "The default branch delivers the Issue.", "## Status\n\nDelivered and accepted."))
-		head := run.GitHub().DefaultBranchHead()
-		// delivery's Turn reads the Issue's comments last before its
-		// outcome starts main_checks, whose first poll then reads the
-		// default branch's head.
-		var hits func() int
-		run.GitHub().BeforeCall(http.MethodGet, "/repos/acme/widgets/issues/1/comments", func() {
-			hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/commits/main", Status: http.StatusBadGateway, Times: 1})
-		})
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-		checks := activationsOf(mustRead(t, read).Attempts[0], "main_checks")
-		if hits == nil || hits() != 1 || len(checks) != 1 || checks[0].Checks == nil || checks[0].Checks.Head != "" {
-			t.Fatalf("main_checks activations = %+v, want one whose first read of the default branch's head failed", checks)
-		}
+		run := startWithFailedHeadRead(t, target)
+		later := run.landLater()
+		run.poll()
 
-		run.AdvanceClock(5 * time.Second)
-		later := run.CommitDefaultBranch(maintainer, map[string]string{"docs/later.md": "A change that landed after main_checks started.\n"})
-		run.SetCheckSuite(later, "CI", "completed", "failure")
-		run.SetCheckRun(later, "check", "completed", "failure")
-		run.SetCheckSuite(head, "CI", "completed", "success")
-		run.SetCheckRun(head, "check", "completed", "success")
-		defaultBranch := defaultBranchRun{Run: run, maintainer: maintainer, read: read, head: head}
-		defaultBranch.poll()
+		run.wantHeadAtStart(t, later)
+	})
+}
 
-		defaultBranch.wantAcceptance(t, "main.passed", "passed", nil, []string{later})
-		if checks := activationsOf(mustRead(t, read).Attempts[0], "main_checks"); checks[0].Checks.Head != head {
-			t.Errorf("main_checks evaluated %s, want the head %s at its start, not %s", checks[0].Checks.Head, head, later)
+// After a commit landed, the read of the default branch's activity, which
+// tells its head at the start of main_checks, fails once: the poll pins no
+// head, not even the current one, and the next poll evaluates the head at
+// the start (M7-Q66).
+func TestDefaultBranchChecksRetryAFailedActivityRead(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run := startWithFailedHeadRead(t, target)
+		later := run.landLater()
+		hits := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/activity", Status: http.StatusBadGateway, Times: 1})
+		run.poll()
+		if hits() != 1 {
+			t.Fatalf("activity read faults = %d, want the poll to read the activity once", hits())
 		}
+		run.wantUnpinned(t, "after its read of the activity failed")
+		run.poll()
+
+		run.wantHeadAtStart(t, later)
+	})
+}
+
+// GitHub's activity has not recorded the commit that landed after main_checks
+// started, so it does not lead to the default branch's current head: the
+// poll pins no head, not even the current one, and once the activity shows
+// the commit, the next poll evaluates the head at the start (M7-Q66).
+func TestDefaultBranchChecksWaitForTheActivityToCatchUp(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run := startWithFailedHeadRead(t, target)
+		release := run.GitHub().DelayActivity()
+		later := run.landLater()
+		run.poll()
+		run.wantUnpinned(t, "while the activity lags behind the default branch")
+		release()
+		run.poll()
+
+		run.wantHeadAtStart(t, later)
 	})
 }
 

@@ -74,3 +74,25 @@ func TestTheActivityOfABranchRecordsEveryChangeNewestFirst(t *testing.T) {
 		t.Errorf("ListBranchActivity(since %s) = %d activities, %v, want 101 ending with the first push", since, len(activities), err)
 	}
 }
+
+// A delayed activity withholds the changes recorded since, while the branch
+// already shows them, until it is released.
+func TestADelayedActivityWithholdsNewerChanges(t *testing.T) {
+	fixture := newFixture(t)
+	alice := fixture.fake.AddUser("alice", fakegithub.Write)
+	// Every change happens at start on the fixture clock, so the reads go
+	// back before it.
+	before := start.Add(-time.Second)
+	release := fixture.fake.DelayActivity()
+	head, err := fixture.fake.CommitDefaultBranch(alice, map[string]string{"README.md": "widgets 2\n"})
+	fixture.must(err)
+	activities, err := fixture.client.ListBranchActivity(context.Background(), fixture.token, owner, repository, repositoryID, "main", before)
+	if err != nil || len(activities) != 1 || activities[0].ActivityType != "branch_creation" || fixture.fake.DefaultBranchHead() != head {
+		t.Errorf("delayed ListBranchActivity() = %+v, %v, want only the creation of main while main is at %s", activities, err, head)
+	}
+	release()
+	activities, err = fixture.client.ListBranchActivity(context.Background(), fixture.token, owner, repository, repositoryID, "main", before)
+	if err != nil || len(activities) != 2 || activities[0].After != head {
+		t.Errorf("released ListBranchActivity() = %+v, %v, want the push to %s first", activities, err, head)
+	}
+}

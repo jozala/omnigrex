@@ -337,14 +337,17 @@ type Server struct {
 	checkRuns    []*checkRun
 	checkSuites  []*checkSuite
 	activities   []*activity
-	statuses     []*commitStatus
-	mutations    []Mutation
-	requests     []Request
-	deliveries   []Delivery
-	delivered    int
-	receiver     http.Handler
-	faults       []*injectedFault
-	hooks        []callHook
+	// activityShown, when set, is how many recorded activities the
+	// repository activity serves (DelayActivity).
+	activityShown *int
+	statuses      []*commitStatus
+	mutations     []Mutation
+	requests      []Request
+	deliveries    []Delivery
+	delivered     int
+	receiver      http.Handler
+	faults        []*injectedFault
+	hooks         []callHook
 }
 
 // New validates config, records the initial default-branch commit, and starts

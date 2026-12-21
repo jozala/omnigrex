@@ -42,6 +42,22 @@ func (server *Server) recordActivity(actor *account, branch, before, after, kind
 	})
 }
 
+// DelayActivity makes the repository activity lag behind the branches, as
+// GitHub's may shortly after a change: the changes recorded from now on are
+// withheld from the activity until release is called, while the branches
+// already show them.
+func (server *Server) DelayActivity() (release func()) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	shown := len(server.activities)
+	server.activityShown = &shown
+	return func() {
+		server.mutex.Lock()
+		defer server.mutex.Unlock()
+		server.activityShown = nil
+	}
+}
+
 // listActivity answers the repository activity of the branch that query's
 // ref names, as refs/heads/<branch> or <branch>, newest first, per_page at
 // a time, 30 by default and at most 100, continued from the cursor after,
@@ -72,8 +88,12 @@ func (server *Server) listActivity(call *request) (int, any, *apiError) {
 		}
 		start = parsed
 	}
+	recorded := server.activities
+	if server.activityShown != nil {
+		recorded = recorded[:*server.activityShown]
+	}
 	var listed []*activity
-	for _, recorded := range slices.Backward(server.activities) {
+	for _, recorded := range slices.Backward(recorded) {
 		if branch == "" || recorded.branch == branch {
 			listed = append(listed, recorded)
 		}
