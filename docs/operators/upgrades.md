@@ -53,7 +53,9 @@ Do not reuse the physical data volume across major versions.
 
 An activation freezes its Role's MCP tool grant at its first Turn submission, and every later Turn request of the same activation, such as a queued, retried, or continued Turn, must still match the current Role Policy at launch.
 An upgrade that changes a Role Policy, as the release that adds `get_plan` to every Role does, therefore fails such a Turn of an activation started before the upgrade as a prerequisite conflict, which is never retried, and moves its Work Item to a `TURN_FAILED` [Human Handoff](../users/human-handoffs.md).
-Before such an upgrade, let running Work Items reach a Human Handoff, a waiting state, or their end, or expect the Work Items whose activations were in flight to hand off and have a user resume each with `omnigrex:run`, which starts a new Attempt with the new Role Policy.
+Only a Work Item without an active Stage, such as one idle between Stages, one in a Human Handoff, or one that ended, is safe across such an upgrade.
+A Work Item waiting for input is not: the answer continues its activation with the grant frozen before the upgrade, so it hands off when answered.
+Before such an upgrade, let running Work Items reach one of the safe states, or expect every Work Item with an activation in flight, including one waiting for input, to hand off, and have a user resume each with `omnigrex:run`, which starts a new Attempt with the new Role Policy.
 Check the Release notes for a Role Policy change.
 
 ## Runtime Profile image change

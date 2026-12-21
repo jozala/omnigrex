@@ -173,7 +173,7 @@ Do not copy an existing ADR into a second record.
 
 - [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, and to settle a closure of the Issue during a merge; amends 0077.
 
-- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20.
+- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
 
 - [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20.
 

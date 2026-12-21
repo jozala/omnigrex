@@ -29,7 +29,6 @@ The series-budget tests enumerate the real label set; a change that adds a Role 
 Backend metadata headroom shrinks from 89 to 57 series; deployments still inspect actual translation and resource churn.
 
 ## Amendments
-
 2026-12-21: during S6 delivery the orchestrator directed recording the series count of slice S6, which adds the MCP tool `get_plan` to every Role ([decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md)).
 Its 18 series on each of the `mcp_server` and `mcp_client` layers make the current vocabulary of 24 MCP tools enumerate 2093 series, the earlier ceiling.
 The documented ceiling, which still reserves one more MCP tool, becomes 2129, leaving 21 backend metadata series under the unchanged 2150 target instead of 57.
