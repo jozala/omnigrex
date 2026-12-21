@@ -86,24 +86,16 @@ func TestAPIClientRejectsInvalidBranchActivity(t *testing.T) {
 		second = "2222222222222222222222222222222222222222"
 	)
 	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	for name, answer := range map[string]struct{ body, link string }{
-		"another branch":      {body: "[" + strings.Replace(activity(1, first, second, "2026-12-21T12:00:00Z", "push"), "refs/heads/main", "refs/heads/other", 1) + "]"},
-		"an unknown type":     {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "rebase") + "]"},
-		"a short commit":      {body: "[" + activity(1, "main", second, "2026-12-21T12:00:00Z", "push") + "]"},
-		"no time":             {body: `[{"id":1,"node_id":"PSH_1","before":"` + first + `","after":"` + second + `","ref":"refs/heads/main","activity_type":"push"}]`},
-		"no list":             {body: `{"message":"ok"}`},
-		"oldest first":        {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "," + activity(2, second, first, "2026-12-21T12:01:00Z", "push") + "]"},
-		"a duplicate":         {body: "[" + activity(1, first, second, "2026-12-21T12:01:00Z", "push") + "," + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]"},
-		"another branch page": {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]", link: "/repos/acme/widgets/activity?ref=refs%2Fheads%2Fother&per_page=100&after=x"},
-		"another repository":  {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]", link: "/repositories/43/activity?ref=refs%2Fheads%2Fmain&per_page=100&after=x"},
-		"another endpoint":    {body: "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]", link: "/repos/acme/widgets/events?ref=refs%2Fheads%2Fmain&per_page=100&after=x"},
+	for name, body := range map[string]string{
+		"another branch":  "[" + strings.Replace(activity(1, first, second, "2026-12-21T12:00:00Z", "push"), "refs/heads/main", "refs/heads/other", 1) + "]",
+		"an unknown type": "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "rebase") + "]",
+		"a short commit":  "[" + activity(1, "main", second, "2026-12-21T12:00:00Z", "push") + "]",
+		"no time":         `[{"id":1,"node_id":"PSH_1","before":"` + first + `","after":"` + second + `","ref":"refs/heads/main","activity_type":"push"}]`,
+		"no list":         `{"message":"ok"}`,
+		"oldest first":    "[" + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "," + activity(2, second, first, "2026-12-21T12:01:00Z", "push") + "]",
+		"a duplicate":     "[" + activity(1, first, second, "2026-12-21T12:01:00Z", "push") + "," + activity(1, first, second, "2026-12-21T12:00:00Z", "push") + "]",
 	} {
-		invalid := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			if answer.link != "" {
-				writer.Header().Set("Link", "<"+answer.link+`>; rel="next"`)
-			}
-			_, _ = fmt.Fprint(writer, answer.body)
-		}))
+		invalid := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(writer, body) }))
 		client, err := githubapi.NewAPIClient(invalid.Client(), invalid.URL)
 		if err != nil {
 			t.Fatalf("NewAPIClient() error = %v", err)
@@ -122,5 +114,44 @@ func TestAPIClientRejectsInvalidBranchActivity(t *testing.T) {
 	}
 	if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", 0, "main", since); !errors.Is(err, githubapi.ErrInvalidRepositoryID) {
 		t.Errorf("ListBranchActivity() without a repository ID error = %v, want ErrInvalidRepositoryID", err)
+	}
+}
+
+// A continuation of the activity must stay on the same repository, by its
+// name or its ID, the same endpoint, and the same query but its cursor: the
+// client refuses any other link without following it, though the page
+// behind it would continue the activity validly.
+func TestAPIClientRefusesForeignActivityContinuations(t *testing.T) {
+	const (
+		first  = "1111111111111111111111111111111111111111"
+		second = "2222222222222222222222222222222222222222"
+		third  = "3333333333333333333333333333333333333333"
+	)
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for name, link := range map[string]string{
+		"another branch":               "/repos/acme/widgets/activity?ref=refs%2Fheads%2Fother&per_page=100&after=x",
+		"another page size":            "/repos/acme/widgets/activity?ref=refs%2Fheads%2Fmain&per_page=50&after=x",
+		"another query parameter":      "/repos/acme/widgets/activity?ref=refs%2Fheads%2Fmain&per_page=100&actor=octocat&after=x",
+		"another repository by its ID": "/repositories/43/activity?ref=refs%2Fheads%2Fmain&per_page=100&after=x",
+		"another repository by name":   "/repos/acme/other/activity?ref=refs%2Fheads%2Fmain&per_page=100&after=x",
+		"another endpoint":             "/repos/acme/widgets/events?ref=refs%2Fheads%2Fmain&per_page=100&after=x",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == "/repos/acme/widgets/activity" && request.URL.Query().Get("after") == "" {
+				writer.Header().Set("Link", "<"+link+`>; rel="next"`)
+				_, _ = fmt.Fprintf(writer, "[%s]", activity(2, second, third, "2026-12-21T12:00:00Z", "push"))
+				return
+			}
+			t.Errorf("%s: the client followed the refused continuation %s?%s", name, request.URL.Path, request.URL.RawQuery)
+			_, _ = fmt.Fprintf(writer, "[%s]", activity(1, first, second, "2026-11-21T12:00:00Z", "push"))
+		}))
+		client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+		if err != nil {
+			t.Fatalf("NewAPIClient() error = %v", err)
+		}
+		if _, err := client.ListBranchActivity(context.Background(), "token", "acme", "widgets", 42, "main", since); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+			t.Errorf("ListBranchActivity() with %s error = %v, want ErrInvalidAPIResponse", name, err)
+		}
+		server.Close()
 	}
 }
