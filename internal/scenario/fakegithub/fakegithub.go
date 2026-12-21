@@ -278,6 +278,10 @@ type item struct {
 	comments  []*comment
 	pull      *pullRequest
 	createdAt time.Time
+	// parent is the Issue whose sub-issue this Issue is, and subIssues
+	// are this Issue's sub-issues in the order they were added.
+	parent    *item
+	subIssues []*item
 }
 
 type checkRun struct {
