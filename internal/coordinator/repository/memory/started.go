@@ -167,20 +167,21 @@ func (links started) Settle(_ context.Context, read repository.StartedWorkItem, 
 	return cloneLink(*link), nil
 }
 
-func (links started) Link(_ context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, error) {
+func (links started) Link(_ context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, bool, error) {
 	if linked != repository.StartLinked && linked != repository.StartUnlinkable {
-		return repository.StartedWorkItem{}, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
+		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
 	}
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	link, err := links.stored(source, key)
 	if err != nil {
-		return repository.StartedWorkItem{}, err
+		return repository.StartedWorkItem{}, false, err
 	}
-	if link.Started() && link.Linked == "" {
+	recorded := link.Started() && link.Linked == ""
+	if recorded {
 		link.Linked = linked
 	}
-	return cloneLink(*link), nil
+	return cloneLink(*link), recorded, nil
 }
 
 func (links started) Unfinished(_ context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {

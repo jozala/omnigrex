@@ -83,7 +83,7 @@ type ChangeProposal struct {
 // Ports are the coordinator's registration-bound ports of one Turn.
 type Ports interface {
 	// ListWorkItems returns every Work Item that the Turn's Work Item
-	// started, the one started last first.
+	// started, the one whose key was reserved last first.
 	ListWorkItems(ctx context.Context) ([]WorkItem, error)
 }
 

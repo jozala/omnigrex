@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -227,4 +229,66 @@ func TestWorkItemsStartedInOneTurnAreAdmittedInStartOrder(t *testing.T) {
 		}
 		wantIssueAdmissions(t, run, want...)
 	})
+}
+
+// list_work_items shows a Started Work Item's current Workflow: after a
+// human rebinds it from slice to feature, it lists feature, while its link
+// keeps the Workflow it was started into (M7-Q28, Q77).
+func TestListWorkItemsShowsTheWorkflowOfARebinding(t *testing.T) {
+	t.Parallel()
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, source := m7Run(t, target, m7Files(startedBy(byMilestone), map[string]string{"feature": featureDefinition("")}))
+		run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+		startMilestone(t, run, maintainer, source)
+		started := wantOneIssueCreatedAndLinked(t, run).Number
+		dormant(run, maintainer, started, sliceLabel)
+		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Built the feature."))
+		run.AddLabel(maintainer, started, featureLabel)
+		run.Step()
+		settle(run)
+
+		run.Script(dispatcher, listWorkItems(), scriptedagent.Finish("dispatched", dispatchedSum))
+		run.Comment(maintainer, source, "/omnigrex dispatch")
+		run.Step()
+		settle(run)
+		lists := wantToolAnswers(t, run, dispatcher, toolListWorkItems, nil)
+		if object := listedObject(t, lists[0].Text, "S1"); !strings.Contains(object, `"workflow":"feature"`) {
+			t.Errorf("list_work_items's S1 after the rebinding = %s, want the Workflow feature", object)
+		}
+	})
+}
+
+// racedLinks records every linking state as given, as the other of two
+// concurrent callers that linked the same Started Work Item did first, and
+// reports that this caller recorded none.
+type racedLinks struct{ repository.StartedWorkItems }
+
+func (links racedLinks) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, bool, error) {
+	recorded, _, err := links.StartedWorkItems.Link(ctx, source, key, linked)
+	return recorded, false, err
+}
+
+// Only the caller whose write recorded the linking comment's state adds the
+// sub-issue: a caller that finds the state already recorded by another,
+// such as a call again racing the effect worker, adds none and warns of
+// nothing (M7-Q64).
+func TestALinkThatAnotherCallerRecordedAddsNoSubIssue(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	repositories.StartedWorkItems = racedLinks{repositories.StartedWorkItems}
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), s2Files())
+	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	startMilestone(t, run, maintainer, source)
+
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
+	wantOneIssueCreatedAndLinked(t, run)
+	if subIssues := run.GitHub().SubIssues(source); len(subIssues) != 0 {
+		t.Errorf("the sub-issues of the Source Issue = %v, want none from a caller that recorded no linking state", subIssues)
+	}
+	if subIssueLogged(intake) {
+		t.Error("the coordinator warned about a sub-issue it never tried to add")
+	}
 }

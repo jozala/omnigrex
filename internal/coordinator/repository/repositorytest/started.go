@@ -143,10 +143,10 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		settle("bound", repository.StartBound)
 		settle("unlinked", repository.StartBound)
 		settle("retired", repository.StartRetired)
-		if _, err := links.Link(t.Context(), "source-1", "bound", repository.StartLinked); err != nil {
+		if _, _, err := links.Link(t.Context(), "source-1", "bound", repository.StartLinked); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := links.Link(t.Context(), "source-1", "unbound", repository.StartLinked); err != nil {
+		if _, _, err := links.Link(t.Context(), "source-1", "unbound", repository.StartLinked); err != nil {
 			t.Fatal(err)
 		}
 		// A call again two hours after the reservation of "called" moves its
@@ -277,22 +277,22 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 				t.Fatal(err)
 			}
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S2", repository.StartLinked); err != nil || got.Linked != "" {
+		if got, wrote, err := links.Link(t.Context(), "source-1", "S2", repository.StartLinked); err != nil || got.Linked != "" || wrote {
 			t.Errorf("Link() of a reserved key = (%+v, %v), want it unchanged", got, err)
 		}
 		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartUnlinkable); err != nil || got.Linked != repository.StartUnlinkable {
+		if got, wrote, err := links.Link(t.Context(), "source-1", "S1", repository.StartUnlinkable); err != nil || got.Linked != repository.StartUnlinkable || !wrote {
 			t.Fatalf("Link(ABANDONED) = (%+v, %v), want it ABANDONED", got, err)
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || got.Linked != repository.StartUnlinkable {
+		if got, wrote, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || got.Linked != repository.StartUnlinkable || wrote {
 			t.Errorf("Link(POSTED) of an ABANDONED link = (%+v, %v), want it ABANDONED: the state is recorded once", got, err)
 		}
-		if _, err := links.Link(t.Context(), "source-1", "S1", "LOST"); !errors.Is(err, repository.ErrInvalid) {
+		if _, _, err := links.Link(t.Context(), "source-1", "S1", "LOST"); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Link() of an unknown state error = %v, want ErrInvalid", err)
 		}
-		if _, err := links.Link(t.Context(), "source-1", "S9", repository.StartLinked); !errors.Is(err, repository.ErrNotFound) {
+		if _, _, err := links.Link(t.Context(), "source-1", "S9", repository.StartLinked); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Link() of an unknown key error = %v, want ErrNotFound", err)
 		}
 	})
@@ -340,7 +340,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if got, err := links.Settle(t.Context(), got, repository.StartBound, reserved.Add(3*time.Hour)); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
 			t.Errorf("Settle() = (%+v, %v), want the pins %+v kept", got, err, repinned)
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+		if got, _, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
 			t.Errorf("Link() = (%+v, %v), want the pins %+v kept", got, err, repinned)
 		}
 		unpinned := linkOf("source-1", "S2", "slice")

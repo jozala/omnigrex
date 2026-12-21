@@ -159,9 +159,10 @@ type StartedWorkItems interface {
 	Settle(ctx context.Context, link StartedWorkItem, settlement StartSettlement, at time.Time) (StartedWorkItem, error)
 	// Link records linked on the source's link of key, which records its
 	// Started Work Item and no linking comment's state yet, and returns the
-	// link; any other link is returned unchanged. An unknown link is
-	// ErrNotFound, and an unknown state ErrInvalid.
-	Link(ctx context.Context, source, key string, linked StartLink) (StartedWorkItem, error)
+	// link and true; any other link is returned unchanged with false, so of
+	// concurrent calls only the one that recorded the state reports it. An
+	// unknown link is ErrNotFound, and an unknown state ErrInvalid.
+	Link(ctx context.Context, source, key string, linked StartLink) (StartedWorkItem, bool, error)
 	// Unfinished returns at most limit links that the coordinator has yet
 	// to finish, oldest reservation first: every unsettled one that records
 	// its Started Work Item, every unsettled one that records none whose

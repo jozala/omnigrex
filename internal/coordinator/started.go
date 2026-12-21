@@ -403,11 +403,12 @@ func (coordinator *Coordinator) settleStarted(ctx context.Context, link reposito
 // that no retry cures, such as a source subject that is gone or refuses
 // comments. A transient failure records nothing, so the effect worker
 // tries again (completeStarted), and is returned with the link unchanged.
-// Once the state is recorded, it shows the Started Work Item under its
-// source's subject, as a GitHub sub-issue (M7-Q64), once: that is
-// presentation only, so a failure is logged as a warning and neither
-// retried nor handed off, and the coordinator's link stays the authority.
-// It never holds the binding back.
+// The caller whose write recorded the state then shows the Started Work
+// Item under its source's subject, as a GitHub sub-issue (M7-Q64): at most
+// once, since that is presentation only, so a failure is logged as a
+// warning and neither retried nor handed off, and a crash between the two
+// leaves it shown as no sub-issue; the coordinator's link stays the
+// authority. It never holds the binding back.
 func (coordinator *Coordinator) linkStarted(ctx context.Context, source integration.WorkItemReference, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
 	if !link.Started() || link.Linked != "" {
 		return link, nil
@@ -423,9 +424,12 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 	} else if err != nil {
 		return link, fmt.Errorf("link the Started Work Item %s from its Source Work Item: %w", link.Key, err)
 	}
-	recorded, err := coordinator.config.Repositories.StartedWorkItems.Link(ctx, link.Source, link.Key, state)
+	recorded, wrote, err := coordinator.config.Repositories.StartedWorkItems.Link(ctx, link.Source, link.Key, state)
 	if err != nil {
 		return link, fmt.Errorf("record the linking comment of the Started Work Item %s: %w", link.Key, err)
+	}
+	if !wrote {
+		return recorded, nil
 	}
 	if err := coordinator.config.Provider.NestStartedWorkItem(ctx, integration.StartedLink{
 		Source: source, Key: link.Key, Workflow: link.Workflow, Started: integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject},

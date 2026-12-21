@@ -97,7 +97,7 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	if _, err := links.Settle(t.Context(), get("S1"), repository.StartBound, reserved.Add(5*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := links.Link(t.Context(), source.ID, "S1", repository.StartLinked); err != nil || got.Linked != repository.StartLinked {
+	if got, _, err := links.Link(t.Context(), source.ID, "S1", repository.StartLinked); err != nil || got.Linked != repository.StartLinked {
 		t.Fatalf("Link() = (%+v, %v)", got, err)
 	}
 	wantRejected("changing the linking comment state", changeTrigger, update("S1", `linked = 'ABANDONED'`))

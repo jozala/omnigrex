@@ -279,22 +279,23 @@ RETURNING `+startedColumns, read.Source, read.Key, string(settlement), at, read.
 }
 
 // Link writes the linking comment's state once, in one statement, and
-// otherwise returns the stored link.
-func (links coordinatorStarted) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, error) {
+// otherwise returns the stored link, which it did not record.
+func (links coordinatorStarted) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, bool, error) {
 	if linked != repository.StartLinked && linked != repository.StartUnlinkable {
-		return repository.StartedWorkItem{}, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
+		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
 	}
 	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
 UPDATE coordinator_started_work_items SET linked = $3
 WHERE source_work_item_id = $1 AND key = $2 AND work_item_id IS NOT NULL AND linked IS NULL
 RETURNING `+startedColumns, source, key, string(linked)))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return links.Get(ctx, source, key)
+		stored, err := links.Get(ctx, source, key)
+		return stored, false, err
 	}
 	if err != nil {
-		return repository.StartedWorkItem{}, fmt.Errorf("record the linking comment of the Started Work Item %s of Work Item %s: %w", key, source, err)
+		return repository.StartedWorkItem{}, false, fmt.Errorf("record the linking comment of the Started Work Item %s of Work Item %s: %w", key, source, err)
 	}
-	return link, nil
+	return link, true, nil
 }
 
 // Unfinished reads the partial index of the links the coordinator has yet

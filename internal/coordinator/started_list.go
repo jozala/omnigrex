@@ -170,8 +170,10 @@ func (coordinator *Coordinator) queueStartedReport(ctx context.Context, changed 
 		}
 	}
 	changed.enqueue(activations[len(activations)-1].ID, fmt.Sprintf(listReportStarted, reports+1), 0, effectReportStarted, "")
-	// The report is presentation only: its failure never moves an Attempt
-	// that the closure left ACTIVE, such as one completing, to Human Handoff.
+	// The report is presentation only, so it ignores its failure. The
+	// closure ends the Attempt that it is queued on, which a failed effect
+	// therefore never moves to Human Handoff anyway; the flag records that
+	// the report never holds back or hands off its Work Item.
 	changed.item.Effects[len(changed.item.Effects)-1].IgnoreFailure = true
 	return nil
 }

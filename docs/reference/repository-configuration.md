@@ -173,12 +173,12 @@ Omnigrex leaves out of the title and body the credentials of the Dispatcher's Tu
 It carries the labels and the Workflow's binding label, which shows the binding.
 Once Omnigrex records the Issue, the Source Work Item's Issue gets a comment that links it.
 The comment never holds the binding back: when GitHub fails it, the call still binds the Issue, and the effect worker posts the comment later, as described below.
-Once the comment's state is recorded, Omnigrex also adds the new Issue as a GitHub sub-issue of the Source Work Item's Issue, once.
+Once the comment's state is recorded, Omnigrex also adds the new Issue as a GitHub sub-issue of the Source Work Item's Issue, at most once: a coordinator that stops in between leaves it no sub-issue.
 The sub-issue is presentation only: when GitHub fails or refuses it, Omnigrex logs a warning and tries no more, the call succeeds, nothing moves to Human Handoff, and the link that Omnigrex recorded stays the authority, which `list_work_items` reads.
 A human who removes the sub-issue, or moves it under another parent, changes no link.
 Since Omnigrex opens the Issue through the Developer App, the [`issue` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
 Omnigrex records the link of the Started Work Item to its Source Work Item and binds it directly at the default-branch commit it checked, starting its first Attempt at the Stage of `workflow.started`; the label event that the binding label causes binds nothing, since Omnigrex ignores the events it causes.
-The Work Items that one Dispatcher Turn starts have their first Turns submitted in the order it started them, so a Dispatcher sets their priority by the order of its calls; Omnigrex has no priority field.
+The Work Items that one Dispatcher Turn starts have their first Turns submitted in the order it started them, unless a failure delays one, so a Dispatcher sets their priority by the order of its calls; Omnigrex has no priority field.
 A Work Item has at most one Source Work Item, and the link never changes.
 A call that fails after its checks, such as on a GitHub failure, may leave the Work Item partly created: calling again with the same key and content finds the Issue by its marker and the Developer App as author, as a `github_issue_create` retry does, and finishes the binding.
 A call again of a key whose Issue is not recorded first records the time of the call on the link, before it creates anything, so the effect worker's lookup described below waits for it too.
@@ -211,7 +211,7 @@ A Started Work Item that keeps failing logs a warning on each try and never hold
 
 ### Reading Started Work Items
 
-A Dispatcher reads the Work Items that its Work Item started with `list_work_items`, which takes no arguments, and lists only the Work Items whose Issue Omnigrex recorded, the one started last first.
+A Dispatcher reads the Work Items that its Work Item started with `list_work_items`, which takes no arguments, and lists only the Work Items whose Issue Omnigrex recorded, the one whose key was reserved last first.
 Each listed Work Item shows:
 
 | Member | Meaning |
