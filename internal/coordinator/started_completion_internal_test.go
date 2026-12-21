@@ -83,8 +83,10 @@ func TestStartCompletionCountsGoneReadsApartFromMisses(t *testing.T) {
 			t.Errorf("gone read %d of the link called at %s = %t, want %t", index+1, read.link.Called, again, read.again)
 		}
 	}
+	// The last read above found the link called again gone, so another
+	// would count; done forgets it.
 	completion.done(completionKey(link))
-	if completion.goneAgain(link) {
+	if completion.goneAgain(calledAgain) {
 		t.Error("gone read after done = true, want the earlier reads forgotten")
 	}
 }
