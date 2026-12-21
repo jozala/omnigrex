@@ -234,6 +234,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return ok(map[string]any{"sha": sha, "node_id": "C_" + sha})
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-runs" && get:
 		return server.listCheckRuns(rest[1])
+	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-suites" && get:
+		return server.listCheckSuites(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
 		return server.listStatuses(rest[1])
 	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodDelete:

@@ -337,3 +337,60 @@ func TestCheckRunsOfDifferentApps(t *testing.T) {
 		t.Error("SetAppCheckRun() without an App succeeded")
 	}
 }
+
+// A GitHub Actions check suite is served per workflow run of a commit, with
+// a conclusion only once it completed, independently of its check runs: a
+// suite whose existing check runs all succeeded stays in progress while
+// jobs chained through needs: have not run.
+func TestCheckSuitesOfACommit(t *testing.T) {
+	fixture := newFixture(t)
+	head := fixture.fake.DefaultBranchHead()
+	fixture.must(fixture.fake.SetCheckRun(head, "deploy-smoke", "completed", "success"))
+	fixture.must(fixture.fake.SetCheckSuite(head, "CI", "completed", "success"))
+	fixture.must(fixture.fake.SetCheckSuite(head, "Deploy", "queued", ""))
+	fixture.must(fixture.fake.SetCheckSuite(head, "Deploy", "in_progress", ""))
+
+	var listed struct {
+		TotalCount  int `json:"total_count"`
+		CheckSuites []struct {
+			ID         int64   `json:"id"`
+			HeadSHA    string  `json:"head_sha"`
+			HeadBranch *string `json:"head_branch"`
+			Status     string  `json:"status"`
+			Conclusion *string `json:"conclusion"`
+			App        struct {
+				ID int64 `json:"id"`
+			} `json:"app"`
+		} `json:"check_suites"`
+	}
+	if status := fixture.getJSON(path("/commits/"+head+"/check-suites"), &listed); status != http.StatusOK {
+		t.Fatalf("GET check-suites status = %d, want 200", status)
+	}
+	suites := listed.CheckSuites
+	if listed.TotalCount != 2 || len(suites) != 2 || suites[0].ID == suites[1].ID {
+		t.Fatalf("check suites = %+v, want CI and Deploy", listed)
+	}
+	for _, suite := range suites {
+		if suite.HeadSHA != head || suite.HeadBranch == nil || *suite.HeadBranch != "main" || suite.App.ID != fakegithub.ActionsAppID {
+			t.Errorf("check suite %+v, want a GitHub Actions suite of the head of main", suite)
+		}
+	}
+	if suites[0].Status != "completed" || suites[0].Conclusion == nil || *suites[0].Conclusion != "success" {
+		t.Errorf("CI suite = %+v, want completed with success", suites[0])
+	}
+	if suites[1].Status != "in_progress" || suites[1].Conclusion != nil {
+		t.Errorf("Deploy suite = %+v, want in progress without a conclusion", suites[1])
+	}
+
+	for name, set := range map[string]func() error{
+		"an unknown commit":           func() error { return fixture.fake.SetCheckSuite("deadbeef", "CI", "queued", "") },
+		"no workflow":                 func() error { return fixture.fake.SetCheckSuite(head, " ", "queued", "") },
+		"a conclusion before the end": func() error { return fixture.fake.SetCheckSuite(head, "CI", "in_progress", "success") },
+		"no conclusion at the end":    func() error { return fixture.fake.SetCheckSuite(head, "CI", "completed", "") },
+		"an unknown status":           func() error { return fixture.fake.SetCheckSuite(head, "CI", "done", "") },
+	} {
+		if err := set(); err == nil {
+			t.Errorf("SetCheckSuite() with %s succeeded", name)
+		}
+	}
+}

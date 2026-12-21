@@ -111,7 +111,8 @@ type Delivery struct {
 // Issue or Pull Request a comment is on) for comment edits and deletions,
 // which are PATCH and DELETE of the comments collection, "state" for reviews and for
 // Issue state changes, "head" and "base" for opened Pull Requests, "name",
-// "head_sha", "status", and "conclusion" for check runs, "branch",
+// "head_sha", "status", and "conclusion" for check runs, the last three
+// also for check suites, "branch",
 // "before", and "after" for pushes, whose before is the zero SHA when the
 // push creates the branch, "sha" and "merge_method" for merges, and
 // "branch" for branch deletions; other mutations have no Details.
@@ -183,13 +184,14 @@ const (
 	checkRunIDs
 	tokenIDs
 	reviewCommentIDs
+	checkSuiteIDs
 	sequenceKinds
 )
 
 // sequenceBase keeps the identities of different kinds apart.
 var sequenceBase = [sequenceKinds]int64{
 	accountIDs: 1000, itemIDs: 2_000_000, commentIDs: 3_000_000, reviewIDs: 4_000_000, checkRunIDs: 5_000_000,
-	reviewCommentIDs: 7_000_000,
+	checkSuiteIDs: 6_000_000, reviewCommentIDs: 7_000_000,
 }
 
 // ciLogin is the bot account that reports check runs.
@@ -332,6 +334,7 @@ type Server struct {
 	// Request by number, for the head it was set on.
 	mergeability map[int]mergeability
 	checkRuns    []*checkRun
+	checkSuites  []*checkSuite
 	statuses     []*commitStatus
 	mutations    []Mutation
 	requests     []Request
