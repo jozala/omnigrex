@@ -352,6 +352,10 @@ func (target *target) AdvanceClock(d time.Duration) error {
 	return nil
 }
 
+// ShiftsStoredTimes reports that AdvanceClock moves the stored times back
+// (scenario.StoredTimeShifter).
+func (target *target) ShiftsStoredTimes() bool { return true }
+
 // platformNow is the coordinator's clock: the real time.
 func platformNow() time.Time { return time.Now() }
 

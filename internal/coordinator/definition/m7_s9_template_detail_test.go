@@ -1,0 +1,158 @@
+package definition_test
+
+// Details of the milestone and slice templates that the S9 acceptance tests
+// leave open (M7 plan sections 3.11 and 3.12): what the outcomes publish on
+// the Issue, and slice budgets that never refuse a review before the fix
+// budgets that lead to it are used up.
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/role"
+)
+
+// s9PostsAgentOutput reports whether the actions post a comment on the
+// Issue that appends the agent's output.
+func s9PostsAgentOutput(actions []definition.Action) bool {
+	return slices.ContainsFunc(actions, func(action definition.Action) bool {
+		return action.Kind == "github_comment" && action.IncludeAgentOutput && !action.OnChangeProposal
+	})
+}
+
+// design replaces the Issue description with the plan and says how to go
+// on (M7-Q9, Q55); dispatched posts the Dispatcher's status comment, which
+// waiting does not (M7-Q58); planned posts the slice plan (section 3.12);
+// and atdd's publication posts the ATDD commit on the slice Issue for the
+// integrity reviewer (M7-Q53).
+func TestMilestoneDeliveryOutcomesPublishOnTheIssue(t *testing.T) {
+	milestone := s9Template(t, milestoneTemplatePath)
+	slice := s9Template(t, sliceTemplatePath)
+
+	design := s9Stage(t, milestone, "design", "agent", "planner")
+	designed := design.OutcomeActions("designed")
+	if !slices.ContainsFunc(designed, func(action definition.Action) bool {
+		return action.Kind == "github_issue_description_update" && action.IncludeAgentOutput
+	}) {
+		t.Errorf("designed actions = %+v, want the plan in the Issue description", designed)
+	}
+	for _, command := range []string{"/omnigrex dispatch", "/omnigrex redesign"} {
+		if !slices.ContainsFunc(designed, func(action definition.Action) bool {
+			return action.Kind == "github_comment" && strings.Contains(action.Value, command)
+		}) {
+			t.Errorf("designed actions = %+v, want a comment that names %s", designed, command)
+		}
+	}
+
+	dispatch := s9Stage(t, milestone, "dispatch", "agent", "dispatcher")
+	if !s9PostsAgentOutput(dispatch.OutcomeActions("dispatched")) {
+		t.Errorf("dispatched actions = %+v, want the status comment from the Dispatcher's output (M7-Q58)", dispatch.OutcomeActions("dispatched"))
+	}
+	if actions := dispatch.OutcomeActions("waiting"); len(actions) != 0 {
+		t.Errorf("waiting actions = %+v, want none (M7-Q58)", actions)
+	}
+
+	planning := s9Stage(t, slice, "planning", "agent", "planner")
+	if !s9PostsAgentOutput(planning.OutcomeActions("planned")) {
+		t.Errorf("planned actions = %+v, want the slice plan posted as a comment", planning.OutcomeActions("planned"))
+	}
+	atdd := s9Stage(t, slice, "atdd", "agent", "atdd")
+	published := s9OutcomesOfKind(atdd, "change_proposal_published")
+	if len(published) != 1 || !s9PostsAgentOutput(atdd.OutcomeActions(published[0])) {
+		t.Errorf("atdd outcomes %q, want the publication to post the ATDD commit on the slice Issue (M7-Q53)", published)
+	}
+	if instructions := atdd.Instructions(); !strings.Contains(instructions, "ATDD commit") {
+		t.Errorf("atdd instructions do not ask for the ATDD commit in the output:\n%s", instructions)
+	}
+}
+
+// Every fix that reaches CI can lead to one more integrity review and one
+// more correctness review, so each review's budget covers the first review
+// and every review fix and conflict resolution of the Attempt: a review
+// fix or a resolution that its own budget allows is never refused at the
+// review that follows it. A CI repair replaces a failed CI run, so it adds
+// no review.
+func TestSliceReviewBudgetsCoverEveryFix(t *testing.T) {
+	slice := s9Template(t, sliceTemplatePath)
+	fixes := 1
+	for _, name := range []string{"review_fix", "resolve_conflict"} {
+		fix := s9Stage(t, slice, name, "agent", "developer")
+		fixes += fix.MaxActivationsPerAttempt()
+	}
+	for name, profile := range map[string]string{"integrity_review": "integrity-reviewer", "correctness_review": "correctness-reviewer"} {
+		if budget := s9Stage(t, slice, name, "agent", profile).MaxActivationsPerAttempt(); budget < fixes {
+			t.Errorf("%s max_activations_per_attempt = %d, want at least %d, the first review and every review fix and conflict resolution", name, budget, fixes)
+		}
+	}
+}
+
+// A merge closes the slice's Issue, so the last slice of a round wakes the
+// Dispatcher with slice.finished and again with work_item.closed (M7-Q78).
+// The dispatcher Profile declares all_resolved once per round and waiting on
+// the extra wake, so main_checks and acceptance run once per round and the
+// extra wake spends no acceptance budget (M7-Q1, Q60); the rule keys on the
+// plan revision it reads, since plan.published can be superseded too. Events
+// replace each other while it is busy, so it relays from list_work_items on
+// every wake, in the one status comment of the wake or in its own question
+// to its author (M7-Q58, Q63). It cannot read a slice's Issue, so a relay
+// names what list_work_items shows, and it relays a slice again when its
+// state_since changed (M7-Q28).
+func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
+	path := ".omnigrex/team/dispatcher.md"
+	profile, err := agentprofile.Parse(path, repositoryFile(t, path), role.BuiltinPolicyCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	instructions := profile.Instructions()
+	for _, want := range []string{
+		"you have not declared `all_resolved` since you last started a slice or read a new plan revision with `get_plan`",
+		"Events replace each other while you are busy",
+		"On every wake, whatever event woke you, relay each slice that `list_work_items` shows",
+		"`waiting_for_input`", "`human_handoff`", "`idle`",
+		"Skip a slice only when an earlier relay of yours, in a status comment or in a question to the author, already covered it with the same state and the same `state_since`",
+		"A slice that waits or stops a second time has a new `state_since`, so relay it again",
+		"You cannot read a slice's Issue: `get_issue` and `list_issue_comments` read only the milestone Issue",
+		"The text of a slice's question or stop reaches you only in the event of a wake that this slice's own event caused",
+		"give its state with its `state_since`, its `active_stage`, and its `handoff_cause`",
+		"When this wake also asks the author with `request_clarification`, put the relays into that question",
+		"When only the last condition fails, declare `waiting`",
+		"counting a slice that the milestone's author told you to drop as none left",
+		"in your `dispatched` output",
+		"Do not also comment with `comment_on_issue`",
+	} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("the dispatcher Profile's instructions lack %q:\n%s", want, instructions)
+		}
+	}
+	milestone := s9Template(t, milestoneTemplatePath)
+	dispatch := s9Stage(t, milestone, "dispatch", "agent", "dispatcher")
+	if outcome := s9Outcome(t, dispatch, "all_resolved", "done"); !strings.Contains(outcome.Description, "read a new plan revision with get_plan") {
+		t.Errorf("all_resolved description = %q, want the once-per-round rule", outcome.Description)
+	}
+	if outcome := s9Outcome(t, dispatch, "dispatched", "done"); !strings.Contains(outcome.Description, "relayed a slice's question, stop, or wait for a command") {
+		t.Errorf("dispatched description = %q, want it to count a relayed wait for a command", outcome.Description)
+	}
+	stateNotEvent := "Events replace each other while you are busy, so it may name another slice or none; list_work_items and get_plan are the state you act on."
+	if instructions := strings.Join(strings.Fields(dispatch.Instructions()), " "); !strings.Contains(instructions, stateNotEvent) {
+		t.Errorf("dispatch instructions lack %q:\n%s", stateNotEvent, instructions)
+	}
+}
+
+// The plan appears in the Issue description, where GitHub resolves no
+// relative link, and verbatim in docs/plans/milestone-<issue>.md, where a
+// required documentation check reads it, so the Planner Stages that write it
+// name repository paths in code spans or link them by full GitHub URL.
+func TestMilestonePlanStagesLinkFromThePublishedPath(t *testing.T) {
+	milestone := s9Template(t, milestoneTemplatePath)
+	for _, name := range []string{"design", "acceptance"} {
+		instructions := s9Stage(t, milestone, name, "agent", "planner").Instructions()
+		for _, want := range []string{"docs/plans/milestone-<issue>.md", "no relative links", "code span", "exists on the default branch", "https://github.com/<owner>/<repo>/blob/<default branch>/<path>"} {
+			if !strings.Contains(strings.Join(strings.Fields(instructions), " "), want) {
+				t.Errorf("%s instructions lack %q:\n%s", name, want, instructions)
+			}
+		}
+	}
+}

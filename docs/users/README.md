@@ -5,6 +5,7 @@ You interact through GitHub Issues, Pull Requests, labels, and agent comments.
 You do not need deployment access or provider credentials.
 
 The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow, and the planning guide follows the two planning templates; a repository with its own Workflow Definition may use other Stages and labels.
+A repository that adopted [milestone delivery](../repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with you and a Dispatcher deliver it in slices, each a Work Item of its own.
 
 ## Start here
 
@@ -12,6 +13,7 @@ The guides below follow the [development Workflow](../repository-owners/developm
 2. [Workflow and labels](workflow-and-labels.md): understand state, review budgets, and closing or reopening work.
 3. [Planning](planning.md): let a Planner write a plan into the Issue, give feedback, and start the implementation.
 4. [Human handoffs](human-handoffs.md): resolve blockers and explicitly reactivate automation.
+5. [Commands and labels](commands.md): every `/omnigrex` command and Omnigrex label in one place.
 
 If the repository is not ready, ask its owner to follow [Connect a repository](../repository-owners/connect-a-repository.md).
 

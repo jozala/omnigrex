@@ -628,6 +628,7 @@ started_by:
 `list_work_items` returns, newest first, each Work Item that the calling Work Item created: key, Issue number, title, Workflow, `depends_on`, whether the Issue is open, the latest Attempt's state (active, idle, waiting for input, Human Handoff with its cause, completed, or cancelled) with the active Stage, and the Change Proposal's number, head, and state, if any (M7-Q28, Q40).
 It returns no comments, bodies, or agent outputs (M7-Q28).
 The Dispatcher reads the state here each time it wakes, so an event only wakes it (M7-Q3, Q24).
+On 2026-12-21, during S9, the orchestrator added `state_since` and a Human Handoff's `active_stage` to the latest Attempt it shows ([decision 0097 amendment](../decisions/0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md#amendments)).
 
 ### 3.5 Events to the Source Work Item
 
@@ -746,6 +747,7 @@ The feedback for an unknown `/omnigrex` command on an Issue keeps naming the col
 - **Side Pull Request**: a Pull Request that a `repository_publish` Stage opens on its own branch, never the Change Proposal. _Avoid_: secondary Change Proposal.
 
 The repository-owner guide gains "Deliver a milestone", which explains the two templates, their Profiles, and how to change them (M7-Q10, Q50), and recommends, without enforcing, the narrow setup for a default branch that requires approving reviews: the approval requirement in its own ruleset, with the Developer App's bypass mode set to pull requests only, so it can merge past approvals but never push directly or skip required checks, verified on a real repository during S9 (M7-Q74, Q79).
+On 2026-12-21 that setup was verified on a test repository: the Developer App merged an unapproved pull request, and was refused both a merge past a failing required check and a direct push to the default branch, as [the guide](../repository-owners/deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) records.
 
 ### 3.11 The `milestone` template
 

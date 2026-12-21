@@ -486,6 +486,12 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 			}
 			continue
 		}
+		if intent.Compose != nil {
+			// A composed Finish declares what it composes now, after the
+			// intents before it ran.
+			intent.Outcome, intent.Summary, intent.Output = intent.Compose()
+			intent.Compose = nil
+		}
 		calls, err := connection.runtime.config.Intents(turn, intent)
 		if err != nil {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: bind %s intent: %w", intent.Kind, err))

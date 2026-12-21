@@ -456,6 +456,11 @@ var reviewEvents = map[string]string{baseline.OutcomeApproved: "APPROVE", baseli
 // without asking, which the coordinator refuses.
 var askingOutcomes = map[string]bool{baseline.OutcomeNeedsInput: true, "asks": true}
 
+// AsksOnFinish reports whether Finish with outcome asks its summary as a
+// question before it declares (askingOutcomes), so a scenario that declares
+// another needs_human_input outcome asks with Ask first.
+func AsksOnFinish(outcome string) bool { return askingOutcomes[outcome] }
+
 // Intents binds the portable intents to the coordinator's tools, each call
 // with a fresh operation id. Finish with an asking outcome (askingOutcomes)
 // asks its summary as the one question of a clarification round before it

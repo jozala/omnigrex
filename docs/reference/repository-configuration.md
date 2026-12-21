@@ -17,6 +17,7 @@ Default-branch configuration authority does not imply default-branch skills or t
 Unknown configuration is rejected rather than silently ignored.
 
 The legacy-equivalent template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
+The `milestone` and `slice` templates, [`.omnigrex/workflows/milestone.yaml`](../../.omnigrex/workflows/milestone.yaml) and [`.omnigrex/workflows/slice.yaml`](../../.omnigrex/workflows/slice.yaml), deliver a milestone in slices with the primitives below; [Deliver a milestone](../repository-owners/deliver-a-milestone.md) explains them.
 
 ## Agent Profiles
 
@@ -282,10 +283,11 @@ Each listed Work Item shows:
 | `workflow` | Its Workflow, which a human's rebinding may have changed |
 | `depends_on` | The keys it depends on, an empty list for none |
 | `issue_state` | `open` or `closed`, as Omnigrex recorded the Issue's state |
-| `attempt` | Its latest Attempt, absent before Omnigrex bound it: `state` is `active`, `idle`, `waiting_for_input`, `human_handoff`, `completed`, or `cancelled`; `active_stage` is the Stage that runs, waits for an answer, or is queued first; `handoff_cause` is the cause of a Human Handoff, such as `BLOCKED` |
+| `attempt` | Its latest Attempt, absent before Omnigrex bound it: `state` is `active`, `idle`, `waiting_for_input`, `human_handoff`, `completed`, or `cancelled`; `active_stage` is the Stage that runs, waits for an answer, or is queued first, and in Human Handoff the Stage that a resume restarts; `handoff_cause` is the cause of a Human Handoff, such as `BLOCKED`; `state_since` is the RFC 3339 time since when it waits for an answer, is in Human Handoff, or is idle, absent for any other state and for a time Omnigrex did not record, such as one from before this member existed |
 | `change_proposal` | Its Change Proposal, if it has one: `number`, `head` and `head_branch`, and `state`, which GitHub reads now as `open`, `merged`, `closed`, or `replaced` when its number names another Pull Request |
 
 It shows no comments, Issue bodies, summaries, or Stage outputs, so a Dispatcher reads the state here each time it wakes, and an event only wakes it.
+A Work Item that waits or stops a second time, even at the same Stage with the same cause, shows a new `state_since`, so a Dispatcher can tell it from the first, also when a newer event replaced the one that it sent.
 When GitHub fails a Change Proposal read, the call fails, tells the agent to call again, and logs a warning.
 
 ### Closing a Source Work Item
@@ -762,7 +764,7 @@ A poll whose merge landed but whose result was discarded, because the closure to
 On a base branch that requires approving reviews, GitHub refuses the Developer App's merge unless the Developer App may bypass that requirement; with the bypass, GitHub enforces no review for the merge, and the approved head that the Stage pins is the review gate.
 Doctor reports, as a notice that does not fail it, each rule of the default branch, classic branch protection or a ruleset, that requires approving reviews the Developer App cannot bypass when a Definition has a `github_merge` Stage or a `repository_publish` Stage with `merge`, and it reports when it cannot read whether the Developer App can.
 Any bypass is accepted.
-The recommended setup keeps the approval requirement in a ruleset of its own, whose bypass list holds the Developer App with bypass mode pull requests only, so the Developer App can merge past the approvals but never push directly or skip the required checks of another ruleset.
+The recommended setup keeps the approval requirement in a ruleset of its own, whose bypass list holds the Developer App with bypass mode pull requests only, so the Developer App can merge past the approvals but never push directly or skip the required checks of another ruleset; [Deliver a milestone](../repository-owners/deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) shows the GitHub steps.
 For classic branch protection, the Developer App goes on the list of apps allowed to bypass required pull requests.
 A rule that requires only a code owner's approving review requires an approving review too, so doctor reports it and the Developer App needs the same bypass.
 The bypass is an accepted risk: an orchestrator bug, or anyone who holds the Developer App's private key, can merge an unreviewed Pull Request into that branch, as they already can on a branch that requires no approving review.

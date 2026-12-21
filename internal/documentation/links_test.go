@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -23,19 +24,7 @@ func TestDocumentationLinks(t *testing.T) {
 		t.Fatal("locate documentation test")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
-	files, err := filepath.Glob(filepath.Join(root, "*.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = filepath.WalkDir(filepath.Join(root, "docs"), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !entry.IsDir() && strings.HasSuffix(path, ".md") {
-			files = append(files, path)
-		}
-		return nil
-	})
+	files, err := documentationFiles(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +33,38 @@ func TestDocumentationLinks(t *testing.T) {
 			t.Error(err)
 		}
 	}
+}
+
+// publishedPlan matches the plans that the milestone Workflow's publish
+// Stages write verbatim to docs/plans/milestone-<issue>.md
+// (.omnigrex/workflows/milestone.yaml). Omnigrex publishes the Planner's text
+// as it holds it, so a link to a file that a slice creates later, or one the
+// Planner wrote for another base, would fail this check on the Side Pull
+// Request and hand the milestone off; the plans are records, not navigation.
+var publishedPlan = regexp.MustCompile(`^docs/plans/milestone-[^/]*\.md$`)
+
+// documentationFiles returns the repository's public Markdown: the root's
+// Markdown files and every Markdown file under docs/ except the published
+// milestone plans.
+func documentationFiles(root string) ([]string, error) {
+	files, err := filepath.Glob(filepath.Join(root, "*.md"))
+	if err != nil {
+		return nil, err
+	}
+	err = filepath.WalkDir(filepath.Join(root, "docs"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && strings.HasSuffix(path, ".md") && !publishedPlan.MatchString(filepath.ToSlash(name)) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files, err
 }
 
 var (
@@ -219,5 +240,34 @@ func TestLocalLinksAndAnchors(t *testing.T) {
 		if err := checkTarget(root, source, target); err == nil {
 			t.Errorf("broken navigation accepted: %s", target)
 		}
+	}
+}
+
+// The published milestone plans are skipped, and every other Markdown file
+// under docs/plans/ is still checked.
+func TestDocumentationFilesSkipOnlyPublishedMilestonePlans(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"README.md", "docs/plans/m7-dispatcher.md", "docs/plans/milestone-12.md", "docs/plans/milestone-notes/plan.md", "docs/users/milestone-12.md"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("[Later](missing.md)\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := documentationFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, path := range files {
+		name, _ := filepath.Rel(root, path)
+		names = append(names, filepath.ToSlash(name))
+	}
+	slices.Sort(names)
+	want := []string{"README.md", "docs/plans/m7-dispatcher.md", "docs/plans/milestone-notes/plan.md", "docs/users/milestone-12.md"}
+	if !slices.Equal(names, want) {
+		t.Errorf("checked files = %q, want %q: only docs/plans/milestone-<issue>.md is skipped", names, want)
 	}
 }

@@ -1,6 +1,8 @@
 # Answer questions and steer active work
 
-[User guide](README.md) · [Human Handoffs](human-handoffs.md)
+[User guide](README.md) · [Human Handoffs](human-handoffs.md) · [Commands and labels](commands.md)
+
+This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex amend`, and `/omnigrex steer`; [Commands and labels](commands.md) lists them with every other `/omnigrex` command and Omnigrex label.
 
 A Developer, Reviewer, Planner, or Dispatcher Turn can publish a clarification round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
 Only a Stage that defines such an outcome can ask; elsewhere the agent goes on without asking.

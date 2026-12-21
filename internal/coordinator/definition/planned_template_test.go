@@ -259,7 +259,8 @@ var replanAdvice = regexp.MustCompile(`(?i)replan.*\bbefore\b.*/omnigrex impleme
 // The user guide's planning page presents the template's flow: its binding
 // label, the commands that continue it, the indicators it shows, and the
 // advice to replan only before /omnigrex implement (M6-Q15, Q16). The
-// labels page lists the template's planning status and idle indicator.
+// commands and labels page, the one page of every Omnigrex label (M7-Q59),
+// lists the template's planning status and idle indicator.
 func TestPlanningUserDocumentation(t *testing.T) {
 	planning := documentation(t, "docs/users/planning.md")
 	for _, want := range []string{"omnigrex:workflow:planned-development", "/omnigrex implement", "/omnigrex replan", "omnigrex:plan-ready"} {
@@ -273,10 +274,10 @@ func TestPlanningUserDocumentation(t *testing.T) {
 	if strings.Contains(planning, "ships no planning Workflow") {
 		t.Errorf("docs/users/planning.md still says that Omnigrex ships no planning Workflow")
 	}
-	labels := documentation(t, "docs/users/workflow-and-labels.md")
+	labels := documentation(t, "docs/users/commands.md")
 	for _, label := range []string{"`omnigrex:planning`", "`omnigrex:plan-ready`"} {
 		if !regexp.MustCompile(`(?m)^\|\s*` + regexp.QuoteMeta(label) + `\s*\|`).MatchString(labels) {
-			t.Errorf("docs/users/workflow-and-labels.md has no table row for %s", label)
+			t.Errorf("docs/users/commands.md has no table row for %s", label)
 		}
 	}
 }

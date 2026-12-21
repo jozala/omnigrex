@@ -1,6 +1,6 @@
 # Planning
 
-[User guide](README.md) · [Clarification and steering](clarification.md)
+[User guide](README.md) · [Clarification and steering](clarification.md) · [Commands and labels](commands.md)
 
 A repository that adopts the [planned-development Workflow](../repository-owners/planning-workflow.md) lets a Planner write an implementation plan before any code is written.
 The plan replaces the Issue description, you read it and give feedback, and implementation starts only when you say so.

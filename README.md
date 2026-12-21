@@ -18,6 +18,8 @@ A repository commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, an
 The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions on the Issue, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
 The [planned-development Workflow](docs/repository-owners/planning-workflow.md) adds a Planner whose plan replaces the Issue description, and a human starts the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
 [New-Issue planning](docs/repository-owners/new-issue-planning.md) publishes the plan as a new Issue instead, which a human then binds to the development Workflow.
+[Milestone delivery](docs/repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with a human, who approves it with `/omnigrex dispatch`; a Dispatcher then starts its slices, each slice plans, writes acceptance tests, implements, passes CI and two reviews, and merges on its own, and the Planner accepts the delivery against the approved design.
+[Commands and labels](docs/users/commands.md) lists every `/omnigrex` command and Omnigrex label.
 Moving from a legacy installation is a [fresh installation](docs/operators/omnigrex-2-cutover.md).
 See the [current status](docs/README.md#current-status) for details.
 

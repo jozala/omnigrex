@@ -1,0 +1,369 @@
+# The slice Workflow: one vertical slice of a milestone, from plan to merge.
+#
+# A Planner plans the slice from its Issue and the milestone plan it pinned,
+# and the plan continues directly into ATDD: an agent of its own Profile and
+# Agent Session writes the failing acceptance tests, commits them alone, and
+# opens the Change Proposal. The Developer implements the slice on it without
+# changing those tests, a CI gate waits for its checks with a repair loop, an
+# integrity Reviewer compares the tests with the ATDD commit, and a
+# correctness Reviewer checks the slice against the approved record, its
+# decision records, and its documentation. Then the merge Stage merges the
+# head that the correctness Reviewer approved. A conflict returns to the
+# implementing Developer's Agent Session, whose resolution runs CI and both
+# reviews again.
+#
+# The milestone Workflow's Dispatcher starts slices with create_work_item,
+# and a human can also start one by adding the label
+# omnigrex:workflow:slice. A slice tells its milestone when it merged
+# (slice.finished), when one of its Stages waits for an answer
+# (slice.asks), and when it stopped in a Human Handoff (slice.stopped);
+# Omnigrex itself sends work_item.closed when its Issue closes. Humans answer
+# a slice's questions on the slice Issue. The Stages run the Agent Profiles
+# named planner, atdd, developer, integrity-reviewer, and
+# correctness-reviewer of .omnigrex/team/.
+# docs/repository-owners/deliver-a-milestone.md explains how to adopt and
+# change it.
+#
+#   planning --plan.ready--> atdd --atdd.published--> development --proposal.published--> ci
+#
+#   ci --ci.passed--> integrity_review --integrity.approved--> correctness_review --review.approved--> merge
+#   ci --ci.failed--> ci_fix --fix.published--> ci
+#   integrity_review, correctness_review --review.changes_requested--> review_fix --fix.published--> ci
+#   merge --merged--> COMPLETED, slice.finished to the milestone
+#   merge --merge.conflicted--> resolve_conflict --fix.published--> ci
+version: 1
+
+started_by:
+  - github_label
+  - workflow: milestone
+    max_per_source: 40
+
+states:
+  human_handoff: {github_label: omnigrex:needs-human}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
+
+on_handoff:
+  - github_comment:
+      text: >-
+        Omnigrex stopped working on this slice and needs a human.
+        Resolve the cause, then add the label omnigrex:run to resume.
+      include_handoff_cause: true
+      include_agent_output: true
+  - omnigrex_event: slice.stopped
+    to: source
+
+stages:
+  planning:
+    profile: planner
+    instructions: >-
+      Plan this slice of the milestone.
+      The requirement is this Issue's description, also when Omnigrex wrote
+      it, the milestone plan that get_plan returns at level 1, and the human
+      comments.
+      Name the decisions of the milestone's approved record that this slice
+      implements, so the Developer records them with the code, and the
+      acceptance scenarios that show the slice works.
+    inputs: [issue]
+    status: {github_label: omnigrex:planning}
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      planned:
+        kind: plan_published
+        description: Declare when your output is the complete slice plan.
+        actions:
+          - github_comment:
+              text: The slice plan.
+              include_agent_output: true
+          - omnigrex_event: plan.ready
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot plan the slice without a human decision or intervention; your summary explains what you need.
+
+  atdd:
+    profile: atdd
+    instructions: >-
+      Write the acceptance tests of this slice from the slice plan that
+      get_plan returns and the milestone plan at level 1, which are the
+      requirement together with this Issue.
+      Verify locally that they fail for the reason the slice has not been
+      built yet, commit them alone, and open one Change Proposal with that
+      commit.
+      Start your output with the line "ATDD commit: <full SHA>", followed by
+      the failing test output.
+    inputs: [issue]
+    status: {github_label: omnigrex:developing}
+    triggers:
+      - omnigrex_event: plan.ready
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once the Change Proposal you opened holds the failing acceptance tests in one commit; your output names that commit and shows the failing output.
+        actions:
+          - github_comment:
+              text: >-
+                The acceptance tests are committed.
+                The integrity review compares the slice's tests with this ATDD commit.
+              include_agent_output: true
+          - omnigrex_event: atdd.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot write the acceptance tests without a human decision or intervention; your summary explains what you need.
+
+  development:
+    profile: developer
+    instructions: >-
+      Implement this slice on the Change Proposal that the ATDD Stage opened.
+      The requirement is the slice plan that get_plan returns, the milestone
+      plan at level 1, and this Issue with its human comments.
+      Make the acceptance tests pass without changing the tests of the ATDD
+      commit that the event names.
+      Write the decision records that the slice plan names with the code, and
+      document every user-facing change.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:developing}
+    triggers:
+      - omnigrex_event: atdd.published
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once the Change Proposal you published implements the whole slice.
+        actions:
+          - omnigrex_event: proposal.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  # The CI gate: the checks that branch protection or rulesets require on the
+  # base branch, or every observed check when none is required.
+  ci:
+    kind: github_checks
+    checks: required
+    deadline: 2h
+    status: {github_label: omnigrex:waiting-for-ci}
+    triggers:
+      - omnigrex_event: proposal.published
+      - omnigrex_event: fix.published
+    outcomes:
+      passed:
+        actions:
+          - omnigrex_event: ci.passed
+      failed:
+        actions:
+          - omnigrex_event: ci.failed
+
+  ci_fix:
+    profile: developer
+    instructions: >-
+      Make the failing checks pass on the Change Proposal.
+      Start from the failing checks that the event reports, read their
+      diagnostics with get_check_runs and get_check_run_diagnostics, then the
+      CI runs and their job logs, and repair the cause rather than the
+      symptom, without changing the tests of the ATDD commit.
+      The requirement is the slice plan that get_plan returns, the milestone
+      plan at level 1, and this Issue with its human comments.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:developing}
+    # Three repairs per Attempt; the fourth CI failure hands off.
+    max_activations_per_attempt: 3
+    triggers:
+      - omnigrex_event: ci.failed
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once you published the fix that should make the failing checks pass.
+        actions:
+          - omnigrex_event: fix.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  integrity_review:
+    profile: integrity-reviewer
+    instructions: >-
+      Review the integrity of the slice's tests on the Change Proposal's
+      current head.
+      Diff the tests against the ATDD commit that Omnigrex's comment on this
+      Issue names, and approve only when the acceptance tests of that commit
+      are unchanged and still run, so the implementation made them pass
+      without weakening them; otherwise request changes.
+      When the head changed since an earlier review, evaluate the current
+      head and check every earlier finding again.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:reviewing}
+    # One review per CI pass: the first, three review fixes, and two conflict
+    # resolutions.
+    max_activations_per_attempt: 6
+    triggers:
+      - omnigrex_event: ci.passed
+    outcomes:
+      approved:
+        kind: review_approved
+        description: Declare after you approved the current head of the Change Proposal with a native review.
+        actions:
+          - omnigrex_event: integrity.approved
+      changes_requested:
+        kind: review_changes_requested
+        description: Declare after you requested changes on the current head of the Change Proposal with a native review.
+        actions:
+          - omnigrex_event: review.changes_requested
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  correctness_review:
+    profile: correctness-reviewer
+    instructions: >-
+      Review the correctness of the slice on the Change Proposal's current
+      head against the approved record of the milestone plan that get_plan
+      returns at level 1 and the slice plan that get_plan returns without
+      arguments.
+      Approve only when every clause the slice implements is implemented in
+      full, the decision records the slice plan names are written and agree
+      with the approved record, and every user-facing change is documented;
+      otherwise request changes.
+      When the head changed since an earlier review, evaluate the current
+      head and check every earlier finding again.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:reviewing}
+    # One review per approval of the integrity review.
+    max_activations_per_attempt: 6
+    triggers:
+      - omnigrex_event: integrity.approved
+    outcomes:
+      approved:
+        kind: review_approved
+        description: Declare after you approved the current head of the Change Proposal with a native review.
+        actions:
+          - omnigrex_event: review.approved
+      changes_requested:
+        kind: review_changes_requested
+        description: Declare after you requested changes on the current head of the Change Proposal with a native review.
+        actions:
+          - omnigrex_event: review.changes_requested
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  review_fix:
+    profile: developer
+    instructions: >-
+      Address the requested changes on the Change Proposal.
+      Read every substantive finding of the review that the event reports,
+      with its inline comments, and of earlier reviews before you revise the
+      Change Proposal, and address each one or explain with evidence why it
+      does not apply, without changing the tests of the ATDD commit.
+      In your outcome summary, say what changed since the review and how each
+      finding was addressed.
+      The requirement is the slice plan that get_plan returns, the milestone
+      plan at level 1, and this Issue with its human comments.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:developing}
+    # Three fixes per Attempt; the fourth changes-requested review hands off.
+    max_activations_per_attempt: 3
+    triggers:
+      - omnigrex_event: review.changes_requested
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once you published the changes that address the requested review.
+        actions:
+          - omnigrex_event: fix.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  # Merges the head that the correctness Reviewer approved. A conflict, or a
+  # head behind a base branch that requires up-to-date branches, goes back to
+  # the implementing Developer's Agent Session.
+  merge:
+    kind: github_merge
+    method: squash
+    deadline: 2h
+    status: {github_label: omnigrex:merging}
+    triggers:
+      - omnigrex_event: review.approved
+    outcomes:
+      merged:
+        ends_attempt: true
+        actions:
+          - omnigrex_event: slice.finished
+            to: source
+      conflicted:
+        actions:
+          - omnigrex_event: merge.conflicted
+
+  resolve_conflict:
+    profile: developer
+    instructions: >-
+      The merge found the Change Proposal in conflict with, or behind, the
+      base branch that the event names.
+      Merge that base branch into the Change Proposal's branch, resolve the
+      conflicts so that the slice keeps its intent and the tests of the ATDD
+      commit stay unchanged, verify, and publish; CI and both reviews run
+      again.
+      The requirement is the slice plan that get_plan returns, the milestone
+      plan at level 1, and this Issue with its human comments.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:developing}
+    # Two resolutions per Attempt; the third conflict hands off.
+    max_activations_per_attempt: 2
+    triggers:
+      - omnigrex_event: merge.conflicted
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once you published the merge of the base branch with the conflicts resolved.
+        actions:
+          - omnigrex_event: fix.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        actions:
+          - omnigrex_event: slice.asks
+            to: source
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.

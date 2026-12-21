@@ -29,5 +29,13 @@ The Planner works "without authorizing implementation", so starting work needed 
 This extends decision 0093: Planned Issues remain, and a Started Work Item is a separate concept.
 Recorded `depends_on` lets a later milestone start Work Items deterministically.
 
+## Amendments
+2026-12-21: the orchestrator decided during M7 slice S9 delivery to add two members to the latest Attempt that `list_work_items` shows, adding to M7-Q28's field list, which still shows no comments, bodies, or agent outputs.
+A newer event for a Stage supersedes a queued one, so a slice's `slice.asks` or `slice.stopped` can be lost while the Dispatcher is busy, and a slice that waits or stops a second time, even at the same Stage with the same cause, looked the same as the wait or stop the Dispatcher already relayed.
+`state_since` is the RFC 3339 time since when the Attempt is in its state: for `waiting_for_input`, when its open wait began; for `human_handoff`, when the Human Handoff happened; for `idle`, when its last activation ended; it is absent for any other state and for a time Omnigrex did not record.
+In Human Handoff, `active_stage` is the Stage that a resume restarts.
+A Dispatcher relays a slice again when its state or `state_since` differs from the one it relayed.
+Migration 000013 records when a wait began and when an activation ended, both immutable and NULL for the records made before it; the Handoff's time was already recorded.
+
 ## Links
 [M7 plan](../plans/m7-dispatcher.md).
