@@ -51,7 +51,11 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 	if err != nil {
 		return fmt.Sprintf("the key %s cannot name a Started Work Item of this Work Item", start.Key)
 	}
-	if size := len(githubapi.JoinBodyParts(startedBody(subject, start.Body, nil), marker)); size > githubapi.MaxPostedBodyLength {
+	body, err := startedBody(subject, start, nil)
+	if err != nil {
+		return "a Work Item it depends on is not a GitHub Issue"
+	}
+	if size := len(githubapi.JoinBodyParts(body, marker)); size > githubapi.MaxPostedBodyLength {
 		return fmt.Sprintf("the body is too large: its Issue would publish it in %d bytes, over GitHub's limit of %d bytes; shorten it by at least %d bytes, since Omnigrex never cuts it",
 			size, githubapi.MaxPostedBodyLength, size-githubapi.MaxPostedBodyLength)
 	}
@@ -59,11 +63,22 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 }
 
 // startedBody is the body of a Started Work Item's Issue without its
-// marker: a "Started from #N" line that links the Source Issue, and the
-// body rendered like a Stage output, whose mentions stay live only for
-// the logins of live (M7-Q22, decision 0093).
-func startedBody(source Subject, body string, live mentionable) string {
-	return githubapi.JoinBodyParts(fmt.Sprintf("Started from #%d.", source.Issue.Number), markdown(body, live))
+// marker: a "Started from #N" line that links the Source Issue, a
+// "Depends on #N" line for each Started Work Item it depends on, in the
+// start's order (M7-Q40), and the body rendered like a Stage output, whose
+// mentions stay live only for the logins of live (M7-Q22, decision 0093).
+// The lines carry no marker and nothing GitHub mirrors, such as a
+// dependency of the Issue: depends_on is shown, not enforced (M7-Q64).
+func startedBody(source Subject, start integration.WorkItemStart, live mentionable) (string, error) {
+	lines := []string{fmt.Sprintf("Started from #%d.", source.Issue.Number)}
+	for _, dependency := range start.DependsOn {
+		subject, err := DecodeSubject(dependency.Subject)
+		if err != nil {
+			return "", fmt.Errorf("decode the Work Item %s that the Started Work Item %s depends on: %w", dependency.ID, start.Key, err)
+		}
+		lines = append(lines, fmt.Sprintf("Depends on #%d.", subject.Issue.Number))
+	}
+	return githubapi.JoinBodyParts(strings.Join(lines, "\n"), markdown(start.Body, live)), nil
 }
 
 // StartWorkItem implements integration.Provider (M7 plan section 3.2): it
@@ -154,6 +169,54 @@ func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start inte
 	return permanent(err)
 }
 
+// ReportOpenStarted implements integration.Provider (M7-Q72): it comments
+// on the closed Source Issue, once under the report's key, with a link to
+// each Started Work Item's Issue that stays open, and says that closing the
+// Source Issue closed none of them. A Source Issue that is gone, that the
+// App may no longer comment on, or that refuses the comment as GitHub
+// refuses one on a locked conversation (422), is integration.ErrPermanent.
+func (provider *Integration) ReportOpenStarted(ctx context.Context, report integration.OpenStartedReport) error {
+	lines := []string{"This Issue was closed, but closing it closes none of the Work Items that Omnigrex started from it. These stay open and continue:", ""}
+	for _, open := range report.Open {
+		started, err := DecodeSubject(open.Started.Subject)
+		if err != nil {
+			return err
+		}
+		lines = append(lines, fmt.Sprintf("- #%d, `%s` in the Workflow `%s`", started.Issue.Number, open.Key, open.Workflow))
+	}
+	lines = append(lines, "", "Close each one whose work should stop.")
+	source, err := provider.issue(ctx, "", report.Source, 0)
+	if err != nil {
+		return permanent(err)
+	}
+	err = source.comment(ctx, string(report.Source.ID), report.Key, fixedText(strings.Join(lines, "\n")))
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	return permanent(err)
+}
+
+// NestStartedWorkItem implements integration.Provider: it adds the Started
+// Work Item's Issue as a sub-issue of the Source Issue through the App that
+// links it, by the Issue's ID (M7-Q64). Only the link is mirrored: a
+// dependency is not, so no Issue dependency is created.
+func (provider *Integration) NestStartedWorkItem(ctx context.Context, start integration.StartedLink) error {
+	created, err := DecodeSubject(start.Started.Subject)
+	if err != nil {
+		return err
+	}
+	source, err := provider.issue(ctx, "", start.Source, 0)
+	if err != nil {
+		return err
+	}
+	repository := source.repository
+	if err := provider.config.GitHub.AddSubIssue(ctx, source.credential, repository.Owner, repository.Name, int(source.number), created.Issue.ID); err != nil {
+		return fmt.Errorf("add Issue #%d as a sub-issue of Issue #%d: %w", created.Issue.Number, source.number, err)
+	}
+	return nil
+}
+
 // startedReference is the reference of the Started Work Item whose Issue
 // is id and number in the Source Issue's repository.
 func startedReference(source Subject, id, number int64) (integration.WorkItemReference, error) {
@@ -176,9 +239,13 @@ func (issue issueOf) createStarted(ctx context.Context, subject Subject, start i
 	if err != nil {
 		return githubapi.Issue{}, err
 	}
+	body, err := startedBody(subject, start, live)
+	if err != nil {
+		return githubapi.Issue{}, err
+	}
 	labels := append(slices.Clone(start.Labels), webhook.WorkflowBindingLabelPrefix+start.Definition.Name())
 	created, err := github.CreateIssue(ctx, issue.credential, repository.Owner, repository.Name, githubapi.CreateIssueRequest{
-		Title: start.Title, Body: startedBody(subject, start.Body, live), Labels: labels, Marker: marker,
+		Title: start.Title, Body: body, Labels: labels, Marker: marker,
 	})
 	if err != nil {
 		return githubapi.Issue{}, fmt.Errorf("create the Issue: %w", err)

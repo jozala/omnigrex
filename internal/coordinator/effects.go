@@ -351,6 +351,8 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.retainParticipants(ctx, item, effect)
 	case effectRetireRounds:
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
+	case effectReportStarted:
+		return coordinator.reportOpenStarted(ctx, item, effect)
 	}
 	if effect.Kind != effectSubmitTurn {
 		actionContext, err := coordinator.actionContext(ctx, item, effect)

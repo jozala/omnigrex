@@ -121,14 +121,15 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 			ToolCredentialAuthorities: map[string]CredentialAuthority{"submit_review": ReviewerAuthority},
 			DiscardWorkspace:          true, AllowHumanSessionControl: true,
 		},
-		// The Dispatcher starts Work Items and reads and comments on its own
-		// Issue (M7-Q19); it alone holds create_work_item (M7-Q11), writes
-		// no repository content, and has no tool that resumes, answers for,
-		// or closes another Work Item (M7-Q4).
+		// The Dispatcher starts Work Items, reads the state of those it
+		// started, and reads and comments on its own Issue (M7-Q19, Q28);
+		// it alone holds create_work_item (M7-Q11), writes no repository
+		// content, and has no tool that resumes, answers for, or closes
+		// another Work Item (M7-Q4).
 		Dispatcher: {
 			Role: Dispatcher,
 			MCPTools: []string{
-				"get_issue", "list_issue_comments", "comment_on_issue", "create_work_item", "complete_stage",
+				"get_issue", "list_issue_comments", "comment_on_issue", "create_work_item", "list_work_items", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
 			},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
