@@ -252,3 +252,84 @@ func TestResumedDefaultBranchChecksEvaluateTheHeadAtTheResume(t *testing.T) {
 		}
 	})
 }
+
+// queuedDefaultBranchWorkflow publishes a Change Proposal whose published
+// outcome, which verifies its head, starts both ci, a github_checks Stage
+// on the Change Proposal, and main_checks, a github_checks Stage on the
+// default branch, which waits in the queue behind ci.
+const queuedDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + `stages:
+  development:
+    profile: developer
+    instructions: Implement the Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: proposal.published
+          - omnigrex_event: main.requested
+  ci:
+    kind: github_checks
+    checks:
+      - name: ci
+    deadline: 60m
+    triggers:
+      - omnigrex_event: proposal.published
+    outcomes:
+      passed:
+        ends_attempt: false
+      failed:
+        ends_attempt: true
+  main_checks:
+    kind: github_checks
+    on: default_branch
+    checks: all
+    deadline: 1h
+    triggers:
+      - omnigrex_event: main.requested
+    outcomes:
+      passed:
+        ends_attempt: true
+      failed:
+        ends_attempt: true
+`
+
+// main_checks waits in the queue behind ci while a maintainer pushes to the
+// Change Proposal, so its head moves past the head the published outcome
+// verified. main_checks evaluates no Change Proposal head, so the moved
+// head does not drop it as stale: once ci passes, it starts, evaluates the
+// default branch's head, and passes (M7-Q66).
+func TestAQueuedDefaultBranchChecksSurviveAMovedChangeProposalHead(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(queuedDefaultBranchWorkflow))
+		scriptProposal(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		attempt := mustRead(t, read).Attempts[0]
+		if checks := activationsOf(attempt, "main_checks"); len(checks) != 1 || checks[0].State != repository.ActivationPending {
+			t.Fatalf("main_checks activations = %+v, want one waiting in the queue behind ci", checks)
+		}
+
+		moved := run.PushBranch(maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
+		run.SetCheckRun(moved, "ci", "completed", "success")
+		head := run.GitHub().DefaultBranchHead()
+		run.SetCheckSuite(head, "CI", "completed", "success")
+		run.SetCheckRun(head, "check", "completed", "success")
+		for range 3 {
+			run.AdvanceClock(baseline.CIPollInterval)
+			run.Step()
+		}
+
+		attempt = mustRead(t, read).Attempts[0]
+		ci, checks := activationsOf(attempt, "ci"), activationsOf(attempt, "main_checks")
+		if len(ci) != 1 || ci[0].Outcome != "passed" || ci[0].Checks.Head != moved {
+			t.Fatalf("ci activations = %+v, want one that passed on the moved head %s", ci, moved)
+		}
+		if len(checks) != 1 || checks[0].Dropped != "" || checks[0].Outcome != "passed" || checks[0].Checks.Head != head || attempt.State != repository.AttemptCompleted {
+			t.Errorf("main_checks activations = %+v in Attempt %s, want one that passed on the default branch's head %s and completed the Attempt, not dropped as stale", checks, attempt.State, head)
+		}
+	})
+}

@@ -330,6 +330,12 @@ func (engine *engine) budgetUsed(stage string) int {
 // pending activation at the end of the queue and returns its ID. A refused
 // request appends nothing.
 func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string, input json.RawMessage, onChangeProposal bool) (string, bool) {
+	if stage.Evaluated() && !stage.OutcomesVerifyHead() {
+		// A Stage that evaluates no Change Proposal head, such as a
+		// github_checks Stage on the default branch, keeps no revision, so
+		// a moved Change Proposal head never drops it as stale (M7-Q66).
+		revision = ""
+	}
 	attempt := engine.current()
 	for index := range attempt.Activations {
 		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
