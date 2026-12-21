@@ -101,6 +101,9 @@ func (coordinator *Coordinator) claimPoll(ctx context.Context, workItem string) 
 // Attempt's Definition snapshot, which it reads again. A claim that another
 // drain took over after its lease records nothing.
 func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string, claimed repository.Activation, request integration.EvaluationRequest, evaluation integration.Evaluation) error {
+	// liveHead is the Change Proposal head that the coordinator read for an
+	// outcome that evaluated none, read once across the save retries.
+	var liveHead *string
 	for range staleRetries {
 		stored, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
@@ -138,6 +141,24 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		head := ""
 		if evaluation.HeadRead {
 			head = checks.Head
+		}
+		// A Stage that evaluates no Change Proposal head, such as a
+		// github_checks Stage on the default branch, read none, so an
+		// outcome of it that dequeues, one that neither ends the Attempt nor
+		// hands off, checks a queued request's revision against the live
+		// head that the coordinator reads, as an agent outcome does; a read
+		// that fails checks none, as a poll that could not read the Pull
+		// Request does (Q15, M7-Q66).
+		if outcome, defined := stageOutcome(stage, evaluation.Outcome); defined && evaluation.Handoff == nil && !outcome.EndsAttempt && !stage.OutcomesVerifyHead() {
+			if liveHead == nil {
+				read, err := coordinator.queueHead(ctx, item, false)
+				if err != nil {
+					coordinator.config.Logger.WarnContext(ctx, "the coordinator could not read the Change Proposal head for the queue after an evaluated outcome",
+						"work_item", workItem, "activation", claimed.ID, "stage", activation.Stage, "error", err)
+				}
+				liveHead = &read
+			}
+			head = *liveHead
 		}
 		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head}
 		switch {

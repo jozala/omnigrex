@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
@@ -330,6 +331,129 @@ func TestAQueuedDefaultBranchChecksSurviveAMovedChangeProposalHead(t *testing.T)
 		}
 		if len(checks) != 1 || checks[0].Dropped != "" || checks[0].Outcome != "passed" || checks[0].Checks.Head != head || attempt.State != repository.AttemptCompleted {
 			t.Errorf("main_checks activations = %+v in Attempt %s, want one that passed on the default branch's head %s and completed the Attempt, not dropped as stale", checks, attempt.State, head)
+		}
+	})
+}
+
+// reviewAfterDefaultBranchWorkflow publishes a Change Proposal whose
+// published outcome starts main_checks, a github_checks Stage on the
+// default branch whose passed outcome does not end the Attempt, and queues
+// review behind it at the head the outcome verified.
+const reviewAfterDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + `stages:
+  development:
+    profile: developer
+    instructions: Implement the Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: main.requested
+          - omnigrex_event: review.requested
+  main_checks:
+    kind: github_checks
+    on: default_branch
+    checks: all
+    deadline: 1h
+    triggers:
+      - omnigrex_event: main.requested
+    outcomes:
+      passed:
+        ends_attempt: false
+      failed:
+        ends_attempt: true
+  review:
+    profile: reviewer
+    instructions: Review the Change Proposal; approve it or request changes.
+    inputs: [issue, change_proposal]
+    triggers:
+      - omnigrex_event: review.requested
+    outcomes:
+      approved:
+        kind: review_approved
+        ends_attempt: true
+      changes_requested:
+        kind: review_changes_requested
+        ends_attempt: true
+`
+
+// queueReviewBehindDefaultBranchChecks queues review behind main_checks at
+// the head that the published outcome verified, lets a maintainer push to
+// the Change Proposal, and lets main_checks pass after the push, with
+// prepare run just before that poll. It returns the Attempt then.
+func queueReviewBehindDefaultBranchChecks(t *testing.T, target readableTarget, prepare func(run *scenario.Run)) (*scenario.Run, repository.Attempt) {
+	t.Helper()
+	run, maintainer, issue, read := readableRun(t, target, workflowFile(reviewAfterDefaultBranchWorkflow))
+	scriptProposal(run)
+	scriptApproval(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	attempt := mustRead(t, read).Attempts[0]
+	review := activationsOf(attempt, "review")
+	if len(review) != 1 || review[0].State != repository.ActivationPending || review[0].Revision == "" {
+		t.Fatalf("review activations = %+v, want one queued at the published head", review)
+	}
+
+	moved := run.PushBranch(maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
+	if moved == review[0].Revision {
+		t.Fatalf("the maintainer's push left the Change Proposal head at %s", moved)
+	}
+	head := run.GitHub().DefaultBranchHead()
+	run.SetCheckSuite(head, "CI", "completed", "success")
+	run.SetCheckRun(head, "check", "completed", "success")
+	prepare(run)
+	run.AdvanceClock(baseline.CIPollInterval)
+	run.Step()
+
+	attempt = mustRead(t, read).Attempts[0]
+	if checks := activationsOf(attempt, "main_checks"); len(checks) != 1 || checks[0].Outcome != "passed" {
+		t.Fatalf("main_checks activations = %+v, want one that passed", checks)
+	}
+	return run, attempt
+}
+
+// review waits in the queue behind main_checks at the head that the
+// published outcome verified, and a maintainer pushes to the Change
+// Proposal. When main_checks passes, which evaluates no Change Proposal
+// head, the coordinator reads the live Change Proposal head for the
+// dequeue, so the stale review request ends dropped as STALE_REVISION
+// without running, as after any other outcome (Q15).
+func TestADefaultBranchOutcomeDropsAStaleQueuedRequest(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, attempt := queueReviewBehindDefaultBranchChecks(t, target, func(*scenario.Run) {})
+		if review := activationsOf(attempt, "review"); len(review) != 1 || review[0].Dropped != repository.DropStaleRevision {
+			t.Errorf("review activations = %+v, want the request dropped as STALE_REVISION", review)
+		}
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
+			t.Errorf("admitted Stages = %q, want only development: the stale review never runs", stages)
+		}
+		if attempt.State == repository.AttemptHumanHandoff {
+			t.Errorf("Attempt = %+v, want no Human Handoff from a review of a stale head", attempt)
+		}
+	})
+}
+
+// A read of the Change Proposal head that fails after a default-branch
+// outcome checks no queued request, as a poll that could not read the Pull
+// Request does: review starts at its revision.
+func TestAnUnreadableHeadAfterADefaultBranchOutcomeChecksNoQueuedRequest(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		var hits func() int
+		run, attempt := queueReviewBehindDefaultBranchChecks(t, target, func(run *scenario.Run) {
+			hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: 1})
+		})
+		if hits() != 1 {
+			t.Fatalf("the injected failure of the Change Proposal read was hit %d times, want once", hits())
+		}
+		if review := activationsOf(attempt, "review"); len(review) != 1 || review[0].Dropped != "" {
+			t.Errorf("review activations = %+v, want the request started, unchecked", review)
+		}
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "review"}) {
+			t.Errorf("admitted Stages = %q, want development, then review", stages)
 		}
 	})
 }
