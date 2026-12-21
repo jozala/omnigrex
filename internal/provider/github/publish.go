@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -37,16 +36,19 @@ type PublishState struct {
 	// Parent is the head of the open Side Pull Request on which the
 	// activation added its commit, "" when it opened the Side Pull Request
 	// or added nothing: until GitHub reports the new head, it may still
-	// report this one, which the Stage waits out until ParentUntil.
-	Parent      string    `json:"parent,omitempty"`
-	ParentUntil time.Time `json:"parent_until,omitzero"`
+	// report this one, which the Stage waits out for publishLagPolls
+	// polls, counting them in LagPolls.
+	Parent   string `json:"parent,omitempty"`
+	LagPolls int    `json:"lag_polls,omitempty"`
 }
 
-// publishLagWindow is how long after it added a commit to its open Side
-// Pull Request the Stage waits while GitHub still reports the head it wrote
-// onto: GitHub updates a Pull Request after a push within seconds, so a
-// head that stays there longer is one someone reset the branch to.
-const publishLagWindow = 2 * time.Minute
+// publishLagPolls is how many polls after it added a commit to its open
+// Side Pull Request the Stage waits while GitHub still reports the head it
+// wrote onto, about two minutes at the 15-second poll: GitHub updates a
+// Pull Request after a push within seconds, so a head that stays there
+// longer is one someone reset the branch to. The state counts polls rather
+// than holding a time, so the wait follows the coordinator's poll clock.
+const publishLagPolls = 8
 
 // recoverSidePullRequest is how a human recovers from a Side Pull Request
 // that the Stage cannot build on or merge.
@@ -202,7 +204,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		}
 		state.PullRequest, state.Head = int64(open.Number), written.Commit
 		if written.Commit != open.Head.SHA {
-			state.Parent, state.ParentUntil = written.Parent, request.Now().Add(publishLagWindow)
+			state.Parent = written.Parent
 		}
 	} else {
 		held, err := fileAt(ctx, github, credential, target, path, defaultBranch.CommitSHA)
@@ -431,10 +433,11 @@ func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluatio
 		return evaluation.handOff(fmt.Sprintf("%s was merged at %s, not at %s, the head the Stage pushed.", number, Sanitize(pullRequest.Head.SHA), state.Head))
 	case pullRequest.State != "open":
 		return evaluation.handOff(fmt.Sprintf("%s was closed before the Stage merged it; resume to publish the plan anew in a new Side Pull Request.", number))
-	case state.Parent != "" && pullRequest.Head.SHA == state.Parent && request.Now().Before(state.ParentUntil):
+	case state.Parent != "" && pullRequest.Head.SHA == state.Parent && state.LagPolls < publishLagPolls:
 		// GitHub reports the head of a Pull Request after a push with a
 		// delay, so it may still report the head the Stage wrote onto.
-		return evaluation.waitOr(fmt.Sprintf("GitHub did not report %s, the head the Stage pushed, as the head of %s within %s.", state.Head, number, stage.Deadline()), nil)
+		state.LagPolls++
+		return evaluation.with(state).waitOr(fmt.Sprintf("GitHub did not report %s, the head the Stage pushed, as the head of %s within %s.", state.Head, number, stage.Deadline()), nil)
 	case pullRequest.Head.SHA != state.Head:
 		return evaluation.handOff(fmt.Sprintf("The head of %s moved from %s, which the Stage pushed, to %s: the Stage merges only the head it pushed."+recoverSidePullRequest, number, state.Head, Sanitize(pullRequest.Head.SHA)))
 	case pullRequest.Base.Ref != state.Base:

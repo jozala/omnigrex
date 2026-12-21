@@ -750,7 +750,7 @@ The Stage builds on, waits for, and merges only a head that its own activations 
 It adds a commit only to a Side Pull Request whose head an activation of the Stage recorded, or whose head is its own write whose response GitHub lost: one commit, on a single parent that an activation of the Stage recorded or that the default branch holds, that adds or modifies only the plan's file, which holds the plan.
 Any other head hands off, such as a commit someone pushed, a rename into the plan's path, or a merge commit of GitHub's "Update branch"; who authored a commit decides nothing, since whoever creates a commit asserts its author.
 A write that GitHub put on a commit that no activation of the Stage recorded, since someone pushed to the branch meanwhile, hands off too.
-After it added a commit, the Stage waits while GitHub, which updates a pull request after a push within seconds, still reports the head it wrote onto, for at most 2 minutes; a head that stays there longer, as when someone reset the branch to it, hands off as a moved head.
+After it added a commit, the Stage waits while GitHub, which updates a pull request after a push within seconds, still reports the head it wrote onto, for at most 8 polls, about 2 minutes; a head that stays there longer, as when someone reset the branch to it, hands off as a moved head.
 When the file on the default branch already holds the plan and no Side Pull Request is open, the Stage opens none and ends with `published`.
 A plan reaches the default branch only through a Pull Request, never through a direct push.
 
