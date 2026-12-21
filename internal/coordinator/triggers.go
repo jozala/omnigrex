@@ -364,16 +364,32 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 		}
 		return coordinator.newAttempt(ctx, reads, event, item, stage.Name(), subscription.set)
 	}
-	head, err := coordinator.queueHead(ctx, item, event.revision != "" || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
+	// A Stage that verifies a Change Proposal head and evaluates the
+	// trigger's, such as a github_checks Stage on the Change Proposal,
+	// evaluates the live head when its trigger carried none, such as a
+	// command, as a new Attempt does, and is refused without one. A Stage
+	// that uses the approved head instead, such as github_merge, needs no
+	// revision: its provider reads the head it evaluates (M7-Q25).
+	revision := event.revision
+	live := revision == "" && stage.Evaluated() && stage.OutcomesVerifyHead() && !stage.UsesApprovedHead()
+	head, err := coordinator.queueHead(ctx, item, revision != "" || live || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
 		return activation.State == repository.ActivationPending && activation.Revision != ""
 	}))
 	if err != nil {
 		return ignored, err
 	}
+	if live {
+		if head == "" {
+			return coordinator.refuse(ctx, event, item, integration.Refusal{
+				Reason: fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s` to evaluate.", stage.Name()),
+			})
+		}
+		revision = head
+	}
 	next := item.Clone()
 	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head, now: coordinator.config.Now()}
 	outcome := changed
-	if _, admitted := changing.request(stage, event.trigger(), event.revision, event.delivery, event.input, event.onChangeProposal); admitted {
+	if _, admitted := changing.request(stage, event.trigger(), revision, event.delivery, event.input, event.onChangeProposal); admitted {
 		changing.startNext()
 	} else {
 		// The refusal records the occurrence in the save that hands off, so

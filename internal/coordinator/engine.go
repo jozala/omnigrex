@@ -461,16 +461,16 @@ func (engine *engine) routed(stage string) bool {
 // the triggering event carries (Q10, Q15), unless the Stage evaluates no
 // Change Proposal, such as a github_checks Stage on the default branch,
 // whose provider reads the head it evaluates when its activation starts
-// (M7-Q66), or the trigger carried no Change Proposal head, such as a
-// command on the Issue that starts a github_merge Stage, whose provider
-// reads the Change Proposal it evaluates, or finds none and hands off
-// (M7-Q25).
+// (M7-Q66), or the Stage uses the Work Item's approved head instead of its
+// trigger's and the trigger carried none, such as a command on the Issue
+// that starts a github_merge Stage, whose provider reads the head it
+// merges, or finds none and hands off (M7-Q25).
 func (engine *engine) activate(stage definition.Stage, trigger, revision string) string {
 	attempt := engine.current()
 	id := activationIdentity(engine.item.ID, attempt.Number, len(attempt.Activations)+1)
 	if stage.Evaluated() {
 		checks := &repository.ChecksEvaluation{Head: revision, Started: engine.now, Deadline: engine.now}
-		if !stage.OutcomesVerifyHead() || revision == "" {
+		if !stage.OutcomesVerifyHead() || revision == "" && stage.UsesApprovedHead() {
 			checks.Head, checks.ProviderHead = "", true
 		}
 		attempt.Activations = append(attempt.Activations, repository.Activation{
