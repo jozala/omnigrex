@@ -35,5 +35,8 @@ Commit authorship decides nothing, since whoever creates a commit asserts its au
 Every other head hands off with `PUBLISH_REFUSED`, so a human recovers by closing the Side Pull Request and resuming, which publishes the plan anew from the default branch, or by merging it and then resuming, which finds the plan on the default branch and ends `published`.
 GitHub's "Update branch" merge commit is refused too, which the same recovery covers.
 
+2026-12-21: Mariusz decided during S7 delivery that the Side Pull Request branch is `omnigrex/publish/issue-<number>/<stage>` instead of `omnigrex/issue-<number>/publish-<stage>`, because git cannot hold the Change Proposal branch `omnigrex/issue-<number>` and a branch under it at once, so a Work Item with both a Change Proposal and a publish Stage could not create its Side Pull Request on GitHub.
+The marker operation `publish-<stage>` is unchanged.
+
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md).

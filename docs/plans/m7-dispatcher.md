@@ -397,6 +397,8 @@ Answer: "yes"
 
 Clause: `repository_publish` pushes to its own branch `omnigrex/issue-<N>/publish-<stage>` with its own marker and opens a side Pull Request that is never the Work Item's Change Proposal: CI gates, review and push triggers, the merge Stage, and the merged-Change-Proposal rule ignore it. With optional `merge: {method, deadline}`, it waits for the base branch's required checks and mergeability, merges only the head it pushed, and deletes the branch; without it, the Stage ends once the PR is open and a human merges it. Its one outcome `published` means merged with `merge` and opened without it; failed checks, a conflict, the deadline, or a refused merge hand off with the cause. A later activation adds a commit to its still-open side PR (never force-pushing) or opens a new one if the earlier was merged or closed; a comment on the Issue links each side PR. It uses the Developer App. `document:` accepts only Omnigrex-held plans. This amends M7-Q43. (Settles M7-Q51: the Definition decides when the plan is published by where it places the Stage.)
 
+Amended 2026-12-21 by Mariusz during S7 delivery: the side branch is `omnigrex/publish/issue-<N>/<stage>`, because git cannot hold the Change Proposal branch `omnigrex/issue-<N>` and `omnigrex/issue-<N>/publish-<stage>` at once.
+
 ### M7-Q55 The milestone template publishes the plan after `/omnigrex dispatch`
 
 Answer: "yes. I need good documentation for all these `/omnigrex` command in one place. Make sure this is planned somewhere to document it cleanly in one place."
@@ -719,7 +721,7 @@ publish_plan:
 
 - `document` is `plan`, the Work Item's own latest plan revision, or `pinned_plan`, its nearest pinned plan; only Omnigrex-held plans can be published (M7-Q43, Q54).
 - `path` and `message` take the fixed placeholders `{issue}`, `{source_issue}`, and `{revision}`; a path outside the repository or otherwise invalid hands off with the cause (M7-Q43).
-- The coordinator writes the plan text exactly as stored through the GitHub API with the Developer App, on the branch `omnigrex/issue-<N>/publish-<stage>`, and opens a Side Pull Request with its own marker (M7-Q43, Q54).
+- The coordinator writes the plan text exactly as stored through the GitHub API with the Developer App, on the branch `omnigrex/publish/issue-<N>/<stage>`, and opens a Side Pull Request with its own marker (M7-Q43, Q54, as amended during S7).
 - A Side Pull Request is never the Change Proposal: CI gates, review and push triggers, `github_merge`, and the rule that a merged Change Proposal stops the Work Item ignore it, and a Turn never adopts it (M7-Q54).
 - With `merge`, the Stage waits for the base branch's required checks and for mergeability within `deadline`, merges only the head it pushed, and deletes the branch; without it, the Stage ends when the Pull Request is open and a human merges it (M7-Q54).
   A base branch that requires approving reviews needs the bypass of section 3.7 (M7-Q74).

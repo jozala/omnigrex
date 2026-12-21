@@ -59,7 +59,7 @@ See the [CI gate reference](../reference/repository-configuration.md#ci-gate-git
 
 ## Side Pull Requests
 
-A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/issue-<number>/publish-<stage>`, and a comment on the Issue links it.
+A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/issue-<number>/<stage>`, and a comment on the Issue links it.
 A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, the [command reference](../reference/commands.md#work-item-collaboration-commands) says what `/omnigrex` commands and `omnigrex:run` on it do, and merging it closes no Issue and does not stop the Work Item.
 When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
 

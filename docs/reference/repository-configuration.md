@@ -742,7 +742,7 @@ A placeholder outside these three, a path that leaves the repository, such as an
 A `repository_publish` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
 
 The Stage writes the plan text exactly as Omnigrex holds it, without the deployment's credentials, as Omnigrex publishes Stage outputs by default.
-It writes with the Developer App through GitHub's contents API onto its own branch, `omnigrex/issue-<number>/publish-<stage>`, and opens the Side Pull Request from it onto the default branch with its own marker and without a closing reference, so merging it never closes the Issue.
+It writes with the Developer App through GitHub's contents API onto its own branch, `omnigrex/publish/issue-<number>/<stage>`, which git can hold beside the Work Item's Change Proposal branch `omnigrex/issue-<number>`, and opens the Side Pull Request from it onto the default branch with its own marker and without a closing reference, so merging it never closes the Issue.
 A comment on the Issue links each Side Pull Request.
 A later activation adds a commit to the Stage's Side Pull Request while it is still open, never force-pushing, and opens a new Side Pull Request when the earlier one was merged or closed.
 The branch is then deleted and created again from the default branch's head, which drops any commit pushed to it after the Side Pull Request closed, and also replaces a branch of the same name that someone created without a pull request.
