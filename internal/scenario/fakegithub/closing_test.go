@@ -103,3 +103,29 @@ func TestABehindHeadCanReadAsBlocked(t *testing.T) {
 		t.Errorf("projected Pull Requests = %+v, want #2 not merged", pulls)
 	}
 }
+
+// An App compares a branch with a commit from the commit history: a Pull
+// Request head that the default branch moved past is behind it.
+func TestAnAppComparesABranchWithACommit(t *testing.T) {
+	fixture := newFixture(t)
+	_, head := openPullRequest(fixture)
+	var comparison struct {
+		Status   string `json:"status"`
+		AheadBy  int    `json:"ahead_by"`
+		BehindBy int    `json:"behind_by"`
+	}
+	fixture.call(http.MethodGet, path("/compare/main..."+head), nil, &comparison)
+	if comparison.Status != "ahead" || comparison.AheadBy != 1 || comparison.BehindBy != 0 {
+		t.Errorf("comparison of main with the Pull Request head = %+v, want ahead by 1", comparison)
+	}
+	bob := fixture.fake.AddUser("bob", fakegithub.Write)
+	_, err := fixture.fake.CommitDefaultBranch(bob, map[string]string{"NEWS.md": "news\n"})
+	fixture.must(err)
+	fixture.call(http.MethodGet, path("/compare/main..."+head), nil, &comparison)
+	if comparison.Status != "diverged" || comparison.AheadBy != 1 || comparison.BehindBy != 1 {
+		t.Errorf("comparison after main moved = %+v, want diverged, ahead by 1 and behind by 1", comparison)
+	}
+	if status, _ := fixture.call(http.MethodGet, path("/compare/main...unknown"), nil, nil); status != http.StatusNotFound {
+		t.Errorf("comparison with an unknown commit = HTTP %d, want 404", status)
+	}
+}

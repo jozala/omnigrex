@@ -39,6 +39,9 @@ type GitHub interface {
 	// approved head and delete its head branch (M7-Q26).
 	MergePullRequest(ctx context.Context, credential, owner, repository string, pullRequest int, head, method string) (string, error)
 	DeleteBranch(ctx context.Context, credential, owner, repository, branch string) error
+	// CommitsBehind counts the commits of the head of the branch base that
+	// the commit head lacks, which a merge Stage reads before it merges.
+	CommitsBehind(ctx context.Context, credential, owner, repository, base, head string) (int, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core

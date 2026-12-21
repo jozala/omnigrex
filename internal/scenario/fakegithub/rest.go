@@ -232,6 +232,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return server.listStatuses(rest[1])
 	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodDelete:
 		return server.deleteBranchAsApp(call, strings.Join(rest[3:], "/"))
+	case len(rest) >= 2 && rest[0] == "compare" && get:
+		return server.compare(strings.Join(rest[1:], "/"))
 	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
 		object, found := server.gitCommit(rest[2])
 		if !found {

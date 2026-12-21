@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode"
@@ -36,6 +37,52 @@ func (server *Server) recordCommit(parent string, files map[string]string) strin
 	maps.Copy(snapshot, files)
 	server.commits[sha] = &commit{sha: sha, parent: parent, files: snapshot}
 	return sha
+}
+
+// compare answers GET /compare/{base}...{head} from the commit history:
+// each side is a branch or a commit, ahead_by counts the commits of head
+// that base lacks, and behind_by those of base that head lacks. Callers
+// hold the mutex.
+func (server *Server) compare(basehead string) (int, any, *apiError) {
+	base, head, found := strings.Cut(basehead, "...")
+	resolve := func(name string) string {
+		if sha, branch := server.branches[name]; branch {
+			return sha
+		}
+		if _, commit := server.commits[name]; commit {
+			return name
+		}
+		return ""
+	}
+	baseSHA, headSHA := resolve(base), resolve(head)
+	if !found || baseSHA == "" || headSHA == "" {
+		return 0, nil, failure(http.StatusNotFound, "Not Found")
+	}
+	ahead, behind := server.missing(headSHA, baseSHA), server.missing(baseSHA, headSHA)
+	status := "identical"
+	switch {
+	case ahead > 0 && behind > 0:
+		status = "diverged"
+	case ahead > 0:
+		status = "ahead"
+	case behind > 0:
+		status = "behind"
+	}
+	return ok(map[string]any{"status": status, "ahead_by": ahead, "behind_by": behind, "base_commit": map[string]any{"sha": baseSHA}})
+}
+
+// missing counts the commits of the history of from that the history of
+// other lacks. Callers hold the mutex.
+func (server *Server) missing(from, other string) int {
+	history := map[string]bool{}
+	for commit := server.commits[other]; commit != nil; commit = server.commits[commit.parent] {
+		history[commit.sha] = true
+	}
+	count := 0
+	for commit := server.commits[from]; commit != nil && !history[commit.sha]; commit = server.commits[commit.parent] {
+		count++
+	}
+	return count
 }
 
 // DefaultBranchHead returns the head commit of the default branch.

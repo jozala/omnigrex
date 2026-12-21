@@ -154,11 +154,28 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	case !*pullRequest.Mergeable:
 		return evaluation.decide(mergeOutcomeConflicted, fmt.Sprintf("%s at %s conflicts with %s: merge %s into %s and resolve the conflicts.",
 			number, approved, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef)))
-	case pullRequest.MergeableState == mergeableBehind:
-		// A policy that cannot be read is no reason to wait: the merge
-		// tries, and GitHub's answer decides (outOfDate).
+	}
+	// Behind is decided from the base branch and the approved head
+	// themselves, whatever mergeable_state says: GitHub may report blocked,
+	// or merge past a strict policy that a bypass covers. A behind head on a
+	// base that requires up-to-date branches, or whose policy cannot be
+	// read, is conflicted, since a needless resolution is safe and a merge
+	// of an untested behind head is not.
+	behind := pullRequest.MergeableState == mergeableBehind
+	if !behind {
+		commits, err := github.CommitsBehind(ctx, credential, target.Owner, target.Name, association.BaseRef, approved)
+		if err != nil {
+			return evaluation.wait(fmt.Sprintf("the comparison of %s with %s", number, Sanitize(association.BaseRef)), err)
+		}
+		behind = commits > 0
+	}
+	if behind {
 		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
-		if len(inventory.Failures) == 0 && inventory.UpToDate {
+		switch {
+		case len(inventory.Failures) > 0:
+			return evaluation.decide(mergeOutcomeConflicted, fmt.Sprintf("%s at %s is behind %s, whose branch policy could not be read to tell whether it requires branches to be up to date: merge %s into %s.",
+				number, approved, Sanitize(association.BaseRef), Sanitize(association.BaseRef), Sanitize(association.HeadRef)))
+		case inventory.UpToDate:
 			return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, approved, association))
 		}
 	}

@@ -2,16 +2,22 @@ package configurabletarget_test
 
 // M7 slice S5 (M7-Q25, Q26; design section 3.7): a merge that GitHub
 // refuses for now, or for a reason that the next read of the Change
-// Proposal explains, polls again instead of handing off.
+// Proposal explains, polls again instead of handing off, and a head behind
+// its base is decided from the comparison of the two, whatever GitHub's
+// mergeable_state says.
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
 // A Change Proposal that becomes unmergeable between the read that found it
@@ -124,25 +130,122 @@ func TestMergeStageDecidesConflictedForABehindHeadThatReadsAsBlocked(t *testing.
 	})
 }
 
-// A behind head whose base's branch policy cannot be read is no reason to
-// wait for the deadline: the merge Stage merges and GitHub decides, merging
-// it on a base that does not require up-to-date branches.
-func TestMergeStageMergesABehindHeadWhenThePolicyIsUnreadable(t *testing.T) {
+// conflictEndingMergeWorkflow is mergeWorkflow whose conflicted outcome
+// also completes the Attempt, so a scenario ends at the decision.
+var conflictEndingMergeWorkflow = strings.Replace(mergeWorkflow,
+	"      conflicted:\n        actions:\n", "      conflicted:\n        ends_attempt: true\n        actions:\n", 1)
+
+// moveDefaultBranch is a hook that commits to the default branch, so the
+// Change Proposal's head falls behind it.
+func moveDefaultBranch(run *scenario.Run, maintainer fakegithub.User) scriptedagent.Intent {
+	return scriptedagent.Hook(func(context.Context) error {
+		_, err := run.GitHub().CommitDefaultBranch(maintainer, map[string]string{"NEWS.md": "Widgets are coming.\n"})
+		return err
+	})
+}
+
+// wantConflictedWithoutMerge checks that the one merge activation decided
+// conflicted with a summary that contains summary, and that nothing merged.
+func wantConflictedWithoutMerge(t *testing.T, run *scenario.Run, read workItemReader, summary string) {
+	t.Helper()
+	wantNotMerged(t, run)
+	attempt := wantCompleted(t, run, read)
+	merge := activationsOf(attempt, "merge")
+	if len(merge) != 1 || merge[0].Outcome != "conflicted" || !strings.Contains(merge[0].OutcomeSummary, summary) {
+		t.Errorf("merge activations = %+v, want one conflicted whose summary contains %q", merge, summary)
+	}
+}
+
+// A head behind a base whose ruleset requires up-to-date branches reads as
+// blocked when the Developer App's bypass covers that whole ruleset in mode
+// always, and GitHub would merge it, which the fake models by merging a
+// blocked head; the merge Stage compares the base with the approved head
+// itself and decides conflicted without merging.
+func TestMergeStageDecidesConflictedForABlockedHeadBehindAStrictBase(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := mergeRun(t, target)
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(conflictEndingMergeWorkflow))
+		rule := fakegithub.RulesetRule{Type: "required_status_checks", RulesetID: 41, Required: []fakegithub.RequiredCheck{{Context: baseline.CheckName}}}
+		if err := run.GitHub().SetBranchRules("main", rule); err != nil {
+			t.Fatal(err)
+		}
+		if err := run.GitHub().RequireUpToDateBranches("main"); err != nil {
+			t.Fatal(err)
+		}
+		scriptProposal(run)
+		approveWith(run, moveDefaultBranch(run, maintainer), setMergeability(run, "blocked"))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		wantConflictedWithoutMerge(t, run, read, "which requires branches to be up to date")
+	})
+}
+
+// A behind head whose base's branch policy cannot be read is conflicted:
+// a needless resolution is safe, and a merge of an untested behind head
+// onto a base that may require up-to-date branches is not.
+func TestMergeStageDecidesConflictedForABehindHeadWhenThePolicyIsUnreadable(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(conflictEndingMergeWorkflow))
 		unreadable := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/branches/main", Status: http.StatusBadGateway, Times: -1})
 		scriptProposal(run)
-		approved := approveWith(run, setMergeability(run, "behind"))
+		approveWith(run, moveDefaultBranch(run, maintainer))
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
 
 		if unreadable() == 0 {
 			t.Error("the branch policy was never read, want its read to fail")
 		}
+		wantConflictedWithoutMerge(t, run, read, "could not be read")
+	})
+}
+
+// A head behind a base that does not require up-to-date branches merges,
+// although GitHub reports it clean.
+func TestMergeStageMergesAHeadBehindABaseWithoutTheRequirement(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		scriptProposal(run)
+		approved := approveWith(run, moveDefaultBranch(run, maintainer))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
 		wantMergedAt(t, run, *approved)
 		if outcomes := outcomesOf(wantCompleted(t, run, read), "merge"); !slices.Equal(outcomes, []string{"merged"}) {
 			t.Errorf("merge outcomes = %q, want one merged", outcomes)
 		}
+	})
+}
+
+// A comparison of the base with the approved head that fails for now
+// merges nothing and waits for the next poll, which merges.
+func TestMergeStageWaitsWhenTheComparisonFails(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		var hits func() int
+		scriptProposal(run)
+		approved := approveWith(run, scriptedagent.Hook(func(context.Context) error {
+			sha, _ := run.GitHub().Branch(branch)
+			hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/compare/main..." + sha, Status: http.StatusBadGateway, Times: 1})
+			return nil
+		}))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		if hits == nil || hits() != 1 {
+			t.Fatal("the comparison never failed, want one failed comparison")
+		}
+		wantNotMerged(t, run)
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s after the failed comparison, want the Attempt ACTIVE until the next poll", described(attempts))
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		wantMergedAt(t, run, *approved)
+		wantCompleted(t, run, read)
 	})
 }

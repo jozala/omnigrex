@@ -67,12 +67,45 @@ func (client *APIClient) DeleteBranch(ctx context.Context, installationToken, ow
 	if !validGitRefName(branch) {
 		return &ConfigurationError{Cause: ErrInvalidBranch}
 	}
+	path := fmt.Sprintf("/repos/%s/%s/git/refs/heads/%s", url.PathEscape(owner), url.PathEscape(repository), escapeRef(branch))
+	return client.doJSON(ctx, http.MethodDelete, path, installationToken, nil, nil)
+}
+
+// CommitsBehind returns how many commits of the head of the branch base
+// the commit head lacks: GitHub's behind_by of the comparison of base with
+// head, 0 when head contains every commit of base.
+func (client *APIClient) CommitsBehind(ctx context.Context, installationToken, owner, repository, base, head string) (int, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return 0, err
+	}
+	if !validGitRefName(base) {
+		return 0, &ConfigurationError{Cause: ErrInvalidBranch}
+	}
+	if !validCommitSHA(head) {
+		return 0, &ConfigurationError{Cause: ErrInvalidCommitSHA}
+	}
+	var comparison struct {
+		Status   string `json:"status"`
+		BehindBy *int   `json:"behind_by"`
+	}
+	path := fmt.Sprintf("/repos/%s/%s/compare/%s...%s", url.PathEscape(owner), url.PathEscape(repository), escapeRef(base), head)
+	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &comparison); err != nil {
+		return 0, err
+	}
+	if comparison.Status == "" || comparison.BehindBy == nil || *comparison.BehindBy < 0 {
+		return 0, fmt.Errorf("%w: comparison response is incomplete", ErrInvalidAPIResponse)
+	}
+	return *comparison.BehindBy, nil
+}
+
+// escapeRef escapes each slash-separated segment of a branch name for a
+// path.
+func escapeRef(branch string) string {
 	segments := strings.Split(branch, "/")
 	for index, segment := range segments {
 		segments[index] = url.PathEscape(segment)
 	}
-	path := fmt.Sprintf("/repos/%s/%s/git/refs/heads/%s", url.PathEscape(owner), url.PathEscape(repository), strings.Join(segments, "/"))
-	return client.doJSON(ctx, http.MethodDelete, path, installationToken, nil, nil)
+	return strings.Join(segments, "/")
 }
 
 // BranchMissing reports the error of a branch deletion that found no

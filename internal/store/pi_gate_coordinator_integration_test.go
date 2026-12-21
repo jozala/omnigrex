@@ -617,6 +617,10 @@ func (g *workflowQualificationGitHub) DeleteBranch(context.Context, string, stri
 	return errors.New("the Pi gate fake does not model branch deletion")
 }
 
+func (g *workflowQualificationGitHub) CommitsBehind(context.Context, string, string, string, string, string) (int, error) {
+	return 0, errors.New("the Pi gate fake does not model comparisons")
+}
+
 func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {
 	if credential != "developer-token" || int64(issue) != g.issueNumber {
 		return errors.New("wrong label authority or Issue")

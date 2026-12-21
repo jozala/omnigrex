@@ -204,3 +204,39 @@ func TestRequiredCIInventoryReportsUpToDateBranches(t *testing.T) {
 		})
 	}
 }
+
+// An App reads how many commits of a base branch's head a commit lacks from
+// GitHub's comparison of the two.
+func TestAPIClientReadsHowFarACommitIsBehindABranch(t *testing.T) {
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.EscapedPath() {
+		case "/repos/acme/widgets/compare/main..." + head:
+			_, _ = fmt.Fprint(writer, `{"status":"diverged","ahead_by":1,"behind_by":2}`)
+		case "/repos/acme/widgets/compare/release/1.x..." + head:
+			_, _ = fmt.Fprint(writer, `{"status":"ahead","ahead_by":1,"behind_by":0}`)
+		case "/repos/acme/widgets/compare/broken..." + head:
+			_, _ = fmt.Fprint(writer, `{"status":"ahead"}`)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatalf("NewAPIClient() error = %v", err)
+	}
+	ctx := context.Background()
+	if behind, err := client.CommitsBehind(ctx, "installation-token", "acme", "widgets", "main", head); err != nil || behind != 2 {
+		t.Errorf("CommitsBehind(main) = %d, %v, want 2", behind, err)
+	}
+	if behind, err := client.CommitsBehind(ctx, "installation-token", "acme", "widgets", "release/1.x", head); err != nil || behind != 0 {
+		t.Errorf("CommitsBehind(release/1.x) = %d, %v, want 0", behind, err)
+	}
+	if _, err := client.CommitsBehind(ctx, "installation-token", "acme", "widgets", "broken", head); err == nil {
+		t.Error("CommitsBehind of an incomplete comparison succeeded")
+	}
+	if _, err := client.CommitsBehind(ctx, "installation-token", "acme", "widgets", "main", "HEAD"); err == nil {
+		t.Error("CommitsBehind of a head that is no commit SHA succeeded")
+	}
+}
