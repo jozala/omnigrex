@@ -107,10 +107,11 @@ Any other label, such as `omnigrex:completed`, is the repository's own label, wh
 
 ## Other Definition rules
 
-No `omnigrex_event` action emits the built-in `workflow.started`.
-The Workflow's `on_handoff` hook emits no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
+No `omnigrex_event` action emits or sends the built-in `workflow.started` or `work_item.closed`.
+The Workflow's `on_handoff` hook emits no `omnigrex_event` within its Work Item, since an Attempt in Human Handoff activates no Stage; it may send one to the Source Work Item with `to: source`, as [Events to the Source Work Item](#events-to-the-source-work-item) describes.
 A Stage's `on_limit_exhausted` hook may emit one `omnigrex_event`, which routes the exhausted budget within the Work Item instead of handing it off, as [Routing an exhausted budget](#routing-an-exhausted-budget) describes.
-The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` either, since a cancelled Attempt activates no Stage.
+The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` within its Work Item either, since a cancelled Attempt activates no Stage; it too may send one with `to: source`.
+An outcome with `ends_attempt: true` starts no Stage of its own Work Item, so a Definition whose ending outcome emits an event that a Stage of the Workflow subscribes to is rejected with the advice to move `ends_attempt` to the last Stage; the outcome may send the event with `to: source` instead.
 An outcome of kind `blocked`, which a Developer, a Reviewer, a Planner, or a Dispatcher may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done`, which a Developer, a Reviewer, or a Dispatcher may declare, needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
 An outcome of kind `plan_published`, which only a Planner declares, needs the plan as its [Stage output](#outcome-guidance-and-published-output) and may end the Attempt or emit an event.
@@ -120,7 +121,7 @@ A `github_label_add`, `github_label_remove`, or `github_comment` action may set 
 Omnigrex resolves that Change Proposal when it queues the action, so every retry acts on the same Pull Request: the Work Item's recorded Change Proposal, or else the one open Pull Request of its branch that the Developer App opened with its marker.
 An action queued while the Work Item has none is skipped and logged: it never runs, uses no retry, and never moves the Work Item to Human Handoff, whatever its `ignore_failure`.
 The Issue's state indicators and every report stay on the Issue.
-An outcome of kind `needs_human_input` emits no `omnigrex_event`: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
+An outcome of kind `needs_human_input` emits no `omnigrex_event` within its Work Item, though it may send one with `to: source`, which goes when its activation starts waiting: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
 
 ## Started Work Items
@@ -178,6 +179,7 @@ As for `github_issue_create`, deleting or transferring the created Issue, or rem
 A call again with a key that an earlier call reserved, when the default branch no longer defines its Workflow, its Definitions are invalid, its `started_by` no longer admits the Source Work Item's Workflow, or one of its labels became one the call may not add, is refused as pending: the Issue may already exist, and Omnigrex binds an Issue that the earlier call created by itself, as described below, so the agent is told to call again with the same key once the reason is resolved, not to start the work under a new key.
 A closed Issue starts no work, as for a binding label: when the Issue of a Started Work Item is closed before Omnigrex binds it, Omnigrex records it as a closed Started Work Item of its Source Work Item and never binds it by itself, also when the Issue is reopened later.
 An Issue that was deleted or transferred before Omnigrex bound it, which GitHub answers with 404 or 410, is recorded the same way, with a warning in the coordinator log, though not at once, as described below.
+Either way the Source Work Item receives `work_item.closed`, as [Events to the Source Work Item](#events-to-the-source-work-item) describes.
 A closure while Omnigrex binds the Issue ends the new Work Item, since Omnigrex reads the Issue's state again once the Work Item exists.
 A call again with its key returns that Issue and starts nothing.
 A human who reopens the Issue starts it by removing its binding label and adding it again, without a `started_by` check, as for a dormant Started Work Item.
@@ -199,6 +201,55 @@ A call again with the same key ends the retirement before it creates anything, s
 Either way the binding uses the default branch's Definition of the Workflow at that time, without a `started_by` check, and a Started Work Item that cannot be bound now, such as one whose Workflow the default branch no longer defines or whose Issue GitHub fails to read, is tried again later with a growing delay of up to an hour.
 That delay restarts with the coordinator, and a restarted coordinator also needs two lookups again before it retires a key.
 A Started Work Item that keeps failing logs a warning on each try and never holds back the effects of other Work Items.
+
+### Events to the Source Work Item
+
+A Started Work Item reports to its Source Work Item through events; no event goes from a Source Work Item down to its Started Work Items.
+An `omnigrex_event` action with `to: source` sends its event to the Source Work Item instead of emitting it within its own Work Item:
+
+```yaml
+      implemented:
+        kind: done
+        ends_attempt: true
+        actions:
+          - omnigrex_event: slice.finished
+            to: source
+```
+
+`source` is the only value of `to`, and an action without it emits the event within its Work Item, as before.
+An agent Stage's outcome, including a `needs_human_input` outcome, a `github_checks` or `github_merge` outcome, `on_handoff`, and `on_cancel` may send events; `on_start` and `on_limit_exhausted` may not.
+An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and detail, and one sent by `on_cancel` says that the Issue was closed.
+The Work Item records the event with its outcome or hook and delivers it once to the Source Work Item's latest Attempt.
+The events of an outcome that ends the Attempt are delivered after the Attempt completed, so the Source Work Item sees it completed.
+A Human Handoff or the closure of the Issue never drops a delivery that is already queued.
+
+Omnigrex itself sends the built-in event `work_item.closed` to the Source Work Item whenever a Started Work Item's Issue closes, whatever its Attempt's state and whoever closed it: a human, or a merge that closed it through its Change Proposal.
+It also sends it when the Issue was closed, or is gone, before Omnigrex bound the Started Work Item, which then has no Work Item.
+
+A Stage of the Source Work Item's Workflow subscribes to these events with a trigger that sets `from: started`:
+
+```yaml
+  dispatch:
+    profile: dispatcher
+    inputs: [issue, {event: {optional: true}}]
+    max_activations_per_attempt: 10
+    triggers:
+      - omnigrex_event: workflow.started
+      - omnigrex_event: slice.finished
+        from: started
+      - omnigrex_event: work_item.closed
+        from: started
+```
+
+A trigger with `from: started` matches only events that a Started Work Item sent, and a trigger without it matches only events of its own Work Item, so the two with the same name are separate subscriptions; at most one Stage holds each.
+The receiving Stage must be of a budgeted kind, such as an agent Stage, whose `max_activations_per_attempt` bounds how often its Started Work Items wake it, so a `github_checks` Stage cannot subscribe.
+It may take the `event` input, which names the sender's Issue, Workflow, and Stage, and never the `change_proposal` input, since the event carries no head of the Source Work Item's Change Proposal.
+Validation, which covers every Definition of the default branch at once, requires a Workflow whose `started_by` admits the subscribing Workflow to send each subscribed event with `to: source`, except `work_item.closed`; a Workflow may send an event that nothing subscribes to.
+
+The subscribing Stage is the one in the Source Work Item's current Attempt's Definition snapshot.
+While that Attempt is active, running, idle, or waiting for an answer, the event requests the Stage like any `omnigrex_event`: a newer request replaces the queued one, and the Stage's budget applies, with its `on_limit_exhausted` routing or the Human Handoff that follows an exhausted budget.
+While the Attempt is in Human Handoff, completed, completing, or cancelled, the event is recorded and logged and starts nothing, since events never start an Attempt; a human trigger with `reactivates`, such as a `/omnigrex dispatch` command, wakes a completed Source Work Item.
+An event that no Stage subscribes to, and an event of a Work Item that no Dispatcher started, such as one a human bound, are recorded and logged and start nothing.
 
 ## Outcome guidance and published output
 
@@ -293,7 +344,7 @@ inputs:
 | --- | --- | --- |
 | `issue` | The Issue's title and author, the author's kind when it is not a human, its whole body, whether Omnigrex last wrote the body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
-| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line, or, for an event that routes an exhausted budget, why the budget refused the activation | An `omnigrex_event` trigger |
+| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line, or, for an event that routes an exhausted budget, why the budget refused the activation; for an event from a Started Work Item, also its Issue and Workflow, or why a hook or a closure sent it | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
 | `review` | The triggering review's body by its reviewer and its inline comments, each with its file and line, at most 16000 characters together | A `github_pull_request_review` trigger |
 
@@ -328,7 +379,7 @@ A trigger has exactly one kind member and, for a human trigger, the optional mod
 
 | Kind | Value | Fires when |
 | --- | --- | --- |
-| `omnigrex_event` | An event name | An outcome or `on_start` action emits the event, or the Attempt starts for `workflow.started` |
+| `omnigrex_event` | An event name | An outcome or `on_start` action emits the event, or the Attempt starts for `workflow.started`; with `from: started`, a Started Work Item sends the event to this Work Item |
 | `github_label` | A label name | An actor adds the label to the Work Item's Issue, or with `on: change_proposal` to its current Change Proposal |
 | `github_command` | A command name | An actor posts a new comment on the Work Item's Issue, or with `on: change_proposal` on its current Change Proposal, whose first nonblank line is exactly the words `/omnigrex <name>`, with any number of spaces between them |
 | `github_pull_request_review` | `approved` or `changes_requested` | An actor submits a native review in that state on the Work Item's Change Proposal |
@@ -352,7 +403,7 @@ Omnigrex reads the actor's repository `role_name`, and a custom repository role 
 An event that an actor below the policy causes is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
 `reactivates` names the finished Attempt states from which the trigger starts a new Attempt at its Stage, as [Resume and reactivation](#resume-and-reactivation) describes: a non-empty list of unique states, `completed` and `human_handoff`, or `true` for both.
 `false`, the default, reactivates from neither.
-`omnigrex_event` triggers take no modifier.
+`omnigrex_event` triggers take no modifier but `from: started`, which [Events to the Source Work Item](#events-to-the-source-work-item) describes.
 `on` is where the label or command is made: `issue`, the default, or `change_proposal`, the Work Item's current Change Proposal.
 
 A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence.
