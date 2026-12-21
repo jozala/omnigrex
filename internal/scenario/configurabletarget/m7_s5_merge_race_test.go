@@ -134,9 +134,16 @@ func TestMergeStageDecidesConflictedForABehindHeadThatReadsAsBlocked(t *testing.
 }
 
 // conflictEndingMergeWorkflow is mergeWorkflow whose conflicted outcome
-// also completes the Attempt, so a scenario ends at the decision.
-var conflictEndingMergeWorkflow = strings.Replace(mergeWorkflow,
-	"      conflicted:\n        actions:\n", "      conflicted:\n        ends_attempt: true\n        actions:\n", 1)
+// completes the Attempt instead of starting resolve_conflict, so a
+// scenario ends at the decision: an ending outcome starts no Stage of its
+// Work Item (M7-Q38).
+// Without the event, resolve_conflict and the review trigger of its
+// fix.published go too.
+var conflictEndingMergeWorkflow = strings.NewReplacer(
+	"      conflicted:\n        actions:\n          - omnigrex_event: merge.conflicted\n", "      conflicted:\n        ends_attempt: true\n",
+	"      - omnigrex_event: fix.published\n", "",
+	mergeWorkflow[strings.Index(mergeWorkflow, "  resolve_conflict:\n"):], "",
+).Replace(mergeWorkflow)
 
 // moveDefaultBranch is a hook that commits to the default branch, so the
 // Change Proposal's head falls behind it.
