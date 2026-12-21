@@ -244,8 +244,11 @@ func retryable(err error) bool {
 
 // mergeRaces are the messages of GitHub's 405 refusals of a merge that a
 // later read may explain: the Pull Request became unmergeable after the
-// read that found it mergeable, or its base branch moved during the merge.
-var mergeRaces = []string{"not mergeable", "base branch was modified"}
+// read that found it mergeable, its base branch moved during the merge, or
+// another merge of it is in progress and may land. A refusal that persists,
+// such as "not mergeable" while mergeable keeps reading true, polls until
+// the deadline hands off with MERGE_TIMED_OUT.
+var mergeRaces = []string{"not mergeable", "base branch was modified", "merge already in progress"}
 
 // raced reports a 405 refusal of a merge that a later read may explain
 // (mergeRaces): the next poll reads the mergeability again and decides

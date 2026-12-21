@@ -249,3 +249,55 @@ func TestMergeStageWaitsWhenTheComparisonFails(t *testing.T) {
 		wantCompleted(t, run, read)
 	})
 }
+
+// A merge that GitHub refuses because another merge of the Pull Request is
+// in progress, which may land, waits for the next poll instead of handing
+// off, and that poll merges.
+func TestMergeStageWaitsForAMergeAlreadyInProgress(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		hits := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusMethodNotAllowed, Message: "Merge already in progress", Times: 1})
+		scriptProposal(run)
+		approved := approveWith(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		if hits() != 1 {
+			t.Fatalf("refused merge tries = %d, want one", hits())
+		}
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s after the refusal, want the Attempt ACTIVE until the next poll", described(attempts))
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		wantMergedAt(t, run, *approved)
+		wantCompleted(t, run, read)
+	})
+}
+
+// A merge that GitHub keeps refusing as not mergeable while it reports the
+// Pull Request mergeable polls until the deadline, which hands off with
+// MERGE_TIMED_OUT naming the merge.
+func TestMergeStageTimesOutAMergeThatStaysNotMergeable(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		hits := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusMethodNotAllowed, Message: "Pull Request is not mergeable", Times: -1})
+		scriptProposal(run)
+		approveWith(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		for range 3 {
+			run.AdvanceClock(mergeDeadline / 2)
+			run.Step()
+		}
+
+		if hits() < 2 {
+			t.Errorf("refused merge tries = %d, want the merge tried again", hits())
+		}
+		wantNotMerged(t, run)
+		wantMergeHandoff(t, run, read, repository.HandoffMergeTimedOut, "the merge of Pull Request #2")
+	})
+}
