@@ -141,33 +141,43 @@ started_by:
 | `workflow: <name>` | The Work Items that a Dispatcher of the Workflow `<name>` starts, at most `max_per_source`, from 1 to 1000, from one Source Work Item across all its Attempts |
 
 Without `started_by`, only a human's binding label starts the Workflow.
-Without `github_label`, a human's binding label is rejected with the reason, both on a new Issue and on a dormant Work Item, except that re-adding the binding label of the Workflow that a Dispatcher started a dormant Started Work Item into restarts it, since it was admitted when it was created.
-A human who rebinds a dormant Started Work Item to another Workflow keeps its link to its Source Work Item, and that Workflow admits the binding like any human binding.
+Without `github_label`, a human's binding label is rejected with the reason, both on a new Issue and on a dormant Work Item, except that adding the binding label of the Workflow that a Dispatcher started a dormant Started Work Item into restarts it, since it was admitted when it was created, also when the Work Item was rebound to another Workflow since.
+A human who rebinds a dormant Started Work Item to any other Workflow keeps its link to its Source Work Item, and that Workflow admits the binding like any human binding.
 `started_by`, when present, must list at least one entry.
 A `workflow` entry needs `max_per_source`, names a Workflow at most once, and must name a Workflow that the default branch defines, or the Definitions are invalid: doctor fails and binding is rejected.
-Re-adding the binding label of its own Workflow, `omnigrex:run`, and a reactivating trigger restart a Started Work Item without a `started_by` check, as the [resume and reactivation](#resume-and-reactivation) rules describe.
+The binding label of the Workflow that a Dispatcher started the Work Item into, `omnigrex:run`, and a reactivating trigger restart a dormant Started Work Item without a `started_by` check, as the [resume and reactivation](#resume-and-reactivation) rules describe.
 
 `create_work_item` takes these arguments besides its `operation_id`:
 
 | Argument | Contract |
 | --- | --- |
-| `key` | Required, 1 to 64 characters, letters, digits, `_`, `.`, `:`, and `-`, starting with a letter or digit: the work's name within the Source Work Item, such as `S3` |
+| `key` | Required, 1 to 64 characters, ASCII letters and digits, `_`, `.`, `:`, and `-`, starting with an ASCII letter or digit: the work's name within the Source Work Item, such as `S3` |
 | `workflow` | Required: the Workflow to start |
 | `title` | Required, 1 to 256 characters: the new Issue's title |
 | `body` | Required: the new Issue's description, Markdown of at most 60,000 bytes of UTF-8 |
 | `labels` | Optional, at most 20 distinct labels of 1 to 50 characters |
 
 Before it creates anything, the call is checked against the default branch and refused with the reason when the Definitions are invalid, the Workflow is missing, its `started_by` does not admit the Source Work Item's Workflow, the Source Work Item already started `max_per_source` Work Items into it, a label is one that Omnigrex owns or an indicator of its Definition, or the body would not fit in the new Issue.
-The same key with the same Workflow, title, body, and labels returns the Started Work Item that the key already names, and with any of them changed the call is refused.
+The same key with the same Workflow, title, body, and labels returns the Started Work Item that the key already names, and with any of them changed the call is refused; labels compare without regard to case or order, and omitted labels are the same as an empty list.
+A call again of a key that an earlier call reserved finishes what that call was admitted for, without counting against `max_per_source` again.
+Until its Issue is recorded, though, the call is checked again, `started_by` included, so a Workflow that no longer admits the Source Work Item's Workflow refuses it as pending, as described below; once its Issue is recorded, the call binds it without any check.
 The new Issue is created through the Developer App with a "Started from #N" line that names the Source Work Item's Issue, the body rendered like a [Stage output](#outcome-guidance-and-published-output), so a mention stays live only for the human participants of the Source Work Item's Issue and nothing is cut, and a hidden Omnigrex marker of the Source Work Item and the key.
-Omnigrex leaves out of the title and body the credentials of the Dispatcher's Turn, as it does for any published output.
+Omnigrex leaves out of the title and body the credentials of the Dispatcher's Turn, as it does for any published output, and records the title without them on the link, so a refusal that names the key's Work Item never repeats a credential.
 It carries the labels and the Workflow's binding label, which shows the binding, and the Source Work Item's Issue gets a comment that links it.
 Since Omnigrex opens the Issue through the Developer App, the [`issue` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
 Omnigrex records the link of the Started Work Item to its Source Work Item and binds it directly at the default-branch commit it checked, starting its first Attempt at the Stage of `workflow.started`; the label event that the binding label causes binds nothing, since Omnigrex ignores the events it causes.
 A Work Item has at most one Source Work Item, and the link never changes.
 A call that fails after its checks, such as on a GitHub failure, may leave the Work Item partly created: calling again with the same key and content finds the Issue by its marker and the Developer App as author, as a `github_issue_create` retry does, and finishes the binding.
-That lookup is as reliable as GitHub's Issue search: an Issue whose marker was edited away, or that GitHub has not yet indexed, is not found, and the call then creates another Issue.
-A call again with a key that an earlier call reserved, when the default branch no longer defines its Workflow, its Definitions are invalid, or one of its labels became one the call may not add, is refused as pending: the Issue may already exist, so the agent is told to call again with the same key once the reason is resolved, not to start the work under a new key.
+The lookup reads the repository's Issues newest first, back to an hour before the key was reserved, and never uses GitHub search.
+As for `github_issue_create`, deleting or transferring the created Issue, or removing its marker, before the lookup can lead to a second Issue, and so can a coordinator clock more than an hour ahead of GitHub's.
+A call again with a key that an earlier call reserved, when the default branch no longer defines its Workflow, its Definitions are invalid, its `started_by` no longer admits the Source Work Item's Workflow, or one of its labels became one the call may not add, is refused as pending: the Issue may already exist, so the agent is told to call again with the same key once the reason is resolved, not to start the work under a new key.
+
+Omnigrex binds every Issue that a call created without a further call, since nothing guarantees that the agent calls again.
+After every consumed Turn result, and once a minute, the effect worker looks for Started Work Items that their call left unbound.
+A link that records its Issue is bound directly.
+A key whose Issue is not recorded is looked up only once its call can no longer be running, after the MCP gateway's mutation operation timeout (`OMNIGREX_MCP_MUTATION_OPERATION_TIMEOUT`, two hours by default) and 15 more minutes: the lookup finds the Issue by its marker, as above, and never creates one.
+When it finds the Issue, Omnigrex links it from the Source Work Item's Issue, if that comment is missing, records it, and binds it; when it finds none, the key stays reserved for a call again with the same key, and a warning is logged.
+Either way the binding uses the default branch's Definition of the Workflow at that time, without a `started_by` check, and a Started Work Item that cannot be bound now, such as one whose Workflow the default branch no longer defines, is tried again later with a growing delay of up to an hour.
 
 ## Outcome guidance and published output
 
@@ -389,7 +399,7 @@ When the default branch has no valid Definition of the Work Item's Workflow, a t
 A review or push whose revision is no longer the Change Proposal's head starts no Attempt.
 A Work Item whose Issue was closed and then reopened is dormant, and three triggers start its next Attempt in the same way, each of which ends the dormancy:
 
-- adding the Workflow's binding label `omnigrex:workflow:<name>` again starts the Stage of `workflow.started`, and adding the binding label of another Workflow binds the Work Item to that Workflow and starts its Stage of `workflow.started`, when that Workflow's [`started_by`](#started-work-items) admits a human binding;
+- adding the Workflow's binding label `omnigrex:workflow:<name>` again starts the Stage of `workflow.started`, and adding the binding label of another Workflow binds the Work Item to that Workflow and starts its Stage of `workflow.started`, when that Workflow's [`started_by`](#started-work-items) admits a human binding or a Dispatcher started the Work Item into it;
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
 - a trigger with `reactivates` starts its own Stage.
 
@@ -398,7 +408,7 @@ The binding label stays on the Issue, so its comment says to reopen the Issue, t
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
 The next retires the question rounds of the earlier Attempts, so an answer to an earlier question, or an `/omnigrex amend` of such an answer, reaches no Turn of the new Attempt.
 The closure ends the Work Item's Workflow, so the binding label of another Workflow is accepted only on a dormant Work Item; while the Work Item is bound and not dormant, it is rejected and reported.
-Re-adding the binding label of a dormant Started Work Item's own Workflow restarts it without a `started_by` check, while a rebind to another Workflow needs that Workflow's `started_by` to admit a human binding, and the Started Work Item keeps its link to its Source Work Item either way.
+The binding label of the Workflow that a Dispatcher started a dormant Started Work Item into restarts it without a `started_by` check, also after a rebind to another Workflow, while a binding of any other Workflow needs that Workflow's `started_by` to admit a human binding, and the Started Work Item keeps its link to its Source Work Item either way.
 A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
