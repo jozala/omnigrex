@@ -14,7 +14,7 @@ package configurabletarget_test
 //     the fixed placeholders {issue}, {source_issue}, and {revision}, and
 //     with message, through the GitHub API with the Developer App (M7-Q43,
 //     Q54).
-//   - It pushes to its own branch omnigrex/issue-<N>/publish-<stage>, with
+//   - It pushes to its own branch omnigrex/publish/issue-<N>/<stage>, with
 //     its own marker, and opens a Side Pull Request that is never the Work
 //     Item's Change Proposal: CI gates, review and push triggers, the merge
 //     Stage, and the merged-Change-Proposal rule ignore it, and a Turn never
@@ -72,7 +72,7 @@ const (
 	// sideBranch the branch of its Side Pull Requests on the Issue #1
 	// (M7-Q54).
 	publishStage = "publish_plan"
-	sideBranch   = "omnigrex/issue-1/publish-" + publishStage
+	sideBranch   = "omnigrex/publish/issue-1/" + publishStage
 	// publishedPath is the path the Stage writes the plan of #1 to.
 	publishedPath = "docs/plans/milestone-1.md"
 
