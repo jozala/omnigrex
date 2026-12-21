@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -15,9 +14,11 @@ import (
 // deliverToSource runs the delivery effect of an event that the Work Item
 // item sends to its Source Work Item (engine.deliver, M7-Q24, Q78): the
 // event, with its sender named, is received on the source's latest Attempt
-// in the source's own write, exactly once by its ID (receive). The payload
-// of an event that on_handoff sends carries the Human Handoff's detail
-// without the deployment's credentials (LL3). A Work Item that no
+// in the source's own write, exactly once by its ID (receive), with the
+// sender's Stage: the Stage of the outcome, or of the activation that its
+// hook ran on, and none for work_item.closed. The payload of an event that
+// on_handoff sends carries the Human Handoff's cause and its detail without
+// the deployment's credentials (LL3). A Work Item that no
 // Dispatcher started has no source: its event is recorded and logged and
 // starts nothing (M7-Q24).
 func (coordinator *Coordinator) deliverToSource(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
@@ -42,7 +43,11 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 		}
 	}
 	if effectList(effect) == listOnHandoff {
-		payload.Reason = coordinator.redactedHandoffDetail(item.Attempts[sent.Attempt-1])
+		attempt := item.Attempts[sent.Attempt-1]
+		if attempt.Handoff != nil {
+			payload.Cause = string(attempt.Handoff.Cause)
+		}
+		payload.Reason = coordinator.redactedHandoffDetail(attempt)
 	}
 	name, err := coordinator.config.Provider.NameSubject(item.Subject)
 	if err != nil {
@@ -50,9 +55,8 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 	}
 	payload.Sender = &eventSender{Name: name, Workflow: item.Workflow}
 	stage := sent.SourceStage
-	if effectList(effect) != listOutcome && !strings.HasPrefix(effectList(effect), strings.TrimSuffix(listWait, "%d")) {
-		// Only an outcome comes from its Stage; a hook's event or the
-		// closure's comes from the Work Item.
+	if sent.Name == definition.EventWorkItemClosed {
+		// The closure comes from the Work Item, not from a Stage of it.
 		stage = ""
 	}
 	return coordinator.receive(ctx, link.Source, repository.Event{
@@ -77,18 +81,40 @@ func (coordinator *Coordinator) deliverClosedStart(ctx context.Context, link rep
 }
 
 // closeStarted settles CLOSED the link of a Started Work Item whose subject
-// was closed, or is gone, before its binding, once work_item.closed reached
-// its source (M7-Q78), and returns the link. A failed delivery is logged
-// and leaves the link unsettled, so the effect worker, which finishes every
-// unsettled link (completeStarted), reads the subject again and delivers
-// the event before it settles the link.
+// was closed, or is gone, before its binding, which records the closure,
+// and then reports it to its source (reportClosed, M7-Q78), and returns the
+// link. A link that a concurrent binding settled otherwise reports nothing:
+// its Work Item's own closure sends the event.
 func (coordinator *Coordinator) closeStarted(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
+	closed := coordinator.settleStarted(ctx, link, repository.StartClosed)
+	if closed.Settled != repository.StartClosed {
+		return closed
+	}
+	return coordinator.reportClosed(ctx, closed)
+}
+
+// reportClosed delivers work_item.closed of a CLOSED link that has not
+// reported its closure to its source and records the report. A failure is
+// logged and leaves the link unreported, so the effect worker, which
+// finishes every unreported CLOSED link (completeStarted), delivers the
+// event again, without reading the subject: the CLOSED settlement already
+// recorded the closure, so a subject reopened meanwhile changes nothing.
+func (coordinator *Coordinator) reportClosed(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
+	if link.Settled != repository.StartClosed || link.Reported {
+		return link
+	}
 	if err := coordinator.deliverClosedStart(ctx, link); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the closure of a Started Work Item that was never bound did not reach its Source Work Item; the effect worker delivers it",
 			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "name", definition.EventWorkItemClosed, "error", err)
 		return link
 	}
-	return coordinator.settleStarted(ctx, link, repository.StartClosed)
+	reported, err := coordinator.config.Repositories.StartedWorkItems.Report(ctx, link.Source, link.Key)
+	if err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the report of a closed Started Work Item was not recorded; the effect worker records it",
+			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "error", err)
+		return link
+	}
+	return reported
 }
 
 // receivedEvent is the ID of the event sent, whose ID is event, that the

@@ -277,6 +277,7 @@ func (engine *engine) startNext() {
 // exhausted budget carries only the reason, the detail that a Human Handoff
 // would have recorded (M7-Q39), and so does an event that a hook sends to
 // the Source Work Item, or the built-in work_item.closed (M7-Q24, Q78).
+// An event that on_handoff sends also carries the Human Handoff's Cause.
 // Sender names the Started Work Item of an event that it sent to this Work
 // Item, its Source Work Item (M7-Q24).
 type eventPayload struct {
@@ -284,6 +285,7 @@ type eventPayload struct {
 	Summary string       `json:"summary,omitempty"`
 	Output  string       `json:"output,omitempty"`
 	Reason  string       `json:"reason,omitempty"`
+	Cause   string       `json:"cause,omitempty"`
 	Sender  *eventSender `json:"sender,omitempty"`
 }
 
@@ -668,9 +670,10 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		engine.enqueueAction(activation.ID, listOutcome, position, action)
 	}
 	// The events sent to the source of an outcome that ends the Attempt are
-	// delivered once the Attempt completed, so the source reads the
-	// Attempt completed when the event wakes it; any other outcome's are
-	// delivered in their actions' order, as its change already shows.
+	// delivered after the Attempt's completion, so the source reads the
+	// Attempt completed when the event wakes it unless an action failed
+	// for good first; any other outcome's are delivered after the outcome's
+	// other actions, as its change already shows.
 	if !declaration.EndsAttempt {
 		for _, event := range sent {
 			engine.deliver(event)

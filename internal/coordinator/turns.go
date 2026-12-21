@@ -1146,6 +1146,13 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 			switch {
 			case payload.Outcome != "":
 				fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+			case payload.Cause != "":
+				// The event that a Started Work Item's on_handoff sent
+				// (M7-Q24, Q39).
+				fmt.Fprintf(&event, ", after a Human Handoff with the cause %s", payload.Cause)
+				if payload.Reason != "" {
+					fmt.Fprintf(&event, ", because %s", strings.TrimSuffix(payload.Reason, "."))
+				}
 			case payload.Reason != "":
 				// The event that routed an exhausted budget (M7-Q39), or
 				// that a Started Work Item's hook or closure sent (M7-Q24,

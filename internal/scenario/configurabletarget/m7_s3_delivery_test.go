@@ -2,21 +2,26 @@ package configurabletarget_test
 
 // M7 slice S3 (M7-Q78; design section 3.5), below the closure scenarios of
 // m7_s3_closure_test.go: a Started Work Item whose Issue closed before its
-// binding has no Work Item, so the settlement of its link delivers
-// work_item.closed to the source itself. The create_work_item call cut off
-// before the binding leaves the Dispatcher's Turn recovering, which the
-// memory target cannot reconcile, so these tests read the source's record
-// of the event rather than wait for its next Turn.
+// binding has no Work Item, so its link records the closure, settled
+// CLOSED, and then reports work_item.closed to the source itself. In the
+// first two tests the create_work_item call is cut off before the binding,
+// which leaves the Dispatcher's Turn recovering, which the memory target
+// cannot reconcile, so they read the source's record of the event rather
+// than wait for its next Turn.
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -73,8 +78,8 @@ func closedBeforeBinding(t *testing.T, wrap func(repository.WorkItems) repositor
 func wantClosedReceived(t *testing.T, repositories repository.Repositories, links *recordedLinks) {
 	t.Helper()
 	link, err := links.link(t, "S1")
-	if err != nil || link.Settled != repository.StartClosed {
-		t.Fatalf("the link of S1 = (%+v, %v), want it CLOSED", link, err)
+	if err != nil || link.Settled != repository.StartClosed || !link.Reported {
+		t.Fatalf("the link of S1 = (%+v, %v), want it CLOSED and reported", link, err)
 	}
 	source, err := repositories.WorkItems.Get(t.Context(), link.Source)
 	if err != nil {
@@ -96,16 +101,111 @@ func wantClosedReceived(t *testing.T, repositories repository.Repositories, link
 	}
 }
 
+// receivedFault fails the first write that records an event from a
+// Started Work Item on its source, as a database that fails once does, and
+// counts the writes it failed.
+type receivedFault struct {
+	mutex  sync.Mutex
+	failed int
+}
+
+func received(item repository.WorkItem) int {
+	count := 0
+	for _, event := range item.Events {
+		if event.Sender != "" {
+			count++
+		}
+	}
+	return count
+}
+
+func (fault *receivedFault) fail(stored, next repository.WorkItem) error {
+	if received(next) <= received(stored) {
+		return nil
+	}
+	fault.mutex.Lock()
+	defer fault.mutex.Unlock()
+	fault.failed++
+	if fault.failed == 1 {
+		return errors.New("save Work Item: the database is unavailable")
+	}
+	return nil
+}
+
+// faultySaves fails the writes of Work Items that fault fails.
+type faultySaves struct {
+	repository.WorkItems
+	fault func(stored, next repository.WorkItem) error
+}
+
+func (items faultySaves) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	stored, err := items.WorkItems.Get(ctx, item.ID)
+	if err != nil {
+		return repository.WorkItem{}, err
+	}
+	if err := items.fault(stored, item); err != nil {
+		return repository.WorkItem{}, err
+	}
+	return items.WorkItems.Save(ctx, item)
+}
+
+// closedFailedAndReopened runs the S3 milestone whose Started Work Item's
+// Issue a human closes just before the call reads it for the binding, so
+// the call settles its link CLOSED, the first delivery of work_item.closed
+// fails, and the human reopens the Issue before the Dispatcher's Turn
+// ends. The closure was recorded, so the effect worker delivers the event
+// without binding the reopened Issue (M7-Q78).
+func closedFailedAndReopened(t *testing.T, target newTarget, link func(*testing.T) (repository.StartedWorkItem, error), fault *receivedFault) {
+	t.Helper()
+	run, maintainer, source := m7Run(t, target, closedFiles())
+	started := source + 1
+	run.Script(dispatcher,
+		scriptedagent.Hook(func(context.Context) error {
+			run.GitHub().BeforeCall(http.MethodGet, issuesPath+"/"+strconv.Itoa(started), func() { run.CloseIssue(maintainer, started) })
+			return nil
+		}),
+		createSlice(),
+		scriptedagent.Hook(func(context.Context) error {
+			run.ReopenIssue(maintainer, started)
+			return nil
+		}),
+		scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Script(dispatcher, scriptedagent.Finish("dispatched", wokenSum))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	startMilestone(t, run, maintainer, source)
+	settleForADay(run)
+
+	if fault.failed == 0 {
+		t.Fatal("no delivery failed: the scenario tests nothing")
+	}
+	dispatch := fmt.Sprintf("dispatch DISPATCHER #%d", source)
+	wantIssueAdmissions(t, run, dispatch, dispatch)
+	wantSourceWoken(t, run, source, workItemClosed, started, "slice")
+	if got, err := link(t); err != nil || got.Settled != repository.StartClosed || !got.Reported {
+		t.Fatalf("the link of S1 = (%+v, %v), want it CLOSED and reported", got, err)
+	}
+}
+
+func TestAClosureRecordedBeforeAFailedDeliveryStillReachesTheSource(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	fault := &receivedFault{}
+	repositories.WorkItems = faultySaves{WorkItems: repositories.WorkItems, fault: fault.fail}
+	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	closedFailedAndReopened(t, observingMemory(repositories, &intake), func(t *testing.T) (repository.StartedWorkItem, error) { return links.link(t, "S1") }, fault)
+}
+
 func TestSettlingAClosedStartedWorkItemDeliversWorkItemClosed(t *testing.T) {
 	t.Parallel()
 	repositories, links, _ := closedBeforeBinding(t, func(items repository.WorkItems) repository.WorkItems { return items })
 	wantClosedReceived(t, repositories, links)
 }
 
-// A delivery that fails leaves the link unsettled with a warning, and the
-// effect worker reads the Issue again and delivers the event once before
-// it settles the link.
-func TestAFailedClosedDeliveryIsRetriedBeforeTheLinkSettles(t *testing.T) {
+// A delivery that fails leaves the CLOSED link unreported with a warning,
+// and the effect worker delivers the event once and then reports it.
+func TestAFailedClosedDeliveryIsRetriedUntilItIsReported(t *testing.T) {
 	t.Parallel()
 	var failing *failedDeliveries
 	repositories, links, intake := closedBeforeBinding(t, func(items repository.WorkItems) repository.WorkItems {

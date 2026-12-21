@@ -236,8 +236,8 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 // only settled. Its effects run with the effect worker, as those of any
 // Work Item that a change left due. Its subject's state is read first, as
 // a binding reads it: a closed subject starts no work (Q12), so the
-// Started Work Item of a closed subject is never bound but settled CLOSED
-// once work_item.closed reached its source (closeStarted, M7-Q78), which the
+// Started Work Item of a closed subject is never bound but settled CLOSED,
+// and work_item.closed then reported to its source (closeStarted, M7-Q78), which the
 // coordinator never binds later, and stays a closed Started Work Item of
 // its source; a human's binding label starts it once its subject is
 // reopened (restartsStarted). A subject that the provider reports as
