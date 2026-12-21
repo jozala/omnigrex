@@ -10,6 +10,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -32,9 +33,10 @@ func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 // github: complete_stage, through which every Turn declares its Stage
 // outcome (Q5) and which observes the Change Proposal evidence through
 // github, create_work_item, through which a Dispatcher starts Work Items
-// (M7-Q13), get_plan, through which every Role reads its Work Item's plans
-// and the Pinned plans it was started under (M7-Q34, Q42), and the
-// clarification group, through which a Stage asks a human
+// (M7-Q13), list_work_items, through which it reads their state (M7-Q28),
+// get_plan, through which every Role reads its Work Item's plans and the
+// Pinned plans it was started under (M7-Q34, Q42), and the clarification
+// group, through which a Stage asks a human
 // on the Work Item's Issue, reads what was asked and answered, assesses the
 // delivered answers, and resolves its rounds (decision 0055). The
 // clarification group publishes on GitHub through github, and its Turn
@@ -55,11 +57,15 @@ func Tools(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if err != nil {
 		return nil, err
 	}
+	list, err := listworkitems.New(stageEvidence{github: github})
+	if err != nil {
+		return nil, err
+	}
 	group, err := clarification.Capabilities(clarification.Config{Channel: github, BindRequestDefinition: clarification.BindQuestionLimit})
 	if err != nil {
 		return nil, err
 	}
-	tools := []mcp.Capability{stage, create, plans}
+	tools := []mcp.Capability{stage, create, plans, list}
 	for _, name := range []string{mcp.ToolRequestClarification, mcp.ToolGetCollaborationRecord, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification} {
 		tools = append(tools, group[name])
 	}
@@ -75,6 +81,7 @@ type stageEvidence struct {
 var (
 	_ completestage.Provider  = stageEvidence{}
 	_ createworkitem.Provider = stageEvidence{}
+	_ listworkitems.Provider  = stageEvidence{}
 	_ getplan.Provider        = stageEvidence{}
 )
 

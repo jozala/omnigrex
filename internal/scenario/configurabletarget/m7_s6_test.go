@@ -367,20 +367,6 @@ func wantPlanText(t *testing.T, label, text, want string, others ...string) {
 	}
 }
 
-// createdNumber is the number of the Issue the Developer App created with
-// title.
-func createdNumber(t *testing.T, run *scenario.Run, title string) int {
-	t.Helper()
-	created, _ := createdIssues(t, run)
-	for _, issue := range created {
-		if issue.Title == title {
-			return issue.Number
-		}
-	}
-	t.Fatalf("Issues the Developer App created = %s, want one titled %q", describedIssues(created), title)
-	return 0
-}
-
 // wantStartedFrom checks that the Issue number says it was started from
 // its one source, the Issue source (M7-Q14).
 func wantStartedFrom(t *testing.T, run *scenario.Run, number, source int) {

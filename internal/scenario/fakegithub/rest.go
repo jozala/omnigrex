@@ -376,6 +376,15 @@ func (server *Server) routeIssue(call *request, target *item, rest []string) (in
 		server.addLabels(call.actor, target, input.Labels)
 		call.details = map[string]string{"labels": strings.Join(input.Labels, ",")}
 		return ok(server.labelsPayload(target))
+	case len(rest) == 1 && rest[0] == "sub_issues" && call.method == http.MethodGet:
+		return server.listSubIssues(call, target)
+	case len(rest) == 1 && rest[0] == "sub_issues" && call.method == http.MethodPost:
+		return server.addSubIssue(call, target)
+	case len(rest) == 1 && rest[0] == "parent" && call.method == http.MethodGet:
+		if target.parent == nil {
+			return 0, nil, failure(http.StatusNotFound, "Not Found")
+		}
+		return ok(server.issuePayload(target.parent))
 	case len(rest) == 2 && rest[0] == "labels" && call.method == http.MethodDelete:
 		if !server.removeLabel(call.actor, target, rest[1]) {
 			return 0, nil, failure(http.StatusNotFound, "Label does not exist")

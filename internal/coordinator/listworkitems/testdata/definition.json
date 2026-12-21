@@ -1,0 +1,9 @@
+{
+  "name": "list_work_items",
+  "description": "List the Work Items that the current Work Item started with create_work_item, the one started last first. Each shows its key, Issue, title, Workflow, depends_on, whether its Issue is open or closed, its latest Attempt's state (active, idle, waiting_for_input, human_handoff with its cause, completed, or cancelled) with its active Stage, and its Change Proposal's number, head, and state (open, merged, closed, or replaced when its number names another), if any. It shows no comments, bodies, or agent outputs: read the state here each time you wake.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  }
+}

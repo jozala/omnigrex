@@ -15,6 +15,7 @@ type started struct{ store *store }
 
 func cloneLink(link repository.StartedWorkItem) repository.StartedWorkItem {
 	link.Subject = bytes.Clone(link.Subject)
+	link.DependsOn = slices.Clone(link.DependsOn)
 	link.Pins = slices.Clone(link.Pins)
 	if len(link.Pins) == 0 {
 		link.Pins = nil
@@ -94,6 +95,20 @@ func (links started) Get(_ context.Context, source, key string) (repository.Star
 	return cloneLink(links.store.started[index]), nil
 }
 
+// List returns the source's links in reverse order of their reservations,
+// which append them.
+func (links started) List(_ context.Context, source string) ([]repository.StartedWorkItem, error) {
+	links.store.mutex.Lock()
+	defer links.store.mutex.Unlock()
+	var listed []repository.StartedWorkItem
+	for index := len(links.store.started) - 1; index >= 0; index-- {
+		if link := links.store.started[index]; link.Source == source {
+			listed = append(listed, cloneLink(link))
+		}
+	}
+	return listed, nil
+}
+
 func (links started) Source(_ context.Context, workItem string) (repository.StartedWorkItem, error) {
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
@@ -152,20 +167,21 @@ func (links started) Settle(_ context.Context, read repository.StartedWorkItem, 
 	return cloneLink(*link), nil
 }
 
-func (links started) Link(_ context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, error) {
+func (links started) Link(_ context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, bool, error) {
 	if linked != repository.StartLinked && linked != repository.StartUnlinkable {
-		return repository.StartedWorkItem{}, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
+		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
 	}
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	link, err := links.stored(source, key)
 	if err != nil {
-		return repository.StartedWorkItem{}, err
+		return repository.StartedWorkItem{}, false, err
 	}
-	if link.Started() && link.Linked == "" {
+	recorded := link.Started() && link.Linked == ""
+	if recorded {
 		link.Linked = linked
 	}
-	return cloneLink(*link), nil
+	return cloneLink(*link), recorded, nil
 }
 
 func (links started) Unfinished(_ context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {

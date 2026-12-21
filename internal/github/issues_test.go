@@ -187,3 +187,42 @@ func TestAPIClientRefusesAListedIssueOfAnotherRepositoryOrWithoutItsCreation(t *
 		}
 	}
 }
+
+// M7 slice S2 (M7-Q64): a sub-issue is added by the Issue's ID, not its
+// number, and GitHub's refusal is returned as its APIError.
+func TestAPIClientAddsASubIssueByItsID(t *testing.T) {
+	refuse := false
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/repos/acme/widgets/issues/1/sub_issues" {
+			t.Errorf("request = %s %s", request.Method, request.URL.Path)
+		}
+		raw, _ := io.ReadAll(request.Body)
+		if string(raw) != `{"sub_issue_id":9}` {
+			t.Errorf("payload = %s", raw)
+		}
+		if refuse {
+			writer.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = fmt.Fprint(writer, `{"message":"Validation Failed"}`)
+			return
+		}
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(writer, `{"id":1,"number":1}`)
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.AddSubIssue(t.Context(), "token", "acme", "widgets", 1, 9); err != nil {
+		t.Fatalf("AddSubIssue() error = %v", err)
+	}
+	refuse = true
+	var apiError *githubapi.APIError
+	if err := client.AddSubIssue(t.Context(), "token", "acme", "widgets", 1, 9); !errors.As(err, &apiError) || apiError.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("AddSubIssue() of a refused sub-issue error = %v, want its 422 APIError", err)
+	}
+	var configuration *githubapi.ConfigurationError
+	if err := client.AddSubIssue(t.Context(), "token", "acme", "widgets", 1, 0); !errors.As(err, &configuration) {
+		t.Errorf("AddSubIssue() without a sub-issue ID error = %v, want a ConfigurationError", err)
+	}
+}

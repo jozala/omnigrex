@@ -30,6 +30,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
+	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
@@ -662,6 +663,16 @@ type Provider interface {
 	// cures, such as a Source Work Item's subject that is gone or that
 	// refuses comments, is ErrPermanent.
 	LinkStartedWorkItem(ctx context.Context, link StartedLink) error
+	// ReportOpenStarted comments on the subject of a Source Work Item that
+	// was closed, once under the report's key, with its Started Work Items
+	// that stay open (M7-Q72). A failure that no retry cures, such as a
+	// subject that refuses comments, is ErrPermanent.
+	ReportOpenStarted(ctx context.Context, report OpenStartedReport) error
+	// NestStartedWorkItem shows the subject of a recorded Started Work
+	// Item under the Source Work Item's subject, as a GitHub sub-issue of
+	// the Source Issue (M7-Q64). It is presentation only: the core logs a
+	// failure and never retries it or hands off for it.
+	NestStartedWorkItem(ctx context.Context, link StartedLink) error
 	// NameSubject names a Work Item's subject as an agent reads it, such
 	// as Issue #12.
 	NameSubject(subject json.RawMessage) (string, error)
@@ -669,16 +680,19 @@ type Provider interface {
 
 // WorkItemStart is a Started Work Item that a Dispatcher's Turn starts
 // through create_work_item (M7-Q13, Q22): its Source Work Item, the key
-// that names it there, the started Workflow's Definition, and the title,
-// body, and labels of its subject, the title and body without the Turn's
-// secrets. Reserved is when an earlier call reserved the key, or zero when
-// this call reserved it, so no earlier call can have created its subject.
+// that names it there, the started Workflow's Definition, the title, body,
+// and labels of its subject, the title and body without the Turn's
+// secrets, and the Started Work Items of the same source that it depends
+// on, which its subject shows (M7-Q40). Reserved is when an earlier call
+// reserved the key, or zero when this call reserved it, so no earlier call
+// can have created its subject.
 type WorkItemStart struct {
 	Source      WorkItemReference
 	Key         string
 	Definition  definition.Definition
 	Title, Body string
 	Labels      []string
+	DependsOn   []WorkItemReference
 	Reserved    time.Time
 }
 
@@ -690,6 +704,16 @@ type StartedLink struct {
 	Key      string
 	Workflow string
 	Started  WorkItemReference
+}
+
+// OpenStartedReport is the report on the closed subject of a Source Work
+// Item (Provider.ReportOpenStarted): the core's deterministic key, the
+// Source Work Item, and its Started Work Items that stay open, oldest
+// first, each with its key and current Workflow.
+type OpenStartedReport struct {
+	Key    string
+	Source WorkItemReference
+	Open   []StartedLink
 }
 
 // ChangeProposalLoss is why a Turn request cannot work on its Change
@@ -803,6 +827,7 @@ type TurnPorts interface {
 	createworkitem.Ports
 	createworkitem.RecordPorts
 	getplan.Ports
+	listworkitems.Ports
 	clarification.RequestPorts
 	clarification.TurnAdmissionPorts
 	clarification.ResolutionPorts

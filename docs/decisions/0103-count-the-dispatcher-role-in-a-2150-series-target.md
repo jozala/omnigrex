@@ -33,6 +33,9 @@ Backend metadata headroom shrinks from 89 to 57 series; deployments still inspec
 Its 18 series on each of the `mcp_server` and `mcp_client` layers make the current vocabulary of 24 MCP tools enumerate 2093 series, the earlier ceiling.
 The documented ceiling, which still reserves one more MCP tool, becomes 2129, leaving 21 backend metadata series under the unchanged 2150 target instead of 57.
 The next MCP tool beyond the reserved one revises this budget.
+2026-12-21: during S2 delivery the orchestrator directed recording the series count of slice S2, which adds the MCP tool `list_work_items` to the Dispatcher ([decision 0097](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md)), merged after S6.
+Its 18 series on each of the `mcp_server` and `mcp_client` layers take the tool that the ceiling reserved, so the current vocabulary of 25 MCP tools enumerates 2129 series, the documented ceiling, leaving 21 backend metadata series under the unchanged 2150 target.
+The ceiling reserves no further MCP tool, so the next MCP tool revises this budget.
 
 ## Links
 - [Application series budget](../observability/application.md#revised-bounded-series-budget)
