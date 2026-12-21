@@ -322,6 +322,14 @@ The recommended setup splits the default branch's rules into two rulesets:
 
 A ruleset's bypass list covers the whole ruleset, so the Developer App can then merge a pull request past the approvals, but it can never push to the branch directly, since a direct push is no pull request, and never skip the required checks of the other ruleset.
 
+Verified on 2026-12-21 on a test repository, with the approval ruleset created by following the steps below with one required approval, and a checks ruleset with a required status check, deletion protection, and force-push blocking.
+A repository administrator without the bypass saw an unapproved pull request with a passing check as blocked until reviewed.
+As the Developer App:
+
+- merging that pull request without an approval succeeded (HTTP 200);
+- merging a pull request whose required check failed was refused (HTTP 405, a repository rule violation for the failing check);
+- pushing directly to the default branch was refused (HTTP 409, a repository rule violation: changes must be made through a pull request).
+
 ### Create the approval ruleset
 
 1. In the repository on GitHub, open **Settings**, then **Rules**, then **Rulesets**.
