@@ -46,9 +46,11 @@ type PublishState struct {
 	// commit it was created on: the head of the open Side Pull Request
 	// PullRequest, or, with PullRequest 0, the default branch's head, at
 	// which a new branch is created. A later poll moves the branch to it,
-	// and it then becomes Head (M7-Q54). Only this activation trusts it
-	// before then, since the head an activation records never changes
-	// once set (repository.ChecksEvaluation.ProviderHead).
+	// and it then becomes Head (M7-Q54). Until then it is recorded only in
+	// the state, since the head an activation records never changes once
+	// set (repository.ChecksEvaluation.ProviderHead); this activation and
+	// every later one trust it, the later ones through
+	// integration.Publication.States.
 	Pending       string `json:"pending,omitempty"`
 	PendingParent string `json:"pending_parent,omitempty"`
 	// Path is the path of the plan's file, and Linked records that the
@@ -94,8 +96,9 @@ func sidePullRequestLinkOperation(number int64) string {
 // the commit through the git data API and records it, and only a later
 // poll points the branch at it, so the branch can hold no commit of the
 // Stage's that the Stage did not record. A comment
-// on the Issue links each Side Pull Request. Without merge, it then decides
-// published; with merge, it waits, polling, for the required checks of the
+// on the Issue links each Side Pull Request. It then reads the Side Pull
+// Request (openAtHead), which must be open at the head it pushed or merged
+// there. Without merge, it then decides published; with merge, it waits, polling, for the required checks of the
 // default branch on the head it pushed and for GitHub's mergeability, merges
 // only that head with the Stage's method, deletes the branch, and decides
 // published.
@@ -447,7 +450,7 @@ func (write planWrite) pend(ctx context.Context, evaluation publishEvaluation, p
 // pushedPending is the state once the branch of the Side Pull Request
 // number points at Pending, which becomes the head the activation pushed.
 // On a Side Pull Request that was open already, GitHub may still report
-// the head the commit was created on for a while (mergeSidePullRequest);
+// the head the commit was created on for a while (openAtHead);
 // one created on the default branch's head (PullRequest 0) was opened by
 // the activation.
 func (state PublishState) pushedPending(number int64) PublishState {
@@ -572,7 +575,7 @@ func (provider *Integration) openAtHead(ctx context.Context, evaluation publishE
 		state.LagPolls++
 		return stop(evaluation.with(state).waitOr(fmt.Sprintf("GitHub did not report %s, the head the Stage pushed, as the head of %s within %s.", state.Head, number, stage.Deadline()), nil))
 	case pullRequest.Head.SHA != state.Head:
-		return stop(evaluation.handOff(fmt.Sprintf("The head of %s moved from %s, which the Stage pushed, to %s: the Stage merges only the head it pushed."+recoverSidePullRequest, number, state.Head, Sanitize(pullRequest.Head.SHA))))
+		return stop(evaluation.handOff(fmt.Sprintf("The head of %s moved from %s, which the Stage pushed, to %s: the Stage builds on and merges only heads it recorded."+recoverSidePullRequest, number, state.Head, Sanitize(pullRequest.Head.SHA))))
 	case pullRequest.Base.Ref != state.Base:
 		return stop(evaluation.handOff(fmt.Sprintf("%s was retargeted from %s to %s."+recoverSidePullRequest, number, Sanitize(state.Base), Sanitize(pullRequest.Base.Ref))))
 	}
@@ -674,8 +677,8 @@ func (evaluation publishEvaluation) base() integration.Evaluation {
 	}
 	// The head is recorded once the branch points at it, and never changes
 	// after (repository.ChecksEvaluation.ProviderHead): a Pending commit,
-	// which a rebuild may replace, is recorded only in the state, and only
-	// the activation that recorded it trusts it.
+	// which a rebuild may replace, is recorded only in the state, which
+	// later activations read through integration.Publication.States.
 	return integration.Evaluation{Head: evaluation.state.Head, Started: evaluation.request.Started, State: state}
 }
 
@@ -737,9 +740,10 @@ func (evaluation publishEvaluation) waitOr(detail string, failure error) integra
 
 // waitOrRefused is the evaluation after the read or write that what names,
 // such as "the creation of the branch b", failed with err: one that a
-// later try may cure waits for the next poll, and any other, such as a
-// policy's refusal with 403, 409, or 422, hands off with cause
-// PUBLISH_REFUSED and GitHub's answer.
+// later try may cure waits for the next poll, and any other, one that is
+// not temporary, for example with 403, 404, 409, or 422, such as a
+// policy's refusal, hands off with cause PUBLISH_REFUSED and GitHub's
+// answer.
 func (evaluation publishEvaluation) waitOrRefused(what string, err error) integration.Evaluation {
 	if retryable(err) {
 		return evaluation.wait(what, err)
