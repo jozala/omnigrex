@@ -202,3 +202,29 @@ func TestEveryClosureOfTheSourceReportsTheOpenStartedWorkItems(t *testing.T) {
 		t.Errorf("reports after the second closure = %d, want two", got)
 	}
 }
+
+// The Work Items that one Dispatcher Turn starts are admitted in the order
+// it started them (M7-Q20), not in the order of their Work Item IDs: the
+// effect worker takes effects due at the same time in the order they were
+// recorded. The Issues and so the IDs are fixed, and by ID order #3 comes
+// before #2, so admitting by ID would fail here.
+func TestWorkItemsStartedInOneTurnAreAdmittedInStartOrder(t *testing.T) {
+	t.Parallel()
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, source := m7Run(t, target, s2Files())
+		keys := []string{"S1", "S2", "S3", "S4"}
+		intents := []scriptedagent.Intent{}
+		for _, key := range keys {
+			intents = append(intents, createWorkItem(key, "slice", key+": Change the greeting", "Change the greeting."))
+			run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented "+key+"."))
+		}
+		run.Script(dispatcher, append(intents, scriptedagent.Finish("dispatched", dispatchedSum))...)
+		startMilestone(t, run, maintainer, source)
+
+		want := []string{fmt.Sprintf("dispatch DISPATCHER #%d", source)}
+		for _, key := range keys {
+			want = append(want, fmt.Sprintf("implement DEVELOPER #%d", createdNumber(t, run, key+": Change the greeting")))
+		}
+		wantIssueAdmissions(t, run, want...)
+	})
+}
