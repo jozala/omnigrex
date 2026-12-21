@@ -409,17 +409,17 @@ INSERT INTO coordinator_activations (
     revision, head, head_request, stopping, occurrence, dropped,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
     outcome_summary_redacted, trigger_input, on_change_proposal,
-    outcome_output, outcome_output_redacted, plan_revision, investigated_commit, checks_provider_head
+    outcome_output, outcome_output_redacted, plan_revision, investigated_commit, checks_provider_head, published_revision
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
         NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
         $23, $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31,
-        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''), $36)
+        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''), $36, NULLIF($37, 0))
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_summary_redacted = EXCLUDED.outcome_summary_redacted, outcome_operation = EXCLUDED.outcome_operation,
     outcome_output = EXCLUDED.outcome_output, outcome_output_redacted = EXCLUDED.outcome_output_redacted,
-    plan_revision = EXCLUDED.plan_revision, investigated_commit = EXCLUDED.investigated_commit,
+    plan_revision = EXCLUDED.plan_revision, investigated_commit = EXCLUDED.investigated_commit, published_revision = EXCLUDED.published_revision,
     capabilities = EXCLUDED.capabilities, evidence_state = EXCLUDED.evidence_state, settling = EXCLUDED.settling, head = EXCLUDED.head,
     head_request = EXCLUDED.head_request, stopping = EXCLUDED.stopping, dropped = EXCLUDED.dropped,
     checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
@@ -428,7 +428,7 @@ ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
 WHERE (coordinator_activations.state, coordinator_activations.participant_id, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_summary_redacted, coordinator_activations.outcome_operation,
        coordinator_activations.outcome_output, coordinator_activations.outcome_output_redacted,
-       coordinator_activations.plan_revision, coordinator_activations.investigated_commit,
+       coordinator_activations.plan_revision, coordinator_activations.investigated_commit, coordinator_activations.published_revision,
        coordinator_activations.capabilities, coordinator_activations.evidence_state,
        coordinator_activations.settling, coordinator_activations.head, coordinator_activations.head_request, coordinator_activations.stopping,
        coordinator_activations.dropped,
@@ -437,7 +437,7 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
        coordinator_activations.checks_provider_head)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.participant_id, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary,
        EXCLUDED.outcome_summary_redacted, EXCLUDED.outcome_operation,
-       EXCLUDED.outcome_output, EXCLUDED.outcome_output_redacted, EXCLUDED.plan_revision, EXCLUDED.investigated_commit,
+       EXCLUDED.outcome_output, EXCLUDED.outcome_output_redacted, EXCLUDED.plan_revision, EXCLUDED.investigated_commit, EXCLUDED.published_revision,
        EXCLUDED.capabilities, EXCLUDED.evidence_state, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped,
        EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until,
        EXCLUDED.checks_state, EXCLUDED.checks_provider_head)`,
@@ -448,7 +448,8 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 				checksHead, optionalTime(checks.Started), optionalTime(checks.Deadline),
 				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary,
 				[]byte(activation.TriggerInput), activation.OnChangeProposal,
-				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit, checks.ProviderHead); err != nil {
+				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit, checks.ProviderHead,
+				activation.PublishedRevision); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -601,7 +602,7 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
        COALESCE(outcome_summary_redacted, ''), trigger_input, on_change_proposal,
        COALESCE(outcome_output, ''), COALESCE(outcome_output_redacted, ''), COALESCE(plan_revision, 0), COALESCE(investigated_commit, ''),
-       checks_provider_head
+       checks_provider_head, COALESCE(published_revision, 0)
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -621,7 +622,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput,
 			&activation.OnChangeProposal,
 			&activation.OutcomeOutput, &activation.RedactedOutcomeOutput, &activation.PlanRevision, &activation.InvestigatedCommit,
-			&providerHead); err != nil {
+			&providerHead, &activation.PublishedRevision); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		activation.EvidenceState = evidenceState
