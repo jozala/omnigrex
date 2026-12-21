@@ -239,6 +239,53 @@ func TestTheCIGateChecksNoHeadWhenThePullRequestReadFailed(t *testing.T) {
 	})
 }
 
+// A CI gate's outcome after one failed Pull Request read also checks no
+// queued request, not even against a head that the coordinator could read
+// after the poll: only a Stage that evaluates no Change Proposal head reads
+// the live head for its outcome (M7-Q66). ci records commit-1; a maintainer
+// pushes commit-2 and requests changes on it, which queues human_fix at
+// commit-2; ci's polls read commit-2 until just before its deadline, a
+// maintainer pushes commit-3, and the deadline's poll alone cannot read
+// Pull Request #2, so ci times out. human_fix is not dropped.
+func TestTheCIGateChecksNoHeadAfterOneFailedPullRequestRead(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, v3Files(v5GatedTimeout))
+		scriptProposal(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		pushed := humanPush(run, maintainer, "human.txt")
+		run.Step()
+		run.SubmitReview(maintainer, pullRequest, githubapi.ReviewRequestChanges, "Please use English.")
+		run.Step()
+		if fix := activationsOf(mustRead(t, read).Attempts[0], "human_fix"); len(fix) != 1 || fix[0].State != repository.ActivationPending || fix[0].Revision != pushed {
+			t.Fatalf("human_fix activations = %+v, want one queued at the pushed %s", fix, pushed)
+		}
+		for range 11 {
+			run.AdvanceClock(5 * time.Minute)
+			run.Step()
+		}
+		if ci := activationsOf(mustRead(t, read).Attempts[0], "ci"); len(ci) != 1 || ci[0].State != repository.ActivationActive {
+			t.Fatalf("ci activations = %+v, want one still waiting before its deadline", ci)
+		}
+		latest := humanPush(run, maintainer, "later.txt")
+		hits := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: 1})
+		scriptPublication(run, "Wrote the greeting in English.")
+		scriptApproval(run)
+		run.AdvanceClock(10 * time.Minute)
+		run.Step()
+
+		attempt := mustRead(t, read).Attempts[0]
+		wantCITimedOut(t, attempt)
+		if hits() != 1 {
+			t.Fatalf("Pull Request read faults = %d, want the deadline's poll to fail its read once", hits())
+		}
+		if fix := activationsOf(attempt, "human_fix"); len(fix) != 1 || fix[0].Dropped != "" {
+			t.Errorf("human_fix activations = %+v, want one not dropped against %s: the deadline's poll read no head", fix, latest)
+		}
+	})
+}
+
 // N2: a resumed Stage that takes change_proposal and whose Role cannot
 // open a Pull Request is refused with a comment when no Change Proposal is
 // open, as a resume at the CI gate is. Development publishes Pull Request
