@@ -62,8 +62,10 @@ func (server *Server) compare(basehead string) (int, any, *apiError) {
 	}
 	ahead, behind := server.missing(headSHA, baseSHA), server.missing(baseSHA, headSHA)
 	for _, target := range server.items {
-		if state, _ := server.mergeableState(target); target.pull != nil && target.state == "open" && state == "behind" &&
-			target.pull.headSHA == headSHA && target.pull.baseRef == base {
+		if target.pull == nil || target.state != "open" || target.pull.headSHA != headSHA || target.pull.baseRef != base {
+			continue
+		}
+		if state, _ := server.mergeableState(target); state == "behind" {
 			behind = max(behind, 1)
 		}
 	}

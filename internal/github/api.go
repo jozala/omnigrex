@@ -110,7 +110,6 @@ type PullRequest struct {
 	Merged         bool              `json:"merged"`
 	MergedAt       *time.Time        `json:"merged_at,omitempty"`
 	Mergeable      *bool             `json:"mergeable,omitempty"`
-	MergeableState string            `json:"mergeable_state,omitempty"`
 	MergeCommitSHA *string           `json:"merge_commit_sha,omitempty"`
 }
 

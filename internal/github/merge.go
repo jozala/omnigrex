@@ -88,7 +88,9 @@ func (client *APIClient) CommitsBehind(ctx context.Context, installationToken, o
 		Status   string `json:"status"`
 		BehindBy *int   `json:"behind_by"`
 	}
-	path := fmt.Sprintf("/repos/%s/%s/compare/%s...%s", url.PathEscape(owner), url.PathEscape(repository), escapeRef(base), head)
+	// One commit per page keeps the response small: behind_by counts every
+	// commit regardless.
+	path := fmt.Sprintf("/repos/%s/%s/compare/%s...%s?per_page=1", url.PathEscape(owner), url.PathEscape(repository), escapeRef(base), head)
 	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &comparison); err != nil {
 		return 0, err
 	}

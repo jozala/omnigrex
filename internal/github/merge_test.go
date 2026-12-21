@@ -150,26 +150,6 @@ func TestAPIClientDeletesABranch(t *testing.T) {
 	}
 }
 
-// A Pull Request read carries GitHub's mergeable_state beside mergeable,
-// from which the github_merge Stage tells a branch behind its base
-// (M7-Q26).
-func TestAPIClientReadsTheMergeableStateOfAPullRequest(t *testing.T) {
-	const sha = "0123456789abcdef0123456789abcdef01234567"
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		_, _ = fmt.Fprintf(writer, `{"id":9,"node_id":"PR_9","number":2,"title":"Add a greeting","state":"open","html_url":"https://github.com/acme/widgets/pull/2",
-			"head":{"ref":"omnigrex/issue-1","sha":%q},"base":{"ref":"main","sha":%q},"mergeable":true,"mergeable_state":"behind"}`, sha, sha)
-	}))
-	defer server.Close()
-	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
-	if err != nil {
-		t.Fatalf("NewAPIClient() error = %v", err)
-	}
-	pullRequest, err := client.GetPullRequest(context.Background(), "installation-token", "acme", "widgets", 2)
-	if err != nil || pullRequest.Mergeable == nil || !*pullRequest.Mergeable || pullRequest.MergeableState != "behind" {
-		t.Errorf("GetPullRequest() = %+v, %v, want mergeable and behind", pullRequest, err)
-	}
-}
-
 // The required checks of a branch report whether they require a head
 // branch to be up to date before it merges, through classic protection or
 // a ruleset, which makes a branch behind it conflicted (M7-Q26).
@@ -210,6 +190,10 @@ func TestRequiredCIInventoryReportsUpToDateBranches(t *testing.T) {
 func TestAPIClientReadsHowFarACommitIsBehindABranch(t *testing.T) {
 	const head = "0123456789abcdef0123456789abcdef01234567"
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Query().Get("per_page") != "1" {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		switch request.URL.EscapedPath() {
 		case "/repos/acme/widgets/compare/main..." + head:
 			_, _ = fmt.Fprint(writer, `{"status":"diverged","ahead_by":1,"behind_by":2}`)
