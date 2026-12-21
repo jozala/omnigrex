@@ -67,7 +67,7 @@ func (server *Server) branchProtection(branch string) (int, any, *apiError) {
 			checks = append(checks, map[string]any{"context": check.Context, "app_id": app})
 		}
 		payload["required_status_checks"] = map[string]any{
-			"url": url + "/required_status_checks", "strict": false,
+			"url": url + "/required_status_checks", "strict": server.upToDate[branch],
 			"contexts": contexts, "contexts_url": url + "/required_status_checks/contexts", "checks": checks,
 		}
 	}
@@ -124,9 +124,40 @@ func (server *Server) branchRules(branch string) []any {
 				}
 				checks = append(checks, required)
 			}
-			payload["parameters"] = map[string]any{"required_status_checks": checks, "strict_required_status_checks_policy": false}
+			payload["parameters"] = map[string]any{"required_status_checks": checks, "strict_required_status_checks_policy": server.upToDate[branch]}
 		}
 		rules = append(rules, payload)
 	}
 	return rules
+}
+
+// ReportBlockedOverBehind makes a Pull Request whose head is behind a base
+// that requires up-to-date branches read as blocked instead of behind, as
+// GitHub reports when another requirement of the base, such as an approving
+// review that a bypassing App does not need, is also unmet. A merge of it
+// through the REST API is still refused as out of date.
+func (server *Server) ReportBlockedOverBehind() {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.blockedOverBehind = true
+}
+
+// RequireUpToDateBranches makes the required status checks of branch, of
+// its classic protection and of its required_status_checks ruleset rules,
+// require head branches to be up to date with it before merging: GitHub's
+// strict status checks. The branch must require status checks already.
+// Like branch protection, it is repository configuration: neither a
+// mutation of the log nor a webhook.
+func (server *Server) RequireUpToDateBranches(branch string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	required := len(server.protections[branch]) > 0
+	for _, rule := range server.rules[branch] {
+		required = required || rule.Type == "required_status_checks"
+	}
+	if !required {
+		return fmt.Errorf("fakegithub: branch %q requires no status checks", branch)
+	}
+	server.upToDate[branch] = true
+	return nil
 }

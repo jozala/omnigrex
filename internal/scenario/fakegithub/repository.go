@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -16,14 +18,17 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 
 // commit is one snapshot of the repository's files.
 type commit struct {
-	sha    string
-	parent string
-	files  map[string]string
+	sha         string
+	parent      string
+	files       map[string]string
+	committedAt time.Time
 }
 
 // recordCommit stores a commit of files on parent and returns its SHA. The
-// SHA derives from the commit's position, parent, and contents. Callers hold
-// the mutex or construct.
+// SHA derives from the commit's position, parent, and contents. The commit
+// is committed now, to the second, by the clock that also stamps the
+// repository activity (UseCommentClock). Callers hold the mutex or
+// construct.
 func (server *Server) recordCommit(parent string, files map[string]string) string {
 	server.commitCount++
 	digest := sha1.New()
@@ -34,8 +39,64 @@ func (server *Server) recordCommit(parent string, files map[string]string) strin
 	sha := hex.EncodeToString(digest.Sum(nil))
 	snapshot := map[string]string{}
 	maps.Copy(snapshot, files)
-	server.commits[sha] = &commit{sha: sha, parent: parent, files: snapshot}
+	server.commits[sha] = &commit{sha: sha, parent: parent, files: snapshot, committedAt: server.commentTime().UTC().Truncate(time.Second)}
 	return sha
+}
+
+// compare answers GET /compare/{base}...{head} from the commit history:
+// each side is a branch or a commit, ahead_by counts the commits of head
+// that base lacks, and behind_by those of base that head lacks. A head that
+// SetMergeability made behind its open Pull Request's base branch is behind
+// by at least one commit, so the comparison agrees with mergeable_state.
+// Callers hold the mutex.
+func (server *Server) compare(basehead string) (int, any, *apiError) {
+	base, head, found := strings.Cut(basehead, "...")
+	resolve := func(name string) string {
+		if sha, branch := server.branches[name]; branch {
+			return sha
+		}
+		if _, commit := server.commits[name]; commit {
+			return name
+		}
+		return ""
+	}
+	baseSHA, headSHA := resolve(base), resolve(head)
+	if !found || baseSHA == "" || headSHA == "" {
+		return 0, nil, failure(http.StatusNotFound, "Not Found")
+	}
+	ahead, behind := server.missing(headSHA, baseSHA), server.missing(baseSHA, headSHA)
+	for _, target := range server.items {
+		if target.pull == nil || target.state != "open" || target.pull.headSHA != headSHA || target.pull.baseRef != base {
+			continue
+		}
+		if state, _ := server.mergeableState(target); state == "behind" {
+			behind = max(behind, 1)
+		}
+	}
+	status := "identical"
+	switch {
+	case ahead > 0 && behind > 0:
+		status = "diverged"
+	case ahead > 0:
+		status = "ahead"
+	case behind > 0:
+		status = "behind"
+	}
+	return ok(map[string]any{"status": status, "ahead_by": ahead, "behind_by": behind, "base_commit": map[string]any{"sha": baseSHA}})
+}
+
+// missing counts the commits of the history of from that the history of
+// other lacks. Callers hold the mutex.
+func (server *Server) missing(from, other string) int {
+	history := map[string]bool{}
+	for commit := server.commits[other]; commit != nil; commit = server.commits[commit.parent] {
+		history[commit.sha] = true
+	}
+	count := 0
+	for commit := server.commits[from]; commit != nil && !history[commit.sha]; commit = server.commits[commit.parent] {
+		count++
+	}
+	return count
 }
 
 // DefaultBranchHead returns the head commit of the default branch.
@@ -69,7 +130,7 @@ func (server *Server) RemoveDefaultBranchFiles(user User, paths ...string) (stri
 		delete(snapshot, path)
 	}
 	head := server.recordCommit(parent, snapshot)
-	server.advanceBranch(pusher, server.defaultBranch, head)
+	server.advanceBranch(pusher, server.defaultBranch, head, "push")
 	return head, nil
 }
 
@@ -98,7 +159,7 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	if err != nil {
 		return "", err
 	}
-	server.advanceBranch(pusher, branch, head)
+	server.advanceBranch(pusher, branch, head, "push")
 	return head, nil
 }
 
@@ -128,13 +189,14 @@ func (server *Server) writeCommit(parent string, files map[string]string) (strin
 // advanceBranch moves branch to head as pusher, records the push, and emits
 // its push delivery and the pull_request.synchronize of every open Pull
 // Request from branch. Callers hold the mutex.
-func (server *Server) advanceBranch(pusher *account, branch, head string) {
+func (server *Server) advanceBranch(pusher *account, branch, head, kind string) {
 	before, exists := server.branches[branch]
 	if !exists {
 		before = zeroSHA
 	}
 	parent := server.commits[head].parent
 	server.branches[branch] = head
+	server.recordActivity(pusher, branch, before, head, kind)
 	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), map[string]string{
 		"branch": branch, "before": before, "after": head,
 	})
@@ -267,6 +329,18 @@ func (server *Server) gitCommit(sha string) (map[string]any, bool) {
 		listed = append(listed, map[string]any{"sha": parent, "url": server.apiURL("/git/commits/" + parent)})
 	}
 	return map[string]any{"sha": sha, "node_id": "C_" + sha, "url": server.apiURL("/git/commits/" + sha), "parents": listed}, true
+}
+
+// commitPayload answers GET /commits/{ref} for the commit sha: a recorded
+// commit carries its committer's date, as GitHub's commit object does; a
+// test merge commit carries none, as nothing reads it. Callers hold the
+// mutex.
+func (server *Server) commitPayload(sha string) map[string]any {
+	payload := map[string]any{"sha": sha, "node_id": "C_" + sha}
+	if recorded := server.commits[sha]; recorded != nil {
+		payload["commit"] = map[string]any{"committer": map[string]any{"name": "GitHub", "date": recorded.committedAt.Format(time.RFC3339)}}
+	}
+	return payload
 }
 
 var errNotFound = errors.New("not found")

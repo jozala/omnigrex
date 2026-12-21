@@ -1408,7 +1408,7 @@ func (*workflowQualificationGitHub) ListPullRequestFiles(context.Context, string
 	return nil, nil
 }
 
-func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, token, _, _, branch string) githubapi.CIInventory {
+func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, token, _, _ string, _ int64, branch string) githubapi.CIInventory {
 	if token != "developer-token" {
 		return githubapi.CIInventory{Availability: githubapi.CIUnavailable}
 	}
@@ -1427,6 +1427,18 @@ func (g *workflowQualificationGitHub) ObserveCI(_ context.Context, token, _, _, 
 		state = "success"
 	}
 	return githubapi.CIObservation{Availability: githubapi.CIAvailable, RepositoryID: repo, HeadSHA: head, Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: state, TargetURL: "https://ci.example.test/build/1"}}}
+}
+
+// GetCheckSuites is read only by a github_checks Stage on the default
+// branch with checks: all, which the qualification Workflow has none of.
+func (*workflowQualificationGitHub) GetCheckSuites(context.Context, string, string, string, int64, string) ([]githubapi.CheckSuite, error) {
+	return nil, errors.New("unexpected check suite read")
+}
+
+// ListBranchActivity is read only by a github_checks Stage on the default
+// branch, which the qualification Workflow has none of.
+func (*workflowQualificationGitHub) ListBranchActivity(context.Context, string, string, string, int64, string, time.Time) ([]githubapi.BranchActivity, error) {
+	return nil, errors.New("unexpected branch activity read")
 }
 
 // setCI sets the state of the build status that ObserveCI reports.

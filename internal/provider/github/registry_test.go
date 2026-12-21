@@ -40,6 +40,15 @@ package github_test
 // the github_issue_create action, and the schema golden gains its action
 // alternative only.
 //
+// M7 S5 (M7 plan section 3.7, M7-Q25, Q26, decision 0099): the provider
+// registers the github_merge Stage kind, and the schema golden gains its
+// Stage alternative only.
+//
+// M7 S10 (M7 plan section 3.14, M7-Q66, Q75, Q76): the github_checks Stage
+// gains the member on, the selection all, and the descriptions that name
+// them, so the schema golden gains those in its github_checks alternative
+// only.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.
@@ -62,7 +71,7 @@ import (
 
 func TestGitHubProviderRegistersExactlyTodaysKinds(t *testing.T) {
 	want := definition.Registries{
-		StageKinds:   []string{"agent", "github_checks"},
+		StageKinds:   []string{"agent", "github_checks", "github_merge"},
 		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_issue_create", "github_issue_description_update", "github_label_add", "github_label_remove", "omnigrex_event"},

@@ -13,6 +13,7 @@ The new Attempt restarts the Stage that reported it was blocked, or that was run
 The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.
 If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
 A restarted CI gate evaluates the checks of the pull request's current head anew.
+A restarted merge Stage merges the head that the Reviewer approved, even when the approval came in an earlier Attempt, as long as no later review requested changes; see [Merge handoffs](#merge-handoffs).
 A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
 If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/issue-<number>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.
@@ -47,7 +48,7 @@ The Handoff comment starts with the text that the Workflow Definition configures
 In the development Workflow it then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
 A Workflow whose `on_handoff` comment does not set `include_handoff_cause` posts its text alone; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
-The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, and a Pull Request that was closed, merged, or changed under the Workflow.
+The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, and a Pull Request that was closed, merged, or changed under the Workflow.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 Quoted agent text never mentions anyone or forms an `/omnigrex` command.
 When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the comment still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
@@ -61,6 +62,10 @@ Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED
 | Review or CI-repair budget exhausted, incomplete CI evidence at deadline, or a Change Proposal requiring human judgment | Project maintainer |
 | Invalid Agent Profile, missing skill, or unsupported repository environment | [Repository owner](../repository-owners/troubleshooting.md) |
 | Provider access, GitHub App permissions, missing images, storage, or runtime failure | [Operator](../operators/troubleshooting.md) |
+| A merge Stage refused by branch protection or a ruleset, such as a missing approvals bypass of the Developer App | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
+| A merge Stage whose comparison or branch policy read GitHub denied the Developer App, such as for a missing Contents or Administration read permission | [Operator](../operators/github-apps.md) |
+| A merge Stage whose comparison or branch policy read GitHub answered with HTTP 404, finding no such base branch or comparison | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
+| A merge Stage whose pull request moved or was closed after the review | Project maintainer |
 
 ## Reactivate after resolving the cause
 
@@ -89,3 +94,19 @@ Check the checks of the Pull Request's head and the repository's required checks
 A budget handoff after CI repairs means the Developer repaired failing checks as often as the Workflow allows in one Attempt.
 Inspect the failures before deciding whether to repair manually or resume with a fresh budget.
 Late CI completion alone does not resume the work.
+
+## Merge handoffs
+
+A merge Stage merges only the head that the Reviewer approved, so it hands off rather than merge anything else.
+`MERGE_REFUSED` quotes why: no approval to merge, GitHub's message when it refused the merge or denied the Developer App permission, GitHub's answer when it refused the comparison of the base branch with the approved head or the read of the base branch's policy, or a Work Item whose Issue or pull request reference Omnigrex cannot read, which the operator should investigate.
+When GitHub refused the merge itself on a default branch that requires approving reviews, the usual fix is the Developer App's approvals bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes, which doctor also reports when it is missing; the repository owner sets it up.
+The Stage compares the base branch with the approved head, and reads the base branch's classic protection and rulesets when the head is behind, to tell whether the base requires up-to-date branches.
+When GitHub denied one of those reads, such as with HTTP 403 for a missing Contents read or Administration read permission of the Developer App, the operator restores the permission that the [GitHub App setup](../operators/github-apps.md) lists.
+When it answered HTTP 404, GitHub found no such base branch or no such comparison, and the detail quotes GitHub's message; the repository owner checks the base branch and restores it if it was deleted.
+After the fix, `omnigrex:run` restarts the merge Stage, which merges the approved head without another review.
+`CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, retargeted, or merged at another head, or that its head moved since the approval, so a new review must approve the new head before anything merges.
+`omnigrex:run` alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as a review command the Workflow subscribes to, so the new head is reviewed and then merged.
+A pull request merged at another head needs a new Issue for further work, and a closed pull request must be reopened before anything merges.
+`MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read or the merge call kept failing; check the pull request on GitHub, then resume.
+Its detail may also name a read that GitHub refused, such as a denied branch policy read, which is fixed as for `MERGE_REFUSED` before you resume.
+A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.

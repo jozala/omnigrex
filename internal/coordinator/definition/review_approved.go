@@ -7,6 +7,10 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 )
 
+// OutcomeKindReviewApproved is the outcome kind by which the Reviewer
+// approves the Work Item's Change Proposal.
+const OutcomeKindReviewApproved = "review_approved"
+
 // The review_approved outcome kind declares that the Reviewer approved the
 // Work Item's Change Proposal (Q5). Only a Reviewer may declare it (Q18).
 // Its evidence contract is the associated, open Change Proposal whose latest
@@ -14,7 +18,7 @@ import (
 // is the verified revision the declaration records.
 func init() {
 	registerOutcomeKind(outcomeKind{
-		name:         "review_approved",
+		name:         OutcomeKindReviewApproved,
 		declarers:    []role.ID{role.Reviewer},
 		verifiesHead: true,
 		verify: func(ctx context.Context, evidence Evidence, _ ClarificationEvidence) (string, error) {

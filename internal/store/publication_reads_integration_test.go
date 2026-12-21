@@ -115,7 +115,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 
 type publicationReadGitHub struct{ *gatewayGitHub }
 
-func (api *publicationReadGitHub) GetCheckRuns(_ context.Context, _, _, _, head string) ([]githubapi.CheckRun, error) {
+func (api *publicationReadGitHub) GetCheckRuns(_ context.Context, _, _, _ string, _ int64, head string) ([]githubapi.CheckRun, error) {
 	return []githubapi.CheckRun{{ID: 501, HeadSHA: head}}, nil
 }
 func (api *publicationReadGitHub) ListWorkflowRunsForHead(_ context.Context, _, _, _, head, _ string, _ int64) (githubapi.CIRunList, error) {

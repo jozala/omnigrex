@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -35,6 +36,13 @@ type GitHub interface {
 	// github_issue_create action created (createIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
+	// MergePullRequest and DeleteBranch merge a Change Proposal at its
+	// approved head and delete its head branch (M7-Q26).
+	MergePullRequest(ctx context.Context, credential, owner, repository string, pullRequest int, head, method string) (string, error)
+	DeleteBranch(ctx context.Context, credential, owner, repository, branch string) error
+	// CommitsBehind counts the commits of the head of the branch base that
+	// the commit head lacks, which a merge Stage reads before it merges.
+	CommitsBehind(ctx context.Context, credential, owner, repository, base, head string) (int, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core
@@ -48,6 +56,11 @@ type Reader interface {
 	ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error)
 	FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error)
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
+	// ListBranchActivity is the activity of a branch newest first, back to
+	// its newest change at or before since, which tells the head of the
+	// default branch when a github_checks activation on it started
+	// (M7-Q66).
+	ListBranchActivity(ctx context.Context, credential, owner, repository string, repositoryID int64, branch string, since time.Time) ([]githubapi.BranchActivity, error)
 	// ResolveBranchHead is the head commit of a branch; a branch that does
 	// not exist is a 404 APIError.
 	ResolveBranchHead(ctx context.Context, credential, owner, repository, branch string) (string, error)
@@ -62,10 +75,13 @@ type Reader interface {
 	ListPullRequestReviewComments(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) ([]githubapi.ReviewComment, error)
 }
 
-// CIObserver reads the CI of a Change Proposal's head (Q10).
+// CIObserver reads the CI of a Change Proposal's head (Q10) or of the
+// default branch's head (M7-Q66), whose check suites a checks: all
+// selection waits for (M7-Q75).
 type CIObserver interface {
-	DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory
+	DiscoverRequiredCI(ctx context.Context, credential, owner, repository string, repositoryID int64, branch string) githubapi.CIInventory
 	ObserveCI(ctx context.Context, credential, owner, repository, head string, repositoryID int64) githubapi.CIObservation
+	GetCheckSuites(ctx context.Context, credential, owner, repository string, repositoryID int64, head string) ([]githubapi.CheckSuite, error)
 	VerifyCITarget(ctx context.Context, credential, owner, repository string, repositoryID, pullRequestID int64, number int, head, headRef, baseRef string) githubapi.CITargetMapping
 }
 

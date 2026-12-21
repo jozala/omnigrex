@@ -44,15 +44,14 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 // permanent marks a failure that no retry can cure as
 // integration.ErrPermanent: the App is no longer installed or lacks the
 // permission, or the Issue or repository is gone. A 401, whose credential
-// a later try mints again, and a 403 that names a rate limit, as a
-// secondary rate limit can without its headers, are transient.
+// a later try mints again, is transient, and so is a rate limit, which the
+// client reports as a RateLimitError, also for a 403 that names it.
 func permanent(err error) error {
 	if err == nil {
 		return nil
 	}
 	var permission *githubapi.PermissionError
-	if errors.As(err, &permission) && permission.APIError != nil && (permission.StatusCode == http.StatusUnauthorized ||
-		permission.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(permission.Message), "rate limit")) {
+	if errors.As(err, &permission) && permission.APIError != nil && permission.StatusCode == http.StatusUnauthorized {
 		return err
 	}
 	var apiError *githubapi.APIError

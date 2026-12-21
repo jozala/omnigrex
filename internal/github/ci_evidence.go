@@ -56,7 +56,15 @@ type CIUnresolvedRule struct {
 type CIEvidenceFailure struct {
 	Operation string `json:"operation"`
 	Code      string `json:"code"`
+	// Err is the failure that Code classifies, for a caller that decides
+	// from it, such as whether a retry may cure it; it is never encoded.
+	Err error `json:"-"`
 }
+
+// CIInventory is what a branch requires of the checks of a Pull Request
+// into it. UpToDate reports that a rule requiring status checks also
+// requires a head branch to be up to date with the branch before it merges
+// (GitHub's strict status checks).
 type CIInventory struct {
 	Repository   string              `json:"repository"`
 	BranchSHA    string              `json:"branch_sha,omitempty"`
@@ -66,6 +74,7 @@ type CIInventory struct {
 	Requirements []CIRequirement     `json:"requirements"`
 	Unresolved   []CIUnresolvedRule  `json:"unresolved"`
 	Failures     []CIEvidenceFailure `json:"failures"`
+	UpToDate     bool                `json:"up_to_date,omitempty"`
 }
 type CheckApp struct {
 	ID   int64  `json:"id"`
@@ -136,12 +145,12 @@ func evidenceFailure(operation string, err error) CIEvidenceFailure {
 	case errors.Is(err, ErrInvalidAPIResponse):
 		code = "inconsistent_response"
 	}
-	return CIEvidenceFailure{Operation: operation, Code: code}
+	return CIEvidenceFailure{Operation: operation, Code: code, Err: err}
 }
 
 // ciArray reads the full collection with a finite safety bound. Continuations
-// cannot change the endpoint, commit, or query selectors.
-func ciArray[T any](client *APIClient, ctx context.Context, token, path string, validate func(T) error) ([]T, error) {
+// cannot change the repository, endpoint, commit, or query selectors.
+func ciArray[T any](client *APIClient, ctx context.Context, token, path string, repositoryID int64, validate func(T) error) ([]T, error) {
 	firstPath := path
 	result := make([]T, 0)
 	seen := map[string]bool{}
@@ -168,7 +177,7 @@ func ciArray[T any](client *APIClient, ctx context.Context, token, path string, 
 		if next == "" {
 			break
 		}
-		path, err = client.ciPaginationPath(firstPath, next)
+		path, err = client.ciPaginationPath(firstPath, repositoryID, next)
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +188,7 @@ func ciArray[T any](client *APIClient, ctx context.Context, token, path string, 
 // DiscoverRequiredCI describes current policy, not policy at a historical PR
 // baseline. Effective branch rules include inherited active rulesets only;
 // disabled/evaluate rules are excluded by that documented GitHub endpoint.
-func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, repository, branch string) CIInventory {
+func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, repository string, repositoryID int64, branch string) CIInventory {
 	inventory := CIInventory{Availability: CIAvailable, Repository: owner + "/" + repository, Branch: branch, ObservedAt: time.Now().UTC(), Requirements: []CIRequirement{}, Unresolved: []CIUnresolvedRule{}, Failures: []CIEvidenceFailure{}}
 	fail := func(operation string, err error) {
 		inventory.Availability = CIPartial
@@ -187,6 +196,10 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 	}
 	if err := validateRepository(owner, repository); err != nil {
 		fail("policy", err)
+		return inventory
+	}
+	if repositoryID <= 0 {
+		fail("policy", &ConfigurationError{Cause: ErrInvalidRepositoryID})
 		return inventory
 	}
 	if !validGitRefName(branch) {
@@ -212,6 +225,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 			RequiredStatusChecks json.RawMessage `json:"required_status_checks"`
 		}
 		var classic struct {
+			Strict   bool     `json:"strict"`
 			Contexts []string `json:"contexts"`
 			Checks   []struct {
 				Context string `json:"context"`
@@ -234,6 +248,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 		} else if json.Unmarshal(protection.RequiredStatusChecks, &classic) != nil || classic.Contexts == nil || classic.Checks == nil {
 			fail("classic", ErrInvalidAPIResponse)
 		} else {
+			inventory.UpToDate = classic.Strict
 			names := map[string]bool{}
 			for _, check := range classic.Checks {
 				if strings.TrimSpace(check.Context) == "" || check.AppID != nil && *check.AppID < -1 {
@@ -271,9 +286,10 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 				Context       string `json:"context"`
 				IntegrationID *int64 `json:"integration_id"`
 			} `json:"required_status_checks"`
+			Strict bool `json:"strict_required_status_checks_policy"`
 		} `json:"parameters"`
 	}
-	rules, err := ciArray(client, ctx, token, root+"/rules/branches/"+url.PathEscape(branch)+"?per_page=100", func(item rule) error {
+	rules, err := ciArray(client, ctx, token, root+"/rules/branches/"+url.PathEscape(branch)+"?per_page=100", repositoryID, func(item rule) error {
 		if item.Type == "" || item.RulesetID <= 0 || item.Source == "" || item.SourceType == "" {
 			return ErrInvalidAPIResponse
 		}
@@ -289,6 +305,7 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 					fail("effective_rules", ErrInvalidAPIResponse)
 					continue
 				}
+				inventory.UpToDate = inventory.UpToDate || rule.Parameters.Strict
 				for _, check := range rule.Parameters.RequiredStatusChecks {
 					if strings.TrimSpace(check.Context) == "" || check.IntegrationID != nil && *check.IntegrationID < 0 {
 						fail("effective_rules", ErrInvalidAPIResponse)
@@ -315,16 +332,19 @@ func (client *APIClient) DiscoverRequiredCI(ctx context.Context, token, owner, r
 	return inventory
 }
 
-func (client *APIClient) GetCommitStatuses(ctx context.Context, token, owner, repository, head string) ([]CommitStatus, error) {
+func (client *APIClient) GetCommitStatuses(ctx context.Context, token, owner, repository string, repositoryID int64, head string) ([]CommitStatus, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
 	}
 	if !validCommitSHA(head) {
 		return nil, &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
 	path := fmt.Sprintf("/repos/%s/%s/commits/%s/statuses?per_page=100", url.PathEscape(owner), url.PathEscape(repository), head)
 	seen := map[int64]bool{}
-	statuses, err := ciArray(client, ctx, token, path, func(status CommitStatus) error {
+	statuses, err := ciArray(client, ctx, token, path, repositoryID, func(status CommitStatus) error {
 		if status.ID <= 0 || status.NodeID == "" || strings.TrimSpace(status.Context) == "" || status.CreatedAt.IsZero() || status.UpdatedAt.IsZero() || !validResponseURL(status.URL) || !resourcePathMatches(status.URL, fmt.Sprintf("/repos/%s/%s/statuses/%s", owner, repository, head)) || status.TargetURL != "" && !validResponseURL(status.TargetURL) || seen[status.ID] {
 			return fmt.Errorf("%w: invalid status identity", ErrInvalidAPIResponse)
 		}
@@ -371,12 +391,12 @@ func (client *APIClient) ObserveCI(ctx context.Context, token, owner, repository
 		return observed
 	}
 	var err error
-	observed.Checks, err = client.GetCheckRuns(ctx, token, owner, repository, head)
+	observed.Checks, err = client.GetCheckRuns(ctx, token, owner, repository, repoID, head)
 	if err != nil {
 		observed.Failures = append(observed.Failures, evidenceFailure("checks", err))
 		observed.Availability = CIPartial
 	}
-	observed.Statuses, err = client.GetCommitStatuses(ctx, token, owner, repository, head)
+	observed.Statuses, err = client.GetCommitStatuses(ctx, token, owner, repository, repoID, head)
 	if err != nil {
 		observed.Failures = append(observed.Failures, evidenceFailure("statuses", err))
 		observed.Availability = CIPartial
@@ -480,14 +500,18 @@ func MatchRequiredCI(inventory CIInventory, observed CIObservation) []CIRequirem
 	return results
 }
 
-func (client *APIClient) ciPaginationPath(firstPath, next string) (string, error) {
+// ciPaginationPath is the path of the next page of a CI evidence read whose
+// first page was firstPath, /repos/<owner>/<name>/<rest>: GitHub links it
+// by the repository's name or by its ID, /repositories/<id>/<rest>, which
+// must be repositoryID, with only its page cursor changed.
+func (client *APIClient) ciPaginationPath(firstPath string, repositoryID int64, next string) (string, error) {
 	path, err := client.paginationPath(next)
 	if err != nil {
 		return "", err
 	}
 	first, _ := url.Parse(firstPath)
 	parsed, err := url.Parse(path)
-	if err != nil || parsed.EscapedPath() != first.EscapedPath() {
+	if err != nil || parsed.EscapedPath() != first.EscapedPath() && parsed.EscapedPath() != repositoryPathByID(first.EscapedPath(), repositoryID) {
 		return "", fmt.Errorf("%w: evidence pagination identity mismatch", ErrInvalidAPIResponse)
 	}
 	q := parsed.Query()
@@ -498,4 +522,15 @@ func (client *APIClient) ciPaginationPath(firstPath, next string) (string, error
 		return "", fmt.Errorf("%w: evidence pagination query mismatch", ErrInvalidAPIResponse)
 	}
 	return path, nil
+}
+
+// repositoryPathByID is the path /repositories/<repositoryID>/<rest> of the
+// escaped path /repos/<owner>/<name>/<rest>, or "" without a positive
+// repositoryID or a rest.
+func repositoryPathByID(path string, repositoryID int64) string {
+	segments := strings.SplitN(path, "/", 5)
+	if repositoryID <= 0 || len(segments) != 5 || segments[0] != "" || segments[1] != "repos" || segments[4] == "" {
+		return ""
+	}
+	return fmt.Sprintf("/repositories/%d/%s", repositoryID, segments[4])
 }

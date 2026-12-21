@@ -3,6 +3,7 @@ package fakegithub
 import (
 	"bytes"
 	"net/http"
+	"slices"
 )
 
 // Fault makes REST calls of the Omnigrex Apps fail as GitHub's transient
@@ -17,13 +18,16 @@ import (
 // the App whose bot login it names, so a scenario can tell which App's
 // credential a call used. Message is the error message of the answer, as
 // GitHub's JSON error body carries it; without one the fake names the
-// injected fault.
+// injected fault. A Truncated fault answers 200 with a JSON body cut
+// short, as a connection reset during the response leaves it, instead of
+// an error status.
 type Fault struct {
 	Method, Path, Body string
 	Actor              string
 	Status             int
 	Message            string
 	AfterApply         bool
+	Truncated          bool
 	Times              int
 }
 
@@ -36,8 +40,8 @@ type injectedFault struct {
 // how many calls it has failed so far. A call matches at most one fault, the
 // first matching one with failures left.
 func (server *Server) InjectFault(fault Fault) (hits func() int) {
-	if fault.Status < http.StatusBadRequest {
-		panic("fakegithub: a fault answers an HTTP error status")
+	if fault.Truncated != (fault.Status == 0) || !fault.Truncated && fault.Status < http.StatusBadRequest {
+		panic("fakegithub: a fault answers an HTTP error status, or is truncated without one")
 	}
 	injected := &injectedFault{Fault: fault}
 	server.mutex.Lock()
@@ -48,6 +52,35 @@ func (server *Server) InjectFault(fault Fault) (hits func() int) {
 		defer server.mutex.Unlock()
 		return injected.hits
 	}
+}
+
+// callHook is a function that runs before a REST call is served.
+type callHook struct {
+	method, path string
+	run          func()
+}
+
+// BeforeCall runs hook once, outside the server's lock, before the next
+// REST call with method on path is served, so a scenario can act while the
+// target waits on GitHub, such as to deliver a webhook between two calls of
+// one operation.
+func (server *Server) BeforeCall(method, path string, hook func()) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.hooks = append(server.hooks, callHook{method: method, path: path, run: hook})
+}
+
+// takeHook removes and returns the first hook for method on path, or nil.
+func (server *Server) takeHook(method, path string) func() {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	for index, hook := range server.hooks {
+		if hook.method == method && hook.path == path {
+			server.hooks = slices.Delete(server.hooks, index, index+1)
+			return hook.run
+		}
+	}
+	return nil
 }
 
 // matchFault returns the fault that fails a call, counting the failure, or

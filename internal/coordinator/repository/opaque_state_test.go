@@ -10,6 +10,11 @@ package repository_test
 //     deadline, the next poll, and the poll's claim; the base and test merge
 //     commits and the frozen required checks, GitHub's, become State, the
 //     provider's opaque evaluation state.
+//   - M7 S10 (M7-Q66): ChecksEvaluation also keeps ProviderHead, which
+//     marks an evaluation of a head that its provider reads once the
+//     activation has started, such as the default branch's, instead of the
+//     Change Proposal head of its trigger: the core's own invariant that an
+//     evaluation has a head needs it, and it names no provider's data.
 //   - Activation records no GitHub review or Pull Request ID: the review
 //     watermark becomes EvidenceState, the provider's opaque evidence state
 //     recorded with the activation's Turn grant.
@@ -32,6 +37,7 @@ func TestAChecksEvaluationKeepsOnlyTheCoresFieldsAndTheProvidersState(t *testing
 		"NextPoll":     reflect.TypeFor[time.Time](),
 		"ClaimedUntil": reflect.TypeFor[time.Time](),
 		"State":        reflect.TypeFor[json.RawMessage](),
+		"ProviderHead": reflect.TypeFor[bool](),
 	}
 	evaluation := reflect.TypeFor[repository.ChecksEvaluation]()
 	var names []string

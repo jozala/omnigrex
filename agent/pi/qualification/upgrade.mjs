@@ -5,13 +5,14 @@ import { readFile } from 'node:fs/promises';
 import { readBootstrap, run } from '/opt/omnigrex/pi/runner.mjs';
 import { openDurableSession } from '/opt/omnigrex/pi/session-state.mjs';
 
+const sessionRefusal = 'fixture refuses previous-image Session';
 const text = value => typeof value === 'string' ? value : Array.isArray(value) ? value.filter(b => b.type === 'text').map(b => b.text).join('') : '';
 try {
   const pkg = JSON.parse(await readFile('/opt/omnigrex/pi/node_modules/@earendil-works/pi-coding-agent/package.json', 'utf8'));
   if (pkg.version !== process.env.OMNIGREX_PI_EXPECTED_VERSION || process.version !== 'v24.14.1') throw new Error('unexpected runtime identity');
   const configuration = await readBootstrap();
   if (configuration.session.runtimeSessionId === process.env.OMNIGREX_PI_REJECT_SESSION) {
-    throw new Error('fixture refuses previous-image Session');
+    throw new Error(sessionRefusal);
   }
   let count = 0;
   const server = http.createServer(async (request, response) => {
@@ -53,5 +54,8 @@ try {
   await run(configuration, manager, models);
 } catch (error) {
   process.stderr.write(`Pi upgrade fixture failed: ${error.message}\n`);
-  process.stdout.write('{"type":"omnigrex_configuration_error"}\n', () => process.exit(1));
+  // The connection closes the transport on this record, which can drop the
+  // stderr line above, so a refusal is also marked in the record itself.
+  const record = error.message === sessionRefusal ? { type: 'omnigrex_configuration_error', fixtureRefusal: 'previous-image-session' } : { type: 'omnigrex_configuration_error' };
+  process.stdout.write(JSON.stringify(record) + '\n', () => process.exit(1));
 }

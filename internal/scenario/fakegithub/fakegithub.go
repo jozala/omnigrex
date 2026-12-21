@@ -111,9 +111,11 @@ type Delivery struct {
 // Issue or Pull Request a comment is on) for comment edits and deletions,
 // which are PATCH and DELETE of the comments collection, "state" for reviews and for
 // Issue state changes, "head" and "base" for opened Pull Requests, "name",
-// "head_sha", "status", and "conclusion" for check runs, and "branch",
+// "head_sha", "status", and "conclusion" for check runs, the last three
+// also for check suites, "branch",
 // "before", and "after" for pushes, whose before is the zero SHA when the
-// push creates the branch; other mutations have no Details.
+// push creates the branch, "sha" and "merge_method" for merges, and
+// "branch" for branch deletions; other mutations have no Details.
 type Mutation struct {
 	Actor, Method, Path string
 	Details             map[string]string
@@ -156,6 +158,7 @@ type ProjectedIssue struct {
 type ProjectedPullRequest struct {
 	Number                             int
 	State, Author, Head, HeadSHA, Base string
+	Merged                             bool
 	Labels                             []string
 	Comments                           []ProjectedComment
 	Reviews                            []ProjectedReview
@@ -181,13 +184,15 @@ const (
 	checkRunIDs
 	tokenIDs
 	reviewCommentIDs
+	checkSuiteIDs
+	activityIDs
 	sequenceKinds
 )
 
 // sequenceBase keeps the identities of different kinds apart.
 var sequenceBase = [sequenceKinds]int64{
 	accountIDs: 1000, itemIDs: 2_000_000, commentIDs: 3_000_000, reviewIDs: 4_000_000, checkRunIDs: 5_000_000,
-	reviewCommentIDs: 7_000_000,
+	checkSuiteIDs: 6_000_000, reviewCommentIDs: 7_000_000, activityIDs: 8_000_000,
 }
 
 // ciLogin is the bot account that reports check runs.
@@ -316,15 +321,33 @@ type Server struct {
 	// branches by name.
 	protections map[string][]RequiredCheck
 	// rules are the effective ruleset rules of branches by name.
-	rules      map[string][]RulesetRule
-	checkRuns  []*checkRun
-	statuses   []*commitStatus
-	mutations  []Mutation
-	requests   []Request
-	deliveries []Delivery
-	delivered  int
-	receiver   http.Handler
-	faults     []*injectedFault
+	rules map[string][]RulesetRule
+	// upToDate are the branches whose required status checks require
+	// head branches to be up to date with them before merging.
+	upToDate map[string]bool
+	// blockedOverBehind makes a behind head on a branch of upToDate read
+	// as blocked (ReportBlockedOverBehind).
+	blockedOverBehind bool
+	// referencesStayOpen makes App merges close no referenced Issue
+	// (KeepReferencedIssuesOpen).
+	referencesStayOpen bool
+	// mergeability is the mergeable state a scenario set for an open Pull
+	// Request by number, for the head it was set on.
+	mergeability map[int]mergeability
+	checkRuns    []*checkRun
+	checkSuites  []*checkSuite
+	activities   []*activity
+	// activityShown, when set, is how many recorded activities the
+	// repository activity serves (DelayActivity).
+	activityShown *int
+	statuses      []*commitStatus
+	mutations     []Mutation
+	requests      []Request
+	deliveries    []Delivery
+	delivered     int
+	receiver      http.Handler
+	faults        []*injectedFault
+	hooks         []callHook
 }
 
 // New validates config, records the initial default-branch commit, and starts
@@ -345,7 +368,7 @@ func New(config Config) (*Server, error) {
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 		protections: map[string][]RequiredCheck{},
-		rules:       map[string][]RulesetRule{},
+		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {
@@ -365,6 +388,7 @@ func New(config Config) (*Server, error) {
 		}
 	}
 	server.branches[server.defaultBranch] = server.recordCommit("", config.Files)
+	server.recordActivity(nil, server.defaultBranch, zeroSHA, server.branches[server.defaultBranch], "branch_creation")
 	server.http = httptest.NewServer(http.HandlerFunc(server.serveAPI))
 	return server, nil
 }
@@ -836,7 +860,7 @@ func (server *Server) Projection() Projection {
 		}
 		projection.PullRequests = append(projection.PullRequests, ProjectedPullRequest{
 			Number: number, State: found.state, Author: found.author.login, Head: found.pull.headRef, HeadSHA: found.pull.headSHA,
-			Base: found.pull.baseRef, Labels: labels, Comments: comments, Reviews: reviews,
+			Base: found.pull.baseRef, Merged: found.pull.merged, Labels: labels, Comments: comments, Reviews: reviews,
 		})
 	}
 	for _, run := range server.checkRuns {
@@ -942,9 +966,11 @@ func (server *Server) commentTime() time.Time {
 }
 
 // UseCommentClock stamps every comment posted from now on, on an Issue or
-// Pull Request or inline in a review, and the creation of every Issue and
-// Pull Request from now on, with now instead of the scenario clock. A target whose platform records times with a clock of its own,
-// such as the PostgreSQL target's real-time coordinator, uses it so a
+// Pull Request or inline in a review, the creation of every Issue and Pull
+// Request from now on, and every change of a branch that the repository
+// activity records and every commit from now on, with now instead of the
+// scenario clock. A target whose platform records times with a clock of
+// its own, such as the PostgreSQL target's real-time coordinator, uses it so a
 // comment's time compares with the times the platform recorded (the V9
 // resume context compares them with handoff_at, and a github_issue_create
 // retry compares an Issue's creation with its effect's first try), and
@@ -956,12 +982,19 @@ func (server *Server) UseCommentClock(now func() time.Time) {
 	server.commentNow = now
 }
 
-// ShiftCommentTimes moves the time of every comment, and the creation of
-// every Issue and Pull Request, back by d, as a target that moves its
-// persisted times back to advance its clock moves them.
+// ShiftCommentTimes moves the time of every comment, the creation of every
+// Issue and Pull Request, the time of every recorded change of a branch,
+// and the committer date of every commit back by d, as a target that moves its persisted times back to
+// advance its clock moves them.
 func (server *Server) ShiftCommentTimes(d time.Duration) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
+	for _, recorded := range server.activities {
+		recorded.timestamp = recorded.timestamp.Add(-d)
+	}
+	for _, recorded := range server.commits {
+		recorded.committedAt = recorded.committedAt.Add(-d)
+	}
 	for _, target := range server.items {
 		target.createdAt = target.createdAt.Add(-d)
 		for _, posted := range target.comments {

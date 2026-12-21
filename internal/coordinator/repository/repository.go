@@ -200,22 +200,40 @@ const (
 	// HandoffChecksTimedOut hands off a github_checks activation whose
 	// deadline passed when its Stage defines no timed_out outcome (Q10, Q12).
 	HandoffChecksTimedOut HandoffCause = "CHECKS_TIMED_OUT"
-	// HandoffChangeProposalChanged hands off a github_checks activation
-	// whose Change Proposal is no longer the one it started evaluating: it
-	// was replaced, closed, merged, or moved to another base repository, or
-	// its head or base branch changed (Q10, decision D1).
+	// HandoffChangeProposalChanged hands off a github_checks or github_merge
+	// activation whose Change Proposal is no longer the one it started
+	// evaluating: it was replaced, closed, merged, or moved to another base
+	// repository, or its head or base branch changed (Q10, decision D1); or
+	// a github_merge activation whose Change Proposal's head moved since the
+	// Reviewer approved it, or that was merged at another head (M7-Q26).
 	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
 	// HandoffChecksUnreadable hands off a github_checks activation whose
 	// checks the coordinator can never read: its Stage is missing from the
 	// Attempt's Definition snapshot, or the Work Item's Subject or Change
-	// Proposal reference does not decode (Q10).
+	// Proposal reference does not decode (Q10). An evaluated activation of
+	// any kind, github_merge included, whose Stage is missing from the
+	// snapshot hands off with it.
 	HandoffChecksUnreadable HandoffCause = "CHECKS_UNREADABLE"
+	// HandoffMergeRefused hands off a github_merge activation that cannot
+	// merge the Change Proposal (M7-Q25, Q26): the Work Item has no
+	// review_approved declaration whose head it would merge, or a later
+	// review declaration of another kind superseded it, GitHub refused the
+	// merge or denied the Developer App permission, the comparison of the
+	// base branch with the approved head, or the branch policy of a base
+	// that head is behind, can never be read, or the merge can never be
+	// tried, because the Work Item's Subject or Change Proposal reference
+	// does not decode. A Stage missing from the Attempt's Definition
+	// snapshot hands off with CHECKS_UNREADABLE, as for github_checks.
+	HandoffMergeRefused HandoffCause = "MERGE_REFUSED"
+	// HandoffMergeTimedOut hands off a github_merge activation whose
+	// deadline passed before it could merge or decide a conflict (M7-Q26).
+	HandoffMergeTimedOut HandoffCause = "MERGE_TIMED_OUT"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
 	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
-	HandoffChangeProposalChanged, HandoffChecksUnreadable,
+	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -404,23 +422,30 @@ type Activation struct {
 }
 
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
-// Change Proposal head it evaluates; when the evaluation of that head
-// started, which anchors the registration grace and restarts when the head,
-// or what the provider evaluates of it, moves; the activation's
-// absolute deadline, kept when the head moves; when the next read of the
-// checks is due; and until when a poll in progress holds its claim. Started
-// is never after Deadline, and the evaluation of an ended activation never
-// changes.
+// Change Proposal head it evaluates, or the head its provider read; when
+// the evaluation of that head started, which anchors the registration grace
+// and restarts when the head, or what the provider evaluates of it, moves;
+// the activation's absolute deadline, kept when the head moves; when the
+// next read of the checks is due; and until when a poll in progress holds
+// its claim. Started is never after Deadline, and the evaluation of an
+// ended activation never changes.
 //
 // State is the provider's opaque evaluation state, such as the GitHub
 // provider's verified base and test merge commits and frozen required
 // checks: nil before the provider recorded one, and stored byte for byte.
 // The provider's rules for it are the provider's; the core never interprets
 // it.
+//
+// ProviderHead marks an evaluation of a head that its provider reads once
+// the activation has started, instead of the Change Proposal head that its
+// trigger carried, such as a github_checks Stage's on the default branch
+// (M7-Q66): its Head is "" until the provider read it, and never changes
+// once read.
 type ChecksEvaluation struct {
 	Head                                      string
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
 	State                                     json.RawMessage
+	ProviderHead                              bool
 }
 
 // PollDue reports whether the checks of an evaluation are due for a read at
@@ -521,7 +546,7 @@ type Refusal string
 const (
 	// RefusalBudgetExhausted refuses an activation of a Stage that used up
 	// its activation budget in the Attempt (Q11); the Attempt moves to
-	// Human Handoff.
+	// Human Handoff unless the Stage's on_limit_exhausted routes it (M7-Q39).
 	RefusalBudgetExhausted Refusal = "BUDGET_EXHAUSTED"
 	// RefusalAttemptCompleted refuses the activation by an event that the
 	// outcome which completed its Attempt emitted.
@@ -535,6 +560,10 @@ const (
 // the emitting outcome verified, if any; and Payload, a JSON object, is its
 // payload. Activation is the activation it created, or "" when no Stage
 // subscribes to it or its activation was refused, for the recorded Refusal.
+// Occurrence is the human trigger occurrence whose budget refusal the event
+// routed to its handling Stage (M7-Q39), such as its webhook delivery, or
+// "" for any other event; it is unique in the Work Item among events and
+// activations, so an occurrence delivered again requests nothing more.
 type Event struct {
 	ID               string
 	Attempt          int
@@ -545,6 +574,7 @@ type Event struct {
 	Payload          json.RawMessage
 	Activation       string
 	Refusal          Refusal
+	Occurrence       string
 }
 
 // EffectState is the state of one effect.
@@ -1272,6 +1302,10 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if previous.Checks != nil && previous.State == ActivationActive && !current.Checks.Deadline.Equal(previous.Checks.Deadline) {
 			return invalid("the deadline of an active checks activation never changes")
 		}
+		if previous.Checks != nil && (current.Checks.ProviderHead != previous.Checks.ProviderHead ||
+			previous.Checks.ProviderHead && previous.Checks.Head != "" && current.Checks.Head != previous.Checks.Head) {
+			return invalid("a checks evaluation never changes whether its provider reads its head, nor a head its provider read")
+		}
 		// Of the Turn that began it, a wait records the request and the
 		// declaration, and its continuation the next request: only these
 		// moves change them.
@@ -1334,14 +1368,15 @@ func sameChecks(left, right *ChecksEvaluation) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	return left.Head == right.Head && sameState(left.State, right.State) &&
+	return left.Head == right.Head && left.ProviderHead == right.ProviderHead && sameState(left.State, right.State) &&
 		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
 		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
 }
 
 // validateChecks checks the evaluation state of a github_checks activation:
 // it runs no Turn and so never settles, it evaluates a head from a start
-// not after its deadline, and its provider state, if any, is JSON.
+// not after its deadline, and its provider state, if any, is JSON. Only an
+// evaluation whose provider reads its head lacks one, until that read.
 func validateChecks(activation Activation) error {
 	checks := activation.Checks
 	if checks == nil {
@@ -1350,7 +1385,7 @@ func validateChecks(activation Activation) error {
 	if activation.Participant != "" || activation.TurnRequestID != "" || activation.Capabilities != nil || activation.Settling {
 		return invalid("a github_checks activation has no Participant, no Turn request, no Turn grant, and never settles")
 	}
-	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
+	if checks.Head == "" && !checks.ProviderHead || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
 		return invalid("a checks evaluation needs a head and a start not after its deadline")
 	}
 	if checks.State != nil && !json.Valid(checks.State) {
@@ -1409,15 +1444,29 @@ func validateHandoffs(next WorkItem) error {
 }
 
 // validateEvents checks that every event names an Attempt, has a unique ID,
-// a name, and its provenance, and activated an activation of its Attempt or
-// recorded why not, and that events are append-only.
+// a name, and its provenance, records a trigger occurrence that no other
+// event or activation records, if any, and activated an activation of its
+// Attempt or recorded why not, and that events are append-only.
 func validateEvents(stored *WorkItem, next WorkItem) error {
-	ids := map[string]bool{}
+	ids, occurrences := map[string]bool{}, map[string]bool{}
+	for _, attempt := range next.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.Occurrence != "" {
+				occurrences[activation.Occurrence] = true
+			}
+		}
+	}
 	for _, event := range next.Events {
 		if event.ID == "" || event.Name == "" || event.SourceActivation == "" || event.SourceStage == "" || ids[event.ID] {
 			return invalid("an event needs a unique ID, a name, and its source activation and Stage")
 		}
 		ids[event.ID] = true
+		if event.Occurrence != "" {
+			if occurrences[event.Occurrence] {
+				return invalid("a trigger occurrence requests at most one activation or routed event")
+			}
+			occurrences[event.Occurrence] = true
+		}
 		if event.Attempt < 1 || event.Attempt > len(next.Attempts) {
 			return invalid("an event names an Attempt of the Work Item")
 		}
@@ -1447,7 +1496,7 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		after := next.Events[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Name != before.Name || after.SourceActivation != before.SourceActivation ||
 			after.SourceStage != before.SourceStage || after.Revision != before.Revision || !sameOptionalJSON(after.Payload, before.Payload) ||
-			after.Activation != before.Activation || after.Refusal != before.Refusal {
+			after.Activation != before.Activation || after.Refusal != before.Refusal || after.Occurrence != before.Occurrence {
 			return invalid("an emitted event never changes")
 		}
 	}

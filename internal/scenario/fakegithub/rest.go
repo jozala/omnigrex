@@ -62,6 +62,11 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 		}
 		call.segments = append(call.segments, unescaped)
 	}
+	if len(call.segments) >= 2 && call.segments[0] == "repositories" && call.segments[1] == strconv.FormatInt(server.repositoryID, 10) {
+		// GitHub serves the repository's endpoints by its ID too, as it
+		// links the pages of their collections.
+		call.segments = append([]string{"repos", server.owner, server.repository}, call.segments[2:]...)
+	}
 	body, err := readBody(raw)
 	if err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]any{"message": "invalid body"})
@@ -69,6 +74,9 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 	}
 	call.body = body
 	credential, bearer := strings.CutPrefix(raw.Header.Get("Authorization"), "Bearer ")
+	if hook := server.takeHook(raw.Method, raw.URL.Path); hook != nil {
+		hook()
+	}
 
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
@@ -106,6 +114,12 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
 			if fault == nil || fault.AfterApply {
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
+			}
+			if fault != nil && fault.Truncated {
+				response.Header().Set("Content-Type", "application/json; charset=utf-8")
+				response.WriteHeader(http.StatusOK)
+				_, _ = response.Write([]byte(`{"message":`))
+				return
 			}
 			if fault != nil {
 				message := fault.Message
@@ -222,11 +236,19 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		if sha == "" {
 			return 0, nil, failure(http.StatusNotFound, "No commit found for SHA: %s", rest[1])
 		}
-		return ok(map[string]any{"sha": sha, "node_id": "C_" + sha})
+		return ok(server.commitPayload(sha))
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-runs" && get:
-		return server.listCheckRuns(rest[1])
+		return server.listCheckRuns(call, rest[1])
+	case len(rest) == 1 && rest[0] == "activity" && get:
+		return server.listActivity(call)
+	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-suites" && get:
+		return server.listCheckSuites(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
 		return server.listStatuses(rest[1])
+	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodDelete:
+		return server.deleteBranchAsApp(call, strings.Join(rest[3:], "/"))
+	case len(rest) >= 2 && rest[0] == "compare" && get:
+		return server.compare(strings.Join(rest[1:], "/"))
 	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
 		object, found := server.gitCommit(rest[2])
 		if !found {
@@ -419,10 +441,18 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		payload := server.pullRequestPayload(target)
 		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
 		if target.state == "open" {
-			payload["mergeable"], payload["mergeable_state"] = true, "clean"
-			payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
+			state, mergeable := server.mergeableState(target)
+			if state == "behind" && server.blockedOverBehind && server.upToDate[target.pull.baseRef] {
+				state = "blocked"
+			}
+			payload["mergeable"], payload["mergeable_state"] = mergeable, state
+			if mergeable == true {
+				payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
+			}
 		}
 		return ok(payload)
+	case len(rest) == 1 && rest[0] == "merge" && call.method == http.MethodPut:
+		return server.mergeAsApp(call, target)
 	case len(rest) == 1 && rest[0] == "files" && call.method == http.MethodGet:
 		return ok(server.changedFiles(target))
 	case len(rest) == 1 && rest[0] == "reviews" && call.method == http.MethodGet:
@@ -546,18 +576,35 @@ func (server *Server) createRepositoryLabel(call *request) (int, any, *apiError)
 	return http.StatusCreated, labelPayload(input.Name), nil
 }
 
-func (server *Server) listCheckRuns(ref string) (int, any, *apiError) {
+// listCheckRuns answers the check runs of the commit ref names, in the
+// order they were created, per_page at a time, 30 by default and at most
+// 100, with a Link header to the next page, which GitHub links by the
+// repository's ID.
+func (server *Server) listCheckRuns(call *request, ref string) (int, any, *apiError) {
 	sha := server.resolveRef(ref)
 	if sha == "" {
 		return 0, nil, failure(http.StatusNotFound, "No commit found for SHA: %s", ref)
 	}
-	runs := []any{}
+	perPage, page, answer := pageOf(call.query)
+	if answer != nil {
+		return 0, nil, answer
+	}
+	var listed []*checkRun
 	for _, run := range server.checkRuns {
 		if run.headSHA == sha {
-			runs = append(runs, server.checkRunPayload(run))
+			listed = append(listed, run)
 		}
 	}
-	return ok(map[string]any{"total_count": len(runs), "check_runs": runs})
+	start := min((page-1)*perPage, len(listed))
+	end := min(start+perPage, len(listed))
+	if end < len(listed) {
+		call.link = server.nextPage(fmt.Sprintf("/repositories/%d/commits/%s/check-runs", server.repositoryID, url.PathEscape(ref)), call.query, page)
+	}
+	runs := make([]any, 0, end-start)
+	for _, run := range listed[start:end] {
+		runs = append(runs, server.checkRunPayload(run))
+	}
+	return ok(map[string]any{"total_count": len(listed), "check_runs": runs})
 }
 
 func (server *Server) serveContents(path, ref string) (int, any, *apiError) {

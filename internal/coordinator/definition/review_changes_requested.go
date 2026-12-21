@@ -10,6 +10,10 @@ import (
 // changes.
 const ReviewChangesRequested = "CHANGES_REQUESTED"
 
+// OutcomeKindReviewChangesRequested is the outcome kind by which the
+// Reviewer requests changes to the Work Item's Change Proposal.
+const OutcomeKindReviewChangesRequested = "review_changes_requested"
+
 // The review_changes_requested outcome kind declares that the Reviewer
 // requested changes to the Work Item's Change Proposal (Q5). Only a
 // Reviewer may declare it (Q18). Its evidence contract mirrors
@@ -18,7 +22,7 @@ const ReviewChangesRequested = "CHANGES_REQUESTED"
 // head is the verified revision the declaration records.
 func init() {
 	registerOutcomeKind(outcomeKind{
-		name:         "review_changes_requested",
+		name:         OutcomeKindReviewChangesRequested,
 		declarers:    []role.ID{role.Reviewer},
 		verifiesHead: true,
 		verify: func(ctx context.Context, evidence Evidence, _ ClarificationEvidence) (string, error) {

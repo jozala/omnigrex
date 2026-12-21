@@ -68,6 +68,7 @@ import (
 var handoffCauses = []repository.HandoffCause{
 	repository.HandoffLimitExhausted, repository.HandoffEffectFailed, repository.HandoffNoOutcome, repository.HandoffStepBudgetExhausted,
 	repository.HandoffPromptFailed, repository.HandoffTurnFailed, repository.HandoffMutationsUnreconciled,
+	repository.HandoffMergeRefused, repository.HandoffMergeTimedOut,
 }
 
 // handOff moves Attempt 1 of item, whose activation-1 ended, to Human

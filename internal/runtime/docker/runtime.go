@@ -949,14 +949,26 @@ func (writer *asyncWriter) run() {
 	for {
 		select {
 		case data := <-writer.writes:
-			if dropped := writer.dropped.Swap(0); dropped > 0 {
-				_, _ = fmt.Fprintf(writer.target, "[omnigrex: dropped %d stderr chunks]\n", dropped)
-			}
-			_, _ = writer.target.Write(data)
+			writer.deliver(data)
 		case <-writer.done:
-			return
+			// Chunks accepted before Close are still delivered; nothing waits for more.
+			for {
+				select {
+				case data := <-writer.writes:
+					writer.deliver(data)
+				default:
+					return
+				}
+			}
 		}
 	}
+}
+
+func (writer *asyncWriter) deliver(data []byte) {
+	if dropped := writer.dropped.Swap(0); dropped > 0 {
+		_, _ = fmt.Fprintf(writer.target, "[omnigrex: dropped %d stderr chunks]\n", dropped)
+	}
+	_, _ = writer.target.Write(data)
 }
 
 func (transport *attachTransport) Read(data []byte) (int, error) {

@@ -561,8 +561,12 @@ func reactivatesFrom(trigger definition.Trigger, state repository.AttemptState) 
 }
 
 // requested reports whether a trigger occurrence already requested an
-// activation of the Work Item.
+// activation of the Work Item, or its budget refusal already handed off or
+// routed to a handling Stage (M7-Q39).
 func requested(item repository.WorkItem, occurrence string) bool {
+	if slices.ContainsFunc(item.Events, func(event repository.Event) bool { return event.Occurrence == occurrence }) {
+		return true
+	}
 	for _, attempt := range item.Attempts {
 		if attempt.Handoff != nil && attempt.Handoff.Occurrence == occurrence {
 			return true
@@ -730,15 +734,17 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	// An evaluated Stage, such as github_checks, evaluates a Change
 	// Proposal head (Q10): the revision of its trigger, or for a resume the
-	// live head, on which a fresh evaluation starts.
+	// live head, on which a fresh evaluation starts. One that evaluates no
+	// Change Proposal, such as a github_checks Stage on the default branch,
+	// needs none (M7-Q66).
 	evaluated := event.revision
-	if stage.Evaluated() && evaluated == "" {
+	if stage.Evaluated() && stage.OutcomesVerifyHead() && evaluated == "" {
 		if evaluated, err = coordinator.queueHead(ctx, next, true); err != nil {
 			return ignored, err
 		}
 		if evaluated == "" {
 			return coordinator.refuse(ctx, event, item, integration.Refusal{
-				Reason: fmt.Sprintf("the Work Item has no open Change Proposal whose checks the Stage `%s` would evaluate.", stage.Name()),
+				Reason: fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s` to evaluate.", stage.Name()),
 			})
 		}
 	}

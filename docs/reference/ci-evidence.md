@@ -13,6 +13,7 @@ They are diagnostics, not a reproduction of all GitHub mergeability, bypass or m
 It also returns:
 
 - `required_policy`: current target-branch classic protection and effective active branch rules, observation time, repository/branch provenance, separate requirements for every source/App constraint, unresolved rule types, and classified discovery failures.
+  Its `up_to_date` is `true` when a rule that requires status checks also requires a head branch to be up to date with the target branch before merging (classic protection's `strict`, a ruleset's `strict_required_status_checks_policy`), and is omitted otherwise.
 - `target_mapping`: repository, PR, reviewed head, observed base and orchestrator-verified test-merge mapping, when available.
 - `targets`: observations for the read head and, when verified, the distinct test-merge commit, with check producer/App and suite identity, legacy commit statuses, actual queried commit, observation time, failures and per-requirement results.
 - `has_more` and `next_cursor`: bounded continuation across all collections.
@@ -72,6 +73,7 @@ A frozen Reviewer cannot follow a new PR head through these tools.
 
 All CI tool paths first verify the current repository ID at the scoped owner/name, so a transferred or deleted repository name cannot authorize reads from a different repository with the same commit SHA.
 `ObserveCI` also verifies repository identity for direct orchestrator consumers.
+GitHub links the next page of a collection by the repository's ID (`/repositories/<id>/...`), so every paginated CI evidence read follows a page link only to the same collection and query of the scoped repository, by its name or by its ID, and refuses any other repository ID, path or query without requesting it.
 `get_check_run_diagnostics`, `get_ci_run`, whole-job logs and log search authorize the resource's actual reported commit against this mapping before returning diagnostics.
 Job paths validate the parent run even when the job reports a head, and reject conflicting repository, source, head or attempt metadata.
 Distinct test-merge Actions resources must report the scoped repository and `pull_request` event; missing producer/source identity cannot prove alternate authority.
