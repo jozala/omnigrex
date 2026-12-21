@@ -677,8 +677,8 @@ merge:
 
 - The coordinator decides the outcome, as for `github_checks`; the Stage runs no agent and has outcomes `merged` and `conflicted` (M7-Q25).
 - Like `github_checks`, it takes no `max_activations_per_attempt` or `on_limit_exhausted`, and the existing rule that, among events, only a budgeted Stage's event may activate it bounds its loops; human triggers may activate it too, and `repository_publish` follows the same rule.
-- It merges only the head that the Attempt's latest `review_approved` declaration verified, and passes that SHA to GitHub's merge API as the expected head (M7-Q26).
-  An Attempt with no such declaration, or a Change Proposal whose head moved since it, hands off with the cause.
+- It merges only the head that the Work Item's latest `review_approved` declaration verified, in any of its Attempts unless a later `review_changes_requested` declaration superseded it, and passes that SHA to GitHub's merge API as the expected head (M7-Q26, decision 0099 as amended).
+  A Work Item with no such declaration, or a Change Proposal whose head moved since it, hands off with the cause.
 - It polls the Pull Request every 15 seconds, as `github_checks` does, until GitHub has computed `mergeable`, within `deadline` (M7-Q26).
 - `mergeable: false`, or a `mergeable_state` of `behind` on a base branch that requires up-to-date branches, gives `conflicted` (M7-Q26).
 - `method` is required: `squash`, `merge`, or `rebase`; the head branch is deleted after the merge (M7-Q26).

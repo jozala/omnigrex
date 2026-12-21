@@ -12,7 +12,7 @@ Mariusz settled merging in the M7 design review (M7-Q5, Q25 to Q27, Q74, Q79), a
 
 ## Decision
 A `github_merge` Stage kind, decided by the coordinator like `github_checks`, merges the Work Item's Change Proposal with the Developer App.
-It merges only the head that the Attempt's latest `review_approved` declaration verified and passes that SHA to GitHub as the expected head.
+It merges only the head that the Attempt's latest `review_approved` declaration verified and passes that SHA to GitHub as the expected head (scope amended below).
 It polls GitHub's mergeability within a `deadline`; a conflict, or a branch behind a base that requires up-to-date branches, gives the outcome `conflicted`, and a merge gives `merged`.
 Every other failure hands off with its cause.
 The merge method is a required member, and the head branch is deleted after the merge.
@@ -30,6 +30,11 @@ Branch protection still applies, and a merge it refuses hands off.
 Where approving reviews are required, the Developer App needs a bypass, so the pinned approved head, not GitHub, enforces review; doctor reports only a missing bypass, and the guide recommends a pull-requests-only bypass of an approvals-only ruleset.
 An orchestrator bug or a leaked Developer App key could then merge unreviewed work there, as already on branches without required approvals.
 The `CHANGE_PROPOSAL_CHANGED` and merged-work rules still end a Work Item whose Change Proposal merged.
+
+## Amendments
+2026-12-21: review of the first implementation (M7 slice S5) found the Attempt scope narrower than M7-Q26, which names the head that the latest `review_approved` outcome verified without limiting it to the Attempt.
+The Stage now merges the head of the latest `review_approved` declaration across the Work Item's Attempts, unless a later `review_changes_requested` declaration superseded it, so a merge Stage that `omnigrex:run` restarts in a new Attempt after a Human Handoff, such as a merge refused for a missing approvals bypass, merges the approved head instead of handing off for want of an approval.
+A head that moved since that approval still hands off, so nothing unreviewed merges.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md).

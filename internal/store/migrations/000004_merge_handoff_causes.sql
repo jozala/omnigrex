@@ -1,6 +1,7 @@
 -- M7 slice S5 (decision 0099): the Human Handoff causes of a github_merge Stage. MERGE_REFUSED is a merge that
--- cannot happen: the Attempt has no review_approved declaration, or GitHub refused the merge or denied the Developer
--- App permission (M7-Q25, Q26). MERGE_TIMED_OUT is a merge whose deadline passed first (M7-Q26).
+-- cannot happen: the Work Item has no review_approved declaration that a later review_changes_requested did not
+-- supersede, or GitHub refused the merge or denied the Developer App permission (M7-Q25, Q26). MERGE_TIMED_OUT is a
+-- merge whose deadline passed first (M7-Q26).
 ALTER TABLE public.coordinator_attempts DROP CONSTRAINT coordinator_attempts_handoff_cause_check;
 
 ALTER TABLE public.coordinator_attempts ADD CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (
