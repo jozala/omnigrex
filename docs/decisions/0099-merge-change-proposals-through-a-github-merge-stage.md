@@ -50,6 +50,7 @@ A human who closes the Issue between the Stage's last Issue read and its merge c
 Before it merges, the Stage compares the base branch with the approved head itself: a behind head on a base that requires up-to-date branches gives `conflicted`, and a behind head on a readable base without the requirement merges.
 A read of the classic protection or of the rulesets that finds the requirement decides `conflicted`, whatever the other read failed with.
 A comparison or policy read that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll, and one that GitHub refuses for good, such as for a denied permission or a missing resource, hands off with `MERGE_REFUSED` and GitHub's refusal, as M7-Q25 says of any other failure, since whether a behind head may merge is then unknown.
+A policy read that GitHub refuses for good while another policy read may still pass waits instead, and a deadline handoff then names the refusal.
 A base branch that moves between the comparison and the merge call can still let a bypass in mode `always` merge a behind head, a narrow residual.
 
 ## Links
