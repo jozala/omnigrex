@@ -59,6 +59,7 @@ _Avoid_: Parent
 
 **Started Work Item**:
 A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
+Note: when its Issue is closed, deleted, or transferred before Omnigrex binds it, the Started Work Item is recorded as closed and is never bound.
 _Avoid_: Child, sub-issue, slice
 
 **`omnigrex_event`**:

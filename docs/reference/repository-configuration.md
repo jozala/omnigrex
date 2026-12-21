@@ -176,14 +176,18 @@ The lookup reads the repository's Issues newest first, back to an hour before th
 As for `github_issue_create`, deleting or transferring the created Issue, or removing its marker, before the lookup can lead to a second Issue, and so can a coordinator clock more than an hour ahead of GitHub's.
 A call again with a key that an earlier call reserved, when the default branch no longer defines its Workflow, its Definitions are invalid, its `started_by` no longer admits the Source Work Item's Workflow, or one of its labels became one the call may not add, is refused as pending: the Issue may already exist, and Omnigrex binds an Issue that the earlier call created by itself, as described below, so the agent is told to call again with the same key once the reason is resolved, not to start the work under a new key.
 A closed Issue starts no work, as for a binding label: when the Issue of a Started Work Item is closed before Omnigrex binds it, Omnigrex records it as a closed Started Work Item of its Source Work Item and never binds it, also when the Issue is reopened later.
-An Issue that was deleted or transferred before Omnigrex bound it is recorded the same way, with a warning in the coordinator log.
+An Issue that was deleted or transferred before Omnigrex bound it, which GitHub answers with 404 or 410, is recorded the same way, with a warning in the coordinator log, though not at once, as described below.
 A closure while Omnigrex binds the Issue ends the new Work Item, since Omnigrex reads the Issue's state again once the Work Item exists.
 A call again with its key returns that Issue and starts nothing.
 A human who reopens the Issue starts it by removing its binding label and adding it again, without a `started_by` check, as for a dormant Started Work Item.
 
 Omnigrex binds every Issue that a call created without a further call, since nothing guarantees that the agent calls again.
 After every consumed Turn result, and once a minute, the effect worker looks for the links of Started Work Items that it has yet to finish: those that are not settled yet, and those whose linking comment was not posted yet, so its cost does not grow with the Started Work Items that are done.
-A link that records its Issue is bound directly, unless the Issue is closed, which records a closed Started Work Item as above.
+A link that records its Issue is bound directly, unless the Issue is closed or gone, deleted or transferred, which records a closed Started Work Item as above.
+A closed Issue, which GitHub reads as closed, is recorded at once.
+GitHub can also answer 404 for a moment right after it created the Issue, or while the Omnigrex installation briefly loses the repository, and 410 while the repository's Issues are disabled, which can be turned back on.
+So a gone answer to the call's binding records nothing: the call fails as unavailable, and the effect worker binds the Issue once GitHub reads it again.
+The effect worker records a gone Issue as a closed Started Work Item only at its second gone answer since the latest call, and both answers come after that call can no longer be running, as for a retired key below, so an Issue that GitHub misses for a while is still bound.
 A key whose Issue is not recorded is looked up only once its latest call can no longer be running, after the MCP gateway's mutation operation timeout (`OMNIGREX_MCP_MUTATION_OPERATION_TIMEOUT`, two hours by default) and 15 more minutes from the start of that call.
 The lookup finds the Issue by its marker, open or closed, as above, and never creates one.
 When it finds the Issue, Omnigrex records it, links it from the Source Work Item's Issue, and binds it.
