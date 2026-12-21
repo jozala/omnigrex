@@ -167,7 +167,7 @@ Do not copy an existing ADR into a second record.
 
 - [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083.
 
-- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093.
+- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093; amended 2026-12-21 to show `state_since` and a Human Handoff's `active_stage` in `list_work_items`.
 
 - [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
 
