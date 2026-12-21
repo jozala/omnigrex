@@ -564,6 +564,30 @@ func TestAsyncWriterDoesNotBlockRuntimeOutput(t *testing.T) {
 	}
 }
 
+func TestAsyncWriterDeliversBufferedOutputAfterClose(t *testing.T) {
+	target := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
+	writer := newAsyncWriter(target)
+	_, _ = writer.Write([]byte("first;"))
+	select {
+	case <-target.started:
+	case <-time.After(time.Second):
+		t.Fatal("asynchronous writer did not start target write")
+	}
+	// The demultiplexer closes the writer as soon as the attach stream ends,
+	// while earlier stderr chunks may still wait behind a slow diagnostic sink.
+	_, _ = writer.Write([]byte("second;"))
+	_, _ = writer.Write([]byte("third;"))
+	writer.Close()
+	close(target.release)
+	deadline := time.Now().Add(time.Second)
+	for target.String() != "first;second;third;" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := target.String(); got != "first;second;third;" {
+		t.Fatalf("stderr accepted before close was lost: %q", got)
+	}
+}
+
 type blockingWriter struct {
 	started chan struct{}
 	release chan struct{}
