@@ -16,6 +16,8 @@ They are defaults: every variant in [Change the templates](#change-the-templates
 - Run CI on pull requests and on pushes to the default branch: the slices wait for the pull request's checks, and the milestone waits for every check on the default branch after the last slice merged, such as deployment checks that run only there.
 - On a default branch that requires approving reviews, give the Developer App the bypass that [Merge into a branch that requires approving reviews](#merge-into-a-branch-that-requires-approving-reviews) recommends, or every merge hands off to a human.
 - The Developer App needs no permission beyond those of the [GitHub Apps guide](../operators/github-apps.md): it already creates Issues, opens and merges pull requests, and writes the plan's branch.
+- If a required check lints your Markdown, such as its links, exclude `docs/plans/milestone-*.md` from it, as this repository's link check does, or change the `path` of both publish Stages to a place the check skips.
+  Omnigrex publishes the plan verbatim, so a plan that links a file that a slice creates later fails that check on the Side Pull Request, and the publish Stage hands the milestone off; the Planner's instructions ask it to link only existing files, relative to the published path, but a check is safer than a promise.
 
 ## Copy the Definitions and Agent Profiles
 
@@ -48,7 +50,7 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
    Nothing else runs until you comment.
 4. For a new design, write your feedback and comment `/omnigrex redesign`.
    To approve the design, comment `/omnigrex dispatch`; the lines after the command reach the Dispatcher as guidance, such as which slice to start with.
-5. Omnigrex publishes the plan to `docs/plans/milestone-<issue>.md` through a Side Pull Request, merges it once the default branch's required checks pass, and starts the Dispatcher.
+5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-<issue>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
 6. The Dispatcher starts each slice that can start now as a new Issue, which says "Started from #N" and shows as a sub-issue of the milestone, and reports what it started on the milestone Issue.
 7. Each slice runs on its own Issue.
    When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue; to drop a slice, close its Issue.
@@ -85,10 +87,11 @@ When a slice asks a question or stops in a Human Handoff, the slice sends `slice
 It never answers a slice's question or resumes a slice: you do that on the slice Issue.
 It declares `dispatched` when it started a slice or relayed a question or a stop, which posts its short status comment, and `waiting` otherwise, which posts nothing, so the milestone Issue shows only what changed.
 When every slice is resolved and the plan has no slice left to start, it declares `all_resolved`, which comments that the milestone waits for the checks and starts `main_checks`.
+It declares it once per round: a merge also closes the slice's Issue, which wakes the Dispatcher a second time, and its Profile then has it declare `waiting`, so the checks and the acceptance run once.
 
 ### How acceptance works
 
-`main_checks` waits for every check suite, check run, and commit status on the default branch's head, as it was when the Dispatcher declared `all_resolved`, for up to 4 hours, so the deployment checks that run only after a merge count too; see [`checks: all`](../reference/repository-configuration.md#checks-on-the-default-branch) for Apps whose check suites never complete.
+`main_checks` waits for every check suite, check run, and commit status on the default branch's head, as it was when `main_checks` started, for up to 4 hours, so the deployment checks that run only after a merge count too; see [`checks: all`](../reference/repository-configuration.md#checks-on-the-default-branch) for Apps whose check suites never complete.
 Whatever it decides, `passed`, `failed`, or `timed_out`, it starts `acceptance`, whose prompt names the failing or unfinished checks.
 `acceptance` runs the `planner` Profile, so it continues the design Agent Session that holds your answers.
 It checks the default branch against the approved record clause by clause and relies on CI on the default branch for the gates, heavy ones included; no human qualification step follows.
@@ -131,7 +134,7 @@ Keep every `needs_human_input` outcome of the `slice` Definition sending `slice.
 ### Fold ATDD into development
 
 Delete the `atdd` Stage and let `development` write the acceptance tests first and start on `plan.ready`.
-Its inputs lose `change_proposal` and `event`, since the plan's event carries no Change Proposal head, and its outcome posts the ATDD commit for the integrity review:
+Its inputs lose `change_proposal`, since `plan.ready` carries no Change Proposal head, and its `event` input then carries the slice plan; its outcome posts the ATDD commit for the integrity review:
 
 ```yaml
   development:
@@ -145,7 +148,7 @@ Its inputs lose `change_proposal` and `event`, since the plan's event carries no
       Then make them pass without changing them, write the decision records
       that the slice plan names, and document every user-facing change.
       Start your output with the line "ATDD commit: <full SHA>".
-    inputs: [issue]
+    inputs: [issue, event]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: plan.ready
@@ -197,12 +200,21 @@ Give `atdd` the second trigger, an optional `event` input, and a budget of two, 
           - omnigrex_event: atdd.green
 
   development:
-    # as in the template, except its trigger
+    # as in the template, except its instructions and its trigger
+    instructions: >-
+      Implement this slice on the Change Proposal that the ATDD Stage opened.
+      The requirement is the slice plan that get_plan returns, the milestone
+      plan at level 1, and this Issue with its human comments.
+      Make the acceptance tests pass without changing the tests of the ATDD
+      commit that Omnigrex's comment on this Issue names.
+      Write the decision records that the slice plan names with the code, and
+      document every user-facing change.
     triggers:
       - omnigrex_event: atdd.red
 ```
 
 Tell `atdd` in its instructions what to do when the event says that CI passed on its tests.
+`development`'s `event` input now reports `red_check`'s failing checks, which name no commit, so its instructions point it at the ATDD commit in Omnigrex's comment on the Issue instead.
 A second `atdd.green` finds the `atdd` budget used up and moves the slice to Human Handoff.
 
 ### Add a documentation review Stage
@@ -284,6 +296,8 @@ The slice is then idle after its plan until someone with write permission commen
 - Let the Dispatcher comment on every wake by giving `waiting` the `github_comment` action of `dispatched`.
 - Change a budget with the Stage's `max_activations_per_attempt`, the most slices per milestone with `max_per_source` in the `slice` Definition's `started_by`, and the merge method with the `merge` Stage's `method`.
 - To merge the plan yourself, remove `merge` from `publish_plan` and `publish_final`: the Side Pull Request stays open for you, and the Stage ends once it is open.
+- The `planner` Profile's [`max_steps`](../reference/agent-step-budgets.md) bounds each Planner Turn, also the acceptance that checks every clause of the approved record.
+  For a milestone with many clauses, raise it in `.omnigrex/team/planner.md`, or set `unlimited`; the change applies to every Stage that runs the `planner` Profile.
 
 ## Merge into a branch that requires approving reviews
 
@@ -323,7 +337,7 @@ A ruleset's bypass list covers the whole ruleset, so the Developer App can then 
 4. Under **Target branches**, click **Add target**, then **Include default branch**.
 5. Under **Branch rules**, select **Restrict deletions**, **Block force pushes**, and **Require status checks to pass**.
 6. Under **Require status checks to pass**, click **Add checks** and add each check that must pass before a merge.
-   Select **Require branches to be up to date before merging** only if you want it: the merge Stage then sends a slice that is behind back to its Developer, and a Side Pull Request of the milestone that falls behind moves the milestone to Human Handoff, which `omnigrex:run` resumes.
+   Select **Require branches to be up to date before merging** only if you want it: the merge Stage then sends a slice that is behind back to its Developer, and a Side Pull Request of the milestone that falls behind moves the milestone to Human Handoff: close the Side Pull Request, or merge it yourself, then add `omnigrex:run` to the milestone Issue to resume.
 7. Click **Create**.
 
 Then move any approval requirement out of other rulesets and classic branch protection, since a rule that the Developer App cannot bypass still refuses its merges, and run doctor: it reports no missing bypass once the Developer App can bypass every rule that requires approving reviews.
