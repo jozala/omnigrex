@@ -62,9 +62,11 @@ stages:
       End the plan with the approved record: every question by its short
       reference, such as Q3, the human's answer quoted verbatim, and the
       clause it settles.
-      Omnigrex publishes the plan verbatim to docs/plans/milestone-<issue>.md,
-      so write each repository link relative to that file and only to a file
-      that exists on the default branch; name any other path in a code span.
+      The plan appears in this Issue's description and, verbatim, in
+      docs/plans/milestone-<issue>.md, so write no relative links: name a
+      repository path in a code span, or link a file that exists on the
+      default branch with its full
+      https://github.com/<owner>/<repo>/blob/<default branch>/<path> URL.
     inputs: [issue]
     status: {github_label: omnigrex:planning}
     # The first design and nine redesigns per Attempt.
@@ -123,7 +125,9 @@ stages:
       its key in the plan, with the slice's part of the plan as its body and
       the keys of the slices it depends on as depends_on.
       The event names what woke you: the published plan, or a slice that
-      finished, asks a question, stopped, or whose Issue closed.
+      finished, asks a question, stopped, or whose Issue closed. Events
+      replace each other while you are busy, so it may name another slice or
+      none; list_work_items and get_plan are the state you act on.
     inputs: [issue, event]
     status: {github_label: omnigrex:dispatching}
     # A slice wakes the Dispatcher a few times at most, and slice.yaml admits
@@ -152,7 +156,7 @@ stages:
         description: Declare when nothing changed that the humans need to see, so no comment is posted.
       all_resolved:
         kind: done
-        description: Declare when every slice you started is resolved, merged or closed by a human, the plan has no slice left to start, and you have not declared all_resolved since you last started a slice or a published plan last woke you.
+        description: Declare when every slice you started is resolved, merged or closed by a human, the plan has no slice left to start, and you have not declared all_resolved since you last started a slice or read a new plan revision with get_plan.
         actions:
           - github_comment: >-
               Every slice of this milestone is resolved.
@@ -199,9 +203,10 @@ stages:
       failed or timed_out, report each failing or unfinished check as a gap.
       Declare accepted or gaps_found with the whole revised plan as your
       output, which Omnigrex publishes verbatim to
-      docs/plans/milestone-<issue>.md: write each repository link relative to
-      that file and only to a file that exists on the default branch, and
-      name any other path in a code span.
+      docs/plans/milestone-<issue>.md, so write no relative links: name a
+      repository path in a code span, or link a file that exists on the
+      default branch with its full
+      https://github.com/<owner>/<repo>/blob/<default branch>/<path> URL.
       For accepted, set its status to delivered and accepted, give the
       evidence for each clause, and list the decisions of the approved
       record that no slice implemented.

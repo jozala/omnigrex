@@ -93,8 +93,11 @@ func TestSliceReviewBudgetsCoverEveryFix(t *testing.T) {
 // Dispatcher with slice.finished and again with work_item.closed (M7-Q78).
 // The dispatcher Profile declares all_resolved once per round and waiting on
 // the extra wake, so main_checks and acceptance run once per round and the
-// extra wake spends no acceptance budget (M7-Q1, Q60). Its relays go in the
-// one status comment of the wake (M7-Q58).
+// extra wake spends no acceptance budget (M7-Q1, Q60); the rule keys on the
+// plan revision it reads, since plan.published can be superseded too. Events
+// replace each other while it is busy, so it relays from list_work_items on
+// every wake, in the one status comment of the wake or in its own question
+// to its author (M7-Q58, Q63).
 func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	path := ".omnigrex/team/dispatcher.md"
 	profile, err := agentprofile.Parse(path, repositoryFile(t, path), role.BuiltinPolicyCatalog())
@@ -103,7 +106,12 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	}
 	instructions := profile.Instructions()
 	for _, want := range []string{
-		"you have not declared `all_resolved` since you last started a slice or a published plan last woke you",
+		"you have not declared `all_resolved` since you last started a slice or read a new plan revision with `get_plan`",
+		"Events replace each other while you are busy",
+		"On every wake, whatever event woke you, relay each slice that `list_work_items` shows",
+		"`waiting_for_input`", "`human_handoff`", "`idle`",
+		"Skip a slice only when you already relayed that same question, stop, or wait",
+		"When this wake also asks the author with `request_clarification`, put the relays into that question",
 		"When only the last condition fails, declare `waiting`",
 		"counting a slice that the milestone's author told you to drop as none left",
 		"in your `dispatched` output",
@@ -115,19 +123,20 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	}
 	milestone := s9Template(t, milestoneTemplatePath)
 	dispatch := s9Stage(t, milestone, "dispatch", "agent", "dispatcher")
-	if outcome := s9Outcome(t, dispatch, "all_resolved", "done"); !strings.Contains(outcome.Description, "you have not declared all_resolved since") {
+	if outcome := s9Outcome(t, dispatch, "all_resolved", "done"); !strings.Contains(outcome.Description, "read a new plan revision with get_plan") {
 		t.Errorf("all_resolved description = %q, want the once-per-round rule", outcome.Description)
 	}
 }
 
-// Omnigrex publishes the plan verbatim to docs/plans/milestone-<issue>.md,
-// where a required documentation check reads it, so the Planner Stages that
-// write it are told how to link from there.
+// The plan appears in the Issue description, where GitHub resolves no
+// relative link, and verbatim in docs/plans/milestone-<issue>.md, where a
+// required documentation check reads it, so the Planner Stages that write it
+// name repository paths in code spans or link them by full GitHub URL.
 func TestMilestonePlanStagesLinkFromThePublishedPath(t *testing.T) {
 	milestone := s9Template(t, milestoneTemplatePath)
 	for _, name := range []string{"design", "acceptance"} {
 		instructions := s9Stage(t, milestone, name, "agent", "planner").Instructions()
-		for _, want := range []string{"docs/plans/milestone-<issue>.md", "relative to", "exists on the default branch", "code span"} {
+		for _, want := range []string{"docs/plans/milestone-<issue>.md", "no relative links", "code span", "exists on the default branch", "https://github.com/<owner>/<repo>/blob/<default branch>/<path>"} {
 			if !strings.Contains(strings.Join(strings.Fields(instructions), " "), want) {
 				t.Errorf("%s instructions lack %q:\n%s", name, want, instructions)
 			}
