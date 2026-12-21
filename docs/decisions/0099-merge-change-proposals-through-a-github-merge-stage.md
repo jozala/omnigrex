@@ -13,7 +13,7 @@ Mariusz settled merging in the M7 design review (M7-Q5, Q25 to Q27, Q74, Q79), a
 ## Decision
 A `github_merge` Stage kind, decided by the coordinator like `github_checks`, merges the Work Item's Change Proposal with the Developer App.
 It merges only the head that the Attempt's latest `review_approved` declaration verified and passes that SHA to GitHub as the expected head (scope amended below).
-It polls GitHub's mergeability within a `deadline`; a conflict, or a branch behind a base that requires up-to-date branches, gives the outcome `conflicted`, and a merge gives `merged`.
+It polls GitHub's mergeability within a `deadline`; a conflict, or a branch behind a base that requires up-to-date branches, gives the outcome `conflicted` (how behind is decided is amended below), and a merge gives `merged`.
 Every other failure hands off with its cause.
 The merge method is a required member, and the head branch is deleted after the merge.
 In the `slice` template, `conflicted` starts a Developer Stage that continues the implementing Agent Session, and the resolved head goes through CI and both reviews again.
@@ -37,15 +37,20 @@ The Stage now merges the head of the latest `review_approved` declaration across
 A head that moved since that approval still hands off, so nothing unreviewed merges.
 The supersede rule, by which a later `review_changes_requested` declaration discards an earlier approval, is this refinement's own safeguard and not wording of M7-Q26: the orchestrator decided it during S5 delivery, so that an approval that a later review withdrew can never be merged in a later Attempt.
 
-2026-12-21: review of S5 also settled how a closure of the Issue meets a merge, and this amends the closure rule of [decision 0077](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md), which cancels an ACTIVE Attempt at once and skips every pending effect except four kinds.
+2026-12-21: the orchestrator decided during S5 delivery, after its review, how a closure of the Issue meets a merge, and this amends the closure rule of [decision 0077](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md), which cancels an ACTIVE Attempt at once and skips every pending effect except four kinds.
 A closure of the Issue while a polling Stage of a kind with closing outcomes, such as `github_merge`, is active defers to that Stage: its next poll runs at once, reads the Issue, merges nothing while the Issue is closed, and decides `merged` only for a Pull Request that GitHub already merged at the approved head.
 A closure that meets a pending completion of `merged`, such as one that GitHub's own closing of a referenced Issue caused, completes the Attempt instead of cancelling it, and the actions of `merged` are never skipped.
 Every other closure cancels the Attempt as decision 0077 says.
-So a merge that landed is always recorded and announced, and a closure never starts a merge.
+So a merge that landed is recorded and announced, and the Stage starts no merge after it read the Issue closed, with two residuals.
+When a read that the deferred poll needs keeps failing until the deadline, a merge that landed can go unrecorded: a failed read of the credential, the Definition snapshot, the approved head, or the Issue hands off with `MERGE_TIMED_OUT` and the closure ends nothing, and a Pull Request read that fails after the Issue read found it closed cancels the Attempt without `merged`.
+A poll whose merge landed but whose result a claim takeover discarded relies on the same Pull Request read.
+A human who closes the Issue between the Stage's last Issue read and its merge call cannot stop that merge, which is then recorded as `merged`.
 
-2026-12-21: review of S5 also found that GitHub's `mergeable_state` does not reliably report a head behind its base, such as when a bypass in mode `always` covers a strict ruleset and GitHub reports `blocked`.
-Before it merges, the Stage compares the base branch with the approved head itself: a behind head on a base that requires up-to-date branches, or whose branch policy cannot be read, gives `conflicted`, a behind head on a readable base without the requirement merges, and a comparison that fails waits for the next poll.
+2026-12-21: review of S5 found that GitHub's `mergeable_state` does not reliably report a head behind its base, such as when a bypass in mode `always` covers a strict ruleset and GitHub reports `blocked`, and the orchestrator decided during S5 delivery how the Stage tells behind instead.
+Before it merges, the Stage compares the base branch with the approved head itself: a behind head on a base that requires up-to-date branches gives `conflicted`, a behind head on a readable base without the requirement merges, and a comparison that fails waits for the next poll.
+A behind head whose base's branch policy can never be read, such as for a denied permission, gives `conflicted` too, which extends M7-Q26; a policy read that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll.
 A needless resolution of a behind head is safe, while a merge of an untested behind head onto a base that may require up-to-date branches is not.
+A base branch that moves between the comparison and the merge call can still let a bypass in mode `always` merge a behind head, a narrow residual.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md).
