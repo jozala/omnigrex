@@ -23,6 +23,22 @@ const (
 //go:embed platform.md
 var platform string
 
+// ciEvidence is the platform guidance on reading CI, and defaultBranch on
+// refreshing the default branch: each names tools that not every Role is
+// granted, such as the Dispatcher (M7-Q19), so each replaces its marker in
+// the platform instructions only of a Role granted its tools.
+//
+//go:embed ci.md
+var ciEvidence string
+
+//go:embed default_branch.md
+var defaultBranch string
+
+const (
+	ciMarker            = "{{ci_evidence}}"
+	defaultBranchMarker = "{{default_branch}}"
+)
+
 // Attribution and licensing for the adapted procedure live in THIRD_PARTY_NOTICES.md.
 //
 //go:embed planner.md
@@ -131,6 +147,22 @@ func readFile(path string) (string, error) {
 	return strings.TrimSpace(string(content)), nil
 }
 
+// platformText is the platform guidance of policy: the CI evidence lines
+// and the default-branch paragraph stay at their places in it for a Role
+// granted their tools and are left out for any other.
+func platformText(policy role.Policy) string {
+	ci, refresh := "", ""
+	if slices.Contains(policy.MCPTools, "get_check_runs") {
+		ci = ciEvidence
+	}
+	if slices.Contains(policy.MCPTools, "refresh_default_branch") {
+		refresh = strings.TrimSpace(defaultBranch) + "\n\n"
+	}
+	text := strings.Replace(platform, ciMarker+"\n", ci, 1)
+	text = strings.Replace(text, defaultBranchMarker+"\n\n", refresh, 1)
+	return strings.TrimSpace(text)
+}
+
 // Stage is the coordinator guidance of the Stage one Turn serves: the Stage
 // identity, Role, and instructions. The coordinator that owns the Stage
 // supplies it; the zero Stage adds no Stage guidance. Guidance that holds
@@ -144,7 +176,7 @@ type Stage struct {
 // Compose uses the running binary's platform/Stage guidance and startup-loaded operator files.
 // Repository Profile provenance is separate; never reload a composed historical prompt here.
 func (operator Operator) Compose(policy role.Policy, stage Stage, repositoryInstructions string) string {
-	sections := []string{strings.TrimSpace(platform)}
+	sections := []string{platformText(policy)}
 	appendSection := func(title, content string) {
 		if strings.TrimSpace(content) != "" {
 			sections = append(sections, "## "+title+"\n\n"+strings.TrimSpace(content))

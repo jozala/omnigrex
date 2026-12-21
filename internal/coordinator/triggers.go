@@ -364,16 +364,32 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 		}
 		return coordinator.newAttempt(ctx, reads, event, item, stage.Name(), subscription.set)
 	}
-	head, err := coordinator.queueHead(ctx, item, event.revision != "" || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
+	// A Stage that verifies a Change Proposal head and evaluates the
+	// trigger's, such as a github_checks Stage on the Change Proposal,
+	// evaluates the live head when its trigger carried none, such as a
+	// command, as a new Attempt does, and is refused without one. A Stage
+	// that uses the approved head instead, such as github_merge, needs no
+	// revision: its provider reads the head it evaluates (M7-Q25).
+	revision := event.revision
+	live := revision == "" && stage.Evaluated() && stage.OutcomesVerifyHead() && !stage.UsesApprovedHead()
+	head, err := coordinator.queueHead(ctx, item, revision != "" || live || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
 		return activation.State == repository.ActivationPending && activation.Revision != ""
 	}))
 	if err != nil {
 		return ignored, err
 	}
+	if live {
+		if head == "" {
+			return coordinator.refuse(ctx, event, item, integration.Refusal{
+				Reason: fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s` to evaluate.", stage.Name()),
+			})
+		}
+		revision = head
+	}
 	next := item.Clone()
 	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head, now: coordinator.config.Now()}
 	outcome := changed
-	if _, admitted := changing.request(stage, event.trigger(), event.revision, event.delivery, event.input, event.onChangeProposal); admitted {
+	if _, admitted := changing.request(stage, event.trigger(), revision, event.delivery, event.input, event.onChangeProposal); admitted {
 		changing.startNext()
 	} else {
 		// The refusal records the occurrence in the save that hands off, so
@@ -670,7 +686,9 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // as a binding that does not bind does. A binding of another Workflow binds
 // the dormant Work Item to it (rebound) in the write that starts the
 // Attempt, whose first effect removes the earlier Workflow's binding from
-// the subject.
+// the subject. A binding of a Workflow whose started_by admits no human
+// binding label is rejected, its label consumed, unless it restarts a
+// Started Work Item in the Workflow it was started into (M7-Q23, Q71, Q77).
 func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, stageName string, matched *definition.Set) (fired, error) {
 	unbound := ""
 	if event.kind == triggerBinding && event.value != item.Workflow {
@@ -694,6 +712,19 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		return coordinator.refuse(ctx, event, item, integration.Refusal{
 			Reason: fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory),
 		})
+	}
+	if event.kind == triggerBinding && !loaded.AdmitsHumanBinding() {
+		restarts, err := coordinator.restartsStarted(ctx, item.ID, item.Workflow)
+		if err != nil {
+			return ignored, err
+		}
+		if !restarts {
+			binding := bindingEvent{
+				deliveryID: event.delivery, workflow: event.value, permission: event.permission,
+				workItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject},
+			}
+			return consumed, coordinator.reject(ctx, binding, integration.Refusal{Reason: noHumanBinding(item.Workflow)})
+		}
 	}
 	var stage definition.Stage
 	if stageName == "" {
@@ -786,6 +817,23 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	coordinator.logChange(ctx, item, next)
 	return changed, nil
+}
+
+// restartsStarted reports whether a human's binding label of workflow on
+// the dormant Work Item id, or on the subject of a Started Work Item that
+// was closed before its binding and then reopened, restarts a Started Work
+// Item in the Workflow a Dispatcher started it into, which admitted it
+// then, so no started_by check applies (M7-Q71); a binding of another
+// Workflow is admitted like any human binding (M7-Q77).
+func (coordinator *Coordinator) restartsStarted(ctx context.Context, id, workflow string) (bool, error) {
+	link, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the source of Work Item %s: %w", id, err)
+	}
+	return link.Workflow == workflow, nil
 }
 
 // restartedTriggerInput is the trigger input of the request that a resume

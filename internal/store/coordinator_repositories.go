@@ -33,6 +33,7 @@ import (
 func (store *Store) CoordinatorRepositories() repository.Repositories {
 	return repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
+		StartedWorkItems: coordinatorStarted{store: store},
 	}
 }
 
@@ -408,17 +409,17 @@ INSERT INTO coordinator_activations (
     revision, head, head_request, stopping, occurrence, dropped,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
     outcome_summary_redacted, trigger_input, on_change_proposal,
-    outcome_output, outcome_output_redacted, plan_revision, investigated_commit, checks_provider_head
+    outcome_output, outcome_output_redacted, plan_revision, investigated_commit, checks_provider_head, published_revision
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
         NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
         $23, $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31,
-        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''), $36)
+        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''), $36, NULLIF($37, 0))
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_summary_redacted = EXCLUDED.outcome_summary_redacted, outcome_operation = EXCLUDED.outcome_operation,
     outcome_output = EXCLUDED.outcome_output, outcome_output_redacted = EXCLUDED.outcome_output_redacted,
-    plan_revision = EXCLUDED.plan_revision, investigated_commit = EXCLUDED.investigated_commit,
+    plan_revision = EXCLUDED.plan_revision, investigated_commit = EXCLUDED.investigated_commit, published_revision = EXCLUDED.published_revision,
     capabilities = EXCLUDED.capabilities, evidence_state = EXCLUDED.evidence_state, settling = EXCLUDED.settling, head = EXCLUDED.head,
     head_request = EXCLUDED.head_request, stopping = EXCLUDED.stopping, dropped = EXCLUDED.dropped,
     checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
@@ -427,7 +428,7 @@ ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
 WHERE (coordinator_activations.state, coordinator_activations.participant_id, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_summary_redacted, coordinator_activations.outcome_operation,
        coordinator_activations.outcome_output, coordinator_activations.outcome_output_redacted,
-       coordinator_activations.plan_revision, coordinator_activations.investigated_commit,
+       coordinator_activations.plan_revision, coordinator_activations.investigated_commit, coordinator_activations.published_revision,
        coordinator_activations.capabilities, coordinator_activations.evidence_state,
        coordinator_activations.settling, coordinator_activations.head, coordinator_activations.head_request, coordinator_activations.stopping,
        coordinator_activations.dropped,
@@ -436,7 +437,7 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
        coordinator_activations.checks_provider_head)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.participant_id, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary,
        EXCLUDED.outcome_summary_redacted, EXCLUDED.outcome_operation,
-       EXCLUDED.outcome_output, EXCLUDED.outcome_output_redacted, EXCLUDED.plan_revision, EXCLUDED.investigated_commit,
+       EXCLUDED.outcome_output, EXCLUDED.outcome_output_redacted, EXCLUDED.plan_revision, EXCLUDED.investigated_commit, EXCLUDED.published_revision,
        EXCLUDED.capabilities, EXCLUDED.evidence_state, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped,
        EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until,
        EXCLUDED.checks_state, EXCLUDED.checks_provider_head)`,
@@ -447,7 +448,8 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 				checksHead, optionalTime(checks.Started), optionalTime(checks.Deadline),
 				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary,
 				[]byte(activation.TriggerInput), activation.OnChangeProposal,
-				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit, checks.ProviderHead); err != nil {
+				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit, checks.ProviderHead,
+				activation.PublishedRevision); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -459,11 +461,13 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 	for position, event := range next.Events[knownEvents:] {
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_events (
-    work_item_id, "position", id, attempt_number, name, source_activation_id, source_stage, revision, payload, activation_id, refusal, occurrence
+    work_item_id, "position", id, attempt_number, name, source_activation_id, source_stage, revision, payload, activation_id, refusal, occurrence,
+    to_source, sender_work_item_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''))`,
+VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), $13, NULLIF($14, ''))`,
 			next.ID, knownEvents+position, event.ID, event.Attempt, event.Name, event.SourceActivation, event.SourceStage,
-			event.Revision, optionalJSON(event.Payload), event.Activation, string(event.Refusal), event.Occurrence); err != nil {
+			event.Revision, optionalJSON(event.Payload), event.Activation, string(event.Refusal), event.Occurrence,
+			event.ToSource, event.Sender); err != nil {
 			return fmt.Errorf("store event %s of Work Item %s: %w", event.ID, next.ID, err)
 		}
 	}
@@ -600,7 +604,7 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
        COALESCE(outcome_summary_redacted, ''), trigger_input, on_change_proposal,
        COALESCE(outcome_output, ''), COALESCE(outcome_output_redacted, ''), COALESCE(plan_revision, 0), COALESCE(investigated_commit, ''),
-       checks_provider_head
+       checks_provider_head, COALESCE(published_revision, 0)
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -620,7 +624,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput,
 			&activation.OnChangeProposal,
 			&activation.OutcomeOutput, &activation.RedactedOutcomeOutput, &activation.PlanRevision, &activation.InvestigatedCommit,
-			&providerHead); err != nil {
+			&providerHead, &activation.PublishedRevision); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		activation.EvidenceState = evidenceState
@@ -655,8 +659,8 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 
 func loadEventsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Event, error) {
 	rows, err := tx.Query(ctx, `
-SELECT id, attempt_number, name, source_activation_id, source_stage, COALESCE(revision, ''), payload, COALESCE(activation_id, ''), COALESCE(refusal, ''),
-    COALESCE(occurrence, '')
+SELECT id, attempt_number, name, COALESCE(source_activation_id, ''), source_stage, COALESCE(revision, ''), payload, COALESCE(activation_id, ''),
+    COALESCE(refusal, ''), COALESCE(occurrence, ''), to_source, COALESCE(sender_work_item_id, '')
 FROM coordinator_events WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the events of Work Item %s: %w", id, err)
@@ -664,7 +668,8 @@ FROM coordinator_events WHERE work_item_id = $1 ORDER BY "position"`, id)
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Event, error) {
 		var event repository.Event
 		var payload []byte
-		err := row.Scan(&event.ID, &event.Attempt, &event.Name, &event.SourceActivation, &event.SourceStage, &event.Revision, &payload, &event.Activation, &event.Refusal, &event.Occurrence)
+		err := row.Scan(&event.ID, &event.Attempt, &event.Name, &event.SourceActivation, &event.SourceStage, &event.Revision, &payload, &event.Activation, &event.Refusal,
+			&event.Occurrence, &event.ToSource, &event.Sender)
 		if payload != nil {
 			event.Payload = json.RawMessage(bytes.Clone(payload))
 		}
@@ -779,11 +784,13 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	// and the queue never waits for a stop; or when its
 	// projection job is wanted, due, and unclaimed (Q19); or when the
 	// active github_checks activation of its active Attempt is due for its
-	// next poll and unclaimed (Q10).
+	// next poll and unclaimed (Q10). Work Items due at the same time come
+	// in the order in which their next due effect was first recorded
+	// (M7-Q20), those due only for a projection or poll after them.
 	rows, err := items.store.pool.Query(ctx, `
 SELECT due.work_item_id
 FROM (
-    SELECT effect.work_item_id, effect.not_before AS due_at
+    SELECT effect.work_item_id, effect.not_before AS due_at, effect.recorded
     FROM coordinator_effects AS effect
     WHERE effect.state = 'PENDING'
       AND (effect.not_before IS NULL OR effect.not_before <= $1)
@@ -804,13 +811,13 @@ FROM (
             AND submission.state = 'PENDING' AND submission.claimed_until > $1
       ))
     UNION ALL
-    SELECT item.id, item.projection_not_before
+    SELECT item.id, item.projection_not_before, NULL::bigint
     FROM coordinator_work_items AS item
     WHERE item.projection_requested > item.projection_projected AND NOT item.projection_failed
       AND (item.projection_not_before IS NULL OR item.projection_not_before <= $1)
       AND (item.projection_claimed_until IS NULL OR item.projection_claimed_until <= $1)
     UNION ALL
-    SELECT activation.work_item_id, activation.checks_next_poll
+    SELECT activation.work_item_id, activation.checks_next_poll, NULL::bigint
     FROM coordinator_activations AS activation
     JOIN coordinator_attempts AS attempt
       ON attempt.work_item_id = activation.work_item_id AND attempt.number = activation.attempt_number
@@ -819,7 +826,7 @@ FROM (
       AND (activation.checks_claimed_until IS NULL OR activation.checks_claimed_until <= $1)
 ) AS due
 GROUP BY due.work_item_id
-ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), due.work_item_id
+ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), MIN(due.recorded) NULLS LAST, due.work_item_id
 LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)

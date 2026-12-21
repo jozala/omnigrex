@@ -29,6 +29,7 @@ GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 ## Start or resume work
 
 Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
+A Workflow whose [`started_by`](../reference/repository-configuration.md#started-work-items) lists no `github_label` starts only from a Dispatcher Stage of the Workflows it names, so its binding label is removed with a comment that says why.
 The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
 While the Workflow runs, and after it completed or stopped in a Human Handoff, a second, different binding label on the same Issue is rejected with a comment: the binding lasts until the Issue is closed.
 After a Human Handoff, add `omnigrex:run` to the Issue or to the Work Item's pull request; see [Human handoffs](human-handoffs.md#resume-in-the-configurable-coordinator).
@@ -56,16 +57,26 @@ While it waits, the Issue shows `omnigrex:waiting-for-ci`, and no agent runs.
 Passing checks start the review, failing checks start a CI repair, and checks that have not finished after 2 hours move the Work Item to Human Handoff.
 See the [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages) for which conclusions pass or fail.
 
+## Side Pull Requests
+
+A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/issue-<number>/<stage>`, and a comment on the Issue links it.
+A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, the [command reference](../reference/commands.md#work-item-collaboration-commands) says what `/omnigrex` commands and `omnigrex:run` on it do, and merging it closes no Issue and does not stop the Work Item.
+When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
+
 ## Close and reopen an Issue
 
 Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, stops waiting for answers to an open question, so a later answer continues nothing, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
+Closing the Issue of a Source Work Item closes none of the Work Items that a Dispatcher started from it: they continue, and Omnigrex comments on the closed Issue with a link to each one that is open, so you can close those whose work should stop; see [Closing a Source Work Item](../reference/repository-configuration.md#closing-a-source-work-item).
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
+Closing the Issue of a Started Work Item, one that a Dispatcher started, sends `work_item.closed` to its Source Work Item, whatever the state of its Attempt; see [Events to the Source Work Item](../reference/repository-configuration.md#events-to-the-source-work-item).
 When a merge Stage's merge into the default branch closes the Issue, which the pull request's `Closes #<number>` makes GitHub do, the merge's outcome is still recorded and runs its actions: it completes the Attempt when the Workflow lets it end the Attempt, and otherwise the closure then cancels the Attempt, runs `on_cancel`, and starts no further Stage; see [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages).
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
 Closing the Issue ends its Workflow, so the reopened Issue can be bound again, to the same Workflow or to another one.
 To start the same Workflow again, remove and add its binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
+This needs the Workflow's `started_by` to admit a human binding, unless it is the Workflow that a Dispatcher started the Work Item into, whose binding label restarts it either way.
 To switch to another Workflow, add that Workflow's binding label: Omnigrex removes the earlier Workflow's binding label and the labels it showed, and the new Attempt starts with the Stage of `workflow.started` of the new Workflow, whose agents start with Agent Sessions of their own.
+The new Workflow's `started_by` must admit a human binding, unless it is the Workflow that a Dispatcher started the Work Item into, and a Started Work Item keeps its link to its Source Work Item; see [Started Work Items](../reference/repository-configuration.md#started-work-items).
 `omnigrex:run` also starts work again: it resumes an Attempt that was in Human Handoff where it stopped, and restarts a cancelled one with the Stage of `workflow.started`.
 A label, command, review, or push that the Workflow marks with `reactivates`, whatever states it names, starts its own Stage.
 The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/issue-<number>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
@@ -85,7 +96,7 @@ Next: [Human handoffs](human-handoffs.md).
 ## Waiting for human input
 
 `omnigrex:waiting-for-input` appears alongside the Stage label on the Work Item Issue only, not its Change Proposal.
-It covers [clarification](clarification.md) from a Developer, a Reviewer, or a Planner.
+It covers [clarification](clarification.md) from a Developer, a Reviewer, a Planner, or a Dispatcher.
 The latest published question round explains which response is needed; no separate progress comment is added.
 This is an observation, not an activation command or Human Handoff.
 

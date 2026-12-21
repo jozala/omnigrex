@@ -12,7 +12,7 @@ import (
 )
 
 var expectedMCPTools = []string{
-	"assess_human_input", "get_collaboration_record", "get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "publish_changes", "open_pr", "submit_review", "comment_on_issue", "comment_on_pull_request", "complete_stage", "request_clarification", "resolve_clarification",
+	"assess_human_input", "get_collaboration_record", "get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "publish_changes", "open_pr", "submit_review", "comment_on_issue", "comment_on_pull_request", "complete_stage", "create_work_item", "get_plan", "list_work_items", "request_clarification", "resolve_clarification",
 }
 var expectedNativeTools = []string{"read", "edit", "write", "bash", "grep", "find", "ls"}
 
@@ -69,16 +69,18 @@ func TestObservationSeriesBudget(t *testing.T) {
 			}
 		}
 	}
-	// The current tool vocabulary contributes 51 layer/tool pairs (22 MCP
-	// tools on two layers and 7 native tools), 918 series; the removed tools
+	// The current tool vocabulary contributes 57 layer/tool pairs (25 MCP
+	// tools on two layers, get_plan (M7 S6) and list_work_items (M7 S2)
+	// included, and 7 native tools), 1026 series; the removed tools
 	// contribute none. Prompt boundaries, storage statuses, storage
 	// allocations, and filesystem histograms add 26 + 24 + 132 + 66. The
-	// other application series are the 247-series baseline, which includes
-	// the configurable coordinator's series (V13) and the merge Stage's
-	// Human Handoff causes (M7 S5), and the 476-series step-budget
-	// extension: 247 + 476 = 723.
-	if series != 1166 || series+723 > 2050 {
-		t.Fatalf("extension=%d total=%d target=2050", series, series+723)
+	// other application series are the 272-series baseline, which includes
+	// the configurable coordinator's series (V13), the merge Stage's Human
+	// Handoff causes (M7 S5), the publish Stage's (M7 S7), and the
+	// DISPATCHER role (M7 S1), and the 595-series step-budget extension:
+	// 272 + 595 = 867.
+	if series != 1274 || series+867 > 2150 {
+		t.Fatalf("extension=%d total=%d target=2150", series, series+867)
 	}
 }
 

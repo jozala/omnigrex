@@ -6,12 +6,37 @@ import "regexp"
 // (Q11).
 const EventWorkflowStarted = "workflow.started"
 
+// EventWorkItemClosed is the built-in event that Omnigrex sends to the
+// Source Work Item whenever a Started Work Item's Issue closes, whatever
+// its Attempt's state (M7-Q78).
+const EventWorkItemClosed = "work_item.closed"
+
 // ActionEvent emits an event that activates the Stage subscribed to it (Q4).
 const ActionEvent = "omnigrex_event"
 
-// builtinEvents are the events the coordinator itself emits.
+// The member of an omnigrex_event trigger that subscribes it to the events
+// that the Work Items this Work Item started send to it (M7-Q67), and the
+// member of an omnigrex_event action that sends its event to the Source
+// Work Item instead of within its own Work Item (M7-Q16, Q24), with their
+// one value each: to: source is the only cross-Work-Item target.
+const (
+	memberFrom  = "from"
+	FromStarted = "started"
+	memberTo    = "to"
+	ToSource    = "source"
+)
+
+// builtinEvents are the events the coordinator itself emits within a Work
+// Item.
 var builtinEvents = map[string]bool{
 	EventWorkflowStarted: true,
+}
+
+// builtinStartedEvents are the events the coordinator itself sends to a
+// Source Work Item from its Started Work Items, which a from: started
+// trigger subscribes to without any Workflow emitting them (M7-Q78).
+var builtinStartedEvents = map[string]bool{
+	EventWorkItemClosed: true,
 }
 
 var eventName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
@@ -28,6 +53,11 @@ func eventSchema(description string) map[string]any {
 // the whole declaration, the outcome's summary and Stage output, to the
 // prompt of the Stage it activates (M6-Q22), without the deployment's
 // credentials unless the action sets redact: false (LL3).
+//
+// An action with to: source sends its event to the Source Work Item that
+// started its Work Item instead (M7-Q16, Q24), and a trigger with from:
+// started subscribes to the events that this Work Item's Started Work Items
+// send so (M7-Q67): the two never meet an event within one Work Item.
 func init() {
 	registerTriggerKind(triggerKind{
 		name: ActionEvent,
@@ -41,5 +71,6 @@ func init() {
 			return eventSchema("The event to emit, which activates the Stage subscribed to it.")
 		},
 		redact: "Whether the event carries the outcome's summary and Stage output without the deployment's credentials, which it does unless false (LL3).",
+		to:     "Where the event goes: source sends it to the Source Work Item that started this Work Item, where it activates the Stage whose from: started trigger names it (M7-Q16, Q24); without it, the event stays within this Work Item.",
 	})
 }

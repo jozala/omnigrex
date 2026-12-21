@@ -236,7 +236,7 @@ type Adapter struct {
 
 // NewAdapter composes the configurable coordinator over platform with the
 // current Role Policy (Policies), recording the deliveries that the
-// Processor fails permanently in observed.
+// Processor fails permanently, and the coordinator's log, in observed.
 func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if observed == nil {
 		return nil, errors.New("configurabletarget: an observed Intake is required")
@@ -257,6 +257,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
 			Redact:                   turnexecution.AgentTextRedactor(platform.ProviderCredential, nil),
+			Logger:                   observed.logger(),
 		},
 	})
 	if err != nil {
@@ -449,8 +450,14 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 // verdicts, which a Finish submits before it declares the verdict.
 var reviewEvents = map[string]string{baseline.OutcomeApproved: "APPROVE", baseline.OutcomeChangesRequested: "REQUEST_CHANGES"}
 
+// askingOutcomes are the waiting outcomes that Finish asks a question for:
+// the portable needs_input, and asks, the needs_human_input outcome of the
+// M7 slice Workflows (M7-Q63). Any other outcome of that kind declares
+// without asking, which the coordinator refuses.
+var askingOutcomes = map[string]bool{baseline.OutcomeNeedsInput: true, "asks": true}
+
 // Intents binds the portable intents to the coordinator's tools, each call
-// with a fresh operation id. Finish with the portable needs_input outcome
+// with a fresh operation id. Finish with an asking outcome (askingOutcomes)
 // asks its summary as the one question of a clarification round before it
 // declares; Ask asks its one question without declaring;
 // AssessInput assesses every human input that the Turn's prompt delivers and
@@ -477,7 +484,7 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 			if event, verdict := reviewEvents[intent.Outcome]; verdict {
 				return []scriptedagent.ToolCall{adapter.call(mcp.ToolSubmitReview, map[string]any{"event": event, "body": intent.Summary}), declare}, nil
 			}
-			if intent.Outcome == baseline.OutcomeNeedsInput {
+			if askingOutcomes[intent.Outcome] {
 				questions := []any{map[string]any{"id": "question-1", "body": intent.Summary}}
 				return []scriptedagent.ToolCall{adapter.call(mcp.ToolRequestClarification, map[string]any{"questions": questions}), declare}, nil
 			}

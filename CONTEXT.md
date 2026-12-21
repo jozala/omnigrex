@@ -25,7 +25,7 @@ _Avoid_: Run, execution
 
 **Stage**:
 A named step of a Workflow Definition that its triggers activate.
-An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, and a `github_merge` Stage merges the Change Proposal's approved head.
+An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, a `github_merge` Stage merges the Change Proposal's approved head, and a `repository_publish` Stage publishes an Omnigrex-held plan through a Side Pull Request.
 _Avoid_: Status, step number, successor
 
 **Stage activation**:
@@ -34,7 +34,7 @@ One activation is active per Work Item at a time, and each Stage's activations a
 _Avoid_: Stage Assignment, purpose, run
 
 **Outcome**:
-The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for an evaluated Stage, such as a `github_checks` or `github_merge` Stage.
+The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for an evaluated Stage, such as a `github_checks`, `github_merge`, or `repository_publish` Stage.
 Each named outcome of an agent Stage maps to a built-in outcome kind whose evidence Omnigrex verifies, and every outcome runs its configured actions.
 _Avoid_: Settlement, Turn result, summary
 
@@ -46,16 +46,38 @@ _Avoid_: Agent output, result body, attachment
 **Plan revision**:
 The Stage output of one `plan_published` declaration with its summary, its number in the Work Item (P1, P2, and so on), and the default-branch commit the Planner's Turn investigated.
 Omnigrex numbers revisions and records the commit itself; a later revision never changes an earlier one.
+A Work Item's current plan is its latest revision that a `repository_publish` Stage published, or its latest revision when none was published.
 _Avoid_: Plan version, checkpoint, requirements brief
 
 **Planned Issue**:
 A new Issue that a `github_issue_create` action created from a Work Item's Issue, whose body holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text; the two Issues link each other.
-It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the source Work Item never moves to it.
+It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
 _Avoid_: Child Issue, sub-issue, moved Work Item
+
+**Source Work Item**:
+The Work Item that started another one.
+_Avoid_: Parent
+
+**Started Work Item**:
+A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
+When its Issue is closed, or GitHub keeps answering that it is gone (as for a deleted or transferred Issue), by the time Omnigrex would bind it, Omnigrex records it as a closed Started Work Item that starts no work instead of binding it.
+It can still be bound by a human: removing its binding label and adding it again on its open, readable Issue, such as after the Issue is reopened, binds it in the Workflow it was started into, without a `started_by` check.
+A deleted or transferred Issue can never be bound that way.
+It may depend on other Started Work Items of the same Source Work Item, which Omnigrex records and shows but does not act on.
+Its Issue is shown as a GitHub sub-issue of its Source Work Item's Issue; that is presentation only, and the link that Omnigrex records stays the authority.
+Closing its Source Work Item's Issue leaves it open, and its Work Item continues.
+_Avoid_: Child, sub-issue, slice
+
+**Pinned plan**:
+A plan revision of a Source Work Item, or of one higher in the chain, that a Started Work Item references from its creation.
+When a Dispatcher starts a Work Item, Omnigrex pins the source's current plan, if any, and every plan the source pinned, at the revisions the source pinned; a later revision of a source never changes an existing pin, and nothing is copied.
+Every Role reads its Work Item's own plan revisions and its Pinned plans through `get_plan`.
+_Avoid_: Copied plan, plan version
 
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.
+An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item's Issue closes; no event goes from a Source Work Item to its Started Work Items.
 _Avoid_: Transition, successor, webhook event
 
 **Idle Attempt**:
@@ -83,6 +105,11 @@ _Avoid_: Review iteration, feedback loop
 The reviewable set of repository changes produced for a Work Item.
 _Avoid_: Patch, branch
 
+**Side Pull Request**:
+A Pull Request that a `repository_publish` Stage opens on its own branch, never the Change Proposal.
+CI gates, review and push triggers, `github_merge`, and the rule that a merged Change Proposal stops the Work Item ignore it, and a Turn never adopts it.
+_Avoid_: Secondary Change Proposal
+
 **Blocking Finding**:
 A review finding that must be resolved before a Change Proposal is ready for human review.
 _Avoid_: Error, rejection
@@ -96,6 +123,10 @@ _Avoid_: Nit, suggestion
 **Role**:
 A named set of responsibilities, goals, permissions, and decision boundaries within a Workflow.
 _Avoid_: Job title, prompt
+
+**Dispatcher**:
+The Role that manages Work Items on the human's behalf.
+_Avoid_: Orchestrator, coordinator, lead
 
 **Agent Profile**:
 A repository-owned named, versioned set of instructions and configuration that declares the Role performed by an agent.

@@ -44,6 +44,9 @@ type Set struct {
 // Profile at that exact commit. Any invalid file, a Definition with no Stage that
 // workflow.started activates, which could never start (Q11), a Stage with
 // an outcome kind whose evidence the Loader's provider cannot verify, a
+// started_by that names a Workflow the commit does not define (M7-Q49), a
+// from: started trigger of an event that no Workflow it may start sends
+// with to: source (M7-Q67), a
 // Stage whose Agent Profile the commit does not hold, a Stage whose
 // Profile's Role may not declare one of its outcome kinds, which could
 // never complete fails the whole load with ErrInvalidDefinition: no
@@ -92,6 +95,18 @@ func (loader *Loader) Load(ctx context.Context, content Content) (Set, error) {
 		set.definitions[definition.Name()] = definition
 		files[definition.Name()] = path
 	}
+	for _, name := range set.Names() {
+		for _, source := range set.definitions[name].StartedBy() {
+			if _, found := set.definitions[source]; !found {
+				return Set{}, fmt.Errorf("%w %s: started_by names the Workflow `%s`, which the default branch at %s does not define under %s", ErrInvalidDefinition, files[name], source, commitSHA, Directory)
+			}
+		}
+	}
+	for _, name := range set.Names() {
+		if err := set.validateStartedSubscriptions(name); err != nil {
+			return Set{}, fmt.Errorf("%w %s: %w", ErrInvalidDefinition, files[name], err)
+		}
+	}
 	profiles, err := loader.profiles.Profiles(ctx, content, commitSHA)
 	if err != nil {
 		if errors.Is(err, agentprofile.ErrInvalidProfile) || errors.Is(err, agentprofile.ErrProfileTooLarge) || errors.Is(err, agentprofile.ErrInvalidCatalog) {
@@ -116,6 +131,31 @@ func (loader *Loader) Load(ctx context.Context, content Content) (Set, error) {
 		}
 	}
 	return set, nil
+}
+
+// validateStartedSubscriptions checks every from: started trigger of the
+// Workflow name across the Set's Definitions (M7-Q67): a Workflow whose
+// started_by admits name sends its event with to: source, unless Omnigrex
+// itself sends it, such as work_item.closed (M7-Q78). An event that a
+// Workflow sends needs no subscriber, since an unsubscribed event is only
+// logged (M7-Q24).
+func (set Set) validateStartedSubscriptions(name string) error {
+	subscriber := set.definitions[name]
+	for _, stageName := range subscriber.StageNames() {
+		for _, trigger := range subscriber.stages[stageName].triggers {
+			if !trigger.startedEvent() || builtinStartedEvents[trigger.value] {
+				continue
+			}
+			if !slices.ContainsFunc(set.Names(), func(sender string) bool {
+				_, admitted := set.definitions[sender].MaxPerSource(name)
+				return admitted && set.definitions[sender].sends(trigger.value)
+			}) {
+				return fmt.Errorf("Stage %s subscribes with %s: %s to the event %s, which no Workflow whose started_by admits `%s` sends with %s: %s",
+					stageName, memberFrom, FromStarted, trigger.value, name, memberTo, ToSource)
+			}
+		}
+	}
+	return nil
 }
 
 // CommitSHA is the default-branch commit the Set was loaded from.

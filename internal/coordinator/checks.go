@@ -48,7 +48,12 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 			request.Unread = integration.UnreadDefinitionSnapshot
 			return err
 		}
-		request.Unread, request.Definition, request.Approved = 0, restored, approved
+		publication, err := coordinator.publicationFor(ctx, item, restored, claimed.Stage)
+		if err != nil {
+			request.Unread = integration.UnreadPublication
+			return err
+		}
+		request.Unread, request.Definition, request.Approved, request.Publication = 0, restored, approved, publication
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
@@ -123,6 +128,8 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if err != nil {
 				return err
 			}
+			// The poll read nothing, so the provider reads nothing either,
+			// and the plan a Stage publishes is not needed.
 			request.Definition, request.Approved = restored, approved
 			evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		}
@@ -156,7 +163,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			}
 			head = read
 		}
-		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head}
+		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head, polled: true}
 		switch {
 		case evaluation.Handoff != nil:
 			engine.handOff(repository.Handoff{Cause: evaluation.Handoff.Cause, Activation: activation.ID, Detail: evaluation.Handoff.Detail}, nil)
@@ -178,6 +185,11 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			activation.Outcome, activation.OutcomeHead = outcome.Name, verified
 			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
+			// The own plan revision that a Stage published becomes the Work
+			// Item's current plan (M7-Q68).
+			if stage.Publishes() == definition.DocumentPlan {
+				activation.PublishedRevision = evaluation.Published
+			}
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: verified, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
 		if evaluation.SubjectClosed {

@@ -44,8 +44,10 @@ const (
 var errPermanent = errors.New("the failure is permanent")
 
 // ProcessEffects runs the effects and the projection job of at most one
-// Work Item that is due, and then continues at most maxResumed Work Items
-// whose waiting activation was answered, and reports whether it found any.
+// Work Item that is due, then continues at most maxResumed Work Items
+// whose waiting activation was answered, and then completes the Started
+// Work Items that their create_work_item call left unbound, when that is
+// due (completeStarted), and reports whether it found any.
 // Every call makes progress on both, and a Work Item whose continuation
 // fails never holds up another's effects or continuation: the failure is
 // reported after the others ran. An effect that fails is recorded with its
@@ -88,7 +90,8 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 		}
 		failures = append(failures, coordinator.drain(ctx, workItem))
 	}
-	return found, errors.Join(failures...)
+	completed, err := coordinator.completeStarted(ctx)
+	return found || completed, errors.Join(append(failures, err)...)
 }
 
 // resumptionBackoff backs off, in the effect worker's memory, each Work
@@ -348,6 +351,16 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.retainParticipants(ctx, item, effect)
 	case effectRetireRounds:
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
+	case effectDeliverEvent:
+		return coordinator.deliverToSource(ctx, item, effect)
+	case effectApplyIssueState:
+		_, err := coordinator.recordIssueState(ctx, referenceOf(item))
+		if errors.Is(err, integration.ErrPermanent) {
+			return fmt.Errorf("%w: %w", errPermanent, err)
+		}
+		return err
+	case effectReportStarted:
+		return coordinator.reportOpenStarted(ctx, item, effect)
 	}
 	if effect.Kind != effectSubmitTurn {
 		actionContext, err := coordinator.actionContext(ctx, item, effect)

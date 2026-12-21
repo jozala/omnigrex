@@ -617,8 +617,28 @@ func (g *workflowQualificationGitHub) DeleteBranch(context.Context, string, stri
 	return errors.New("the Pi gate fake does not model branch deletion")
 }
 
+func (g *workflowQualificationGitHub) AddSubIssue(context.Context, string, string, string, int, int64) error {
+	return errors.New("the Pi gate fake does not model sub-issues")
+}
+
 func (g *workflowQualificationGitHub) CommitsBehind(context.Context, string, string, string, string, string) (int, error) {
 	return 0, errors.New("the Pi gate fake does not model comparisons")
+}
+
+func (g *workflowQualificationGitHub) CreateBranch(context.Context, string, string, string, string, string) error {
+	return errors.New("the Pi gate fake does not model branch creation")
+}
+
+func (g *workflowQualificationGitHub) CreateFileCommit(context.Context, string, string, string, githubapi.CommitFileRequest) (string, error) {
+	return "", errors.New("the Pi gate fake does not model commits")
+}
+
+func (g *workflowQualificationGitHub) UpdateBranch(context.Context, string, string, string, string, string) error {
+	return errors.New("the Pi gate fake does not model branch updates")
+}
+
+func (g *workflowQualificationGitHub) OpenSidePullRequest(context.Context, string, string, string, githubapi.SidePullRequestRequest) (githubapi.PullRequest, error) {
+	return githubapi.PullRequest{}, errors.New("the Pi gate fake does not model Side Pull Requests")
 }
 
 func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {

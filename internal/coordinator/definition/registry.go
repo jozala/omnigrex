@@ -75,7 +75,11 @@ type Provider struct {
 // Work Item's subject, such as the merge of a Change Proposal that
 // references the Issue it closes (Stage.Closes). UsesApprovedHead marks an
 // evaluated kind whose evaluation needs the Work Item's approved head
-// (Stage.UsesApprovedHead).
+// (Stage.UsesApprovedHead). Publishes, if set, returns the Omnigrex-held
+// plan that an evaluated Stage of the kind publishes, DocumentPlan or
+// DocumentPinnedPlan, which its evaluation needs
+// (integration.EvaluationRequest.Publication), or "" for a Stage that
+// publishes none (Stage.Publishes, M7-Q43).
 type StageKind struct {
 	Name               string
 	Properties         func() map[string]any
@@ -92,6 +96,7 @@ type StageKind struct {
 	Deadline           func(stage Stage) time.Duration
 	ClosingOutcomes    []string
 	UsesApprovedHead   bool
+	Publishes          func(stage Stage) string
 }
 
 // TriggerKind is a trigger kind that a provider registers
@@ -174,7 +179,7 @@ func RegisterStageKind(kind StageKind) {
 	registerStageKind(stageKind{
 		name: kind.Name, properties: kind.Properties, required: kind.Required, outcomes: kind.Outcomes,
 		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, agentEventsOnly: kind.AgentEventsOnly, evaluated: kind.Evaluated, deadline: kind.Deadline,
-		closingOutcomes: slices.Clone(kind.ClosingOutcomes), usesApprovedHead: kind.UsesApprovedHead,
+		closingOutcomes: slices.Clone(kind.ClosingOutcomes), usesApprovedHead: kind.UsesApprovedHead, publishes: kind.Publishes,
 		configure: func(stage *Stage, members map[string]any) error {
 			settings, err := kind.Configure(members)
 			stage.settings = settings
@@ -217,7 +222,7 @@ func TriggerProvidesChangeProposal(kind string) bool {
 func RegisterActionKind(kind ActionKind) {
 	if kind.Context != nil {
 		for name := range kind.Context.Members {
-			if slices.Contains([]string{memberText, memberAgentOutput, memberHandoffCause, memberRedact, ignoreFailure, memberOn}, name) {
+			if slices.Contains([]string{memberText, memberAgentOutput, memberHandoffCause, memberRedact, ignoreFailure, memberOn, memberTo}, name) {
 				panic(fmt.Sprintf("definition: action kind %s declares the core's member %s", kind.Name, name))
 			}
 		}
@@ -297,6 +302,9 @@ type stageKind struct {
 	// usesApprovedHead marks an evaluated kind whose evaluation needs the
 	// Work Item's approved head (Stage.UsesApprovedHead).
 	usesApprovedHead bool
+	// publishes returns the Omnigrex-held plan that a Stage publishes
+	// (Stage.Publishes), or is nil for a kind that publishes none.
+	publishes func(stage Stage) string
 	// configure reads the kind's own members of a structurally valid Stage
 	// into stage.
 	configure func(stage *Stage, members map[string]any) error
@@ -402,6 +410,10 @@ type actionKind struct {
 	// Work Item's current Change Proposal, or is "" for a kind that takes
 	// no target.
 	target string
+	// to describes the member to of a kind whose action may send its event
+	// to the Source Work Item, omnigrex_event (M7-Q16), or is "" for a kind
+	// whose action stays within its Work Item.
+	to string
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {

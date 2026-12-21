@@ -301,11 +301,11 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 	// Classic translation: 9 operation histograms x (10 finite buckets +
 	// infinity bucket + sum + count) = 117, 9 operations x 5 outcomes = 45
 	// attempts, 19 gauges (1 active Turns, 6 pending categories x count and
-	// age, 2 unresolved mutations, 4 Attempt states), 13 Human Handoff
-	// causes x 5 roles = 65 Handoff counters, and 1 observation failure
+	// age, 2 unresolved mutations, 4 Attempt states), 15 Human Handoff
+	// causes x 6 roles = 90 Handoff counters, and 1 observation failure
 	// counter.
-	if series != 247 {
-		t.Fatalf("application series=%d, want 247 before backend metadata", series)
+	if series != 272 {
+		t.Fatalf("application series=%d, want 272 before backend metadata", series)
 	}
 }
 

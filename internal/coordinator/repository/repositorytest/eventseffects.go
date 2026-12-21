@@ -58,6 +58,15 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 		routed := event("event-3", "work.exhausted", repository.RefusalBudgetExhausted, "")
 		routed.Occurrence = "delivery-3"
 		got.Events = append(got.Events, routed)
+		// An event sent to the Source Work Item activates nothing here, and
+		// events that Started Work Items sent name their senders, with a
+		// Stage or without, refused or not (M7-Q24, Q36, Q78).
+		got.Events = append(got.Events, sentToSource("event-4"), receivedFrom("event-5", "development", repository.RefusalAttemptInactive),
+			receivedFrom("event-6", "", ""))
+		// An event of an outcome that completed the Attempt, from a
+		// Definition snapshot older than the rule that refuses one, is
+		// refused ATTEMPT_COMPLETED (M7-Q38).
+		got.Events = append(got.Events, event("event-7", "work.checked", repository.RefusalAttemptCompleted, ""))
 		got.Effects[1].Tries, got.Effects[1].LastError = 3, "a later failure"
 		got.Effects[1].NotBefore, got.Effects[1].ClaimedUntil = effectsEpoch.Add(4*time.Minute), time.Time{}
 		got.Effects = append(got.Effects, effect("effect-3", "github_comment", "Done.", repository.EffectPending))
@@ -98,6 +107,7 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 	runEventAndEffectInvariants(t, binding)
 	runDueEffects(t, binding)
 	runDueEffectsAfterAnIgnoredFailure(t, binding)
+	runDueEffectsInRecordingOrder(t, binding)
 	t.Run("SaveStoresTheOptionsOfAnEffect", func(t *testing.T) {
 		repositories := open(t)
 		item := withEventsAndEffects(repositories, t, create(t, repositories, "work-item-1"))
@@ -145,6 +155,42 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 			first, second := event("event-3", "work.exhausted", "", ""), event("event-4", "work.exhausted", "", "")
 			first.Occurrence, second.Occurrence = "delivery-1", "delivery-1"
 			item.Events = append(item.Events, first, second)
+		}},
+		{"EventDirectionIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Events[1].ToSource = true }},
+		{"EventSenderIsImmutable", withReceivedEvents, func(item *repository.WorkItem) { item.Events[2].Sender = "work-item-3" }},
+		// An event goes to the Source Work Item or comes from a Started Work
+		// Item, never both, and only a received event is refused for an
+		// inactive Attempt (M7-Q24, Q36).
+		{"SentEventActivatesNothing", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := sentToSource("event-3")
+			added.Activation = "activation-2"
+			item.Events = append(item.Events, added)
+		}},
+		{"SentEventIsRefusedNothing", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := sentToSource("event-3")
+			added.Refusal = repository.RefusalBudgetExhausted
+			item.Events = append(item.Events, added)
+		}},
+		{"ReceivedEventIsNotSentOn", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := receivedFrom("event-3", "development", "")
+			added.ToSource = true
+			item.Events = append(item.Events, added)
+		}},
+		{"ReceivedEventNamesNoSourceActivation", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := receivedFrom("event-3", "development", "")
+			added.SourceActivation = "activation-1"
+			item.Events = append(item.Events, added)
+		}},
+		{"ReceivedEventComesFromAnotherWorkItem", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := receivedFrom("event-3", "development", "")
+			added.Sender = item.ID
+			item.Events = append(item.Events, added)
+		}},
+		{"OwnEventIsNotRefusedForAnInactiveAttempt", withEventsAndEffects, func(item *repository.WorkItem) {
+			item.Events = append(item.Events, event("event-3", "work.again", repository.RefusalAttemptInactive, ""))
+		}},
+		{"ReceivedEventIsNotRefusedForACompletedAttempt", withEventsAndEffects, func(item *repository.WorkItem) {
+			item.Events = append(item.Events, receivedFrom("event-3", "development", repository.RefusalAttemptCompleted))
 		}},
 		// Every event is whole.
 		{"EventIDsAreUnique", withEventsAndEffects, func(item *repository.WorkItem) {
@@ -341,7 +387,10 @@ func runDueEffects(t *testing.T, binding Binding) {
 			t.Errorf("DueEffects() three hours earlier = (%q, %v), want only the effect without NotBefore", got, err)
 		}
 	})
-	t.Run("DueEffectsTiesByWorkItemID", func(t *testing.T) {
+	// M7 slice S2 (M7-Q20): a tie of due times is broken by the order in
+	// which the effects were recorded, no longer by Work Item ID
+	// (runDueEffectsInRecordingOrder).
+	t.Run("DueEffectsTiesByRecordingOrder", func(t *testing.T) {
 		repositories := binding.Open(t)
 		for index, id := range []string{"work-item-c", "work-item-a", "work-item-b"} {
 			item := activeAttempt(repositories, t, createWithSubject(t, repositories, id, index+1))
@@ -351,8 +400,8 @@ func runDueEffects(t *testing.T, binding Binding) {
 			saved(t, repositories, item)
 		}
 		got, err := repositories.WorkItems.DueEffects(t.Context(), effectsEpoch, 10)
-		if err != nil || !slices.Equal(got, []string{"work-item-a", "work-item-b", "work-item-c"}) {
-			t.Errorf("DueEffects() = (%q, %v), want the Work Items of one due time by ID", got, err)
+		if err != nil || !slices.Equal(got, []string{"work-item-c", "work-item-a", "work-item-b"}) {
+			t.Errorf("DueEffects() = (%q, %v), want the Work Items of one due time in the order their effects were recorded", got, err)
 		}
 	})
 	t.Run("DueEffectsNeedsAPositiveLimit", func(t *testing.T) {
@@ -389,6 +438,33 @@ func event(id, name string, refusal repository.Refusal, activation string) repos
 		Revision: "cccccccccccccccccccccccccccccccccccccccc", Payload: json.RawMessage(`{"outcome":"published","summary":"Added the greeting."}`),
 		Activation: activation, Refusal: refusal,
 	}
+}
+
+// sentToSource is an event of Attempt 1 that activation-1 of the
+// development Stage sent to the Source Work Item (M7-Q24).
+func sentToSource(id string) repository.Event {
+	return repository.Event{
+		ID: id, Attempt: 1, Name: "slice.finished", SourceActivation: "activation-1", SourceStage: "development",
+		Payload: json.RawMessage(`{"outcome":"published","summary":"Added the greeting."}`), ToSource: true,
+	}
+}
+
+// receivedFrom is an event of Attempt 1 that the Started Work Item
+// work-item-2 sent from its Stage stage, or from no Stage, refused with
+// refusal (M7-Q24).
+func receivedFrom(id, stage string, refusal repository.Refusal) repository.Event {
+	return repository.Event{
+		ID: id, Attempt: 1, Name: "slice.finished", SourceStage: stage, Sender: "work-item-2", Refusal: refusal,
+		Payload: json.RawMessage(`{"reason":"its Issue was closed","sender":{"name":"Issue #2","workflow":"slice"}}`),
+	}
+}
+
+// withReceivedEvents stores withEventsAndEffects with an event that the
+// Started Work Item work-item-2 sent, which activated nothing.
+func withReceivedEvents(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
+	item = withEventsAndEffects(repositories, t, item)
+	item.Events = append(item.Events, receivedFrom("event-3", "development", ""))
+	return saved(t, repositories, item)
 }
 
 // effect is an effect of activation-1 of Attempt 1.

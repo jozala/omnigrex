@@ -42,6 +42,24 @@ const (
 	// (collaboration.State.Retire); human input admission refuses answers
 	// to any round while it is pending (repository.HumanInputRoute).
 	effectRetireRounds = repository.EffectRetireRounds
+	// effectDeliverEvent delivers the event that the Work Item sends to its
+	// Source Work Item (M7-Q24, Q78), whose ID is its own ID and its value,
+	// to the source's latest Attempt, exactly once (Coordinator.deliverToSource).
+	effectDeliverEvent = "deliver_event"
+	// effectApplyIssueState applies the Issue's state again after a Human
+	// Handoff ended an active activation of a Stage that may close the
+	// Issue, such as a github_merge Stage, before its poll: a closure that
+	// waits for that poll (Coordinator.close) would otherwise end nothing
+	// (M7-Q78, Q12). It records the state through
+	// Coordinator.recordIssueState, not applyIssueState, since the effect
+	// runs inside a drain, which goes on to run the effects that the state
+	// queues, and applyIssueState would drain again from inside it. An
+	// Issue that is gone fails it for good at once.
+	effectApplyIssueState = "apply_issue_state"
+	// effectReportStarted comments on the subject of a Source Work Item
+	// that was closed with the Started Work Items that stay open
+	// (reportOpenStarted, M7-Q72).
+	effectReportStarted = "report_started"
 )
 
 // The effect lists of an activation, which name its effects' idempotency
@@ -62,15 +80,26 @@ const (
 	// emits, which marks that the Stage routed in the Attempt.
 	listRoute     = "on_limit_exhausted.%s"
 	listOnHandoff = "on_handoff"
+	// listIssueState names the effect that applies the Issue's state again
+	// after a Human Handoff ended the activation that a closure waits for.
+	listIssueState = "issue_state"
 	// listOnCancel names the Workflow's on_cancel hook that the closure of
 	// an Issue queues on its cancelled Attempt's latest activation.
 	listOnCancel = "on_cancel"
+	// listClosed names the built-in work_item.closed that the nth closure
+	// of a Started Work Item's Issue sends to its source, with the closure's
+	// ordinal among the Work Item's closures that sent one, from 1 (M7-Q78).
+	listClosed = "closed.%d"
 	// listRetain names the Participant retention of a closure, with the
 	// closure's ordinal among the Work Item's closures from 1, and
 	// listRetire the retirement of the earlier Attempts' clarification
 	// rounds by a binding's next Attempt.
 	listRetain = "retain.%d"
 	listRetire = "retire"
+	// listReportStarted names the report of a closure of a Source Work
+	// Item's subject on its open Started Work Items, with the closure's
+	// ordinal among the Work Item's reports from 1 (M7-Q72).
+	listReportStarted = "started.%d"
 	// listUnbind names the removal of the earlier Workflow's binding by the
 	// first activation of a dormant Work Item that a binding of another
 	// Workflow bound again.
@@ -113,6 +142,10 @@ type engine struct {
 	// the Work Item has none: a queued activation of another revision is
 	// stale at dequeue (Q15).
 	head string
+	// polled is set while the change records the poll of the Attempt's
+	// active evaluated activation, which reads the Issue's state itself
+	// (integration.Evaluation.SubjectClosed).
+	polled bool
 }
 
 func (engine *engine) current() *repository.Attempt { return &engine.item.Attempts[engine.attempt] }
@@ -267,12 +300,54 @@ func (engine *engine) startNext() {
 // trigger (Q18): their redacted copies, unless the action sets redact:
 // false (LL3). The event that an on_limit_exhausted hook emits to route an
 // exhausted budget carries only the reason, the detail that a Human Handoff
-// would have recorded (M7-Q39).
+// would have recorded (M7-Q39), and so does an event that a hook sends to
+// the Source Work Item, or the built-in work_item.closed (M7-Q24, Q78).
+// An event that on_handoff sends also carries the Human Handoff's Cause.
+// Sender names the Started Work Item of an event that it sent to this Work
+// Item, its Source Work Item (M7-Q24).
 type eventPayload struct {
-	Outcome string `json:"outcome,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Output  string `json:"output,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	Outcome string       `json:"outcome,omitempty"`
+	Summary string       `json:"summary,omitempty"`
+	Output  string       `json:"output,omitempty"`
+	Reason  string       `json:"reason,omitempty"`
+	Cause   string       `json:"cause,omitempty"`
+	Sender  *eventSender `json:"sender,omitempty"`
+}
+
+// eventSender is the Started Work Item that sent an event to its Source
+// Work Item: its subject as an agent reads it, such as Issue #12, and its
+// Workflow (M7-Q24).
+type eventSender struct {
+	Name     string `json:"name"`
+	Workflow string `json:"workflow"`
+}
+
+// The reasons of the events that the closure of a Started Work Item's Issue
+// sends to its source: its Workflow's on_cancel (M7-Q37), and the built-in
+// work_item.closed (M7-Q78).
+const (
+	reasonCancelled = "its Issue was closed, which cancelled its Attempt"
+	reasonClosed    = "its Issue was closed"
+)
+
+// encodePayload encodes the payload of an event.
+func encodePayload(payload eventPayload) json.RawMessage {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		panic(fmt.Sprintf("coordinator: encode an event payload: %v", err))
+	}
+	return encoded
+}
+
+// outcomePayload is the payload of an event of the declaration of outcome
+// with summary and output and their redacted copies: the copies, unless
+// the action sets redact: false (LL3).
+func outcomePayload(action definition.Action, outcome, summary, redactedSummary, output, redactedOutput string) json.RawMessage {
+	payload := eventPayload{Outcome: outcome, Summary: repository.Redacted(summary, redactedSummary), Output: repository.Redacted(output, redactedOutput)}
+	if action.Unredacted {
+		payload.Summary, payload.Output = summary, output
+	}
+	return encodePayload(payload)
 }
 
 // emit records the event that action position of an activation's list
@@ -304,6 +379,97 @@ func (engine *engine) emit(source, sourceStage, list string, position int, name,
 	}
 	engine.item.Events = append(engine.item.Events, event)
 	return event
+}
+
+// send records the event that action position of an activation's list,
+// whose Stage is sourceStage, sends to the Work Item's Source Work Item
+// (M7-Q24), or the built-in work_item.closed (M7-Q78), with its payload: it
+// activates nothing in this Work Item, and its delivery (deliver) takes it
+// to the source. An event already recorded is not sent again. It returns
+// the recorded event.
+func (engine *engine) send(source, sourceStage, list string, position int, name string, payload json.RawMessage) repository.Event {
+	id := fmt.Sprintf("%s:%s:%d", source, list, position)
+	if index := slices.IndexFunc(engine.item.Events, func(event repository.Event) bool { return event.ID == id }); index >= 0 {
+		return engine.item.Events[index]
+	}
+	event := repository.Event{
+		ID: id, Attempt: engine.current().Number, Name: name, SourceActivation: source, SourceStage: sourceStage, Payload: payload, ToSource: true,
+	}
+	engine.item.Events = append(engine.item.Events, event)
+	return event
+}
+
+// deliver queues the delivery of an event that send recorded, under the
+// event's ID, on the activation that sent it. The closure of the Issue and
+// a Human Handoff never skip it (cancelSkips, handOff), so every event that
+// is recorded with its outcome reaches the source once (M7 plan section
+// 3.5).
+func (engine *engine) deliver(event repository.Event) {
+	engine.item.Effects = append(engine.item.Effects, repository.Effect{
+		ID: event.ID, Attempt: event.Attempt, Activation: event.SourceActivation, Kind: effectDeliverEvent, Value: event.ID, State: repository.EffectPending,
+	})
+}
+
+// sendAction sends the event of action position of a list that runs on
+// activation of sourceStage, when it is an omnigrex_event action with to:
+// source, with payload, and queues its delivery; it reports whether the
+// action is an omnigrex_event action, which the caller then does not queue
+// as an effect of its own. One without to: source, which validation refuses
+// in the hooks and waiting outcomes that call it, is skipped, since their
+// Attempt activates no Stage of its own (definition validation).
+func (engine *engine) sendAction(activation, sourceStage, list string, position int, action definition.Action, payload json.RawMessage) bool {
+	if action.Kind != definition.ActionEvent {
+		return false
+	}
+	if action.ToSource {
+		engine.deliver(engine.send(activation, sourceStage, list, position, action.Value, payload))
+	}
+	return true
+}
+
+// receive records event, which a Started Work Item sent to this Work Item,
+// its Source Work Item, on the latest Attempt (M7-Q24): the Stage whose
+// from: started trigger names the event in the Attempt's Definition
+// snapshot is requested as any event requests its Stage, superseding its
+// queued request, under its budget, and starts when no activation is
+// active. While the Attempt is not active, in Human Handoff, completed,
+// completing, or cancelled, the event is refused and starts nothing, as
+// events never reactivate an Attempt (M7-Q36); an event that no Stage
+// subscribes to starts nothing either. A budget refusal routes through
+// on_limit_exhausted or hands the Attempt off as for any event (Q11,
+// M7-Q39). It returns the recorded event.
+func (engine *engine) receive(event repository.Event) repository.Event {
+	attempt := engine.current()
+	event.Attempt = attempt.Number
+	if stage, subscribed := engine.definition.ActivatedFromStarted(event.Name); subscribed {
+		if attempt.State != repository.AttemptActive || completing(*engine.item, attempt.Number) {
+			event.Refusal = repository.RefusalAttemptInactive
+		} else if id, admitted := engine.request(stage, event.Name, "", "", nil, false); admitted {
+			event.Activation = id
+		} else {
+			event.Refusal = repository.RefusalBudgetExhausted
+			engine.exhausted = append(engine.exhausted, event)
+		}
+	}
+	engine.item.Events = append(engine.item.Events, event)
+	if !engine.handOffExhausted() {
+		engine.startNext()
+	}
+	return event
+}
+
+// namedActivation is the activation that a change of the current Attempt
+// which no activation of it caused names, such as a Human Handoff for the
+// budget refusal of an event that a Started Work Item sent: the active one,
+// or else the Attempt's latest.
+func (engine *engine) namedActivation() string {
+	attempt := engine.current()
+	if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
+		return activation.State == repository.ActivationActive
+	}); index >= 0 {
+		return attempt.Activations[index].ID
+	}
+	return attempt.Activations[len(attempt.Activations)-1].ID
 }
 
 // budgetUsed counts the activations of a Stage in the Attempt that use its
@@ -426,8 +592,7 @@ func (engine *engine) route(stage definition.Stage, activation, detail string) (
 	var event repository.Event
 	for position, action := range hook {
 		if action.Kind == definition.ActionEvent {
-			payload, _ := json.Marshal(eventPayload{Reason: detail})
-			event = engine.emit(activation, stage.Name(), list, position, action.Value, "", payload)
+			event = engine.emit(activation, stage.Name(), list, position, action.Value, "", encodePayload(eventPayload{Reason: detail}))
 			continue
 		}
 		engine.enqueueAction(activation, list, position, action)
@@ -453,13 +618,16 @@ func (engine *engine) routed(stage string) bool {
 // the triggering event carries (Q10, Q15), unless the Stage evaluates no
 // Change Proposal, such as a github_checks Stage on the default branch,
 // whose provider reads the head it evaluates when its activation starts
-// (M7-Q66).
+// (M7-Q66), or the Stage uses the Work Item's approved head instead of its
+// trigger's and the trigger carried none, such as a command on the Issue
+// that starts a github_merge Stage, whose provider reads the head it
+// merges, or finds none and hands off (M7-Q25).
 func (engine *engine) activate(stage definition.Stage, trigger, revision string) string {
 	attempt := engine.current()
 	id := activationIdentity(engine.item.ID, attempt.Number, len(attempt.Activations)+1)
 	if stage.Evaluated() {
 		checks := &repository.ChecksEvaluation{Head: revision, Started: engine.now, Deadline: engine.now}
-		if !stage.OutcomesVerifyHead() {
+		if !stage.OutcomesVerifyHead() || revision == "" && stage.UsesApprovedHead() {
 			checks.Head, checks.ProviderHead = "", true
 		}
 		attempt.Activations = append(attempt.Activations, repository.Activation{
@@ -484,7 +652,10 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // the Attempt's pending activations and queues the Attempt's completion
 // after its actions, so the Attempt completes only once they took effect
 // (Q28). An event carries the outcome's summary without the deployment's
-// credentials, unless its action sets redact: false (LL3). An outcome of a
+// credentials, unless its action sets redact: false (LL3). An event with to:
+// source is sent to the Source Work Item instead (send, M7-Q24), and
+// delivered after the Attempt's completion for an outcome with
+// ends_attempt. An outcome of a
 // kind that hands off, blocked, moves the Attempt to Human Handoff with
 // cause BLOCKED once its actions queued, naming the
 // activation, whose declaration records the reason (Q5, Q12), as the one
@@ -512,18 +683,29 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		}
 	}
 	stage, _ := engine.definition.Stage(activation.Stage)
+	var sent []repository.Event
 	for position, action := range stage.OutcomeActions(declaration.Outcome) {
 		if action.Kind == definition.ActionEvent {
-			summary := repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
-			output := repository.Redacted(activation.OutcomeOutput, activation.RedactedOutcomeOutput)
-			if action.Unredacted {
-				summary, output = activation.OutcomeSummary, activation.OutcomeOutput
+			payload := outcomePayload(action, declaration.Outcome, activation.OutcomeSummary, activation.RedactedOutcomeSummary,
+				activation.OutcomeOutput, activation.RedactedOutcomeOutput)
+			if action.ToSource {
+				sent = append(sent, engine.send(activation.ID, activation.Stage, listOutcome, position, action.Value, payload))
+				continue
 			}
-			payload, _ := json.Marshal(eventPayload{Outcome: declaration.Outcome, Summary: summary, Output: output})
 			engine.emit(activation.ID, activation.Stage, listOutcome, position, action.Value, declaration.Head, payload)
 			continue
 		}
 		engine.enqueueAction(activation.ID, listOutcome, position, action)
+	}
+	// The events sent to the source of an outcome that ends the Attempt are
+	// delivered after the Attempt's completion, so the source reads the
+	// Attempt completed when the event wakes it unless an action failed
+	// for good first; any other outcome's are delivered after the outcome's
+	// other actions, as its change already shows.
+	if !declaration.EndsAttempt {
+		for _, event := range sent {
+			engine.deliver(event)
+		}
 	}
 	if declaration.HandsOff() {
 		engine.handOff(repository.Handoff{
@@ -534,6 +716,9 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	}
 	if declaration.EndsAttempt {
 		engine.enqueue(activation.ID, listEnd, 0, effectCompleteAttempt, "")
+		for _, event := range sent {
+			engine.deliver(event)
+		}
 		return
 	}
 	if engine.handOffExhausted() {
@@ -548,7 +733,9 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 // the Agent Turn that declared it, and the waiting label is projected. The
 // waiting outcome's label and comment actions queue in order, once for each
 // wait, after the question the Turn published (Q13); the wait has no end
-// hook. A waiting declaration is no ending without an outcome.
+// hook; its events with to: source are sent to the Source Work Item then,
+// with the declaration (M7-Q63). A waiting declaration is no ending without
+// an outcome.
 func (engine *engine) wait(index int, agentTurn string) {
 	activation := &engine.current().Activations[index]
 	outcome := activation.Outcome
@@ -563,7 +750,12 @@ func (engine *engine) wait(index int, agentTurn string) {
 	engine.project()
 	stage, _ := engine.definition.Stage(activation.Stage)
 	list := fmt.Sprintf(listWait, engine.waits(activation.ID))
+	wait := engine.item.Waits[len(engine.item.Waits)-1]
 	for position, action := range stage.OutcomeActions(outcome) {
+		payload := outcomePayload(action, outcome, wait.Summary, wait.RedactedSummary, wait.Output, wait.RedactedOutput)
+		if engine.sendAction(activation.ID, activation.Stage, list, position, action, payload) {
+			continue
+		}
 		engine.enqueueAction(activation.ID, list, position, action)
 	}
 }
@@ -602,18 +794,26 @@ func (engine *engine) waits(activation string) int {
 // Stage whose on_limit_exhausted routes the exhaustion activates its
 // handling Stage instead (M7-Q39, route), on the activation that emitted the
 // refused event; the first that does not route moves the Attempt to Human
-// Handoff, naming the event and that activation. It reports whether the
-// Attempt moved to Human Handoff.
+// Handoff, naming the event and that activation. An event that a Started
+// Work Item sent names the active activation, or else the Attempt's latest
+// (namedActivation). It reports whether the Attempt moved to Human Handoff.
 func (engine *engine) handOffExhausted() bool {
 	for len(engine.exhausted) > 0 && engine.current().State == repository.AttemptActive {
 		event := engine.exhausted[0]
 		engine.exhausted = engine.exhausted[1:]
 		stage, _ := engine.definition.Activated(event.Name)
+		activation := event.SourceActivation
+		if event.Sender != "" {
+			// An event that a Started Work Item sent was emitted by no
+			// activation of this Work Item (receive).
+			stage, _ = engine.definition.ActivatedFromStarted(event.Name)
+			activation = engine.namedActivation()
+		}
 		detail := exhaustedDetail(stage, event)
-		if _, routed := engine.route(stage, event.SourceActivation, detail); routed {
+		if _, routed := engine.route(stage, activation, detail); routed {
 			continue
 		}
-		engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: event.SourceActivation, Event: event.ID, Stage: stage.Name(), Detail: detail}, stage.OnLimitExhausted())
+		engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: activation, Event: event.ID, Stage: stage.Name(), Detail: detail}, stage.OnLimitExhausted())
 		return true
 	}
 	return false
@@ -622,18 +822,28 @@ func (engine *engine) handOffExhausted() bool {
 // exhaustedDetail is why the budget of stage refused the activation that
 // event requested.
 func exhaustedDetail(stage definition.Stage, event repository.Event) string {
-	return fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the event %s of Stage %s would activate it again.",
-		stage.Name(), stage.MaxActivationsPerAttempt(), event.Name, event.SourceStage)
+	source := "of Stage " + event.SourceStage
+	var payload eventPayload
+	if event.Sender != "" && json.Unmarshal(event.Payload, &payload) == nil && payload.Sender != nil {
+		source = "from the Started Work Item " + payload.Sender.Name
+	}
+	return fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the event %s %s would activate it again.",
+		stage.Name(), stage.MaxActivationsPerAttempt(), event.Name, source)
 }
 
 // handOff moves the active Attempt to Human Handoff with its record (Q12):
 // its pending and active activations end, so no Stage runs any more, and
 // the open wait of a waiting one is closed, so no answer continues it; the
-// effects queued after the FAILED effect it names, if any, end SKIPPED;
+// effects queued after the FAILED effect it names, if any, end SKIPPED,
+// but for the deliveries of events sent to the Source Work Item (deliver);
 // the refused Stage's on_limit_exhausted hook, if any, without its event,
 // then the Workflow's on_handoff hook queue once, in order, on the
-// activation it names (Q19);
-// and the handoff is projected.
+// activation it names (Q19), its events with to: source sent to the Source
+// Work Item (M7-Q39); and the handoff is projected. A Human Handoff that
+// ends an active activation of a Stage that may close the Issue other than
+// by its poll then queues the Issue's state to be applied again
+// (effectApplyIssueState), since a closure may wait for that poll, which no
+// longer runs.
 //
 // The Handoff records the activation it interrupts, unless its caller
 // named it: the ACTIVE one, or else the first PENDING one (V5 r1 D4). A
@@ -648,6 +858,10 @@ func exhaustedDetail(stage definition.Stage, event repository.Event) string {
 // after the skip (V5 r2 nit).
 func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition.Action) {
 	attempt := engine.current()
+	closing := ""
+	if activation, found := engine.closingActivation(); found && !engine.polled {
+		closing = activation.ID
+	}
 	handoff.Detail = bounded(handoff.Detail, repository.MaxHandoffDetail)
 	if handoff.Interrupted == "" && handoff.Occurrence == "" {
 		if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
@@ -684,7 +898,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 	}
 	if failed := slices.IndexFunc(engine.item.Effects, func(effect repository.Effect) bool { return effect.ID == handoff.Effect }); handoff.Effect != "" && failed >= 0 {
 		for position := failed + 1; position < len(engine.item.Effects); position++ {
-			if effect := &engine.item.Effects[position]; effect.State == repository.EffectPending {
+			if effect := &engine.item.Effects[position]; effect.State == repository.EffectPending && effect.Kind != effectDeliverEvent {
 				effect.State, effect.ClaimedUntil = repository.EffectSkipped, time.Time{}
 			}
 		}
@@ -704,8 +918,20 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		}
 		engine.enqueueAction(handoff.Activation, listOnLimitExhausted, position, action)
 	}
+	// The events that on_handoff sends to the source carry the Handoff's
+	// detail, which their delivery redacts (Coordinator.deliverToSource).
+	stage := ""
+	if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == handoff.Activation }); index >= 0 {
+		stage = attempt.Activations[index].Stage
+	}
 	for position, action := range engine.definition.OnHandoff() {
+		if engine.sendAction(handoff.Activation, stage, listOnHandoff, position, action, nil) {
+			continue
+		}
 		engine.enqueueAction(handoff.Activation, listOnHandoff, position, action)
+	}
+	if closing != "" {
+		engine.enqueue(closing, listIssueState, 0, effectApplyIssueState, "")
 	}
 	engine.project()
 }
@@ -735,7 +961,8 @@ func (engine *engine) retry(index int, fallback string) {
 // submission. The trigger labels of the queued requests it ends are
 // consumed after the skip, as a Human Handoff consumes them (V7 r2 M13).
 // The Workflow's on_cancel hook queues once, in order, on the Attempt's
-// latest activation (Q19), and the change is projected.
+// latest activation (Q19), its events with to: source sent to the Source
+// Work Item (M7-Q37), and the change is projected.
 func (engine *engine) cancel() {
 	attempt := engine.current()
 	attempt.State = repository.AttemptCancelled
@@ -767,11 +994,31 @@ func (engine *engine) cancel() {
 	for _, activation := range queued {
 		engine.consumeTrigger(activation)
 	}
-	latest := attempt.Activations[len(attempt.Activations)-1].ID
+	latest := attempt.Activations[len(attempt.Activations)-1]
 	for position, action := range engine.definition.OnCancel() {
-		engine.enqueueAction(latest, listOnCancel, position, action)
+		if engine.sendAction(latest.ID, latest.Stage, listOnCancel, position, action, encodePayload(eventPayload{Reason: reasonCancelled})) {
+			continue
+		}
+		engine.enqueueAction(latest.ID, listOnCancel, position, action)
 	}
 	engine.project()
+}
+
+// sendClosed sends the built-in work_item.closed of the closure of a
+// Started Work Item's Issue to its source (M7-Q78), on the latest
+// activation of the current Attempt, and queues its delivery: once per
+// closure, numbered among the Work Item's closures.
+func (engine *engine) sendClosed() {
+	closures := 0
+	for _, event := range engine.item.Events {
+		if event.ToSource && event.Name == definition.EventWorkItemClosed {
+			closures++
+		}
+	}
+	activations := engine.current().Activations
+	latest := activations[len(activations)-1]
+	engine.deliver(engine.send(latest.ID, latest.Stage, fmt.Sprintf(listClosed, closures+1), 0, definition.EventWorkItemClosed,
+		encodePayload(eventPayload{Reason: reasonClosed})))
 }
 
 // closingActivation returns the active activation of the current Attempt
@@ -834,10 +1081,11 @@ func (engine *engine) closeAttempt() {
 // a release of the Participant retention that is claimed or was tried,
 // which may have cancelled the retention on the platform (V7 r3 P1). Nor is
 // an action of an outcome that may close the subject (closedBy), such as
-// merged, whose merge took effect (M7-Q25).
+// merged, whose merge took effect (M7-Q25). Nor is the delivery of an event
+// sent to the Source Work Item, which its outcome recorded (deliver).
 func (engine *engine) cancelSkips(effect repository.Effect) bool {
 	switch {
-	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn || consumption(effect) || engine.closedBy(effect.Activation):
+	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn || effect.Kind == effectDeliverEvent || consumption(effect) || engine.closedBy(effect.Activation):
 		return false
 	case effect.Kind == effectSubmitTurn:
 		return !effect.ClaimedUntil.After(engine.now)

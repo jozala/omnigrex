@@ -63,13 +63,17 @@ func (issue issueOf) createIssue(ctx context.Context, request integration.Action
 	if err != nil {
 		return err
 	}
-	number, found := 0, false
+	number := 0
 	if request.Try != 1 {
-		if number, found, err = issue.createdIssue(ctx, request.WorkItem.ID, request.Key, request.FirstTry); err != nil {
+		created, found, err := issue.createdIssue(ctx, request.WorkItem.ID, request.Key, request.FirstTry)
+		if err != nil {
 			return err
 		}
+		if found {
+			number = created.Number
+		}
 	}
-	if !found {
+	if number == 0 {
 		if number, err = issue.create(ctx, request, options, marker); err != nil {
 			return err
 		}
@@ -77,21 +81,21 @@ func (issue issueOf) createIssue(ctx context.Context, request integration.Action
 	return issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(fmt.Sprintf("Omnigrex created #%d from this Issue.", number)))
 }
 
-// createdIssue returns the number of the Issue that the Developer App
-// created with the marker of the Work Item and the operation, if any. It
+// createdIssue returns the Issue that the Developer App created with the marker of the Work Item and the operation, if any. It
 // lists the repository's Issues newest first by creation and stops at the
 // first that no try of the effect can have created: one created before the
 // effect's first try, less the clock skew, when that is known, or the Work
 // Item's Issue itself or an older one, since GitHub numbers a repository's
 // Issues and Pull Requests in the order of their creation. So a retry reads
 // only the Issues created since the effect first ran.
-func (issue issueOf) createdIssue(ctx context.Context, workItem, operation string, firstTry time.Time) (int, bool, error) {
+func (issue issueOf) createdIssue(ctx context.Context, workItem, operation string, firstTry time.Time) (githubapi.Issue, bool, error) {
 	developer, err := issue.provider.developerLogin(ctx)
 	if err != nil {
-		return 0, false, err
+		return githubapi.Issue{}, false, err
 	}
 	repository := issue.repository
-	number, found := 0, false
+	var created githubapi.Issue
+	found := false
 	err = issue.provider.config.GitHub.VisitNewestIssues(ctx, issue.credential, repository.Owner, repository.Name, func(listed githubapi.Issue) bool {
 		if int64(listed.Number) <= issue.workItemIssue || !firstTry.IsZero() && listed.CreatedAt.Before(firstTry.Add(-clockSkew)) {
 			return false
@@ -99,15 +103,15 @@ func (issue issueOf) createdIssue(ctx context.Context, workItem, operation strin
 		if strings.EqualFold(listed.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(listed.Body), func(marker githubapi.Marker) bool {
 			return marker.WorkflowID == workItem && marker.OperationID == operation
 		}) {
-			number, found = listed.Number, true
+			created, found = listed, true
 			return false
 		}
 		return true
 	})
 	if err != nil {
-		return 0, false, fmt.Errorf("read the repository's Issues: %w", err)
+		return githubapi.Issue{}, false, fmt.Errorf("read the repository's Issues: %w", err)
 	}
-	return number, found, nil
+	return created, found, nil
 }
 
 // create creates the new Issue and returns its number: the title of the

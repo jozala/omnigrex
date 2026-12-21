@@ -219,9 +219,6 @@ func TestParseAcceptsV3Constructs(t *testing.T) {
 		"no hooks": v3Replace(t, v3Replace(t, reviewLoop,
 			"on_handoff:\n  - github_label_add: work:needs-attention\n  - github_comment: A human needs to take over.\n", ""),
 			"    on_limit_exhausted:\n      - github_label_add: work:review-limit\n      - github_comment: The review loop reached its limit.\n", ""),
-		"changes requested ending the Attempt": v3Replace(t, reviewLoop,
-			"        kind: review_changes_requested\n        actions:\n          - omnigrex_event: review.changes_requested\n",
-			"        kind: review_changes_requested\n        ends_attempt: true\n        actions:\n          - omnigrex_event: review.changes_requested\n"),
 	} {
 		if _, err := definition.Parse(definitionX, []byte(content)); err != nil {
 			t.Errorf("%s: Parse() error = %v\n%s", name, err, content)
@@ -248,6 +245,10 @@ func TestParseRejectsInvalidV3Constructs(t *testing.T) {
 			"  - omnigrex_event: work.handed-off\n"),
 		"an on_limit_exhausted event no Stage handles": v3Replace(t, reviewLoop, "      - github_comment: The review loop reached its limit.\n",
 			"      - omnigrex_event: review.limited\n"),
+		// An ending outcome starts no Stage of its own Work Item (M7-Q38).
+		"changes requested ending the Attempt with a subscribed event": v3Replace(t, reviewLoop,
+			"        kind: review_changes_requested\n        actions:\n          - omnigrex_event: review.changes_requested\n",
+			"        kind: review_changes_requested\n        ends_attempt: true\n        actions:\n          - omnigrex_event: review.changes_requested\n"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)

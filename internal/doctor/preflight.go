@@ -577,18 +577,20 @@ func removedSettingsNotice(ctx context.Context, content definition.Content, comm
 }
 
 // mergeBypassNotices returns the Notices that the Workflow Definitions with
-// a github_merge Stage merge into the default branch while it requires
-// approving reviews that the Developer App cannot bypass, so that their
-// merges hand off, one for each such rule, or that doctor could not read
-// whether it can (M7-Q74, Q79). Any bypass is accepted: doctor recommends
-// the narrow setup and enforces none of it, so the Notices never fail the
-// check.
+// a github_merge Stage, or a repository_publish Stage with merge, merge into
+// the default branch while it requires approving reviews that the Developer
+// App cannot bypass, so that their merges hand off, one for each such rule,
+// or that doctor could not read whether it can (M7-Q74, Q79). Any bypass is
+// accepted: doctor recommends the narrow setup and enforces none of it, so
+// the Notices never fail the check. A repository_publish Stage without merge
+// merges nothing, since a human merges its Side Pull Request.
 func (state *productionState) mergeBypassNotices(ctx context.Context, api *githubapi.APIClient, definitions definition.Set) []string {
 	var merging []string
 	for _, name := range definitions.Names() {
 		loaded, _ := definitions.Definition(name)
 		for _, stageName := range loaded.StageNames() {
-			if stage, _ := loaded.Stage(stageName); stage.Kind() == githubprovider.StageKindMerge {
+			stage, _ := loaded.Stage(stageName)
+			if stage.Kind() == githubprovider.StageKindMerge || stage.Kind() == githubprovider.StageKindPublish && githubprovider.Publish(stage).Merge != nil {
 				merging = append(merging, name)
 				break
 			}
@@ -603,15 +605,15 @@ func (state *productionState) mergeBypassNotices(ctx context.Context, api *githu
 	}
 	branch, err := api.ResolveDefaultBranch(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
-		return []string{fmt.Sprintf("%s merge with github_merge, but doctor could not read the default branch to confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, err)}
+		return []string{fmt.Sprintf("%s merge with github_merge or repository_publish, but doctor could not read the default branch to confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, err)}
 	}
 	identity, err := api.GetRepository(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
-		return []string{fmt.Sprintf("%s merge with github_merge, but doctor could not read the repository's ID to confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, err)}
+		return []string{fmt.Sprintf("%s merge with github_merge or repository_publish, but doctor could not read the repository's ID to confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, err)}
 	}
 	rules, err := api.BranchApprovalRules(ctx, state.developerToken, state.repo.Owner, state.repo.Name, identity.ID, branch.Name, state.settings.GitHubDeveloperAppID)
 	if err != nil {
-		return []string{fmt.Sprintf("%s merge with github_merge into %s, but doctor could not confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, branch.Name, err)}
+		return []string{fmt.Sprintf("%s merge with github_merge or repository_publish into %s, but doctor could not confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, branch.Name, err)}
 	}
 	var notices []string
 	for _, rule := range rules {
@@ -632,7 +634,7 @@ func (state *productionState) mergeBypassNotices(ctx context.Context, api *githu
 		case rule.CodeOwners:
 			reviews += " from a code owner"
 		}
-		notices = append(notices, fmt.Sprintf("%s merge with github_merge into %s, whose %s requires %s that the Developer App cannot bypass, so those merges will hand off: %s; "+
+		notices = append(notices, fmt.Sprintf("%s merge with github_merge or repository_publish into %s, whose %s requires %s that the Developer App cannot bypass, so those merges will hand off: %s; "+
 			"the recommended setup keeps the approval requirement in a ruleset of its own whose bypass list holds the Developer App with bypass mode pull requests only",
 			workflows, branch.Name, source, reviews, remedy))
 	}

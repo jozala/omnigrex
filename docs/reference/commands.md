@@ -106,12 +106,13 @@ On a pull request, these commands are ignored without an acknowledgment: the con
 A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow subscribes to it.
 It activates that Stage when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
 On the Work Item's current Change Proposal, a trigger command activates only a Stage that subscribes to it with `on: change_proposal`.
+A Side Pull Request, which a [publish Stage](repository-configuration.md#publish-stage-repository_publish-stages) opens, is never the Change Proposal: a trigger command on it activates no Stage, even one with `on: change_proposal`, and `omnigrex:run` on it resumes nothing, so use the Issue for both.
 Any other `/omnigrex` command line on the Issue, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands and lists every trigger command of the Work Item's Workflow with the Stage it runs, marking those made on the Change Proposal; on a pull request it is ignored without feedback.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history
 
-Developer, Reviewer, and Planner can call the scoped read capability `get_collaboration_record`.
+Developer, Reviewer, Planner, and Dispatcher can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
 The Turn's prompt states how many human inputs were delivered to it and lists each with the round and questions it answers.
 Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.
@@ -137,6 +138,10 @@ Earlier unattributed interpretations remain history but cannot establish operati
 Every delivered input must be assessed before a Role completes work, and unresolved material uncertainty remains blocking outside the current question frontier.
 Assessment effects, including confirmation invalidation, are bound to their exact reservation; identical historical content from another operation is not recovery proof.
 Human-facing references do not replace internal reconciliation identities.
+
+## Agent plan reads
+
+Developer, Reviewer, Planner, and Dispatcher can call the read tool `get_plan`, which returns the Work Item's plan revisions and the [Pinned plans](repository-configuration.md#pinned-plans-and-get_plan) it was started under.
 
 ## `omnigrex image-maintenance`
 

@@ -47,11 +47,14 @@ var (
 
 // Repositories are the coordinator's persistence ports. They share one
 // store: an Attempt may only name a Definition snapshot that Snapshots holds,
-// and WorkItems finds the waits that an answer in Collaboration ended.
+// WorkItems finds the waits that an answer in Collaboration ended, and
+// StartedWorkItems links the Work Items that a Dispatcher started to their
+// Source Work Items (M7-Q22).
 type Repositories struct {
-	Snapshots     DefinitionSnapshots
-	WorkItems     WorkItems
-	Collaboration Collaboration
+	Snapshots        DefinitionSnapshots
+	WorkItems        WorkItems
+	Collaboration    Collaboration
+	StartedWorkItems StartedWorkItems
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -228,12 +231,26 @@ const (
 	// HandoffMergeTimedOut hands off a github_merge activation whose
 	// deadline passed before it could merge or decide a conflict (M7-Q26).
 	HandoffMergeTimedOut HandoffCause = "MERGE_TIMED_OUT"
+	// HandoffPublishRefused hands off a repository_publish activation that
+	// cannot publish its plan into a Side Pull Request (M7-Q43, Q54): the
+	// Work Item holds no plan to publish, a placeholder of its path or
+	// message has no value, its path or message is invalid, GitHub refused
+	// the branch, the commit, the Pull Request, the comment that links it on
+	// the Issue, or the merge, the required checks failed, the Side Pull
+	// Request conflicts, or it was closed, or changed by someone else,
+	// before the Stage published the plan through it.
+	HandoffPublishRefused HandoffCause = "PUBLISH_REFUSED"
+	// HandoffPublishTimedOut hands off a repository_publish activation whose
+	// deadline passed before it could publish its plan, or, with merge,
+	// before the required checks and the mergeability let it merge (M7-Q54).
+	HandoffPublishTimedOut HandoffCause = "PUBLISH_TIMED_OUT"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
 	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
 	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
+	HandoffPublishRefused, HandoffPublishTimedOut,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -392,9 +409,14 @@ type Activation struct {
 	RedactedOutcomeOutput string
 	PlanRevision          int
 	InvestigatedCommit    string
-	OutcomeOperation      string
-	Capabilities          []string
-	EvidenceState         json.RawMessage
+	// PublishedRevision is the number of the Work Item's own plan revision
+	// that the decided outcome of a Stage publishing it, a repository_publish
+	// Stage with document: plan, published (M7-Q68); 0 for any other
+	// activation. It is recorded with the outcome and never changes.
+	PublishedRevision int
+	OutcomeOperation  string
+	Capabilities      []string
+	EvidenceState     json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -439,8 +461,10 @@ type Activation struct {
 // ProviderHead marks an evaluation of a head that its provider reads once
 // the activation has started, instead of the Change Proposal head that its
 // trigger carried, such as a github_checks Stage's on the default branch
-// (M7-Q66): its Head is "" until the provider read it, and never changes
-// once read.
+// (M7-Q66), a repository_publish Stage's, which records the head it pushed
+// (M7-Q43), or a github_merge Stage's that a trigger without a Change
+// Proposal head started (M7-Q25): its Head is "" until the provider read
+// it, and never changes once read.
 type ChecksEvaluation struct {
 	Head                                      string
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
@@ -551,6 +575,11 @@ const (
 	// RefusalAttemptCompleted refuses the activation by an event that the
 	// outcome which completed its Attempt emitted.
 	RefusalAttemptCompleted Refusal = "ATTEMPT_COMPLETED"
+	// RefusalAttemptInactive refuses the activation by an event that a
+	// Started Work Item sent to its Source Work Item while the source's
+	// latest Attempt was not active: in Human Handoff, completed, completing,
+	// or cancelled (M7-Q24, Q36). The event is recorded and starts nothing.
+	RefusalAttemptInactive Refusal = "ATTEMPT_INACTIVE"
 )
 
 // Event is one event emitted by an omnigrex_event action (plan section
@@ -564,6 +593,16 @@ const (
 // routed to its handling Stage (M7-Q39), such as its webhook delivery, or
 // "" for any other event; it is unique in the Work Item among events and
 // activations, so an occurrence delivered again requests nothing more.
+//
+// ToSource marks an event that the Work Item sends to its Source Work Item
+// (M7-Q24): an omnigrex_event action with to: source, or the built-in
+// work_item.closed (M7-Q78). It activates nothing in its own Work Item; an
+// effect of its own delivers it (exactly once, by its ID). Sender is the
+// Started Work Item that sent the event to this Work Item, its Source Work
+// Item, or "" for an event of this Work Item: such an event names no source
+// activation of this Work Item, and its SourceStage is the sender's Stage,
+// or "" when the sender has none, such as a Started Work Item that was never
+// bound. The payload of a received event names the sender.
 type Event struct {
 	ID               string
 	Attempt          int
@@ -575,6 +614,8 @@ type Event struct {
 	Activation       string
 	Refusal          Refusal
 	Occurrence       string
+	ToSource         bool
+	Sender           string
 }
 
 // EffectState is the state of one effect.
@@ -708,7 +749,11 @@ type WorkItems interface {
 	// DueEffects returns, oldest first by DueAt and at most limit, the IDs
 	// of the Work Items whose next effect or projection job is due at now
 	// (DueAt). A next effect that FAILED, and so blocks the queue, is never
-	// due.
+	// due. Work Items due at the same time come in the order in which the
+	// binding first recorded their next due effect, the earlier of its two
+	// lanes (NextDueEffect), and those without a due effect after them, so
+	// the Work Items that one Dispatcher Turn started are admitted in the
+	// order it started them (M7-Q20); ID order breaks a remaining tie.
 	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
 	// Answered returns, in ID order and at most limit, the IDs of the Work
 	// Items one of whose activations is Resumable while Collaboration holds
@@ -1131,7 +1176,7 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		participants[participant.ID], current[participant.ID] = true, participant.Current()
 	}
 	activationIDs, turnRequests, occurrences := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	planRevisions := map[int]bool{}
+	planRevisions, published := map[int]bool{}, map[int]bool{}
 	activeActivations := 0
 	for index, attempt := range next.Attempts {
 		if attempt.Number != index+1 {
@@ -1207,6 +1252,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 				}
 				planRevisions[activation.PlanRevision] = true
 			}
+			if activation.PublishedRevision != 0 {
+				published[activation.PublishedRevision] = true
+			}
 			if activation.Stopping && (activation.State != ActivationEnded || activation.Capabilities == nil) {
 				return invalid("only an ended activation with a Turn grant stops")
 			}
@@ -1246,6 +1294,11 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 	}
 	if activeActivations > 1 {
 		return invalid("a Work Item has at most one active activation")
+	}
+	for revision := range published {
+		if !planRevisions[revision] {
+			return invalid("a published plan revision is one of the Work Item's plan revisions")
+		}
 	}
 	if stored == nil {
 		return nil
@@ -1444,9 +1497,11 @@ func validateHandoffs(next WorkItem) error {
 }
 
 // validateEvents checks that every event names an Attempt, has a unique ID,
-// a name, and its provenance, records a trigger occurrence that no other
-// event or activation records, if any, and activated an activation of its
-// Attempt or recorded why not, and that events are append-only.
+// a name, and its provenance (its source activation and Stage, or for an
+// event a Started Work Item sent, its sender), records a trigger occurrence
+// that no other event or activation records, if any, and activated an
+// activation of its Attempt or recorded why not, an event sent to the
+// Source Work Item neither, and that events are append-only.
 func validateEvents(stored *WorkItem, next WorkItem) error {
 	ids, occurrences := map[string]bool{}, map[string]bool{}
 	for _, attempt := range next.Attempts {
@@ -1457,10 +1512,19 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		}
 	}
 	for _, event := range next.Events {
-		if event.ID == "" || event.Name == "" || event.SourceActivation == "" || event.SourceStage == "" || ids[event.ID] {
-			return invalid("an event needs a unique ID, a name, and its source activation and Stage")
+		if event.ID == "" || event.Name == "" || ids[event.ID] {
+			return invalid("an event needs a unique ID and a name")
 		}
 		ids[event.ID] = true
+		if event.Sender == "" && (event.SourceActivation == "" || event.SourceStage == "") {
+			return invalid("an event of the Work Item needs its source activation and Stage")
+		}
+		if event.Sender != "" && (event.Sender == next.ID || event.SourceActivation != "" || event.ToSource || event.Occurrence != "" || event.Revision != "") {
+			return invalid("an event that a Started Work Item sent names another Work Item as its sender, no source activation, no revision, and no trigger occurrence, and is not sent on")
+		}
+		if event.ToSource && (event.Activation != "" || event.Refusal != "" || event.Occurrence != "") {
+			return invalid("an event sent to the Source Work Item activates nothing in its own Work Item")
+		}
 		if event.Occurrence != "" {
 			if occurrences[event.Occurrence] {
 				return invalid("a trigger occurrence requests at most one activation or routed event")
@@ -1475,9 +1539,12 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		}
 		switch event.Refusal {
 		case "":
-		case RefusalBudgetExhausted, RefusalAttemptCompleted:
+		case RefusalBudgetExhausted, RefusalAttemptCompleted, RefusalAttemptInactive:
 			if event.Activation != "" {
 				return invalid("a refused event activated nothing")
+			}
+			if event.Refusal == RefusalAttemptInactive && event.Sender == "" || event.Refusal == RefusalAttemptCompleted && event.Sender != "" {
+				return invalid("only an event that a Started Work Item sent is refused for an inactive Attempt, and only an event of the Work Item for its completion")
 			}
 		default:
 			return invalid("unknown event refusal")
@@ -1496,7 +1563,8 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		after := next.Events[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Name != before.Name || after.SourceActivation != before.SourceActivation ||
 			after.SourceStage != before.SourceStage || after.Revision != before.Revision || !sameOptionalJSON(after.Payload, before.Payload) ||
-			after.Activation != before.Activation || after.Refusal != before.Refusal || after.Occurrence != before.Occurrence {
+			after.Activation != before.Activation || after.Refusal != before.Refusal || after.Occurrence != before.Occurrence ||
+			after.ToSource != before.ToSource || after.Sender != before.Sender {
 			return invalid("an emitted event never changes")
 		}
 	}
@@ -1701,6 +1769,9 @@ func validateDeclaration(activation Activation) error {
 	if activation.PlanRevision < 0 || (activation.PlanRevision == 0) != (activation.InvestigatedCommit == "") {
 		return invalid("a plan revision is numbered from 1 and recorded with the commit its Turn investigated")
 	}
+	if activation.PublishedRevision < 0 || activation.PublishedRevision != 0 && (activation.Checks == nil || activation.PlanRevision != 0) {
+		return invalid("a published plan revision is numbered from 1 and recorded with the outcome of an evaluated activation")
+	}
 	return nil
 }
 
@@ -1718,7 +1789,7 @@ func Redacted(written, redacted string) string {
 // that a wait moved from it.
 type recordedDeclaration struct {
 	outcome, head, summary, redactedSummary, output, redactedOutput, operation string
-	planRevision                                                               int
+	planRevision, publishedRevision                                            int
 	investigatedCommit                                                         string
 }
 
@@ -1727,7 +1798,7 @@ func declaration(activation Activation) recordedDeclaration {
 	return recordedDeclaration{
 		outcome: activation.Outcome, head: activation.OutcomeHead, summary: activation.OutcomeSummary, redactedSummary: activation.RedactedOutcomeSummary,
 		output: activation.OutcomeOutput, redactedOutput: activation.RedactedOutcomeOutput, operation: activation.OutcomeOperation,
-		planRevision: activation.PlanRevision, investigatedCommit: activation.InvestigatedCommit,
+		planRevision: activation.PlanRevision, investigatedCommit: activation.InvestigatedCommit, publishedRevision: activation.PublishedRevision,
 	}
 }
 

@@ -296,27 +296,26 @@ func TestAnAlwaysFailingEffectFailsAfterItsBoundedTries(t *testing.T) {
 // is recorded with its refusal (plan section 3.4). An event that would
 // activate a Stage beyond its budget of 1 in the Attempt records
 // BUDGET_EXHAUSTED, V3's replacement of STAGE_ALREADY_ACTIVATED, and the
-// Attempt moves to Human Handoff (Q11); an event that the outcome
-// completing the Attempt emits records ATTEMPT_COMPLETED, and the Attempt
-// completes, so its result is consumed once and not retried.
+// Attempt moves to Human Handoff (Q11). Validation refuses an event that
+// an outcome completing the Attempt emits to a subscribed Stage since M7
+// (M7-Q38), so its ATTEMPT_COMPLETED refusal, which a snapshot of an
+// earlier Definition still meets, is covered by the coordinator's engine
+// tests.
 func TestRefusedActivationsAreRecordedOnTheirEvents(t *testing.T) {
 	t.Parallel()
 	selfLoop := strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
 		"        ends_attempt: true\n", "        actions:\n          - omnigrex_event: work.again\n", 1)
-	completing := strings.Replace(reviewWorkflow, "        kind: change_proposal_published\n",
-		"        kind: change_proposal_published\n        ends_attempt: true\n", 1)
 	for name, tc := range map[string]struct {
 		definition string
 		event      string
 		refusal    repository.Refusal
 		attempt    repository.AttemptState
 	}{
-		"a second activation of a Stage":     {selfLoop, "work.again", repository.RefusalBudgetExhausted, repository.AttemptHumanHandoff},
-		"an event of the completing outcome": {completing, "proposal.published", repository.RefusalAttemptCompleted, repository.AttemptCompleted},
+		"a second activation of a Stage": {selfLoop, "work.again", repository.RefusalBudgetExhausted, repository.AttemptHumanHandoff},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.definition == walkingSkeleton || tc.definition == reviewWorkflow {
+			if tc.definition == walkingSkeleton {
 				t.Fatal("the fixture changes nothing")
 			}
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {

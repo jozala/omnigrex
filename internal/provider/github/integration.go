@@ -36,6 +36,9 @@ type GitHub interface {
 	// github_issue_create action created (createIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
+	// AddSubIssue adds the Issue of ID subIssue as a sub-issue of the Issue
+	// number, which shows a Started Work Item under its source (M7-Q64).
+	AddSubIssue(ctx context.Context, credential, owner, repository string, number int, subIssue int64) error
 	// MergePullRequest and DeleteBranch merge a Change Proposal at its
 	// approved head and delete its head branch (M7-Q26).
 	MergePullRequest(ctx context.Context, credential, owner, repository string, pullRequest int, head, method string) (string, error)
@@ -43,6 +46,15 @@ type GitHub interface {
 	// CommitsBehind counts the commits of the head of the branch base that
 	// the commit head lacks, which a merge Stage reads before it merges.
 	CommitsBehind(ctx context.Context, credential, owner, repository, base, head string) (int, error)
+	// CreateFileCommit, CreateBranch, UpdateBranch, and OpenSidePullRequest
+	// write an Omnigrex-held plan onto the branch of a repository_publish
+	// Stage and open its Side Pull Request, which closes no Issue: the
+	// commit first, which no branch reaches until the branch is created at
+	// it or moved to it without force (M7-Q43, Q54).
+	CreateFileCommit(ctx context.Context, credential, owner, repository string, file githubapi.CommitFileRequest) (string, error)
+	CreateBranch(ctx context.Context, credential, owner, repository, branch, sha string) error
+	UpdateBranch(ctx context.Context, credential, owner, repository, branch, sha string) error
+	OpenSidePullRequest(ctx context.Context, credential, owner, repository string, pullRequest githubapi.SidePullRequestRequest) (githubapi.PullRequest, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core

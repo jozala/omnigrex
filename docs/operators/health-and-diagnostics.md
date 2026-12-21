@@ -34,7 +34,7 @@ docker compose exec orchestrator \
 
 Require every result to be `PASS` and exit code 0.
 A check that passes with a notice prints `PASS <check>: <notice>`, such as `agent-profiles` for a repository without Workflow Definitions, whose binding labels will be rejected.
-`agent-profiles` also passes with a notice when a Workflow Definition has a `github_merge` Stage and the default branch requires approving reviews, by count or from a code owner, that the Developer App cannot bypass, one for each such rule, or when doctor cannot read whether it can; those merges would hand off until the repository owner adds the bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes.
+`agent-profiles` also passes with a notice when a Workflow Definition has a `github_merge` Stage, or a `repository_publish` Stage with `merge`, and the default branch requires approving reviews, by count or from a code owner, that the Developer App cannot bypass, one for each such rule, or when doctor cannot read whether it can; those merges would hand off until the repository owner adds the bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes.
 Exit code 1 means a prerequisite failed; 2 means invalid command arguments.
 Configuration errors are reported together before external checks, and independent checks continue after failures.
 

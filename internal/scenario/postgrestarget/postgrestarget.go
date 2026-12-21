@@ -263,6 +263,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	inbox := database.WebhookInbox()
 	repositories := database.CoordinatorRepositories()
 	repositories.WorkItems = faultyWorkItems{WorkItems: repositories.WorkItems, probe: probe}
+	repositories.StartedWorkItems = faultyStartedWorkItems{StartedWorkItems: repositories.StartedWorkItems, probe: probe}
 	built.adapter, err = configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: repositories, Inbox: inbox,
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},

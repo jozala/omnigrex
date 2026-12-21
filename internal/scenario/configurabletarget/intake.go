@@ -3,6 +3,7 @@ package configurabletarget
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -10,12 +11,62 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-// Intake observes the webhook intake of the memory targets built over it.
-// Its zero value is ready to use, and it is safe for concurrent use.
+// Intake observes the webhook intake of the memory targets built over it,
+// and the log of their coordinator. Its zero value is ready to use, and it
+// is safe for concurrent use.
 type Intake struct {
 	mutex    sync.Mutex
 	failures []PermanentFailure
+	logs     []LogRecord
 }
+
+// LogRecord is one record of the coordinator's log: its level, message,
+// and attributes, each formatted as text.
+type LogRecord struct {
+	Level   slog.Level
+	Message string
+	Attrs   map[string]string
+}
+
+// CoordinatorLogs returns the records of the coordinator's log, in order.
+func (observed *Intake) CoordinatorLogs() []LogRecord {
+	observed.mutex.Lock()
+	defer observed.mutex.Unlock()
+	return slices.Clone(observed.logs)
+}
+
+// logger is the coordinator's log, which records into observed.
+func (observed *Intake) logger() *slog.Logger { return slog.New(logRecorder{observed: observed}) }
+
+// logRecorder is a slog.Handler that records every record, with the
+// attributes of its logger, into an Intake.
+type logRecorder struct {
+	observed *Intake
+	attrs    []slog.Attr
+}
+
+func (logRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (recorder logRecorder) Handle(_ context.Context, record slog.Record) error {
+	attrs := map[string]string{}
+	for _, attr := range recorder.attrs {
+		attrs[attr.Key] = attr.Value.String()
+	}
+	record.Attrs(func(attr slog.Attr) bool {
+		attrs[attr.Key] = attr.Value.String()
+		return true
+	})
+	recorder.observed.mutex.Lock()
+	defer recorder.observed.mutex.Unlock()
+	recorder.observed.logs = append(recorder.observed.logs, LogRecord{Level: record.Level, Message: record.Message, Attrs: attrs})
+	return nil
+}
+
+func (recorder logRecorder) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return logRecorder{observed: recorder.observed, attrs: append(slices.Clone(recorder.attrs), attrs...)}
+}
+
+func (recorder logRecorder) WithGroup(string) slog.Handler { return recorder }
 
 // PermanentFailure is one delivery that failed permanently: its delivery ID,
 // event name, and action, and the text of the cause the Processor

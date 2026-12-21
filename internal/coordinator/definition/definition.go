@@ -119,6 +119,8 @@ type Definition struct {
 	// states are the indicators that present the Workflow's states, by
 	// state (Q31); a state without one shows nothing (Q32).
 	states map[string]Indicator
+	// startedBy is what may start the Workflow (M7-Q23).
+	startedBy startedBy
 }
 
 // Stage is one validated Stage of a Definition.
@@ -228,6 +230,13 @@ func decode(name string, document any) (Definition, error) {
 	if states, present := members[memberStates]; present {
 		definition.states = decodeStates(states)
 	}
+	if entries, present := members[memberStartedBy]; present {
+		admission, err := decodeStartedBy(entries)
+		if err != nil {
+			return Definition{}, err
+		}
+		definition.startedBy = admission
+	}
 	return definition, nil
 }
 
@@ -305,10 +314,13 @@ func (definition Definition) validate() error {
 	for _, stageName := range definition.StageNames() {
 		stage := definition.stages[stageName]
 		for _, trigger := range stage.triggers {
-			if trigger.kind != ActionEvent {
+			if !trigger.ownEvent() {
 				continue
 			}
 			subscribers[trigger.value] = append(subscribers[trigger.value], stageName)
+			if builtinStartedEvents[trigger.value] {
+				return fmt.Errorf("Stage %s: Omnigrex sends the event %s only to the Source Work Item of a Started Work Item; subscribe to it with %s: %s", stageName, trigger.value, memberFrom, FromStarted)
+			}
 			if !builtinEvents[trigger.value] && len(emitters[trigger.value]) == 0 {
 				return fmt.Errorf("Stage %s: no Stage or built-in emits the event %s", stageName, trigger.value)
 			}
@@ -320,6 +332,9 @@ func (definition Definition) validate() error {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
 		if err := stage.validateOutcomes(); err != nil {
+			return fmt.Errorf("Stage %s: %w", stageName, err)
+		}
+		if err := definition.validateEndingEvents(stage); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
 		if err := stageKinds[stage.kind].validate(stage); err != nil {
@@ -338,30 +353,47 @@ func (definition Definition) validate() error {
 }
 
 // validateEmittedEvents checks the events the Definition's actions emit.
-// No action emits a built-in event, which only the coordinator emits (Q11),
-// and the Workflow's on_handoff emits no event at all: an Attempt in Human
-// Handoff activates no Stage, so the event could only be lost; nor does the
-// on_cancel hook of a cancelled Attempt, which activates no Stage either. A
-// Stage's on_limit_exhausted may emit the event that routes its exhausted
-// budget (validateExhaustionRoute).
+// No action emits or sends a built-in event, which only the coordinator
+// emits (Q11, M7-Q78), and the Workflow's on_handoff emits no event within
+// its Work Item: an Attempt in Human Handoff activates no Stage, so the
+// event could only be lost; nor does the on_cancel hook of a cancelled
+// Attempt, which activates no Stage either. Both may send an event to the
+// Source Work Item with to: source (M7-Q37, Q39). A Stage's
+// on_limit_exhausted may emit the event that routes its exhausted budget
+// (validateExhaustionRoute).
 func (definition Definition) validateEmittedEvents() error {
 	if events := emittedEvents(definition.onHandoff); len(events) != 0 {
-		return fmt.Errorf("on_handoff emits the event %s, but an Attempt in Human Handoff activates no Stage", events[0])
+		return fmt.Errorf("on_handoff emits the event %s, but an Attempt in Human Handoff activates no Stage; it may send the event to the Source Work Item with %s: %s", events[0], memberTo, ToSource)
 	}
 	if events := emittedEvents(definition.onCancel); len(events) != 0 {
-		return fmt.Errorf("on_cancel emits the event %s, but a cancelled Attempt activates no Stage", events[0])
+		return fmt.Errorf("on_cancel emits the event %s, but a cancelled Attempt activates no Stage; it may send the event to the Source Work Item with %s: %s", events[0], memberTo, ToSource)
+	}
+	for _, actions := range [][]Action{definition.onHandoff, definition.onCancel} {
+		if err := validateBuiltinEmission("", actions); err != nil {
+			return err
+		}
 	}
 	for _, stageName := range definition.StageNames() {
 		stage := definition.stages[stageName]
 		for _, actions := range stage.actionLists() {
-			for _, event := range emittedEvents(actions) {
-				if builtinEvents[event] {
-					return fmt.Errorf("Stage %s: an action emits the built-in event %s, which only Omnigrex emits", stageName, event)
-				}
+			if err := validateBuiltinEmission("Stage "+stageName+": ", actions); err != nil {
+				return err
 			}
 		}
 		if err := definition.validateExhaustionRoute(stage); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
+		}
+	}
+	return nil
+}
+
+// validateBuiltinEmission checks that no action of a list emits or sends a
+// built-in event, which only Omnigrex emits (Q11, M7-Q78); prefix names the
+// list's Stage in what validation reports.
+func validateBuiltinEmission(prefix string, actions []Action) error {
+	for _, event := range append(emittedEvents(actions), sentEvents(actions)...) {
+		if builtinEvents[event] || builtinStartedEvents[event] {
+			return fmt.Errorf("%san action emits the built-in event %s, which only Omnigrex emits", prefix, event)
 		}
 	}
 	return nil
@@ -397,10 +429,10 @@ func (definition Definition) validateExhaustionRoute(stage Stage) error {
 // declared outcome's summary, and only on_handoff the Human Handoff's cause
 // and the summary of the blocked declaration that caused it.
 func (definition Definition) validateActionPlaces() error {
-	if err := (actionPlace{name: "on_handoff", handoff: true}).validate(definition.onHandoff); err != nil {
+	if err := (actionPlace{name: "on_handoff", handoff: true, sends: true}).validate(definition.onHandoff); err != nil {
 		return err
 	}
-	if err := (actionPlace{name: "on_cancel"}).validate(definition.onCancel); err != nil {
+	if err := (actionPlace{name: "on_cancel", sends: true}).validate(definition.onCancel); err != nil {
 		return err
 	}
 	for _, stageName := range definition.StageNames() {
@@ -414,7 +446,7 @@ func (definition Definition) validateActionPlaces() error {
 		for _, outcome := range stage.Outcomes() {
 			// An outcome without a kind is the coordinator's decision, such as
 			// one of a github_checks Stage: no agent declared it.
-			place := actionPlace{name: "Stage " + stageName + ": outcome " + outcome.Name, outcome: outcome.Kind != ""}
+			place := actionPlace{name: "Stage " + stageName + ": outcome " + outcome.Name, outcome: outcome.Kind != "", sends: true}
 			if err := place.validate(stage.actions[outcome.Name]); err != nil {
 				return err
 			}
@@ -424,26 +456,50 @@ func (definition Definition) validateActionPlaces() error {
 }
 
 // validateOutcomes checks that no outcome whose kind keeps its activation
-// waiting in the Stage (decision 0055) ends the Attempt or emits an event:
-// waiting is a Turn settlement inside the activation, not an end of the
-// Stage, so it activates no other Stage; its label and comment actions run
-// when the activation starts waiting (Q13). An outcome whose kind hands the
-// Work Item to a human (Q12) neither ends the Attempt nor emits an event,
-// because an Attempt in Human Handoff activates no Stage.
+// waiting in the Stage (decision 0055) ends the Attempt or emits an event
+// within its Work Item: waiting is a Turn settlement inside the activation,
+// not an end of the Stage, so it activates no other Stage; its label,
+// comment, and to: source actions run when the activation starts waiting
+// (Q13, M7-Q63). An outcome whose kind hands the Work Item to a human (Q12)
+// neither ends the Attempt nor emits an event within its Work Item, because
+// an Attempt in Human Handoff activates no Stage. Each may send its event
+// to the Source Work Item with to: source.
 func (stage Stage) validateOutcomes() error {
 	for _, name := range slices.Sorted(maps.Keys(stage.outcomes)) {
 		outcome := stage.outcomes[name]
 		kind := outcomeKinds[outcome.Kind]
+		events := emittedEvents(stage.actions[name])
 		switch {
 		case kind.waits && outcome.EndsAttempt:
 			return fmt.Errorf("the %s outcome %s keeps the activation waiting and cannot end the Attempt", outcome.Kind, name)
-		case kind.waits && len(emittedEvents(stage.actions[name])) > 0:
-			return fmt.Errorf("the %s outcome %s keeps the activation waiting, so its %s action %s cannot activate a Stage; only its label and comment actions run, once the activation starts waiting",
-				outcome.Kind, name, ActionEvent, emittedEvents(stage.actions[name])[0])
+		case kind.waits && len(events) > 0:
+			return fmt.Errorf("the %s outcome %s keeps the activation waiting, so its %s action %s cannot activate a Stage; only its label, comment, and %s: %s actions run, once the activation starts waiting",
+				outcome.Kind, name, ActionEvent, events[0], memberTo, ToSource)
 		case kind.handsOff && outcome.EndsAttempt:
 			return fmt.Errorf("the %s outcome %s hands the Work Item to a human and cannot end the Attempt", outcome.Kind, name)
-		case kind.handsOff && len(emittedEvents(stage.actions[name])) > 0:
-			return fmt.Errorf("the %s outcome %s emits the event %s, but an Attempt in Human Handoff activates no Stage", outcome.Kind, name, emittedEvents(stage.actions[name])[0])
+		case kind.handsOff && len(events) > 0:
+			return fmt.Errorf("the %s outcome %s emits the event %s, but an Attempt in Human Handoff activates no Stage; it may send the event to the Source Work Item with %s: %s", outcome.Kind, name, events[0], memberTo, ToSource)
+		}
+	}
+	return nil
+}
+
+// validateEndingEvents checks that no outcome of stage that ends the
+// Attempt emits an event within its Work Item that a Stage subscribes to:
+// an ending outcome starts no Stage of its own Work Item (M7-Q38), so the
+// Stage that the event names should run before the Attempt ends, and carry
+// ends_attempt itself. The outcome may send the event to the Source Work
+// Item with to: source instead.
+func (definition Definition) validateEndingEvents(stage Stage) error {
+	for _, outcome := range stage.Outcomes() {
+		if !outcome.EndsAttempt {
+			continue
+		}
+		for _, event := range emittedEvents(stage.actions[outcome.Name]) {
+			if subscriber, subscribed := definition.Activated(event); subscribed {
+				return fmt.Errorf("the outcome %s sets ends_attempt, so its event %s starts no Stage of this Work Item, not Stage %s; move ends_attempt to the last Stage, or send the event to the Source Work Item with %s: %s",
+					outcome.Name, event, subscriber.name, memberTo, ToSource)
+			}
 		}
 	}
 	return nil
@@ -459,8 +515,9 @@ func (stage Stage) actionLists() [][]Action {
 	return append(lists, stage.onLimitExhausted)
 }
 
-// emitter is one action list that emits an event: an outcome's actions, or
-// the on_start or on_limit_exhausted hook when outcome is empty.
+// emitter is one action list that emits an event within its Work Item: an
+// outcome's actions, or the on_start or on_limit_exhausted hook when
+// outcome is empty.
 type emitter struct {
 	stage, outcome string
 	// budgeted marks an action list of a Stage whose kind is budgeted.
@@ -470,7 +527,8 @@ type emitter struct {
 	verifiesHead bool
 }
 
-// emitters returns the action lists that emit each event.
+// emitters returns the action lists that emit each event within the Work
+// Item.
 func (definition Definition) emitters() map[string][]emitter {
 	emitters := map[string][]emitter{}
 	for _, stageName := range definition.StageNames() {
@@ -497,6 +555,8 @@ func (definition Definition) emitters() map[string][]emitter {
 // Proposal (on: change_proposal); the triggering event only an event that a Stage
 // emits, which no human trigger is; and a provider's source only a trigger
 // of a kind that supplies it (TriggerKind.Inputs), such as a command's text.
+// A trigger with from: started provides the event input and no other: its
+// event carries no Change Proposal of the Work Item (M7 plan section 3.5).
 // An optional input needs no trigger to supply it: a trigger that cannot
 // activates the Stage without it (decided 2026-12-10).
 func (definition Definition) validateInputs(stage Stage, emitters map[string][]emitter) error {
@@ -517,6 +577,9 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 		for _, trigger := range stage.triggers {
 			kind := triggerKinds[trigger.kind]
 			switch {
+			case trigger.fromStarted && input.Source == InputEvent:
+			case trigger.fromStarted:
+				return fmt.Errorf("the trigger %s with %s: %s cannot provide the %s input: an event from a Started Work Item provides only the event input; mark the input optional to activate the Stage without it", trigger.value, memberFrom, FromStarted, input.Source)
 			case kind.human && input.Source == InputChangeProposal && !kind.providesChangeProposal && !trigger.onChangeProposal:
 				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision, or one that fires on the Change Proposal, provides it; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
 			case kind.human && input.Source == InputEvent:
@@ -551,6 +614,10 @@ func validateUnbudgetedTriggers(stage Stage, emitters map[string][]emitter) erro
 	}
 	agentEventsOnly := kind.agentEventsOnly != nil && kind.agentEventsOnly(stage)
 	for _, trigger := range stage.triggers {
+		if trigger.fromStarted {
+			// validateTriggers refused it on an unbudgeted Stage.
+			continue
+		}
 		switch {
 		case !agentEventsOnly:
 		case trigger.kind != ActionEvent:
@@ -581,17 +648,41 @@ func (definition Definition) StageNames() []string {
 	return slices.Sorted(maps.Keys(definition.stages))
 }
 
-// Activated returns the Stage that an emitted event activates, if any.
+// Activated returns the Stage that an event emitted within the Work Item
+// activates, if any.
 func (definition Definition) Activated(event string) (Stage, bool) {
+	return definition.subscribed(func(trigger stageTrigger) bool { return trigger.ownEvent() && trigger.value == event })
+}
+
+// ActivatedFromStarted returns the Stage that an event a Started Work Item
+// sent to this Work Item activates through its from: started trigger, if
+// any (M7-Q24, Q67).
+func (definition Definition) ActivatedFromStarted(event string) (Stage, bool) {
+	return definition.subscribed(func(trigger stageTrigger) bool { return trigger.startedEvent() && trigger.value == event })
+}
+
+// subscribed returns the first Stage, by name, of which a trigger matches.
+func (definition Definition) subscribed(matches func(stageTrigger) bool) (Stage, bool) {
 	for _, name := range definition.StageNames() {
 		stage := definition.stages[name]
-		if slices.ContainsFunc(stage.triggers, func(trigger stageTrigger) bool {
-			return trigger.kind == ActionEvent && trigger.value == event
-		}) {
+		if slices.ContainsFunc(stage.triggers, matches) {
 			return stage.clone(), true
 		}
 	}
 	return Stage{}, false
+}
+
+// sends reports whether an omnigrex_event action of the Definition sends
+// event to the Source Work Item (M7-Q24): an outcome's actions, its
+// on_handoff, or its on_cancel.
+func (definition Definition) sends(event string) bool {
+	lists := [][]Action{definition.onHandoff, definition.onCancel}
+	for _, stage := range definition.stages {
+		for _, actions := range stage.actions {
+			lists = append(lists, actions)
+		}
+	}
+	return slices.ContainsFunc(lists, func(actions []Action) bool { return slices.Contains(sentEvents(actions), event) })
 }
 
 func (stage Stage) clone() Stage {
@@ -656,6 +747,25 @@ func (stage Stage) OutcomesVerifyHead() bool {
 // declaration verified (integration.EvaluationRequest.Approved), such as a
 // github_merge Stage (M7-Q26).
 func (stage Stage) UsesApprovedHead() bool { return stageKinds[stage.kind].usesApprovedHead }
+
+// The Omnigrex-held plans that a Stage may publish (M7-Q43, Q54).
+const (
+	// DocumentPlan is the Work Item's own latest plan revision.
+	DocumentPlan = "plan"
+	// DocumentPinnedPlan is the Work Item's nearest Pinned plan.
+	DocumentPinnedPlan = "pinned_plan"
+)
+
+// Publishes returns the Omnigrex-held plan that an evaluated Stage writes
+// into the repository, DocumentPlan or DocumentPinnedPlan, such as a
+// repository_publish Stage's document (M7-Q43), or "" for a Stage that
+// publishes none.
+func (stage Stage) Publishes() string {
+	if kind := stageKinds[stage.kind]; kind.publishes != nil {
+		return kind.publishes(stage)
+	}
+	return ""
+}
 
 // Deadline is the deadline of an evaluated Stage's activation from its
 // start, and 0 for an agent Stage.

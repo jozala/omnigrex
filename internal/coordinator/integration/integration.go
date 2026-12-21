@@ -27,7 +27,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/getplan"
+	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
@@ -397,7 +400,9 @@ type Reads interface {
 	// Content is the content of the Work Item's repository, from which
 	// the core loads its Definitions and Agent Profiles (Q7, Q19).
 	definition.Content
-	// Open reports whether the Work Item's subject is open now (Q12).
+	// Open reports whether the Work Item's subject is open now (Q12). A
+	// subject that no longer exists as the one referenced, deleted,
+	// transferred, or replaced, is ErrPermanent.
 	Open(ctx context.Context) (bool, error)
 	// ChangeProposal reads the Change Proposal of the provider's
 	// reference now, such as the Work Item's association (Q20).
@@ -473,11 +478,36 @@ type EvaluationRequest struct {
 	// Stage merges (M7-Q26). It is "" for a Stage that does not use it
 	// (definition.Stage.UsesApprovedHead).
 	Approved string
+	// Publication is the Omnigrex-held plan that a Stage which publishes one
+	// writes (definition.Stage.Publishes, M7-Q43), as the core reads it for
+	// this poll, or nil when the Work Item holds no such plan or the Stage
+	// publishes none.
+	Publication *Publication
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,
 	// or times out at its deadline, which the provider reports naming it.
 	Unread Unread
 	Now    func() time.Time
+}
+
+// Publication is the plan that a Stage which publishes one writes (M7-Q43,
+// Q54): the plan revision's number in its Work Item, counted from 1 (P1,
+// P2, and so on, M6-Q6), its text as the core holds it, without the
+// deployment's credentials (LL3), and the subject of the Source Work Item
+// of the Work Item the Stage runs for, or nil when no Dispatcher started it.
+//
+// Pushed are the heads that the Work Item's activations of the Stage
+// recorded, in any Attempt: the heads the Stage pushed. States are the
+// evaluation states that those activations recorded
+// (Evaluation.State), opaque to the core, in which the provider finds the
+// commits an activation recorded before a branch pointed at them. The Stage
+// builds on and merges only the heads these record (M7-Q54).
+type Publication struct {
+	Revision int
+	Text     string
+	Source   json.RawMessage
+	Pushed   []string
+	States   []json.RawMessage
 }
 
 // Unread is what the core could not read for a poll of an evaluated Stage
@@ -492,6 +522,9 @@ const (
 	// UnreadDefinitionSnapshot is a poll that could not read the
 	// Attempt's Definition snapshot.
 	UnreadDefinitionSnapshot
+	// UnreadPublication is a poll that could not read the plan its Stage
+	// publishes (EvaluationRequest.Publication).
+	UnreadPublication
 )
 
 // Evaluation is the provider's evaluation of an activation, which is not
@@ -533,6 +566,13 @@ type Evaluation struct {
 	// (definition.Stage.Closes) reports it, since the closure of the
 	// subject defers to its active activation's next poll (M7-Q25).
 	SubjectClosed bool
+	// Published, beside a decided outcome of a Stage that publishes a plan
+	// (definition.Stage.Publishes), is the number of the plan revision that
+	// the provider wrote, which may be an earlier revision of the request's
+	// Publication when it wrote that one in an earlier poll of the
+	// activation; 0 otherwise. The revision of a Stage that publishes the
+	// Work Item's own plan becomes its current plan (M7-Q68).
+	Published int
 }
 
 // Handoff is an evaluation that hands the Attempt off, with its cause and
@@ -635,6 +675,80 @@ type Provider interface {
 	// refuses a reservation of one of the provider's own tools that the
 	// recovered scope does not admit.
 	Recovery(turn TurnRecovery) (mcp.MutationRecovery, error)
+	// CheckStart returns why the provider refuses a Started Work Item
+	// before anything is created (M7-Q22): a label that Omnigrex owns or
+	// that is an indicator of the started Workflow's Definition, or a body
+	// that would not publish whole beside the subject's own text, sized at
+	// its largest; "" when it would publish.
+	CheckStart(start WorkItemStart) string
+	// StartWorkItem creates the subject of a Started Work Item once, with
+	// the started Workflow's binding shown on it, and returns its
+	// reference; the core links it from the Source Work Item's subject once
+	// it recorded it (LinkStartedWorkItem). A start whose key an earlier
+	// call reserved first looks for the subject that call created, so a
+	// lost response never creates a second.
+	StartWorkItem(ctx context.Context, start WorkItemStart) (WorkItemReference, error)
+	// FindStartedWorkItem looks for the subject, open or closed, that an
+	// earlier call of the reserved start created, and returns its
+	// reference; it never creates or links one. The core completes with it
+	// a Started Work Item whose call ended before it recorded the subject.
+	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (reference WorkItemReference, found bool, err error)
+	// LinkStartedWorkItem links the subject of a recorded Started Work Item
+	// from the Source Work Item's subject once. A failure that no retry
+	// cures, such as a Source Work Item's subject that is gone or that
+	// refuses comments, is ErrPermanent.
+	LinkStartedWorkItem(ctx context.Context, link StartedLink) error
+	// ReportOpenStarted comments on the subject of a Source Work Item that
+	// was closed, once under the report's key, with its Started Work Items
+	// that stay open (M7-Q72). A failure that no retry cures, such as a
+	// subject that refuses comments, is ErrPermanent.
+	ReportOpenStarted(ctx context.Context, report OpenStartedReport) error
+	// NestStartedWorkItem shows the subject of a recorded Started Work
+	// Item under the Source Work Item's subject, as a GitHub sub-issue of
+	// the Source Issue (M7-Q64). It is presentation only: the core logs a
+	// failure and never retries it or hands off for it.
+	NestStartedWorkItem(ctx context.Context, link StartedLink) error
+	// NameSubject names a Work Item's subject as an agent reads it, such
+	// as Issue #12.
+	NameSubject(subject json.RawMessage) (string, error)
+}
+
+// WorkItemStart is a Started Work Item that a Dispatcher's Turn starts
+// through create_work_item (M7-Q13, Q22): its Source Work Item, the key
+// that names it there, the started Workflow's Definition, the title, body,
+// and labels of its subject, the title and body without the Turn's
+// secrets, and the Started Work Items of the same source that it depends
+// on, which its subject shows (M7-Q40). Reserved is when an earlier call
+// reserved the key, or zero when this call reserved it, so no earlier call
+// can have created its subject.
+type WorkItemStart struct {
+	Source      WorkItemReference
+	Key         string
+	Definition  definition.Definition
+	Title, Body string
+	Labels      []string
+	DependsOn   []WorkItemReference
+	Reserved    time.Time
+}
+
+// StartedLink is a recorded Started Work Item to link from its Source Work
+// Item's subject: the Source Work Item, the key that names the Started
+// Work Item there, the Workflow it was started into, and its reference.
+type StartedLink struct {
+	Source   WorkItemReference
+	Key      string
+	Workflow string
+	Started  WorkItemReference
+}
+
+// OpenStartedReport is the report on the closed subject of a Source Work
+// Item (Provider.ReportOpenStarted): the core's deterministic key, the
+// Source Work Item, and its Started Work Items that stay open, oldest
+// first, each with its key and current Workflow.
+type OpenStartedReport struct {
+	Key    string
+	Source WorkItemReference
+	Open   []StartedLink
 }
 
 // ChangeProposalLoss is why a Turn request cannot work on its Change
@@ -736,7 +850,8 @@ type TurnCapabilities struct {
 // TurnPorts are the core's registration-bound ports of one Turn, which the
 // provider's ports of the Turn serve beside its own (Provider.Capabilities):
 // the execution's authority, the Stage declaration and its review and
-// clarification evidence, the clarification records of the Work Item's
+// clarification evidence, the Work Items it starts and the plans it reads,
+// the clarification records of the Work Item's
 // collaboration, and the admission of the Turn's mutations and native
 // reviews.
 type TurnPorts interface {
@@ -744,6 +859,10 @@ type TurnPorts interface {
 	completestage.Ports
 	completestage.ReviewPorts
 	completestage.ClarificationPorts
+	createworkitem.Ports
+	createworkitem.RecordPorts
+	getplan.Ports
+	listworkitems.Ports
 	clarification.RequestPorts
 	clarification.TurnAdmissionPorts
 	clarification.ResolutionPorts
@@ -776,10 +895,12 @@ type TurnRecovery struct {
 
 // RecoveryPorts are the core's ports of a recovered Turn, which read what
 // the Turn recorded and never record: the recovered authority, the Stage
-// declaration it recorded, and the Work Item's collaboration ledger.
+// declaration it recorded, the Work Items it started, and the Work Item's
+// collaboration ledger.
 type RecoveryPorts interface {
 	mcp.TurnPorts
 	completestage.Ports
+	createworkitem.RecordPorts
 	clarification.RecoveryPorts
 }
 
