@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -94,6 +96,119 @@ func (client *APIClient) ResolveBranchHead(ctx context.Context, installationToke
 		return "", fmt.Errorf("%w: branch head is invalid", ErrInvalidAPIResponse)
 	}
 	return observed.Commit.SHA, nil
+}
+
+// BranchActivity is one change of a branch that GitHub's repository
+// activity records, such as a push, a force push, or a Pull Request merge:
+// at Timestamp, which has whole seconds, the branch moved from the commit
+// Before to the commit After. Before is all zeros for a change that created
+// the branch, and After for one that deleted it.
+type BranchActivity struct {
+	ID           int64     `json:"id"`
+	NodeID       string    `json:"node_id"`
+	Before       string    `json:"before"`
+	After        string    `json:"after"`
+	Ref          string    `json:"ref"`
+	Timestamp    time.Time `json:"timestamp"`
+	ActivityType string    `json:"activity_type"`
+}
+
+// maxActivityPages bounds the pages of one read of a branch's activity.
+const maxActivityPages = 100
+
+// ListBranchActivity reads the activity of branch newest first, across
+// pages, up to and including its newest change at or before since: every
+// change of the branch after since, and the one that left its head at
+// since, or all of its recorded changes when none is that old. It needs the
+// Contents read permission.
+func (client *APIClient) ListBranchActivity(ctx context.Context, installationToken, owner, repository, branch string, since time.Time) ([]BranchActivity, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return nil, err
+	}
+	if !validGitRefName(branch) {
+		return nil, &ConfigurationError{Cause: ErrInvalidBranch}
+	}
+	ref := "refs/heads/" + branch
+	// GitHub lists the activity newest first by default.
+	query := url.Values{"ref": []string{ref}, "per_page": []string{"100"}}
+	repositoryPath := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/activity"
+	path := repositoryPath + "?" + query.Encode()
+	activities := make([]BranchActivity, 0)
+	seenPages, seenActivities := map[string]bool{}, map[int64]bool{}
+	for path != "" {
+		if seenPages[path] || len(seenPages) >= maxActivityPages {
+			return nil, fmt.Errorf("%w: repeated or endless activity pagination", ErrInvalidAPIResponse)
+		}
+		seenPages[path] = true
+		var page []BranchActivity
+		header, err := client.doJSONWithHeaders(ctx, http.MethodGet, path, installationToken, nil, &page)
+		if err != nil {
+			return nil, err
+		}
+		if page == nil {
+			return nil, fmt.Errorf("%w: activity response is not a list", ErrInvalidAPIResponse)
+		}
+		for _, activity := range page {
+			if activity.ID <= 0 || activity.NodeID == "" || activity.Ref != ref || !validCommitSHA(activity.Before) || !validCommitSHA(activity.After) ||
+				activity.Timestamp.IsZero() || !validActivityType(activity.ActivityType) {
+				return nil, fmt.Errorf("%w: activity response is incomplete or names another branch", ErrInvalidAPIResponse)
+			}
+			if seenActivities[activity.ID] {
+				return nil, fmt.Errorf("%w: duplicate activity id", ErrInvalidAPIResponse)
+			}
+			seenActivities[activity.ID] = true
+			if last := len(activities) - 1; last >= 0 && activity.Timestamp.After(activities[last].Timestamp) {
+				return nil, fmt.Errorf("%w: activity response is not newest first", ErrInvalidAPIResponse)
+			}
+			activities = append(activities, activity)
+			if !activity.Timestamp.After(since) {
+				return activities, nil
+			}
+		}
+		next := nextLink(header.Get("Link"))
+		if next == "" {
+			break
+		}
+		if path, err = client.activityPaginationPath(repositoryPath, query, next); err != nil {
+			return nil, err
+		}
+	}
+	return activities, nil
+}
+
+// repositoryActivityPath is the path of a repository's activity by its ID,
+// which GitHub's pagination links of the activity use.
+var repositoryActivityPath = regexp.MustCompile(`^/repositories/[1-9][0-9]*/activity$`)
+
+// activityPaginationPath is the path of the next page of an activity read
+// whose first page was repositoryPath with query: GitHub links it by the
+// repository's name or ID, with only its cursor changed.
+func (client *APIClient) activityPaginationPath(repositoryPath string, query url.Values, next string) (string, error) {
+	path, err := client.paginationPath(next)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(path)
+	if err != nil || !strings.EqualFold(parsed.EscapedPath(), repositoryPath) && !repositoryActivityPath.MatchString(parsed.EscapedPath()) {
+		return "", fmt.Errorf("%w: activity pagination identity mismatch", ErrInvalidAPIResponse)
+	}
+	continued := parsed.Query()
+	continued.Del("after")
+	continued.Del("before")
+	if continued.Encode() != query.Encode() {
+		return "", fmt.Errorf("%w: activity pagination query mismatch", ErrInvalidAPIResponse)
+	}
+	return path, nil
+}
+
+// validActivityType reports an activity type of GitHub's repository
+// activity.
+func validActivityType(value string) bool {
+	switch value {
+	case "push", "force_push", "branch_creation", "branch_deletion", "pr_merge", "merge_queue_merge":
+		return true
+	}
+	return false
 }
 
 // ListRepositoryDirectoryFiles returns regular files that are direct children of directoryPath.
