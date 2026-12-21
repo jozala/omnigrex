@@ -129,7 +129,7 @@ func TestPiControlledProviderProtocol(t *testing.T) {
 			if strings.Contains(sink.String()+fmt.Sprintf("%+v %#v", got, err), "diagnostic-only-key") {
 				t.Fatal("provider credential entered observations")
 			}
-			if !stderr.Contains("pi-diagnostic-stderr", 10*time.Second) {
+			if !strings.Contains(stderr.String(), "pi-diagnostic-stderr") {
 				t.Fatal("separate stderr missing")
 			}
 		})
@@ -184,22 +184,6 @@ func (o *diagnosticOutput) String() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.content.String()
-}
-
-// Contains reports whether the diagnostics hold text, waiting up to timeout.
-// Backends deliver stderr independently of the protocol stream, so the last
-// diagnostic may still arrive after the process reported its failure.
-func (o *diagnosticOutput) Contains(text string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
-		if strings.Contains(o.String(), text) {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 type diagnosticSink struct {
