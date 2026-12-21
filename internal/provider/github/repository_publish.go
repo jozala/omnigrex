@@ -55,12 +55,18 @@ func Publish(stage definition.Stage) PublishSettings {
 	return settings
 }
 
+// sidePullRequestBranchPrefix starts the branches of Side Pull Requests,
+// outside the Work Items' branches (BranchPrefix): git cannot hold a branch
+// under omnigrex/issue-<number> beside the Change Proposal branch itself.
+const sidePullRequestBranchPrefix = "omnigrex/publish/issue-"
+
 // SidePullRequestBranch is the branch of the Side Pull Requests that the
 // repository_publish Stage stage of the Work Item of Issue issue opens
-// (M7-Q54). It is never the Work Item's branch (BranchPrefix), so no
-// Change Proposal read, push trigger, or adoption finds it.
+// (M7-Q54, amended during S7). It is never the Work Item's branch
+// (BranchPrefix) nor under it, so no Change Proposal read, push trigger,
+// or adoption finds it, and git holds both.
 func SidePullRequestBranch(issue int64, stage string) string {
-	return BranchPrefix + strconv.FormatInt(issue, 10) + "/publish-" + stage
+	return sidePullRequestBranchPrefix + strconv.FormatInt(issue, 10) + "/" + stage
 }
 
 // renderPublishTemplate replaces each placeholder of template with its

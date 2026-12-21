@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,13 +109,15 @@ func longText(length int) string {
 }
 
 // The Side Pull Request branch of a repository_publish Stage keeps the name
-// that M7-Q54 gives it, under the Work Item's branch name, which is never
-// the Work Item's Change Proposal branch.
+// that M7-Q54, as amended during S7, gives it: neither the Work Item's
+// Change Proposal branch nor under it, since git cannot hold a branch under
+// another.
 func TestSidePullRequestBranchIsTheStagesOwnBranch(t *testing.T) {
-	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got != "omnigrex/issue-12/publish-publish_plan" {
-		t.Errorf("SidePullRequestBranch() = %q, want omnigrex/issue-12/publish-publish_plan", got)
+	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got != "omnigrex/publish/issue-12/publish_plan" {
+		t.Errorf("SidePullRequestBranch() = %q, want omnigrex/publish/issue-12/publish_plan", got)
 	}
-	if githubprovider.SidePullRequestBranch(12, "publish_plan") == githubprovider.BranchPrefix+"12" {
-		t.Error("SidePullRequestBranch() is the Change Proposal branch, want a branch of its own")
+	changeProposal := githubprovider.BranchPrefix + "12"
+	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got == changeProposal || strings.HasPrefix(got, changeProposal+"/") {
+		t.Errorf("SidePullRequestBranch() = %q, want a branch beside the Change Proposal branch %s", got, changeProposal)
 	}
 }
