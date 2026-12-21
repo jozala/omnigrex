@@ -71,8 +71,8 @@ func TestAPIClientCreatesABranch(t *testing.T) {
 		}
 		bodies = append(bodies, body)
 		switch body["ref"] {
-		case "refs/heads/omnigrex/issue-1/publish-plan":
-			_, _ = fmt.Fprintf(writer, `{"ref":"refs/heads/omnigrex/issue-1/publish-plan","object":{"sha":%q}}`, body["sha"])
+		case "refs/heads/docs/plan-side-branch":
+			_, _ = fmt.Fprintf(writer, `{"ref":"refs/heads/docs/plan-side-branch","object":{"sha":%q}}`, body["sha"])
 		case "refs/heads/taken":
 			writer.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = fmt.Fprint(writer, `{"message":"Reference already exists"}`)
@@ -81,7 +81,7 @@ func TestAPIClientCreatesABranch(t *testing.T) {
 		}
 	})
 	ctx := context.Background()
-	if err := client.CreateBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/issue-1/publish-plan", contentsBase); err != nil {
+	if err := client.CreateBranch(ctx, "installation-token", "acme", "widgets", "docs/plan-side-branch", contentsBase); err != nil {
 		t.Fatalf("CreateBranch() error = %v", err)
 	}
 	if len(bodies) != 1 || bodies[0]["sha"] != contentsBase || len(bodies[0]) != 2 {
@@ -143,13 +143,13 @@ func TestAPIClientWritesARepositoryFile(t *testing.T) {
 	})
 	ctx := context.Background()
 	written, err := client.WriteRepositoryFile(ctx, "installation-token", "acme", "widgets", githubapi.WriteFileRequest{
-		Path: "docs/plans/milestone 1.md", Branch: "omnigrex/issue-1/publish-plan", Message: "Add revision 2 of the plan for #1",
+		Path: "docs/plans/milestone 1.md", Branch: "docs/plan-side-branch", Message: "Add revision 2 of the plan for #1",
 		Content: plan, BlobSHA: contentsNext,
 	})
 	if err != nil || written != (githubapi.WrittenFile{Commit: contentsNext, Parent: contentsBase}) {
 		t.Fatalf("WriteRepositoryFile() = %+v, %v, want the commit and its parent", written, err)
 	}
-	if len(bodies) != 1 || bodies[0]["content"] != base64.StdEncoding.EncodeToString(plan) || bodies[0]["branch"] != "omnigrex/issue-1/publish-plan" ||
+	if len(bodies) != 1 || bodies[0]["content"] != base64.StdEncoding.EncodeToString(plan) || bodies[0]["branch"] != "docs/plan-side-branch" ||
 		bodies[0]["message"] != "Add revision 2 of the plan for #1" || bodies[0]["sha"] != contentsNext || len(bodies[0]) != 4 {
 		t.Errorf("WriteRepositoryFile() request bodies = %+v, want the content, branch, message, and replaced blob", bodies)
 	}
@@ -204,12 +204,12 @@ func TestAPIClientOpensASidePullRequestWithoutAClosingReference(t *testing.T) {
 		_, _ = fmt.Fprintf(writer, `{"id":70,"node_id":"PR_7","number":7,"title":%q,"state":"open","html_url":"https://github.com/acme/widgets/pull/7","body":%q,"head":{"ref":%q,"sha":%q},"base":{"ref":"main","sha":%q}}`,
 			body["title"], body["body"], body["head"], contentsNext, contentsBase)
 	})
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: "work-item-1", OperationID: "publish-plan"})
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: "work-item-1", OperationID: "side-pull-request"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	opened, err := client.OpenSidePullRequest(context.Background(), "installation-token", "acme", "widgets", githubapi.SidePullRequestRequest{
-		Title: "Add revision 1 of the plan for #1", Body: "Publishes the plan.", Head: "omnigrex/issue-1/publish-plan", Base: "main", Marker: marker,
+		Title: "Add revision 1 of the plan for #1", Body: "Publishes the plan.", Head: "docs/plan-side-branch", Base: "main", Marker: marker,
 	})
 	if err != nil || opened.Number != 7 {
 		t.Fatalf("OpenSidePullRequest() = %+v, %v, want #7", opened, err)
@@ -218,7 +218,7 @@ func TestAPIClientOpensASidePullRequestWithoutAClosingReference(t *testing.T) {
 	if strings.Contains(strings.ToLower(body), "closes") || !strings.Contains(body, "Publishes the plan.") || !strings.Contains(body, marker) {
 		t.Errorf("OpenSidePullRequest() body = %q, want the body and the marker without a closing reference", body)
 	}
-	if bodies[0]["head"] != "omnigrex/issue-1/publish-plan" || bodies[0]["base"] != "main" || bodies[0]["title"] != "Add revision 1 of the plan for #1" {
+	if bodies[0]["head"] != "docs/plan-side-branch" || bodies[0]["base"] != "main" || bodies[0]["title"] != "Add revision 1 of the plan for #1" {
 		t.Errorf("OpenSidePullRequest() request = %+v, want the head, base, and title", bodies[0])
 	}
 	if _, err := client.OpenSidePullRequest(context.Background(), "installation-token", "acme", "widgets", githubapi.SidePullRequestRequest{

@@ -18,7 +18,7 @@ import (
 func TestAnAppWritesAFileOntoANewBranchThroughTheContentsAPI(t *testing.T) {
 	fixture := newFixture(t)
 	ctx := context.Background()
-	const branch = "omnigrex/issue-1/publish-plan"
+	const branch = "docs/plan-side-branch"
 	const file = "docs/plans/plan-1.md"
 	base := fixture.fake.DefaultBranchHead()
 	write := func(content, sha, branch string) (int, map[string]any) {
