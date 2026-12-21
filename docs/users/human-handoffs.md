@@ -68,7 +68,7 @@ Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED
 | A merge Stage whose pull request moved or was closed after the review | Project maintainer |
 | A publish Stage refused by branch protection or a ruleset, or one whose path or message does not fit the Work Item | [Repository owner](../reference/repository-configuration.md#publish-stage-repository_publish-stages) |
 | A publish Stage whose Work Item holds no plan to publish yet | Project maintainer, who runs the Planner Stage first |
-| A publish Stage whose branch, file, Side Pull Request, or merge GitHub denied the Developer App with HTTP 403, such as for a missing Contents or Pull requests write permission | [Operator](../operators/github-apps.md) |
+| A publish Stage whose branch, commit, Side Pull Request, or merge GitHub denied the Developer App with HTTP 403, such as for a missing Contents or Pull requests write permission | [Operator](../operators/github-apps.md) |
 | A publish Stage whose Side Pull Request failed its checks, conflicts, is behind the default branch, or was changed or closed by someone else | Project maintainer |
 | A publish Stage whose linking comment GitHub refused, such as on a locked Issue, or whose branch another branch's name blocks | Project maintainer, who unlocks the Issue or renames or deletes the blocking branch |
 
@@ -123,12 +123,12 @@ A publish Stage writes a plan that Omnigrex holds into the repository through a 
 A missing plan needs a Planner Stage to publish one first; a path or message that does not fit needs the repository owner to change the [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages).
 A branch that blocks the Stage's branch needs to be renamed or deleted before you resume.
 When GitHub refused the merge on a default branch that requires approving reviews, the usual fix is the same approvals bypass as for a merge Stage.
-A refusal by a branch policy, such as a ruleset or push protection, hands off at once with GitHub's answer; fix the policy or the plan and resume.
+A refusal that is not temporary, such as a ruleset's or push protection's, hands off at once with GitHub's answer; fix the policy, the plan, or the Stage's path and resume.
 The Stage records each commit before the branch points at it, and builds on and merges only recorded heads, so it never merges a fix pushed to the Side Pull Request, even one that holds exactly the plan with the Stage's commit message.
 For a failed check that a rerun passes, rerun it and resume.
 For anything else, such as a conflict, an out-of-date branch, or a commit someone else pushed, either close the Side Pull Request and resume, which deletes its branch with every commit on it and publishes the plan anew from the default branch's head, or review and merge the Side Pull Request yourself and then resume.
 That resume ends the Stage with `published` only when what you merged holds the plan unchanged; otherwise it publishes the stored plan anew in a new Side Pull Request, which replaces your change of the plan's file once it merges.
 To change the plan itself, replan instead, so the Planner declares a new revision that the Stage then publishes.
 A merge at the head the Stage pushed, yours included, ends the Stage with `published` on its own only while the Stage still waits to merge; after a handoff, it takes the resume.
-`PUBLISH_TIMED_OUT` means the required checks did not pass, GitHub did not report whether the Side Pull Request can merge, GitHub kept reporting the head the Stage wrote onto, or a GitHub read or write kept failing before the Stage's deadline; check the Side Pull Request on GitHub, then resume.
+`PUBLISH_TIMED_OUT` means the required checks did not pass, GitHub did not report whether the Side Pull Request can merge, GitHub kept reporting the head the Stage wrote onto, the Stage created its commit but did not point the branch at it, or a GitHub read or write kept failing before the Stage's deadline; check the Side Pull Request on GitHub, then resume.
 After the fix, `omnigrex:run` on the Issue restarts the publish Stage, which adds a commit to the Side Pull Request while it is open and holds only what the Stage pushed, opens a new one when it was merged or closed, and publishes nothing again when the default branch already holds the plan.

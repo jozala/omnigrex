@@ -47,8 +47,9 @@ The orchestrator directed during S7 delivery that such a message rejects the Def
 The orchestrator decided during S7 delivery to replace the lost-write rule: the Stage records each commit before the branch points at it, and builds on and merges only recorded heads.
 It writes in two polls through the git data API: the first creates the commit on the branch's head, or on the default branch's head for a new branch, without moving any branch, and records it; a later poll moves the branch to it without force, or creates the branch at it.
 A lost response then leaves at most a commit that no branch reaches, or the branch at the recorded commit, so no unrecorded head needs to be accepted, and every head that no activation recorded hands off with `PUBLISH_REFUSED`, whatever it holds.
+Recorded heads are those an activation of the Stage pushed and the commits that any activation of the Stage recorded before its branch pointed at them, so a resume trusts a commit whose branch update or Side Pull Request opening GitHub lost on the poll at the deadline.
 A branch that moved between the two polls to a head the Stage recorded gets the commit created again on that head; one that moved anywhere else hands off.
-A refusal by a branch policy of any of these writes, with 403, 409, or 422 other than a non-fast-forward, hands off at once with GitHub's answer.
+A refusal of any of these writes that is not temporary, such as a ruleset's or push protection's, for example with 403, 404, 409, or 422, hands off at once with GitHub's answer, except two 422 answers: a branch update that is no fast-forward, which builds the commit again or hands off as above, and "Reference already exists" on the branch's creation, which waits or hands off for a name conflict.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md).
