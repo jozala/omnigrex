@@ -17,7 +17,7 @@ They are defaults: every variant in [Change the templates](#change-the-templates
 - On a default branch that requires approving reviews, give the Developer App the bypass that [Merge into a branch that requires approving reviews](#merge-into-a-branch-that-requires-approving-reviews) recommends, or every merge hands off to a human.
 - The Developer App needs no permission beyond those of the [GitHub Apps guide](../operators/github-apps.md): it already creates Issues, opens and merges pull requests, and writes the plan's branch.
 - If a required check lints your Markdown, such as its links, exclude `docs/plans/milestone-*.md` from it, as this repository's link check does, or change the `path` of both publish Stages to a place the check skips.
-  Omnigrex publishes the plan verbatim, so a plan that links a file that a slice creates later fails that check on the Side Pull Request, and the publish Stage hands the milestone off; the Planner's instructions ask it to link only existing files, relative to the published path, but a check is safer than a promise.
+  Omnigrex publishes the plan verbatim, so a plan that links a file that a slice creates later fails that check on the Side Pull Request, and the publish Stage hands the milestone off; the Planner's instructions ask it to write repository paths in code spans or as full GitHub URLs of existing files, since the plan also appears in the Issue description, where GitHub does not resolve relative links, but a check is safer than a promise.
 
 ## Copy the Definitions and Agent Profiles
 
@@ -78,16 +78,19 @@ The `dispatch` budget lets each slice wake the Dispatcher a few times, and the `
 ### What the Dispatcher does
 
 Each time it wakes, the Dispatcher reads the plan with `get_plan` and the state of its slices with `list_work_items`; the event that woke it only says why.
+Events replace each other while it is busy, such as while it waits for your answer or while `main_checks` runs, so it acts on that state, never on the event alone.
 It counts a slice as resolved when its Change Proposal merged or a human closed its Issue, and starts only the slices that can start now: not started yet, with every slice they depend on merged, in the plan's order, which is their priority.
 It records each slice's dependencies with `depends_on`, which Omnigrex shows but does not enforce.
 Its Profile keeps at most 4 slices in flight, slices started and not resolved; Omnigrex does not enforce that limit either.
 Before it starts a slice that depends on a slice that a human closed, it asks the milestone's author on the milestone Issue and waits for the answer.
 
-When a slice asks a question or stops in a Human Handoff, the slice sends `slice.asks` or `slice.stopped`, and the Dispatcher relays it on the milestone Issue with a link to the slice and a mention of the milestone's author.
+When a slice asks a question or stops in a Human Handoff, the slice sends `slice.asks` or `slice.stopped`, which wakes the Dispatcher.
+On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, and that it has not relayed yet, with a link to the slice and a mention of the milestone's author.
+When the same wake asks you a question of its own, the relays go into that question.
 It never answers a slice's question or resumes a slice: you do that on the slice Issue.
-It declares `dispatched` when it started a slice or relayed a question or a stop, which posts its short status comment, and `waiting` otherwise, which posts nothing, so the milestone Issue shows only what changed.
+It declares `dispatched` when it started a slice or relayed a question, a stop, or a wait, which posts its short status comment, and `waiting` otherwise, which posts nothing, so the milestone Issue shows only what changed.
 When every slice is resolved and the plan has no slice left to start, it declares `all_resolved`, which comments that the milestone waits for the checks and starts `main_checks`.
-It declares it once per round: a merge also closes the slice's Issue, which wakes the Dispatcher a second time, and its Profile then has it declare `waiting`, so the checks and the acceptance run once.
+It declares it once per round, that is once after it last started a slice or read a new plan revision: a merge also closes the slice's Issue, which wakes the Dispatcher a second time, and its Profile then has it declare `waiting`, so the checks and the acceptance run once.
 
 ### How acceptance works
 
@@ -289,6 +292,7 @@ Sending `slice.asks` lets the Dispatcher tell the milestone's author that the sl
 ```
 
 The slice is then idle after its plan until someone with write permission comments `/omnigrex implement` on the slice Issue.
+The Dispatcher relays an idle slice once, even when another event replaced the slice's `slice.asks`, since it relays from the state that `list_work_items` reports.
 
 ### Other changes
 
