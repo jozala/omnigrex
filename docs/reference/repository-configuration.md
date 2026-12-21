@@ -164,11 +164,14 @@ Until its Issue is recorded, though, the call is checked again, `started_by` inc
 Once its Issue is recorded, the call binds it without a `started_by` or `max_per_source` check; the binding still loads the default branch's Definitions, so it needs them valid and the Workflow defined.
 The new Issue is created through the Developer App with a "Started from #N" line that names the Source Work Item's Issue, the body rendered like a [Stage output](#outcome-guidance-and-published-output), so a mention stays live only for the human participants of the Source Work Item's Issue and nothing is cut, and a hidden Omnigrex marker of the Source Work Item and the key.
 Omnigrex leaves out of the title and body the credentials of the Dispatcher's Turn, as it does for any published output, and records the title without them on the link, so a refusal that names the key's Work Item never repeats a credential.
-It carries the labels and the Workflow's binding label, which shows the binding, and the Source Work Item's Issue gets a comment that links it.
+It carries the labels and the Workflow's binding label, which shows the binding.
+Once Omnigrex records the Issue, the Source Work Item's Issue gets a comment that links it.
+The comment never holds the binding back: when GitHub fails it, the call still binds the Issue, and the effect worker posts the comment later, as described below.
 Since Omnigrex opens the Issue through the Developer App, the [`issue` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
 Omnigrex records the link of the Started Work Item to its Source Work Item and binds it directly at the default-branch commit it checked, starting its first Attempt at the Stage of `workflow.started`; the label event that the binding label causes binds nothing, since Omnigrex ignores the events it causes.
 A Work Item has at most one Source Work Item, and the link never changes.
 A call that fails after its checks, such as on a GitHub failure, may leave the Work Item partly created: calling again with the same key and content finds the Issue by its marker and the Developer App as author, as a `github_issue_create` retry does, and finishes the binding.
+A call again of a key whose Issue is not recorded first records the time of the call on the link, before it creates anything, so the effect worker's lookup described below waits for it too.
 The lookup reads the repository's Issues newest first, back to an hour before the key was reserved, and never uses GitHub search.
 As for `github_issue_create`, deleting or transferring the created Issue, or removing its marker, before the lookup can lead to a second Issue, and so can a coordinator clock more than an hour ahead of GitHub's.
 A call again with a key that an earlier call reserved, when the default branch no longer defines its Workflow, its Definitions are invalid, its `started_by` no longer admits the Source Work Item's Workflow, or one of its labels became one the call may not add, is refused as pending: the Issue may already exist, and Omnigrex binds an Issue that the earlier call created by itself, as described below, so the agent is told to call again with the same key once the reason is resolved, not to start the work under a new key.
@@ -177,16 +180,18 @@ A call again with its key returns that Issue and starts nothing.
 A human who reopens the Issue starts it by removing its binding label and adding it again, without a `started_by` check, as for a dormant Started Work Item.
 
 Omnigrex binds every Issue that a call created without a further call, since nothing guarantees that the agent calls again.
-After every consumed Turn result, and once a minute, the effect worker looks for the links of Started Work Items that are not settled yet, so its cost does not grow with the Started Work Items that are done.
+After every consumed Turn result, and once a minute, the effect worker looks for the links of Started Work Items that it has yet to finish: those that are not settled yet, and those whose linking comment was not posted yet, so its cost does not grow with the Started Work Items that are done.
 A link that records its Issue is bound directly, unless the Issue is closed, which records a closed Started Work Item as above.
-A key whose Issue is not recorded is looked up only once the call that reserved it can no longer be running, after the MCP gateway's mutation operation timeout (`OMNIGREX_MCP_MUTATION_OPERATION_TIMEOUT`, two hours by default) and 15 more minutes.
-The lookup finds the Issue by its marker, open or closed, as above, and never creates one, so it is safe even while a call again with the same key runs.
-When it finds the Issue, Omnigrex links it from the Source Work Item's Issue, if that comment is missing, records it, and binds it.
-A Source Work Item's Issue that can never take the comment, such as one that was deleted or transferred, logs a warning, and the Started Work Item is bound without the comment.
+A key whose Issue is not recorded is looked up only once its latest call can no longer be running, after the MCP gateway's mutation operation timeout (`OMNIGREX_MCP_MUTATION_OPERATION_TIMEOUT`, two hours by default) and 15 more minutes from the start of that call.
+The lookup finds the Issue by its marker, open or closed, as above, and never creates one.
+When it finds the Issue, Omnigrex records it, links it from the Source Work Item's Issue, and binds it.
+When the comment fails, Omnigrex binds the Started Work Item anyway and posts the comment later; a Source Work Item's Issue that can never take the comment, such as one that was deleted, transferred, or locked, logs a warning once, and Omnigrex stops trying.
 A call again and the effect worker that link the same Issue at the same moment can both post the comment, which repeats the link and changes nothing else.
-When a second lookup a minute later finds no Issue either, the key is retired: Omnigrex stops looking for it and logs a warning once, and a call again with the same key still creates the Issue and binds it, under the same reservation.
+When a second lookup a minute later finds no Issue either, and no call again began in between, the key is retired: Omnigrex stops looking for it and logs a warning once.
+A call again with the same key ends the retirement before it creates anything, so the effect worker binds the Issue it creates even when the call is cut off, under the same reservation.
 Either way the binding uses the default branch's Definition of the Workflow at that time, without a `started_by` check, and a Started Work Item that cannot be bound now, such as one whose Workflow the default branch no longer defines or whose Issue GitHub fails to read, is tried again later with a growing delay of up to an hour.
 That delay restarts with the coordinator, and a restarted coordinator also needs two lookups again before it retires a key.
+A Started Work Item that keeps failing logs a warning on each try and never holds back the effects of other Work Items.
 
 ## Outcome guidance and published output
 

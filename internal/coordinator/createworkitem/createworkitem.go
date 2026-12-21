@@ -315,8 +315,9 @@ const (
 // already have created the Work Item's subject without binding it, which
 // the coordinator then binds by itself: the agent must neither believe
 // that nothing exists nor start the work again under a new key, but call
-// again with the same key once the reason is resolved, or ask a human. Its durable record carries the reason, so an
-// identical retry renders the same message.
+// again with the same key once the reason is resolved, or ask a human. Its
+// durable record carries the reason, so an identical retry renders the
+// same message.
 type Refusal struct {
 	Reason  string
 	Pending bool
