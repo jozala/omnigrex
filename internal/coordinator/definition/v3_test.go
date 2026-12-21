@@ -25,8 +25,11 @@ package definition_test
 //     Attempt of the Workflow moves to Human Handoff, whatever its cause
 //     (Q12, Q19). A Human Handoff always concerns the whole Work Item, so the
 //     hook is the Workflow's, not a Stage's.
-//   - Neither hook emits an omnigrex_event: an Attempt in Human Handoff
-//     activates no Stage, so such an event could only be lost.
+//   - on_handoff emits no omnigrex_event: an Attempt in Human Handoff
+//     activates no Stage, so such an event could only be lost. Since M7
+//     (M7-Q39, m7_s4_test.go), on_limit_exhausted may emit one event that a
+//     Stage handles instead of the Human Handoff; one that no Stage handles
+//     is still rejected.
 //   - Hook labels are labels the Definition names: they follow every label
 //     rule of V2 (no label Omnigrex owns, in any case) and are listed by
 //     Labels().
@@ -243,7 +246,7 @@ func TestParseRejectsInvalidV3Constructs(t *testing.T) {
 			"version: 1\non_handoff:\n  - github_close: true\n"),
 		"an on_handoff event": v3Replace(t, reviewLoop, "  - github_comment: A human needs to take over.\n",
 			"  - omnigrex_event: work.handed-off\n"),
-		"an on_limit_exhausted event": v3Replace(t, reviewLoop, "      - github_comment: The review loop reached its limit.\n",
+		"an on_limit_exhausted event no Stage handles": v3Replace(t, reviewLoop, "      - github_comment: The review loop reached its limit.\n",
 			"      - omnigrex_event: review.limited\n"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))

@@ -1132,8 +1132,14 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 			fmt.Fprintf(&event, " at head %s", turn.Event.Revision)
 		}
 		var payload eventPayload
-		if json.Unmarshal(turn.Event.Payload, &payload) == nil && payload.Outcome != "" {
-			fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+		if json.Unmarshal(turn.Event.Payload, &payload) == nil {
+			switch {
+			case payload.Outcome != "":
+				fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+			case payload.Reason != "":
+				// The event that routed an exhausted budget (M7-Q39).
+				fmt.Fprintf(&event, ", because %s", strings.TrimSuffix(payload.Reason, "."))
+			}
 		}
 		event.WriteString(".\n")
 		if payload.Output != "" {

@@ -561,8 +561,12 @@ func reactivatesFrom(trigger definition.Trigger, state repository.AttemptState) 
 }
 
 // requested reports whether a trigger occurrence already requested an
-// activation of the Work Item.
+// activation of the Work Item, or its budget refusal already handed off or
+// routed to a handling Stage (M7-Q39).
 func requested(item repository.WorkItem, occurrence string) bool {
+	if slices.ContainsFunc(item.Events, func(event repository.Event) bool { return event.Occurrence == occurrence }) {
+		return true
+	}
 	for _, attempt := range item.Attempts {
 		if attempt.Handoff != nil && attempt.Handoff.Occurrence == occurrence {
 			return true
