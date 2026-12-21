@@ -67,7 +67,24 @@ func TestEvaluateAllDecidesOnlyOnceEverythingCompleted(t *testing.T) {
 		"a failure waits while a suite is in progress": {
 			observed: allObservation([]githubapi.CheckRun{allRun(1, "check", "completed", "failure", 10)}),
 			suites:   []githubapi.CheckSuite{allSuite(10, "completed", "failure"), allSuite(11, "in_progress", "")}, suitesRead: true, now: now,
-			want: githubprovider.Waiting, unfinished: []string{"check suite #11 of GitHub Actions (in_progress)"},
+			want: githubprovider.Waiting, failing: []string{"check"}, unfinished: []string{"check suite #11 of GitHub Actions (in_progress)"},
+		},
+		"a failure with an unfinished check at the deadline times out and keeps both": {
+			observed: allObservation([]githubapi.CheckRun{allRun(1, "deploy-smoke", "completed", "failure", 10), allRun(2, "deploy-smoke-microsandbox", "in_progress", "", 10)}),
+			suites:   []githubapi.CheckSuite{allSuite(10, "in_progress", "")}, suitesRead: true, now: window.Deadline,
+			want: githubprovider.TimedOut, failing: []string{"deploy-smoke"}, unfinished: []string{"deploy-smoke-microsandbox (check run, in_progress)"},
+		},
+		"completed suites concluding neutral or skipped pass": {
+			observed: allObservation([]githubapi.CheckRun{allRun(1, "check", "completed", "success", 10)}),
+			suites:   []githubapi.CheckSuite{allSuite(10, "completed", "neutral"), allSuite(11, "completed", "skipped")}, suitesRead: true, now: now, want: githubprovider.Passed, allSuccessful: true,
+		},
+		"the latest commit status of a context decides: pending then success": {
+			observed:   allObservation(nil, githubapi.CommitStatus{ID: 5, Context: "docs/build", State: "pending"}, githubapi.CommitStatus{ID: 6, Context: "docs/build", State: "success"}),
+			suitesRead: true, now: now, want: githubprovider.Passed, allSuccessful: true,
+		},
+		"the latest commit status of a context decides: failure then success": {
+			observed:   allObservation(nil, githubapi.CommitStatus{ID: 6, Context: "docs/build", State: "success"}, githubapi.CommitStatus{ID: 5, Context: "docs/build", State: "failure"}),
+			suitesRead: true, now: now, want: githubprovider.Passed, allSuccessful: true,
 		},
 		"a pending commit status waits": {
 			observed: allObservation(nil, githubapi.CommitStatus{ID: 5, Context: "docs/build", State: "pending"}), suitesRead: true, now: now,

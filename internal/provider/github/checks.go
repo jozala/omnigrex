@@ -79,7 +79,7 @@ type Window struct {
 // sanitized, and Omitted counts the failed selected checks beyond them. A
 // check counts once, however many of its results failed. Unfinished names,
 // sanitized, what a waiting or timed-out evaluation of every check still
-// waits for (EvaluateAll).
+// waits for (EvaluateAll), beside the checks that already failed.
 type Evaluation struct {
 	Verdict       Verdict
 	AllSuccessful bool
@@ -91,6 +91,9 @@ type Evaluation struct {
 // FailingCheck is one failed selected result: the check run name or status
 // context, its source (check or status), its GitHub ID, the commit it ran
 // on, the check run conclusion or status state, and its https link, or "".
+// For every check of the default branch's head it may also be a check suite
+// that failed without a failed check run, named by its App, with the source
+// checkSourceSuite and no link (EvaluateAll).
 type FailingCheck struct {
 	Name, Source string
 	ID           int64
@@ -256,7 +259,8 @@ func Evaluate(selection CheckSelection, evidence Evidence, window Window, now ti
 // status passes only once the registration grace since window.Started has
 // passed, since GitHub creates the suites of a commit shortly after it is
 // pushed. Incomplete evidence never decides, and waiting at window.Deadline
-// or later times out, naming what was unfinished.
+// or later times out, naming what was unfinished and keeping what already
+// failed, so a timeout reports both (M7-Q66, Q76).
 func EvaluateAll(observed githubapi.CIObservation, suites []githubapi.CheckSuite, suitesRead bool, window Window, now time.Time) Evaluation {
 	latestRuns := map[string]githubapi.CheckRun{}
 	var runKeys []string
@@ -338,7 +342,7 @@ func EvaluateAll(observed githubapi.CIObservation, suites []githubapi.CheckSuite
 				evaluation.Unfinished = append(evaluation.Unfinished, fmt.Sprintf("check suite #%d of %s (%s)", suite.ID, Sanitize(app), Sanitize(suite.Status)))
 			}
 		case !failedSuites[suite.ID] && !slices.Contains([]string{"success", "neutral", "skipped"}, suite.Conclusion):
-			evaluation.addFailing(FailingCheck{Name: Sanitize(app), Source: "check suite", ID: suite.ID, Commit: Sanitize(observed.HeadSHA), Conclusion: Sanitize(suite.Conclusion)})
+			evaluation.addFailing(FailingCheck{Name: Sanitize(app), Source: checkSourceSuite, ID: suite.ID, Commit: Sanitize(observed.HeadSHA), Conclusion: Sanitize(suite.Conclusion)})
 			evaluation.AllSuccessful = false
 		}
 	}
@@ -354,7 +358,7 @@ func EvaluateAll(observed githubapi.CIObservation, suites []githubapi.CheckSuite
 		if !now.Before(window.Deadline) {
 			evaluation.Verdict = TimedOut
 		}
-		evaluation.Failing, evaluation.Omitted, evaluation.AllSuccessful = nil, 0, false
+		evaluation.AllSuccessful = false
 	case len(evaluation.Failing) > 0 || evaluation.Omitted > 0:
 		evaluation.Verdict, evaluation.AllSuccessful, evaluation.Unfinished = Failed, false, nil
 	default:
@@ -371,6 +375,10 @@ func (evaluation *Evaluation) addFailing(check FailingCheck) {
 	}
 	evaluation.Omitted++
 }
+
+// checkSourceSuite is the source of a failed check suite of every check
+// of the default branch's head (EvaluateAll), named by its App.
+const checkSourceSuite = "check suite"
 
 // runState is the result state of a check run.
 func runState(check githubapi.CheckRun) githubapi.CIResultState {

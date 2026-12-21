@@ -118,7 +118,12 @@ func decide(stage definition.Stage, request integration.EvaluationRequest, read 
 	evaluation.Failing = len(read.evaluation.Failing) + read.evaluation.Omitted
 	if !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool { return outcome.Name == string(verdict) }) {
 		detail := fmt.Sprintf("The selected checks did not finish within %s.", stage.Deadline())
-		if len(read.unavailable) > 0 {
+		switch {
+		case OnDefaultBranch(stage):
+			// No Change Proposal shows the evaluated head, so the detail
+			// names it with the failed and the unfinished checks.
+			detail = checksSummary(stage, read.head, read)
+		case len(read.unavailable) > 0:
 			detail = fmt.Sprintf("The selected checks could not be read within %s: %s.", stage.Deadline(), unavailableReads(read.unavailable))
 		}
 		evaluation.Handoff = &integration.Handoff{Cause: repository.HandoffChecksTimedOut, Detail: detail}
@@ -446,59 +451,103 @@ func restartedAt(now, deadline time.Time) time.Time {
 // failing selected checks only, each value sanitized, as many whole entries
 // as the bound allows, never cutting a link, and says how many failing
 // checks it omitted; a pass names no check. A timeout of every check of the
-// default branch's head names what was unfinished (M7-Q76). A summary of a
-// Stage on the default branch names the default branch's head it evaluated
-// (M7-Q66).
+// default branch's head lists alike the checks that already failed and
+// those still unfinished (M7-Q66, Q76). A summary of a Stage on the default
+// branch names the default branch's head it evaluated (M7-Q66).
 func checksSummary(stage definition.Stage, head string, read checksRead) string {
 	evaluation := read.evaluation
+	all := Checks(stage).All
 	if OnDefaultBranch(stage) {
 		head = "the default branch's head " + head
 		if read.head == "" {
 			head = "the default branch, whose head could not be read"
 		}
 	}
+	checks := "The selected checks"
+	if all {
+		checks = "The checks"
+	}
+	failed := make([]string, 0, len(evaluation.Failing))
+	for _, failing := range evaluation.Failing {
+		failed = append(failed, failedEntry(all, failing))
+	}
 	switch evaluation.Verdict {
 	case Passed:
 		switch {
 		case evaluation.AllSuccessful:
 			return fmt.Sprintf("Every selected check succeeded on %s.", head)
-		case Checks(stage).All:
+		case all:
 			return fmt.Sprintf("Every check passed on %s, some as neutral or skipped, or it has none.", head)
 		}
 		return fmt.Sprintf("The selected checks passed on %s, some as neutral or skipped, or the base branch requires none.", head)
 	case TimedOut:
-		unfinished := ""
-		if len(evaluation.Unfinished) > 0 {
-			unfinished = " Unfinished: " + strings.Join(evaluation.Unfinished, ", ") + "."
-		}
+		lead := fmt.Sprintf("%s did not finish within %s on %s.", checks, stage.Deadline(), head)
 		if len(read.unavailable) > 0 {
-			return bounded(fmt.Sprintf("The selected checks could not be read within %s on %s: %s.%s", stage.Deadline(), head, unavailableReads(read.unavailable), unfinished),
-				definition.MaxSummaryLength)
+			lead = fmt.Sprintf("%s could not be read within %s on %s: %s.", checks, stage.Deadline(), head, unavailableReads(read.unavailable))
 		}
-		return bounded(fmt.Sprintf("The selected checks did not finish within %s on %s.%s", stage.Deadline(), head, unfinished), definition.MaxSummaryLength)
+		entries := failed
+		for _, unfinished := range evaluation.Unfinished {
+			entries = append(entries, " Unfinished: "+unfinished+".")
+		}
+		return listed(lead, entries, evaluation.Omitted, func(omitted int) string {
+			return fmt.Sprintf(" %d more failed or unfinished checks omitted; read them with the CI tools.", omitted)
+		})
 	}
+	if all {
+		return listed(fmt.Sprintf("Checks failed on %s.", head), failed, evaluation.Omitted, func(omitted int) string {
+			return fmt.Sprintf(" %d more failed checks omitted; read them with the CI tools.", omitted)
+		})
+	}
+	return listed(fmt.Sprintf("Selected checks failed on %s.", head), failed, evaluation.Omitted, omittedChecks)
+}
+
+// failedEntry is the entry of a summary that names a failed check, with its
+// link, if any: a selected check, or for every check of the default
+// branch's head (all) a check run, commit status, or check suite.
+func failedEntry(all bool, failing FailingCheck) string {
+	var entry string
+	switch {
+	case !all:
+		entry = fmt.Sprintf(" Selected %s %s #%d on %s: %s.", failing.Name, failing.Source, failing.ID, failing.Commit, failing.Conclusion)
+	case failing.Source == CheckSourceRun:
+		entry = fmt.Sprintf(" Check run %s #%d on %s: %s.", failing.Name, failing.ID, failing.Commit, failing.Conclusion)
+	case failing.Source == CheckSourceStatus:
+		entry = fmt.Sprintf(" Commit status %s #%d on %s: %s.", failing.Name, failing.ID, failing.Commit, failing.Conclusion)
+	default:
+		entry = fmt.Sprintf(" Check suite #%d of %s on %s: %s.", failing.ID, failing.Name, failing.Commit, failing.Conclusion)
+	}
+	if failing.URL != "" {
+		entry += " Details: " + failing.URL
+	}
+	return entry
+}
+
+// listed is lead followed by as many whole entries as
+// definition.MaxSummaryLength allows, and then, when any entry, or omitted
+// more beyond them, did not fit, the sentence of omission that counts them.
+func listed(lead string, entries []string, omitted int, omission func(omitted int) string) string {
+	total := len(entries) + omitted
 	var summary strings.Builder
-	fmt.Fprintf(&summary, "Selected checks failed on %s.", head)
-	omitted, total := evaluation.Omitted, len(evaluation.Failing)+evaluation.Omitted
-	for position, failing := range evaluation.Failing {
-		entry := fmt.Sprintf(" Selected %s %s #%d on %s: %s.", failing.Name, failing.Source, failing.ID, failing.Commit, failing.Conclusion)
-		if failing.URL != "" {
-			entry += " Details: " + failing.URL
-		}
-		// Room is kept for the sentence that counts the omitted checks
+	if total > 0 {
+		summary.WriteString(bounded(lead, definition.MaxSummaryLength-len(omission(total))))
+	} else {
+		summary.WriteString(bounded(lead, definition.MaxSummaryLength))
+	}
+	for position, entry := range entries {
+		// Room is kept for the sentence that counts the omitted entries
 		// unless this is the last entry and none is omitted.
 		reserved := 0
-		if position < len(evaluation.Failing)-1 || omitted > 0 {
-			reserved = len(omittedChecks(total))
+		if position < len(entries)-1 || omitted > 0 {
+			reserved = len(omission(total))
 		}
 		if summary.Len()+len(entry)+reserved > definition.MaxSummaryLength {
-			omitted += len(evaluation.Failing) - position
+			omitted += len(entries) - position
 			break
 		}
 		summary.WriteString(entry)
 	}
 	if omitted > 0 {
-		summary.WriteString(omittedChecks(omitted))
+		summary.WriteString(omission(omitted))
 	}
 	return summary.String()
 }

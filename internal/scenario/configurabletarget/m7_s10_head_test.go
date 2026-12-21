@@ -7,6 +7,8 @@ package configurabletarget_test
 //   - The Stage evaluates the default branch's head as it was when its
 //     activation started, also when its first read of the head failed and
 //     a commit landed before the read was retried (M7-Q66).
+//   - A timeout keeps the checks that already failed: the summary of
+//     timed_out names the failed and the unfinished checks (M7-Q66, Q76).
 
 import (
 	"net/http"
@@ -57,5 +59,25 @@ func TestDefaultBranchChecksKeepTheHeadAtTheStartAfterAFailedRead(t *testing.T) 
 		if checks := activationsOf(mustRead(t, read).Attempts[0], "main_checks"); checks[0].Checks.Head != head {
 			t.Errorf("main_checks evaluated %s, want the head %s at its start, not %s", checks[0].Checks.Head, head, later)
 		}
+	})
+}
+
+// A check run fails while another stays in progress past the deadline:
+// main_checks decides timed_out, whose summary in acceptance's event input
+// names both the failed and the unfinished check, so the Planner can
+// report both as gaps (M7-Q66, Q76).
+func TestDefaultBranchTimeoutNamesFailedAndUnfinishedChecks(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run := startDefaultBranchChecks(t, target, defaultBranchChecksWorkflow)
+		run.SetCheckRun(run.head, "check", "completed", "success")
+		run.SetCheckRun(run.head, "deploy-smoke", "completed", "failure")
+		run.SetCheckRun(run.head, "deploy-smoke-microsandbox", "in_progress", "")
+		run.SetCheckSuite(run.head, "CI", "in_progress", "")
+		run.AdvanceClock(4*time.Hour + baseline.CIPollInterval)
+		run.Step()
+
+		run.wantAcceptance(t, "main.timed_out", "timed_out", []string{"Check run deploy-smoke #", ": failure.", "Unfinished: deploy-smoke-microsandbox (check run, in_progress)"},
+			[]string{"Check run check #"})
 	})
 }
