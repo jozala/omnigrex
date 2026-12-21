@@ -218,8 +218,10 @@ const (
 	// merge the Change Proposal (M7-Q25, Q26): the Work Item has no
 	// review_approved declaration whose head it would merge, or a later
 	// review declaration of another kind superseded it, GitHub refused the
-	// merge or denied the Developer App permission, or the merge can never
-	// be tried, because the Work Item's Subject or Change Proposal reference
+	// merge or denied the Developer App permission, the comparison of the
+	// base branch with the approved head, or the branch policy of a base
+	// that head is behind, can never be read, or the merge can never be
+	// tried, because the Work Item's Subject or Change Proposal reference
 	// does not decode. A Stage missing from the Attempt's Definition
 	// snapshot hands off with CHECKS_UNREADABLE, as for github_checks.
 	HandoffMergeRefused HandoffCause = "MERGE_REFUSED"
