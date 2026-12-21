@@ -116,6 +116,8 @@ An outcome of kind `blocked`, which a Developer, a Reviewer, a Planner, or a Dis
 An outcome of kind `done`, which a Developer, a Reviewer, or a Dispatcher may declare, needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
 An outcome of kind `plan_published`, which only a Planner declares, needs the plan as its [Stage output](#outcome-guidance-and-published-output) and may end the Attempt or emit an event.
 Omnigrex numbers its plan revisions per Work Item, P1, P2, and so on, and records with each the default-branch commit that the Planner's Turn investigated: the commit of its latest `refresh_default_branch`, or else the commit its workspace started from.
+A Work Item's current plan is its latest plan revision that a [publish Stage](#publish-stage-repository_publish-stages) with `document: plan` published, or its latest revision when none was published.
+A revision written after the latest published one becomes the current plan only once a publish Stage publishes it, so pins and `get_plan` keep taking the published plan meanwhile.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
 A `github_label_add`, `github_label_remove`, or `github_comment` action may set `on: change_proposal` to act on the Work Item's current Change Proposal instead of its Issue, as in `{github_label_add: work:ready, on: change_proposal}`; `on: issue` is the default.
 Omnigrex resolves that Change Proposal when it queues the action, so every retry acts on the same Pull Request: the Work Item's recorded Change Proposal, or else the one open Pull Request of its branch that the Developer App opened with its marker.
@@ -204,7 +206,7 @@ A Started Work Item that keeps failing logs a warning on each try and never hold
 ### Pinned plans and `get_plan`
 
 A Started Work Item references, from its creation, the plans it was started under: its Pinned plans.
-When `create_work_item` creates the Issue of a Started Work Item, the Work Item pins the Source Work Item's current plan, which is its latest [plan revision](#other-definition-rules), if it has one, and every plan the Source Work Item pinned, up to the Work Item that no Dispatcher started, at the revisions the Source Work Item pinned.
+When `create_work_item` creates the Issue of a Started Work Item, the Work Item pins the Source Work Item's [current plan](#other-definition-rules), if it has one, and every plan the Source Work Item pinned, up to the Work Item that no Dispatcher started, at the revisions the Source Work Item pinned.
 A Source Work Item without a plan of its own passes its Pinned plans on unchanged, so a Work Item nested under a Dispatcher-only Workflow still reads the milestone plan above it.
 Each call that may create the Issue records the pins as they stand for that call before it creates anything, so a call again of a key whose earlier call created no Issue, for example after a GitHub failure or a refusal, pins the plans as they stand for the call again, also after the source replanned.
 Once Omnigrex records the Issue, the pins never change: a later plan revision of a source, such as after `/omnigrex replan`, never moves an existing pin, and only the Work Items created after it pin the newer revision.
@@ -215,7 +217,7 @@ Every Role's agent reads them with the read tool `get_plan`:
 
 | Call | Returns |
 | --- | --- |
-| No arguments | An index of the Work Item's own plan revisions, newest first, with its current plan marked `current`, and of its Pinned plans, nearest source first, each numbered by its `level` from 1; every entry names its Issue, its revision, such as `P2`, and the default-branch commit its Planner's Turn investigated. The answer also holds the text of the Work Item's current plan, or a note when it has no plan of its own. |
+| No arguments | An index of the Work Item's own plan revisions, newest first, each marked `published` true or false, with its current plan marked `current`, and of its Pinned plans, nearest source first, each numbered by its `level` from 1; every entry names its Issue, its revision, such as `P2`, and the default-branch commit its Planner's Turn investigated. The answer also holds the text of the Work Item's current plan, or a note when it has no plan of its own. |
 | `level` | The text of one Pinned plan, `1` for the nearest pinned plan, as the index numbers it; a source without a plan of its own pins nothing and has no level |
 | `revision` | The text of one of the Work Item's own revisions, named as the index names it, such as `P1` |
 
@@ -663,12 +665,71 @@ When the poll reads the Issue closed but the read of the Pull Request then fails
 A poll whose merge landed but whose result was discarded, because the closure took over its claim, relies on that same read of the Pull Request.
 
 On a base branch that requires approving reviews, GitHub refuses the Developer App's merge unless the Developer App may bypass that requirement; with the bypass, GitHub enforces no review for the merge, and the approved head that the Stage pins is the review gate.
-Doctor reports, as a notice that does not fail it, each rule of the default branch, classic branch protection or a ruleset, that requires approving reviews the Developer App cannot bypass when a Definition has a `github_merge` Stage, and it reports when it cannot read whether the Developer App can.
+Doctor reports, as a notice that does not fail it, each rule of the default branch, classic branch protection or a ruleset, that requires approving reviews the Developer App cannot bypass when a Definition has a `github_merge` Stage or a `repository_publish` Stage with `merge`, and it reports when it cannot read whether the Developer App can.
 Any bypass is accepted.
 The recommended setup keeps the approval requirement in a ruleset of its own, whose bypass list holds the Developer App with bypass mode pull requests only, so the Developer App can merge past the approvals but never push directly or skip the required checks of another ruleset.
 For classic branch protection, the Developer App goes on the list of apps allowed to bypass required pull requests.
 A rule that requires only a code owner's approving review requires an approving review too, so doctor reports it and the Developer App needs the same bypass.
 The bypass is an accepted risk: an orchestrator bug, or anyone who holds the Developer App's private key, can merge an unreviewed Pull Request into that branch, as they already can on a branch that requires no approving review.
+
+## Publish Stage (`repository_publish` Stages)
+
+A Stage of `kind: repository_publish` writes a plan that Omnigrex holds into the repository through a Side Pull Request, which is never the Work Item's Change Proposal.
+Like a CI gate, it runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status` indicator, and admits no Turn.
+Where the Definition places the Stage decides when a plan is published, for example after `/omnigrex dispatch` or before the Dispatcher starts Work Items.
+
+```yaml
+publish_plan:
+  kind: repository_publish
+  document: plan
+  path: docs/plans/milestone-{issue}.md
+  message: "Add revision {revision} of the plan for #{issue}"
+  merge: {method: squash, deadline: 2h}
+  triggers:
+    - github_command: publish
+  outcomes:
+    published:
+      actions:
+        - omnigrex_event: plan.published
+```
+
+| Member | Contract |
+| --- | --- |
+| `document` | The plan to publish: `plan`, the Work Item's own latest plan revision, or `pinned_plan`, its nearest [Pinned plan](#pinned-plans-and-get_plan) |
+| `path` | The repository file the plan is written to, relative to the repository root, up to 1024 bytes, with the placeholders below |
+| `message` | The commit message, whose first line is also the Side Pull Request's title, up to 1024 bytes, with the placeholders below |
+| `merge` | Optional: `method`, `merge`, `squash`, or `rebase`, and `deadline`, how long after its activation starts the Stage waits for the required checks and the mergeability of the Side Pull Request, a duration of whole seconds from `1s` to `2h` |
+| `outcomes` | `published` only, with optional `actions` and `ends_attempt` and no `kind` |
+
+`path` and `message` take three fixed placeholders: `{issue}`, the number of the Work Item's Issue, `{source_issue}`, the number of its Source Work Item's Issue, and `{revision}`, the number of the published revision, such as `2` for P2.
+Quote a `message` that contains ` #`, as the example does, since YAML ends a plain value at ` #`.
+A placeholder outside these three, a path that leaves the repository, such as an absolute path, one with an empty, `.`, `..`, or `.git` segment, or a backslash, and a blank message reject the Definition.
+A `repository_publish` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
+
+The Stage writes the plan text exactly as Omnigrex holds it, without the deployment's credentials, as Omnigrex publishes Stage outputs by default.
+It writes with the Developer App through GitHub's contents API onto its own branch, `omnigrex/issue-<number>/publish-<stage>`, and opens the Side Pull Request from it onto the default branch with its own marker and without a closing reference, so merging it never closes the Issue.
+A comment on the Issue links each Side Pull Request.
+A later activation adds a commit to the Stage's Side Pull Request while it is still open, never force-pushing, and opens a new Side Pull Request when the earlier one was merged or closed; the branch is then created again from the default branch's head.
+When the file on the default branch already holds the plan and no Side Pull Request is open, the Stage opens none and ends with `published`.
+A plan reaches the default branch only through a Pull Request, never through a direct push.
+
+A Side Pull Request is never the Change Proposal: CI gates, `github_pull_request_review` and `github_push` triggers, commands on it with `on: change_proposal`, `github_merge`, and the rule that a merged Change Proposal stops the Work Item ignore it, and a Turn never adopts it.
+
+Without `merge`, the Stage ends with `published` once the Side Pull Request is open or holds the new commit, and a human merges it.
+With `merge`, the Stage polls every 15 seconds until the required checks of the default branch pass on the head it pushed and GitHub reports the Side Pull Request mergeable, then merges only that head with `method`, deletes the branch, and ends with `published`.
+A deletion that fails for now is retried by the next polls until the deadline; when GitHub refuses it, or it still fails at the deadline, the branch stays, `published` still follows, and its summary says the branch could not be deleted.
+With `document: plan`, the revision that `published` wrote becomes the Work Item's [current plan](#other-definition-rules); its summary names the head it pushed and the revision.
+
+Every failure moves the Work Item to Human Handoff with its cause:
+
+- `PUBLISH_REFUSED` when the Work Item holds no plan to publish, its own revision or a Pinned plan, when a placeholder has no value for the Work Item, such as `{source_issue}` on a Work Item that no Dispatcher started, or the rendered path is invalid, when GitHub refuses the branch, the write, the Side Pull Request, or the merge, with GitHub's answer, when another Pull Request uses the Stage's branch, when a required check fails, when the Side Pull Request conflicts with the default branch, and when someone else closes, merges, retargets, or pushes to it before the Stage merges it;
+- `PUBLISH_TIMED_OUT` when the deadline passes while a required check has not passed, while GitHub still computes whether the Side Pull Request can merge, or while a GitHub read or write keeps failing for now; without `merge`, the deadline is 15 minutes.
+
+A GitHub read or write that fails for now, such as a server error, only delays the Stage to a later poll, which finds what an earlier poll whose response was lost did: the open Side Pull Request, a file that already holds the plan, or a merged Side Pull Request.
+A Stage missing from the Attempt's Definition snapshot hands off with `CHECKS_UNREADABLE`, as for a CI gate.
+
+With `merge`, a default branch that requires approving reviews needs the Developer App's approvals bypass, as for a [merge Stage](#merge-stage-github_merge-stages), and doctor reports its absence the same way; a publish Stage without `merge` needs no bypass, since a human merges.
+The Developer App needs Contents write to create the branch and write the file, and Pull requests write to open and merge the Side Pull Request.
 
 ## Environment
 

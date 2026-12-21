@@ -57,6 +57,12 @@ While it waits, the Issue shows `omnigrex:waiting-for-ci`, and no agent runs.
 Passing checks start the review, failing checks start a CI repair, and checks that have not finished after 2 hours move the Work Item to Human Handoff.
 See the [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages) for which conclusions pass or fail.
 
+## Side Pull Requests
+
+A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/issue-<number>/publish-<stage>`, and a comment on the Issue links it.
+A Side Pull Request is not the Issue's Change Proposal: reviews, pushes, and Change Proposal commands on it start nothing, and merging it closes no Issue and does not stop the Work Item.
+When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
+
 ## Close and reopen an Issue
 
 Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, stops waiting for answers to an open question, so a later answer continues nothing, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.

@@ -19,6 +19,7 @@ You may perform both responsibilities yourself.
 - [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages): a `github_checks` Stage that waits for the Change Proposal's checks before review.
 - [Started Work Items](../reference/repository-configuration.md#started-work-items): a `DISPATCHER` Stage that creates Issues and starts a Workflow on each, admitted by the started Workflow's `started_by`.
 - [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews.
+- [Publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages): a `repository_publish` Stage that writes an Omnigrex-held plan into the repository through a Side Pull Request.
 - [Repository configuration reference](../reference/repository-configuration.md): supported files, schemas, and provenance.
 - [Troubleshooting](troubleshooting.md): configuration and onboarding failures.
 

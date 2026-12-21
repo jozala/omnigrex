@@ -25,7 +25,7 @@ _Avoid_: Run, execution
 
 **Stage**:
 A named step of a Workflow Definition that its triggers activate.
-An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, and a `github_merge` Stage merges the Change Proposal's approved head.
+An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, a `github_merge` Stage merges the Change Proposal's approved head, and a `repository_publish` Stage publishes an Omnigrex-held plan through a Side Pull Request.
 _Avoid_: Status, step number, successor
 
 **Stage activation**:
@@ -34,7 +34,7 @@ One activation is active per Work Item at a time, and each Stage's activations a
 _Avoid_: Stage Assignment, purpose, run
 
 **Outcome**:
-The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for an evaluated Stage, such as a `github_checks` or `github_merge` Stage.
+The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for an evaluated Stage, such as a `github_checks`, `github_merge`, or `repository_publish` Stage.
 Each named outcome of an agent Stage maps to a built-in outcome kind whose evidence Omnigrex verifies, and every outcome runs its configured actions.
 _Avoid_: Settlement, Turn result, summary
 
@@ -46,6 +46,7 @@ _Avoid_: Agent output, result body, attachment
 **Plan revision**:
 The Stage output of one `plan_published` declaration with its summary, its number in the Work Item (P1, P2, and so on), and the default-branch commit the Planner's Turn investigated.
 Omnigrex numbers revisions and records the commit itself; a later revision never changes an earlier one.
+A Work Item's current plan is its latest revision that a `repository_publish` Stage published, or its latest revision when none was published.
 _Avoid_: Plan version, checkpoint, requirements brief
 
 **Planned Issue**:
@@ -99,6 +100,11 @@ _Avoid_: Review iteration, feedback loop
 **Change Proposal**:
 The reviewable set of repository changes produced for a Work Item.
 _Avoid_: Patch, branch
+
+**Side Pull Request**:
+A Pull Request that a `repository_publish` Stage opens on its own branch, never the Change Proposal.
+CI gates, review and push triggers, `github_merge`, and the rule that a merged Change Proposal stops the Work Item ignore it, and a Turn never adopts it.
+_Avoid_: Secondary Change Proposal
 
 **Blocking Finding**:
 A review finding that must be resolved before a Change Proposal is ready for human review.
