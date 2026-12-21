@@ -1,7 +1,9 @@
 -- M7 slice S9: list_work_items reports since when a Started Work Item's latest Attempt is in its state, so that a
 -- Dispatcher tells a second wait or stop of a slice from the first. A wait records when it began, and an activation
 -- when it ended, both to the microsecond; both are NULL for the waits and activations recorded before, whose times
--- were never kept. An activation records its end only once it ended, and neither time changes once recorded.
+-- were never kept. The database enforces that only an ended activation records its end (the check below) and that a
+-- wait's began_at never changes (the append-only trigger below); that an activation's ended_at never changes once
+-- recorded is enforced by the repository alone, as every other change of an ended activation is.
 ALTER TABLE public.coordinator_waits
     ADD COLUMN began_at timestamp with time zone;
 

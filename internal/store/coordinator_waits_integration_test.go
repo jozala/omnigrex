@@ -45,6 +45,7 @@ func TestCoordinatorWaitsChangeOnlyOnceByTheirContinuation(t *testing.T) {
 		"the asking Turn":  `UPDATE coordinator_waits SET agent_turn_id = 'agent-turn-2' WHERE work_item_id = $1`,
 		"the Turn request": `UPDATE coordinator_waits SET turn_request_id = 'turn-request-2' WHERE work_item_id = $1`,
 		"the position":     `UPDATE coordinator_waits SET "position" = 1 WHERE work_item_id = $1`,
+		"when it began":    `UPDATE coordinator_waits SET began_at = clock_timestamp() WHERE work_item_id = $1`,
 		"a deletion":       `DELETE FROM coordinator_waits WHERE work_item_id = $1`,
 	} {
 		if _, err := pool.Exec(ctx, statement, item.ID); err == nil {
@@ -62,6 +63,7 @@ func TestCoordinatorWaitsChangeOnlyOnceByTheirContinuation(t *testing.T) {
 	for name, statement := range map[string]string{
 		"its continuation again": `UPDATE coordinator_waits SET continuation_turn_request_id = 'activation-1.2' WHERE work_item_id = $1`,
 		"its answers":            `UPDATE coordinator_waits SET answers = '[]'::jsonb WHERE work_item_id = $1`,
+		"when it began":          `UPDATE coordinator_waits SET began_at = clock_timestamp() WHERE work_item_id = $1`,
 		"a deletion":             `DELETE FROM coordinator_waits WHERE work_item_id = $1`,
 	} {
 		if _, err := pool.Exec(ctx, statement, item.ID); err == nil {

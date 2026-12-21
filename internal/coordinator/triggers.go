@@ -637,9 +637,6 @@ func resumedStage(attempt repository.Attempt) string {
 		named = attempt.Handoff.Activation
 	}
 	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == named })
-	if index < 0 {
-		return ""
-	}
 	return attempt.Activations[index].Stage
 }
 

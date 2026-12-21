@@ -84,14 +84,14 @@ type observation struct {
 	since time.Time
 }
 
-// newStateRelayer is the relayer of run. The PostgreSQL target advances its
-// clock by moving every persisted time back (postgrestarget's
-// databaseClock), so a state_since read later reads earlier by the time the
-// scenario advanced since; the relayer adds that time back, so one wait or
-// stop keeps one state_since, as it does in production, where no stored
-// time moves.
+// newStateRelayer is the relayer of run. A target that advances its clock
+// by moving every stored time back (scenario.Run.ShiftsStoredTimes), as the
+// PostgreSQL target does, shows a state_since that a later read reads
+// earlier by the time the scenario advanced since; the relayer adds that
+// time back, so one wait or stop keeps one state_since, as it does in
+// production, where no stored time moves.
 func newStateRelayer(run *s9Run) *stateRelayer {
-	return &stateRelayer{run: run, created: run.Now(), shifting: strings.HasSuffix(run.t.Name(), "/postgres"), relayed: map[string]bool{}}
+	return &stateRelayer{run: run, created: run.Now(), shifting: run.ShiftsStoredTimes(), relayed: map[string]bool{}}
 }
 
 // since is the listed state_since on the scenario's clock, zero for none.

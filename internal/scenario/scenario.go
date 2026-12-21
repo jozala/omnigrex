@@ -227,6 +227,13 @@ type Target interface {
 	Close() error
 }
 
+// StoredTimeShifter is a Target whose AdvanceClock moves every stored time
+// back instead of moving its platform's clock forward, so a stored time
+// that it reads later reads earlier by the time the scenario advanced.
+type StoredTimeShifter interface {
+	ShiftsStoredTimes() bool
+}
+
 // Environment is what a target is built from.
 type Environment struct {
 	GitHub        *fakegithub.Server
@@ -488,6 +495,13 @@ func (run *Run) SetCheckSuite(headSHA, workflow, status, conclusion string) {
 
 // Now is the scenario clock's current time.
 func (run *Run) Now() time.Time { return run.clock.Now() }
+
+// ShiftsStoredTimes reports whether the target advances its clock by moving
+// every stored time back (StoredTimeShifter).
+func (run *Run) ShiftsStoredTimes() bool {
+	shifter, ok := run.target.(StoredTimeShifter)
+	return ok && shifter.ShiftsStoredTimes()
+}
 
 // ClosePullRequest closes the open Pull Request number as user.
 func (run *Run) ClosePullRequest(user fakegithub.User, number int) {
