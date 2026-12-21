@@ -6,14 +6,32 @@ package configurabletarget_test
 //
 //   - The Stage evaluates the default branch's head as it was when its
 //     activation started, also when its first read of the head failed and
-//     a commit landed before the read was retried, when the read of the
-//     branch's activity failed, and while the activity lags behind the
-//     branch (M7-Q66).
+//     two commits landed before the read was retried
+//     (TestDefaultBranchChecksKeepTheHeadAtTheStartAfterAFailedRead), when
+//     the read of the branch's activity failed
+//     (TestDefaultBranchChecksRetryAFailedActivityRead), and while the
+//     activity lags behind the branch
+//     (TestDefaultBranchChecksWaitForTheActivityToCatchUp) (M7-Q66).
+//   - With no activity at all, the Stage takes a head committed before its
+//     start (TestDefaultBranchChecksTakeAHeadCommittedBeforeTheStartWithoutActivity)
+//     and waits for the activity of a head committed after it
+//     (TestDefaultBranchChecksWaitForTheActivityOfAHeadCommittedAfterTheStart).
 //   - A timeout keeps the checks that already failed: the summary of
-//     timed_out names the failed and the unfinished checks (M7-Q66, Q76).
+//     timed_out names the failed and the unfinished checks
+//     (TestDefaultBranchTimeoutNamesFailedAndUnfinishedChecks; M7-Q66, Q76).
 //   - A resume of such a Stage starts an Attempt without a Change Proposal,
 //     whose Stage evaluates the default branch's head when the resumed
-//     activation starts.
+//     activation starts (TestResumedDefaultBranchChecksEvaluateTheHeadAtTheResume).
+//   - A queued request of such a Stage keeps no revision, so a moved Change
+//     Proposal head never drops it
+//     (TestAQueuedDefaultBranchChecksSurviveAMovedChangeProposalHead).
+//   - An outcome of such a Stage that dequeues checks a queued request
+//     against the live Change Proposal head that the coordinator reads
+//     (TestADefaultBranchOutcomeDropsAStaleQueuedRequest), again on a save
+//     retry (TestADefaultBranchOutcomeReadsTheLiveHeadAgainAfterAStaleSave),
+//     and checks none, with a warning, when that read fails
+//     (TestAnUnreadableHeadAfterADefaultBranchOutcomeChecksNoQueuedRequest)
+//     (Q15).
 
 import (
 	"context"
