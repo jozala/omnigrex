@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -36,13 +37,20 @@ type PublishState struct {
 	// Parent is the head of the open Side Pull Request on which the
 	// activation added its commit, "" when it opened the Side Pull Request
 	// or added nothing: until GitHub reports the new head, it may still
-	// report this one.
-	Parent string `json:"parent,omitempty"`
+	// report this one, which the Stage waits out until ParentUntil.
+	Parent      string    `json:"parent,omitempty"`
+	ParentUntil time.Time `json:"parent_until,omitzero"`
 }
+
+// publishLagWindow is how long after it added a commit to its open Side
+// Pull Request the Stage waits while GitHub still reports the head it wrote
+// onto: GitHub updates a Pull Request after a push within seconds, so a
+// head that stays there longer is one someone reset the branch to.
+const publishLagWindow = 2 * time.Minute
 
 // recoverSidePullRequest is how a human recovers from a Side Pull Request
 // that the Stage cannot build on or merge.
-const recoverSidePullRequest = " Close the Side Pull Request and resume to publish the plan anew from the default branch, or merge it yourself."
+const recoverSidePullRequest = " Close the Side Pull Request and resume to publish the plan anew from the default branch, or merge it yourself and resume."
 
 // sidePullRequestOperation is the operation of the marker of the Side Pull
 // Requests of the repository_publish Stage stage: their own marker, beside
@@ -185,16 +193,16 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		if open.Base.Ref != defaultBranch.Name {
 			return stop(evaluation.handOff(fmt.Sprintf("The Side Pull Request #%d targets %s instead of the default branch %s.", open.Number, Sanitize(open.Base.Ref), Sanitize(defaultBranch.Name))))
 		}
-		if decided := provider.verifyOwnHead(ctx, evaluation, credential, open, path, text); decided != nil {
+		if decided := provider.verifyOwnHead(ctx, evaluation, credential, open, defaultBranch.CommitSHA, path, text); decided != nil {
 			return stop(*decided)
 		}
-		head, decided := provider.commitPlan(ctx, evaluation, credential, branch, open.Head.SHA, path, message, text)
+		written, decided := provider.commitPlan(ctx, evaluation, credential, branch, open.Head.SHA, path, message, text)
 		if decided != nil {
 			return stop(*decided)
 		}
-		state.PullRequest, state.Head = int64(open.Number), head
-		if head != open.Head.SHA {
-			state.Parent = open.Head.SHA
+		state.PullRequest, state.Head = int64(open.Number), written.Commit
+		if written.Commit != open.Head.SHA {
+			state.Parent, state.ParentUntil = written.Parent, request.Now().Add(publishLagWindow)
 		}
 	} else {
 		held, err := fileAt(ctx, github, credential, target, path, defaultBranch.CommitSHA)
@@ -203,8 +211,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		}
 		if held != nil && bytes.Equal(held, text) {
 			// The default branch holds the plan already, so there is
-			// nothing to open or merge.
-			state.Head = defaultBranch.CommitSHA
+			// nothing to open or merge, and the activation pushed no head.
 			return stop(evaluation.with(state).decide(fmt.Sprintf("The default branch %s at %s already holds revision P%d of the plan at %s, so no Side Pull Request was opened.",
 				Sanitize(defaultBranch.Name), defaultBranch.CommitSHA, publication.Revision, Sanitize(path))))
 		}
@@ -220,7 +227,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 			}
 			return stop(evaluation.waitOrRefused("the creation of the branch "+branch, err))
 		}
-		head, decided := provider.commitPlan(ctx, evaluation, credential, branch, defaultBranch.CommitSHA, path, message, text)
+		written, decided := provider.commitPlan(ctx, evaluation, credential, branch, defaultBranch.CommitSHA, path, message, text)
 		if decided != nil {
 			return stop(*decided)
 		}
@@ -239,7 +246,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 			// the next poll.
 			return stop(evaluation.waitOrRefused("the opening of the Side Pull Request from "+branch, err))
 		}
-		state.PullRequest, state.Head, state.Opened = int64(opened.Number), head, true
+		state.PullRequest, state.Head, state.Opened = int64(opened.Number), written.Commit, true
 	}
 	issue := issueOf{provider: provider, credential: credential, repository: target, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
 	link := fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this Issue to `%s` from the Stage `%s`. It is not this Issue's Change Proposal.",
@@ -291,49 +298,77 @@ func (provider *Integration) openSidePullRequest(ctx context.Context, evaluation
 // open Side Pull Request, or the evaluation that hands off instead: the
 // Stage builds on, waits for, and merges only what its own activations
 // pushed (M7-Q54). The head is the Stage's own when an activation of the
-// Stage recorded it (integration.Publication.Pushed), or, for a head whose
-// recording a lost response prevented, when the Side Pull Request changes
-// only path, which holds text.
-func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publishEvaluation, credential string, open *githubapi.PullRequest, path string, text []byte) *integration.Evaluation {
-	target, github, head := evaluation.subject.Repository, provider.config.GitHub, open.Head.SHA
-	if slices.Contains(evaluation.request.Publication.Pushed, head) {
+// Stage recorded it (integration.Publication.Pushed). A head whose
+// recording a lost response prevented is the Stage's own write when it is
+// one commit that adds or modifies only path, which holds text, on a single
+// parent that the Stage recorded or that the default branch, at
+// defaultHead, holds, as the commit that a branch created from the default
+// branch starts from. Who authored the commit decides nothing, since
+// whoever creates a commit asserts its author.
+func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publishEvaluation, credential string, open *githubapi.PullRequest, defaultHead, path string, text []byte) *integration.Evaluation {
+	target, github, head, pushed := evaluation.subject.Repository, provider.config.GitHub, open.Head.SHA, evaluation.request.Publication.Pushed
+	if slices.Contains(pushed, head) {
 		return nil
 	}
-	files, err := github.ListPullRequestFiles(ctx, credential, target.Owner, target.Name, open.Number)
-	if err != nil {
-		decided := evaluation.waitOrRefused(fmt.Sprintf("the files of the Side Pull Request #%d", open.Number), err)
+	refuse := func(why string) *integration.Evaluation {
+		decided := evaluation.handOff(fmt.Sprintf("The Side Pull Request #%d is at %s, which no activation of the Stage %s pushed: %s, and the Stage builds only on what it pushed."+recoverSidePullRequest,
+			open.Number, Sanitize(head), evaluation.stage.Name(), why))
 		return &decided
 	}
-	if len(files) == 1 && files[0].Filename == path {
-		held, err := fileAt(ctx, github, credential, target, path, head)
+	unavailable := func(what string, err error) *integration.Evaluation {
+		decided := evaluation.waitOrRefused(what, err)
+		return &decided
+	}
+	commit, err := github.GetCommit(ctx, credential, target.Owner, target.Name, head)
+	if err != nil {
+		return unavailable(fmt.Sprintf("the commit %s of the Side Pull Request #%d", Sanitize(head), open.Number), err)
+	}
+	if len(commit.Parents) != 1 {
+		return refuse("it is not one commit on a single parent")
+	}
+	if len(commit.Files) != 1 || commit.Files[0].Filename != path ||
+		commit.Files[0].Status != githubapi.PullRequestFileAdded && commit.Files[0].Status != githubapi.PullRequestFileModified {
+		return refuse(fmt.Sprintf("it changes more than adding or modifying %s", Sanitize(path)))
+	}
+	if parent := commit.Parents[0]; !slices.Contains(pushed, parent) {
+		// The commits of parent that the default branch lacks: none for a
+		// commit of the default branch.
+		foreign, err := github.CommitsBehind(ctx, credential, target.Owner, target.Name, parent, defaultHead)
 		if err != nil {
-			decided := evaluation.waitOrRefused(fmt.Sprintf("%s on the Side Pull Request #%d", Sanitize(path), open.Number), err)
-			return &decided
+			return unavailable(fmt.Sprintf("the comparison of %s with the default branch", Sanitize(parent)), err)
 		}
-		if held != nil && bytes.Equal(held, text) {
-			return nil
+		if foreign != 0 {
+			return refuse(fmt.Sprintf("its parent %s is neither a head the Stage pushed nor a commit of the default branch", Sanitize(parent)))
 		}
 	}
-	decided := evaluation.handOff(fmt.Sprintf("The Side Pull Request #%d is at %s, which no activation of the Stage %s pushed, and holds more than the plan: the Stage builds only on what it pushed."+recoverSidePullRequest,
-		open.Number, Sanitize(head), evaluation.stage.Name()))
-	return &decided
+	held, err := fileAt(ctx, github, credential, target, path, head)
+	if err != nil {
+		return unavailable(fmt.Sprintf("%s on the Side Pull Request #%d", Sanitize(path), open.Number), err)
+	}
+	if held == nil || !bytes.Equal(held, text) {
+		return refuse(fmt.Sprintf("%s there is not the plan", Sanitize(path)))
+	}
+	return nil
 }
 
 // commitPlan writes text to path with message onto branch, whose head is
-// parent, and returns the head it pushed; a file at parent that already
-// holds text, as a write whose response was lost left it, is not written
-// again, and parent is the head. A write that GitHub put on another
-// commit than parent, since someone pushed onto the branch meanwhile,
-// hands off: the Stage never builds on what it did not push.
-func (provider *Integration) commitPlan(ctx context.Context, evaluation publishEvaluation, credential, branch, parent, path, message string, text []byte) (string, *integration.Evaluation) {
+// parent, and returns the commit it pushed and the head GitHub wrote it
+// on; a file at parent that already holds text, as a write whose response
+// was lost left it, is not written again, and parent is the commit. A
+// write that GitHub put on a commit the Stage did not push, since someone
+// pushed onto the branch meanwhile, hands off: the Stage never builds on
+// what it did not push. One that GitHub put on another head the Stage
+// pushed, as a list of Pull Requests that GitHub had not yet updated with
+// the head of the branch may leave it, is the Stage's own.
+func (provider *Integration) commitPlan(ctx context.Context, evaluation publishEvaluation, credential, branch, parent, path, message string, text []byte) (githubapi.WrittenFile, *integration.Evaluation) {
 	target, github := evaluation.subject.Repository, provider.config.GitHub
 	held, err := fileAt(ctx, github, credential, target, path, parent)
 	if err != nil {
 		decided := evaluation.waitOrRefused(fmt.Sprintf("%s on the branch %s", Sanitize(path), branch), err)
-		return "", &decided
+		return githubapi.WrittenFile{}, &decided
 	}
 	if held != nil && bytes.Equal(held, text) {
-		return parent, nil
+		return githubapi.WrittenFile{Commit: parent, Parent: parent}, nil
 	}
 	write := githubapi.WriteFileRequest{Path: path, Branch: branch, Message: message, Content: text}
 	if held != nil {
@@ -342,14 +377,14 @@ func (provider *Integration) commitPlan(ctx context.Context, evaluation publishE
 	written, err := github.WriteRepositoryFile(ctx, credential, target.Owner, target.Name, write)
 	if err != nil {
 		decided := evaluation.waitOrRefused(fmt.Sprintf("the write of %s onto the branch %s", Sanitize(path), branch), err)
-		return "", &decided
+		return githubapi.WrittenFile{}, &decided
 	}
-	if written.Parent != parent {
+	if written.Parent != parent && !slices.Contains(evaluation.request.Publication.Pushed, written.Parent) {
 		decided := evaluation.handOff(fmt.Sprintf("Someone pushed onto the branch %s while the Stage wrote the plan: GitHub wrote it on %s, not on %s, the head the Stage built on."+recoverSidePullRequest,
 			branch, Sanitize(written.Parent), parent))
-		return "", &decided
+		return githubapi.WrittenFile{}, &decided
 	}
-	return written.Commit, nil
+	return written, nil
 }
 
 // fileAt is the content of the file at path in the commit sha, or nil when
@@ -383,10 +418,6 @@ func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluatio
 	request, stage, state := evaluation.request, evaluation.stage, evaluation.state
 	target, github := evaluation.subject.Repository, provider.config.GitHub
 	number := fmt.Sprintf("Side Pull Request #%d", state.PullRequest)
-	if state.PullRequest == 0 {
-		// The default branch already held the plan.
-		return evaluation.decide(evaluation.publishedSummary(""))
-	}
 	pullRequest, err := github.GetPullRequest(ctx, credential, target.Owner, target.Name, int(state.PullRequest))
 	if err != nil {
 		return evaluation.waitOrRefused(number, err)
@@ -400,7 +431,7 @@ func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluatio
 		return evaluation.handOff(fmt.Sprintf("%s was merged at %s, not at %s, the head the Stage pushed.", number, Sanitize(pullRequest.Head.SHA), state.Head))
 	case pullRequest.State != "open":
 		return evaluation.handOff(fmt.Sprintf("%s was closed before the Stage merged it; resume to publish the plan anew in a new Side Pull Request.", number))
-	case state.Parent != "" && pullRequest.Head.SHA == state.Parent:
+	case state.Parent != "" && pullRequest.Head.SHA == state.Parent && request.Now().Before(state.ParentUntil):
 		// GitHub reports the head of a Pull Request after a push with a
 		// delay, so it may still report the head the Stage wrote onto.
 		return evaluation.waitOr(fmt.Sprintf("GitHub did not report %s, the head the Stage pushed, as the head of %s within %s.", state.Head, number, stage.Deadline()), nil)
@@ -421,7 +452,8 @@ func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluatio
 		for _, failing := range checks.Failing {
 			failed = append(failed, failedEntry(false, failing))
 		}
-		return evaluation.handOff(listed(fmt.Sprintf("The required checks of %s failed on %s.", Sanitize(state.Base), state.Head), failed, checks.Omitted, omittedChecks))
+		return evaluation.handOff(listed(fmt.Sprintf("The required checks of %s failed on %s. Rerun them and resume, or close the Side Pull Request and resume to publish the plan anew from the default branch, or merge it yourself and resume.",
+			Sanitize(state.Base), state.Head), failed, checks.Omitted, omittedChecks))
 	case Waiting, TimedOut:
 		unavailable := unavailableEvidence(CheckSelection{Required: true}, state.Base, evidence)
 		detail := fmt.Sprintf("The required checks of %s did not pass on %s, the head of %s, within %s.", Sanitize(state.Base), state.Head, number, stage.Deadline())
@@ -516,8 +548,6 @@ func (evaluation publishEvaluation) publishedSummary(merged string) string {
 	switch {
 	case merged != "":
 		return fmt.Sprintf("%s, which publishes %s.", merged, revision)
-	case state.PullRequest == 0:
-		return fmt.Sprintf("The default branch %s at %s already holds %s.", Sanitize(state.Base), state.Head, revision)
 	case state.Opened:
 		return fmt.Sprintf("Opened Side Pull Request #%d at %s with %s; a human merges it.", state.PullRequest, state.Head, revision)
 	}

@@ -637,6 +637,10 @@ func (g *workflowQualificationGitHub) OpenSidePullRequest(context.Context, strin
 	return githubapi.PullRequest{}, errors.New("the Pi gate fake does not model Side Pull Requests")
 }
 
+func (g *workflowQualificationGitHub) GetCommit(context.Context, string, string, string, string) (githubapi.Commit, error) {
+	return githubapi.Commit{}, errors.New("the Pi gate fake does not model commit reads")
+}
+
 func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {
 	if credential != "developer-token" || int64(issue) != g.issueNumber {
 		return errors.New("wrong label authority or Issue")

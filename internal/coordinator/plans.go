@@ -133,16 +133,43 @@ func (coordinator *Coordinator) publicationFor(ctx context.Context, item reposit
 	default:
 		return nil, fmt.Errorf("the Stage %s publishes %q, which is no plan the coordinator holds", stage, publishing.Publishes())
 	}
-	for _, attempt := range item.Attempts {
-		for _, activation := range attempt.Activations {
-			if activation.Stage == stage && activation.Checks != nil && activation.Checks.Head != "" {
-				publication.Pushed = append(publication.Pushed, activation.Checks.Head)
-			}
-		}
+	if publication.Pushed, err = coordinator.pushedHeads(ctx, item, stage); err != nil {
+		return nil, err
 	}
 	publication.Revision = revision.PlanRevision
 	publication.Text = coordinator.redact(repository.Redacted(revision.OutcomeOutput, revision.RedactedOutcomeOutput))
 	return publication, nil
+}
+
+// pushedHeads are the heads that the Work Item's activations of the Stage
+// stage recorded in any Attempt whose Definition snapshot makes stage a
+// Stage that publishes, such as repository_publish: the heads that Stage
+// pushed (M7-Q54). An activation of a Stage of another kind by the same
+// name in an earlier snapshot pushed nothing.
+func (coordinator *Coordinator) pushedHeads(ctx context.Context, item repository.WorkItem, stage string) ([]string, error) {
+	publishes := map[string]bool{}
+	var heads []string
+	for _, attempt := range item.Attempts {
+		known, read := publishes[attempt.Definition]
+		if !read {
+			snapshot, err := coordinator.restore(ctx, attempt.Definition)
+			if err != nil {
+				return nil, fmt.Errorf("read the Definition snapshot of Attempt %d of Work Item %s: %w", attempt.Number, item.ID, err)
+			}
+			publishing, found := snapshot.Stage(stage)
+			known = found && publishing.Publishes() != ""
+			publishes[attempt.Definition] = known
+		}
+		if !known {
+			continue
+		}
+		for _, activation := range attempt.Activations {
+			if activation.Stage == stage && activation.Checks != nil && activation.Checks.Head != "" {
+				heads = append(heads, activation.Checks.Head)
+			}
+		}
+	}
+	return heads, nil
 }
 
 // pinsOf returns the Pinned plans of a Work Item that source starts now,
