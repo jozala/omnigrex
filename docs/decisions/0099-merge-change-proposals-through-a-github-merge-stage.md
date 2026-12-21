@@ -45,8 +45,9 @@ So a merge that landed is recorded and announced, and the Stage starts no merge 
 When a read that the deferred poll needs keeps failing until the deadline, a merge that landed can go unrecorded: a failed read of the credential, the Definition snapshot, the approved head, or the Issue hands off with `MERGE_TIMED_OUT` and the closure ends nothing, and a Pull Request read that fails after the Issue read found it closed cancels the Attempt without `merged`.
 A poll whose merge landed but whose result a claim takeover discarded relies on the same Pull Request read.
 A human who closes the Issue between the Stage's last Issue read and its merge call cannot stop that merge, which is then recorded as `merged`.
+Mariusz approved this amendment on 2026-12-21.
 
-2026-12-21: review of S5 found that GitHub's `mergeable_state` does not reliably report a head behind its base, such as when a bypass in mode `always` covers a strict ruleset and GitHub reports `blocked`, and the orchestrator decided during S5 delivery how the Stage tells behind instead.
+2026-12-21: review of S5 found that GitHub's `mergeable_state` does not reliably report a head behind its base, such as when a bypass in mode `always` covers a strict ruleset and GitHub reports `blocked`, and the orchestrator decided during S5 delivery, following M7-Q25, how the Stage tells behind instead.
 Before it merges, the Stage compares the base branch with the approved head itself: a behind head on a base that requires up-to-date branches gives `conflicted`, and a behind head on a readable base without the requirement merges.
 A read of the classic protection or of the rulesets that finds the requirement decides `conflicted`, whatever the other read failed with.
 A comparison or policy read that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll, and one that GitHub refuses for good, such as for a denied permission or a missing resource, hands off with `MERGE_REFUSED` and GitHub's refusal, as M7-Q25 says of any other failure, since whether a behind head may merge is then unknown.
