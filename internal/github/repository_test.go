@@ -347,3 +347,43 @@ func TestAPIClientClassifiesRepositoryContentFailures(t *testing.T) {
 		t.Errorf("error = %T %v, want TransientError", err, err)
 	}
 }
+
+// A committer date that is missing, not a string, or not RFC 3339 resolves
+// the default branch with a zero date, which callers treat as unknown,
+// instead of failing Definition loading, Turn setup, the MCP tools, and
+// doctor, which all resolve the default branch (M7-Q66).
+func TestAPIClientResolvesTheDefaultBranchWhateverItsCommitterDate(t *testing.T) {
+	const commitSHA = "0123456789abcdef0123456789abcdef01234567"
+	for name, test := range map[string]struct {
+		commit string
+		want   time.Time
+	}{
+		"RFC 3339 with an offset and a fraction": {`{"committer":{"date":"2026-12-21T13:00:00.5+01:00"}}`, time.Date(2026, 12, 21, 12, 0, 0, 500_000_000, time.UTC)},
+		"without a zone":                         {`{"committer":{"date":"2026-12-21T12:00:00"}}`, time.Time{}},
+		"with a space":                           {`{"committer":{"date":"2026-12-21 12:00:00 +0000"}}`, time.Time{}},
+		"empty":                                  {`{"committer":{"date":""}}`, time.Time{}},
+		"a number":                               {`{"committer":{"date":1766318400}}`, time.Time{}},
+		"null":                                   {`{"committer":{"date":null}}`, time.Time{}},
+		"without a committer":                    {`{"committer":null}`, time.Time{}},
+		"without a commit":                       {`null`, time.Time{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.EscapedPath() == "/repos/acme/widgets" {
+					_, _ = fmt.Fprint(writer, `{"default_branch":"main"}`)
+					return
+				}
+				_, _ = fmt.Fprintf(writer, `{"sha":%q,"commit":%s}`, commitSHA, test.commit)
+			}))
+			defer server.Close()
+			client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			branch, err := client.ResolveDefaultBranch(context.Background(), "installation-token", "acme", "widgets")
+			if err != nil || branch.CommitSHA != commitSHA || !branch.CommittedAt.Equal(test.want) {
+				t.Errorf("ResolveDefaultBranch() = %+v, %v, want main at %s committed at %v", branch, err, commitSHA, test.want)
+			}
+		})
+	}
+}

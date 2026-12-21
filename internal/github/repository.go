@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,7 +30,7 @@ var (
 
 // DefaultBranch identifies the repository's current default branch and
 // exact head commit, with the committer date of that commit, or zero when
-// GitHub reported none.
+// GitHub reported none that parses as RFC 3339.
 type DefaultBranch struct {
 	Name        string
 	CommitSHA   string
@@ -60,7 +61,7 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 		SHA    string `json:"sha"`
 		Commit struct {
 			Committer struct {
-				Date time.Time `json:"date"`
+				Date json.RawMessage `json:"date"`
 			} `json:"committer"`
 		} `json:"commit"`
 	}
@@ -71,7 +72,22 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 	if !validCommitSHA(commit.SHA) {
 		return DefaultBranch{}, fmt.Errorf("%w: default branch commit SHA is invalid", ErrInvalidAPIResponse)
 	}
-	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA, CommittedAt: commit.Commit.Committer.Date}, nil
+	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA, CommittedAt: committerDate(commit.Commit.Committer.Date)}, nil
+}
+
+// committerDate parses the committer date of a commit leniently: a date
+// that is missing, not a string, or not RFC 3339 is zero, which its callers
+// treat as unknown, so it fails none of them.
+func committerDate(raw json.RawMessage) time.Time {
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return time.Time{}
+	}
+	date, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}
+	}
+	return date
 }
 
 // ResolveBranchHead returns the commit SHA at the head of branch. A branch
