@@ -481,6 +481,9 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 		case scriptedagent.KindPublishChanges:
 			return []scriptedagent.ToolCall{adapter.call(mcp.ToolPublishChanges, map[string]any{"message": intent.Body})}, nil
 		case scriptedagent.KindFinish:
+			if intent.Compose != nil {
+				intent.Outcome, intent.Summary, intent.Output = intent.Compose()
+			}
 			arguments := map[string]any{"outcome": intent.Outcome, "summary": intent.Summary}
 			if intent.Output != "" {
 				arguments["output"] = intent.Output

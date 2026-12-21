@@ -85,7 +85,9 @@ Its Profile keeps at most 4 slices in flight, slices started and not resolved; O
 Before it starts a slice that depends on a slice that a human closed, it asks the milestone's author on the milestone Issue and waits for the answer.
 
 When a slice asks a question or stops in a Human Handoff, the slice sends `slice.asks` or `slice.stopped`, which wakes the Dispatcher.
-On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, and that it has not relayed yet, with a link to the slice and a mention of the milestone's author.
+On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, with a link to the slice, its state, the Stage, and a mention of the milestone's author.
+It skips a slice that an earlier relay already covered with the same state and the same `state_since`, the time that `list_work_items` reports for the state, so a slice that asks or stops a second time is relayed again.
+It cannot read the slice Issue, so it quotes a slice's question or stop only when that slice's own event woke it; otherwise you read the details on the slice Issue.
 When the same wake asks you a question of its own, the relays go into that question.
 It never answers a slice's question or resumes a slice: you do that on the slice Issue.
 It declares `dispatched` when it started a slice or relayed a question, a stop, or a wait, which posts its short status comment, and `waiting` otherwise, which posts nothing, so the milestone Issue shows only what changed.
@@ -292,7 +294,7 @@ Sending `slice.asks` lets the Dispatcher tell the milestone's author that the sl
 ```
 
 The slice is then idle after its plan until someone with write permission comments `/omnigrex implement` on the slice Issue.
-The Dispatcher relays an idle slice once, even when another event replaced the slice's `slice.asks`, since it relays from the state that `list_work_items` reports.
+The Dispatcher relays an idle slice once for each time it goes idle, even when another event replaced the slice's `slice.asks`, since it relays from the state and the `state_since` that `list_work_items` reports.
 
 ### Other changes
 

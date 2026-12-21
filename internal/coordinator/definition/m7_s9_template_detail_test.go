@@ -97,7 +97,9 @@ func TestSliceReviewBudgetsCoverEveryFix(t *testing.T) {
 // plan revision it reads, since plan.published can be superseded too. Events
 // replace each other while it is busy, so it relays from list_work_items on
 // every wake, in the one status comment of the wake or in its own question
-// to its author (M7-Q58, Q63).
+// to its author (M7-Q58, Q63). It cannot read a slice's Issue, so a relay
+// names what list_work_items shows, and it relays a slice again when its
+// state_since changed (M7-Q28).
 func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	path := ".omnigrex/team/dispatcher.md"
 	profile, err := agentprofile.Parse(path, repositoryFile(t, path), role.BuiltinPolicyCatalog())
@@ -110,7 +112,11 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 		"Events replace each other while you are busy",
 		"On every wake, whatever event woke you, relay each slice that `list_work_items` shows",
 		"`waiting_for_input`", "`human_handoff`", "`idle`",
-		"Skip a slice only when you already relayed that same question, stop, or wait",
+		"Skip a slice only when an earlier relay of yours, in a status comment or in a question to the author, already covered it with the same state and the same `state_since`",
+		"A slice that waits or stops a second time has a new `state_since`, so relay it again",
+		"You cannot read a slice's Issue: `get_issue` and `list_issue_comments` read only the milestone Issue",
+		"The text of a slice's question or stop reaches you only in the event of a wake that this slice's own event caused",
+		"give its state with its `state_since`, its `active_stage`, and its `handoff_cause`",
 		"When this wake also asks the author with `request_clarification`, put the relays into that question",
 		"When only the last condition fails, declare `waiting`",
 		"counting a slice that the milestone's author told you to drop as none left",
@@ -125,6 +131,13 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	dispatch := s9Stage(t, milestone, "dispatch", "agent", "dispatcher")
 	if outcome := s9Outcome(t, dispatch, "all_resolved", "done"); !strings.Contains(outcome.Description, "read a new plan revision with get_plan") {
 		t.Errorf("all_resolved description = %q, want the once-per-round rule", outcome.Description)
+	}
+	if outcome := s9Outcome(t, dispatch, "dispatched", "done"); !strings.Contains(outcome.Description, "relayed a slice's question, stop, or wait for a command") {
+		t.Errorf("dispatched description = %q, want it to count a relayed wait for a command", outcome.Description)
+	}
+	stateNotEvent := "Events replace each other while you are busy, so it may name another slice or none; list_work_items and get_plan are the state you act on."
+	if instructions := strings.Join(strings.Fields(dispatch.Instructions()), " "); !strings.Contains(instructions, stateNotEvent) {
+		t.Errorf("dispatch instructions lack %q:\n%s", stateNotEvent, instructions)
 	}
 }
 

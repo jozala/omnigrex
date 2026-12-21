@@ -55,13 +55,16 @@ const (
 // a Hook, Steps the step budget an ExhaustStepBudget ending used up,
 // Question the question identity of an Ask, and Disposition the disposition
 // of an assessment, "" for the default "changed". Output is the long Stage
-// output a Finish declares with its outcome, "" for none (M6-Q5). Tool and
+// output a Finish declares with its outcome, "" for none (M6-Q5), and
+// Compose, when set, returns the Finish's outcome, summary, and output when
+// it runs, for a declaration built from what the Turn read. Tool and
 // Arguments are the tool call of an Invoke.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
 	Question, Disposition         string
 	Output                        string
+	Compose                       func() (outcome, summary, output string)
 	Action                        func(context.Context) error
 	Steps                         uint32
 	Tool                          string
@@ -170,6 +173,13 @@ func Finish(outcome, summary string) Intent {
 // long Stage output of complete_stage (M6-Q5).
 func FinishWithOutput(outcome, summary, output string) Intent {
 	return Intent{Kind: KindFinish, Outcome: outcome, Summary: summary, Output: output}
+}
+
+// FinishComposed is FinishWithOutput whose outcome, summary, and output
+// compose returns when the Finish runs, such as a relay of what an earlier
+// read of the Turn returned.
+func FinishComposed(compose func() (outcome, summary, output string)) Intent {
+	return Intent{Kind: KindFinish, Compose: compose}
 }
 
 // Hang is an agent that never answers. The prompt ends at once with ErrHung,
