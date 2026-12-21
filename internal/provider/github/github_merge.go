@@ -80,8 +80,9 @@ func init() {
 		// The merge of a Change Proposal into the default branch closes the
 		// Issue that its body references, which must not cancel the Attempt
 		// whose merged outcome is still running its actions (M7-Q25).
-		ClosingOutcomes: []string{mergeOutcomeMerged},
-		Deadline:        func(stage definition.Stage) time.Duration { return Merge(stage).Deadline },
+		ClosingOutcomes:  []string{mergeOutcomeMerged},
+		UsesApprovedHead: true,
+		Deadline:         func(stage definition.Stage) time.Duration { return Merge(stage).Deadline },
 		Configure: func(members map[string]any) (any, error) {
 			deadline, err := time.ParseDuration(members["deadline"].(string))
 			if err != nil {

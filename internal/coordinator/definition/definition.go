@@ -595,6 +595,12 @@ func (stage Stage) Closes(outcome string) bool {
 	return slices.Contains(stageKinds[stage.kind].closingOutcomes, outcome)
 }
 
+// UsesApprovedHead reports an evaluated Stage whose evaluation needs the
+// Change Proposal head that the Work Item's latest review_approved
+// declaration verified (integration.EvaluationRequest.Approved), such as a
+// github_merge Stage (M7-Q26).
+func (stage Stage) UsesApprovedHead() bool { return stageKinds[stage.kind].usesApprovedHead }
+
 // Deadline is the deadline of an evaluated Stage's activation from its
 // start, and 0 for an agent Stage.
 func (stage Stage) Deadline() time.Duration {

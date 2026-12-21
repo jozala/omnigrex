@@ -325,6 +325,9 @@ type Server struct {
 	// blockedOverBehind makes a behind head on a branch of upToDate read
 	// as blocked (ReportBlockedOverBehind).
 	blockedOverBehind bool
+	// referencesStayOpen makes App merges close no referenced Issue
+	// (KeepReferencedIssuesOpen).
+	referencesStayOpen bool
 	// mergeability is the mergeable state a scenario set for an open Pull
 	// Request by number, for the head it was set on.
 	mergeability map[int]mergeability

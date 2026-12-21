@@ -68,16 +68,12 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	if err != nil {
 		return evaluation.wait("the credential of the Developer App", err)
 	}
-	issue, err := provider.config.GitHub.GetIssue(ctx, credential, target.Owner, target.Name, int(subject.Issue.Number))
-	if err == nil && issue.ID != subject.Issue.ID {
-		err = fmt.Errorf("issue #%d is no longer the Issue %d", subject.Issue.Number, subject.Issue.ID)
-	}
+	evaluation.closed, err = provider.issueClosed(ctx, credential, subject)
 	if err != nil {
 		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
 	}
-	evaluation.closed = issue.State != "open"
-	decided := provider.merge(ctx, evaluation, target, credential)
-	if !evaluation.closed {
+	decided := provider.merge(ctx, evaluation, subject, credential)
+	if !evaluation.closed && !decided.SubjectClosed {
 		return decided
 	}
 	// The closed Issue ends the Work Item (Evaluation.SubjectClosed): after
@@ -93,11 +89,23 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
 }
 
+// issueClosed reads whether the Issue of subject is closed.
+func (provider *Integration) issueClosed(ctx context.Context, credential string, subject Subject) (bool, error) {
+	target := subject.Repository
+	issue, err := provider.config.GitHub.GetIssue(ctx, credential, target.Owner, target.Name, int(subject.Issue.Number))
+	if err == nil && issue.ID != subject.Issue.ID {
+		err = fmt.Errorf("issue #%d is no longer the Issue %d", subject.Issue.Number, subject.Issue.ID)
+	}
+	return issue.State != "open", err
+}
+
 // merge is the evaluation of evaluateMerge once it read the Issue. For a
 // closed Issue, it merges nothing: it decides merged only for a Pull
 // Request already merged at the approved head, deleting its head branch.
-func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, target Repository, credential string) integration.Evaluation {
-	request, stage := evaluation.request, evaluation.stage
+// It reads the Issue again right before it merges, and merges nothing for
+// an Issue that closed since (Evaluation.SubjectClosed).
+func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, subject Subject, credential string) integration.Evaluation {
+	request, stage, target := evaluation.request, evaluation.stage, subject.Repository
 	if request.Approved == "" {
 		return evaluation.handOff(repository.HandoffMergeRefused,
 			fmt.Sprintf("The Work Item has no review_approved declaration that a later review declaration did not supersede, so the Stage %s has no approved head to merge.", stage.Name()))
@@ -127,7 +135,7 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	unmerged := *pullRequest
 	unmerged.Merged, unmerged.State = false, "open"
 	if pullRequest.Merged && head == approved && changedProposal(association, unmerged) == "" {
-		return provider.deleteMerged(ctx, evaluation.at(approved), credential, target, association)
+		return provider.deleteMerged(ctx, evaluation.at(approved), credential, target, association, false)
 	}
 	if changed := changedProposal(association, *pullRequest); changed != "" {
 		return evaluation.handOff(repository.HandoffChangeProposalChanged, changed)
@@ -154,11 +162,20 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 			return evaluation.decide(mergeOutcomeConflicted, behindSummary(number, approved, association))
 		}
 	}
+	closed, err := provider.issueClosed(ctx, credential, subject)
+	if err != nil {
+		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
+	}
+	if closed {
+		ended := evaluation.base()
+		ended.SubjectClosed = true
+		return ended
+	}
 	method := Merge(stage).Method
 	if _, err := github.MergePullRequest(ctx, credential, target.Owner, target.Name, int(association.Number), approved, method); err != nil {
 		return evaluation.refused(number, association, err)
 	}
-	return provider.deleteMerged(ctx, evaluation, credential, target, association)
+	return provider.deleteMerged(ctx, evaluation, credential, target, association, true)
 }
 
 // deleteMerged deletes the head branch of the merged Change Proposal and
@@ -166,18 +183,22 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 // which finds the Pull Request merged and deletes the branch again; once the
 // deadline has passed, or for a deletion that GitHub refused, merged is
 // decided with the branch kept, which its summary says.
-func (provider *Integration) deleteMerged(ctx context.Context, evaluation mergeEvaluation, credential string, target Repository, association PullRequest) integration.Evaluation {
+func (provider *Integration) deleteMerged(ctx context.Context, evaluation mergeEvaluation, credential string, target Repository, association PullRequest, merged bool) integration.Evaluation {
 	branch := Sanitize(association.HeadRef)
-	summary := fmt.Sprintf("Merged Pull Request #%d at %s into %s by %s and deleted its head branch %s.",
-		association.Number, evaluation.head, Sanitize(association.BaseRef), Merge(evaluation.stage).Method, branch)
+	// A Pull Request found merged, by a human or by a merge whose result
+	// an earlier poll lost, was merged by a method that is not known here.
+	what := fmt.Sprintf("Pull Request #%d was merged at %s into %s", association.Number, evaluation.head, Sanitize(association.BaseRef))
+	if merged {
+		what = fmt.Sprintf("Merged Pull Request #%d at %s into %s by %s", association.Number, evaluation.head, Sanitize(association.BaseRef), Merge(evaluation.stage).Method)
+	}
+	summary := fmt.Sprintf("%s and its head branch %s was deleted.", what, branch)
 	err := provider.config.GitHub.DeleteBranch(ctx, credential, target.Owner, target.Name, association.HeadRef)
 	switch {
 	case err == nil || githubapi.BranchMissing(err):
 	case retryable(err) && evaluation.request.Now().Before(evaluation.request.Deadline):
 		return evaluation.wait("", fmt.Errorf("delete the head branch %s: %w", branch, err))
 	default:
-		summary = fmt.Sprintf("Merged Pull Request #%d at %s into %s by %s; its head branch %s could not be deleted.",
-			association.Number, evaluation.head, Sanitize(association.BaseRef), Merge(evaluation.stage).Method, branch)
+		summary = fmt.Sprintf("%s; its head branch %s could not be deleted.", what, branch)
 		decided := evaluation.decide(mergeOutcomeMerged, summary)
 		decided.Warning = fmt.Sprintf("GitHub refused to delete the head branch %s of the merged Pull Request #%d: %v", branch, association.Number, err)
 		return decided

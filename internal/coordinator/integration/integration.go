@@ -470,7 +470,8 @@ type EvaluationRequest struct {
 	// review_approved declaration verified, in any of its Attempts, or ""
 	// when it has none or a later review declaration of another kind, such
 	// as review_changes_requested, superseded it: the head a github_merge
-	// Stage merges (M7-Q26).
+	// Stage merges (M7-Q26). It is "" for a Stage that does not use it
+	// (definition.Stage.UsesApprovedHead).
 	Approved string
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,

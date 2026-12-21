@@ -109,6 +109,16 @@ func (server *Server) merge(actor *account, target *item, closesReferences bool)
 	return merged
 }
 
+// KeepReferencedIssuesOpen makes a merge through the REST API close no
+// Issue that the Pull Request's body references, as GitHub closes none for
+// a merge into a base other than the default branch, so a scenario can
+// exercise what follows a merge whose Issue stays open.
+func (server *Server) KeepReferencedIssuesOpen() {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.referencesStayOpen = true
+}
+
 // closingKeyword is a reference of a Pull Request body to an Issue of the
 // same repository that the Pull Request closes when it merges into the
 // default branch, as GitHub's closing keywords are.
@@ -197,7 +207,7 @@ func (server *Server) mergeAsApp(call *request, target *item) (int, any, *apiErr
 	case state == "behind" && server.upToDate[target.pull.baseRef]:
 		return 0, nil, failure(http.StatusMethodNotAllowed, "Head branch is out of date. Review and try the merge again.")
 	}
-	merged := server.merge(call.actor, target, true)
+	merged := server.merge(call.actor, target, !server.referencesStayOpen)
 	call.details = map[string]string{"sha": input.SHA, "merge_method": input.MergeMethod}
 	return ok(map[string]any{"sha": merged, "merged": true, "message": "Pull Request successfully merged"})
 }

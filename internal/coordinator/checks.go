@@ -43,7 +43,7 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 			request.Unread = integration.UnreadDefinitionSnapshot
 			return fmt.Errorf("read the Definition snapshot of the Attempt: %w", err)
 		}
-		approved, err := coordinator.approvedHead(ctx, item)
+		approved, err := coordinator.approvedFor(ctx, item, restored, claimed.Stage)
 		if err != nil {
 			request.Unread = integration.UnreadDefinitionSnapshot
 			return err
@@ -119,7 +119,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			return err
 		}
 		if request.Unread != 0 {
-			approved, err := coordinator.approvedHead(ctx, item)
+			approved, err := coordinator.approvedFor(ctx, item, restored, activation.Stage)
 			if err != nil {
 				return err
 			}
@@ -195,6 +195,17 @@ func (coordinator *Coordinator) logDecided(ctx context.Context, workItem string,
 		coordinator.config.Logger.WarnContext(ctx, "the coordinator decided an evaluated Stage but left something undone",
 			"work_item", workItem, "attempt", attempt, "activation", activation.ID, "stage", activation.Stage, "warning", evaluation.Warning)
 	}
+}
+
+// approvedFor is the approved head (approvedHead) for an evaluation of the
+// Stage of the snapshot, "" for a Stage that does not use it
+// (definition.Stage.UsesApprovedHead), such as github_checks, whose polls so
+// never read earlier Attempts' snapshots.
+func (coordinator *Coordinator) approvedFor(ctx context.Context, item repository.WorkItem, snapshot definition.Definition, stage string) (string, error) {
+	if evaluated, found := snapshot.Stage(stage); !found || !evaluated.UsesApprovedHead() {
+		return "", nil
+	}
+	return coordinator.approvedHead(ctx, item)
 }
 
 // approvedHead is the Change Proposal head that the Work Item's latest

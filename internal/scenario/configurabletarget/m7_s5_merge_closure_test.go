@@ -206,3 +206,85 @@ func TestMergeStageIsCancelledWhenAHumanClosesTheIssue(t *testing.T) {
 		wantNotMerged(t, run)
 	})
 }
+
+// A merge whose response GitHub lost, on a Pull Request whose merge closes
+// no Issue, waits for the next poll, which finds the Change Proposal merged
+// at the approved head, deletes its head branch, and decides merged without
+// merging again; the Issue stays open.
+func TestMergeStageCompletesALostMergeWhoseIssueStaysOpen(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		run.GitHub().KeepReferencedIssuesOpen()
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+		scriptProposal(run)
+		approved := approveWith(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s after the lost response, want the Attempt ACTIVE until the next poll", described(attempts))
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		wantMergedAt(t, run, *approved)
+		if got := merges(run); len(got) != 1 {
+			t.Errorf("merge calls = %+v, want exactly one", got)
+		}
+		attempt := wantCompleted(t, run, read)
+		merge := activationsOf(attempt, "merge")
+		if len(merge) != 1 || merge[0].Outcome != "merged" || !strings.Contains(merge[0].OutcomeSummary, "was merged at") {
+			t.Errorf("merge activations = %+v, want merged with a summary that does not claim the merge method", merge)
+		}
+		if item := mustRead(t, read); item.Closed || issueState(run) != "open" {
+			t.Errorf("Work Item closed %t, Issue %s, want both open", item.Closed, issueState(run))
+		}
+	})
+}
+
+// An Issue that closes after the merge Stage read it open, before it
+// merges, is read again right before the merge: nothing merges, and the
+// closure cancels the Attempt.
+func TestMergeStageMergesNothingForAnIssueClosedJustBeforeTheMerge(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := mergeRun(t, target)
+		scriptProposal(run)
+		approveWith(run, setMergeability(run, "unknown"))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		var closeErr error
+		issuePath := "/repos/acme/widgets/issues/1"
+		run.GitHub().BeforeCall(http.MethodGet, issuePath, func() {
+			run.GitHub().BeforeCall(http.MethodGet, issuePath, func() { closeErr = run.GitHub().CloseIssue(maintainer, issue) })
+		})
+		if err := run.GitHub().SetMergeability(pullRequest, "clean"); err != nil {
+			t.Fatal(err)
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if issueState(run) != "closed" {
+			t.Fatalf("Issue is %s, want the hook to have closed it", issueState(run))
+		}
+		wantNotMerged(t, run)
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptCancelled {
+			t.Errorf("Attempts = %s, want the one Attempt CANCELLED by the closure", described(attempts))
+		}
+	})
+}
+
+// issueState is the state of the Work Item's Issue on GitHub.
+func issueState(run *scenario.Run) string {
+	for _, issue := range run.GitHub().Projection().Issues {
+		if issue.Number == workItem {
+			return issue.State
+		}
+	}
+	return ""
+}
