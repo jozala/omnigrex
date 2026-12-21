@@ -175,7 +175,7 @@ Do not copy an existing ADR into a second record.
 
 - [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
 
-- [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20.
+- [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20; amended 2026-12-21 to build on and merge only heads the Stage pushed.
 
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
 

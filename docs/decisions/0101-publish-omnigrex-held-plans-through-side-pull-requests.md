@@ -16,8 +16,7 @@ A `repository_publish` Stage kind writes an Omnigrex-held plan, the Work Item's 
 It pushes to its own branch and opens a Side Pull Request with its own marker, which is never the Change Proposal: CI gates, review and push triggers, `github_merge`, and the merged Change Proposal rule ignore it.
 With `merge` configured, it waits for the required checks and merges only the head it pushed, which on a branch that requires approving reviews needs the Developer App's bypass of [decision 0099](0099-merge-change-proposals-through-a-github-merge-stage.md); without it, a human merges.
 The revision it publishes becomes the Work Item's current plan for pins and `get_plan`.
-Any failure hands off with its cause, and a repeated activation adds a commit to its open Side Pull Request, only while that holds nothing the Stage did not push, or opens a new one.
-The Stage never builds on or merges a commit it did not push, so a human recovers a Side Pull Request it cannot merge by closing it and resuming, which publishes the plan anew from the default branch, or by merging it.
+Any failure hands off with its cause, and a repeated activation adds a commit to its open Side Pull Request or opens a new one (scope amended below).
 A plan reaches `main` only through a Pull Request.
 
 ## Rationale
@@ -27,6 +26,14 @@ A direct push to `main` would need branch-protection bypass and skip CI.
 
 ## Consequences
 Omnigrex owns a second kind of Pull Request, which no Stage repairs; a failing one waits for a human.
+
+## Amendments
+2026-12-21: review of the first implementation (M7 slice S7) found that a resumed Stage built on and merged commits that a human had pushed to its Side Pull Request, against "merges only the head it pushed" (M7-Q54) and "a Side Pull Request carries only Omnigrex-held text" (M7-Q74).
+The orchestrator decided during S7 delivery, following those clauses, that the Stage builds on, waits for, and merges only a head that an activation of the Stage recorded, in any Attempt whose Definition makes it a publishing Stage.
+The one head it accepts without a record is its own write whose response GitHub lost: one commit, on a single parent that the Stage recorded or that the default branch holds, which adds or modifies only the plan's file, with the plan as its content.
+Commit authorship decides nothing, since whoever creates a commit asserts its author.
+Every other head hands off with `PUBLISH_REFUSED`, so a human recovers by closing the Side Pull Request and resuming, which publishes the plan anew from the default branch, or by merging it and then resuming, which finds the plan on the default branch and ends `published`.
+GitHub's "Update branch" merge commit is refused too, which the same recovery covers.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md).
