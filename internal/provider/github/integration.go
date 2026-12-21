@@ -69,10 +69,13 @@ type Reader interface {
 	ListPullRequestReviewComments(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) ([]githubapi.ReviewComment, error)
 }
 
-// CIObserver reads the CI of a Change Proposal's head (Q10).
+// CIObserver reads the CI of a Change Proposal's head (Q10) or of the
+// default branch's head (M7-Q66), whose check suites a checks: all
+// selection waits for (M7-Q75).
 type CIObserver interface {
 	DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory
 	ObserveCI(ctx context.Context, credential, owner, repository, head string, repositoryID int64) githubapi.CIObservation
+	GetCheckSuites(ctx context.Context, credential, owner, repository, head string) ([]githubapi.CheckSuite, error)
 	VerifyCITarget(ctx context.Context, credential, owner, repository string, repositoryID, pullRequestID int64, number int, head, headRef, baseRef string) githubapi.CITargetMapping
 }
 

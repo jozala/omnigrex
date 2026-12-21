@@ -376,7 +376,7 @@ On a new Agent Participant, that Turn's prompt also names the Change Proposal th
 
 ## CI gate (`github_checks` Stages)
 
-A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal.
+A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal, or, with `on: default_branch`, on the checks of the default branch's head, as described in [Checks on the default branch](#checks-on-the-default-branch).
 It runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status` indicator, and admits no Turn.
 
 ```yaml
@@ -399,16 +399,17 @@ ci:
 
 | Member | Contract |
 | --- | --- |
-| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read once per activation at the first poll that reads them all, or a non-empty list of unique selectors |
+| `on` | Optional `default_branch`: the Stage evaluates the checks of the default branch's head instead of the Change Proposal's |
+| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read once per activation at the first poll that reads them all; `all`, only with `on: default_branch`, every check of the default branch's head; or a non-empty list of unique selectors |
 | `checks[].name` | A check run name or commit status context of at most 256 characters, on one line and without leading or trailing white space |
 | `checks[].source` | Optional `check` or `status`; without it, both a check run and a commit status of the name count |
 | `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run; a selector with it matches check runs only, because a commit status has no App, so it cannot have `source: status` |
-| `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, such as `60m` or `1h30m` |
-| `registration_grace` | Optional, only with `checks: required`: how long the Stage waits for the required checks of a base branch that requires none to appear before it passes, a positive duration of whole seconds shorter than `deadline`, such as `3m`; one minute without it |
+| `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, or to `6h` with `on: default_branch`, such as `60m` or `1h30m` |
+| `registration_grace` | Optional, only with `checks: required` or `checks: all`: how long the Stage waits for the required checks of a branch that requires none, or for any check of a head that has none, to appear before it passes, a positive duration of whole seconds shorter than `deadline`, such as `3m`; one minute without it |
 | `outcomes` | `passed` and `failed`, and optionally `timed_out`, each with optional `actions` and `ends_attempt` and no `kind` |
 
 A `github_checks` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
-Every trigger of the Stage must carry a Change Proposal head, so `workflow.started` and the events of hooks cannot activate it.
+Without `on`, every trigger of the Stage must carry a Change Proposal head, so `workflow.started` and the events of hooks cannot activate it.
 The Stage has no activation budget, and only the events of agent Stages may activate it, so the budgets of the agent Stages that re-trigger it, such as a CI repair Stage, bound the loop.
 Budgets are per Attempt: a passing CI run does not reset the budget of a repair Stage.
 
@@ -430,8 +431,47 @@ A GitHub read that fails, such as a server error, only delays the decision to a 
 When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
 When a read was unavailable at the deadline, the summary of `timed_out` or the handoff detail names it instead of reporting checks that did not finish.
 
-The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
+Without `on`, the events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
 Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks, each counted once even when it failed on the head and on the test merge, with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
+
+### Checks on the default branch
+
+With `on: default_branch`, the Stage evaluates the checks of the default branch's head instead of the Change Proposal's, so a Work Item without a Change Proposal, such as a milestone whose slices have merged, can wait for the CI that runs only on a push to the default branch.
+
+```yaml
+main_checks:
+  kind: github_checks
+  on: default_branch
+  checks: all
+  deadline: 4h
+  triggers:
+    - omnigrex_event: work.resolved
+  outcomes:
+    passed:
+      actions:
+        - omnigrex_event: main.passed
+    failed:
+      actions:
+        - omnigrex_event: main.failed
+    timed_out:
+      actions:
+        - omnigrex_event: main.timed_out
+```
+
+The Stage evaluates the default branch's head that its first poll reads, which is due when its activation starts; a commit that lands on the default branch afterwards does not count, and a read of the head that fails is retried at the next poll.
+Its triggers need carry no Change Proposal head, so the event of an agent outcome of kind `done` may activate it; as for every `github_checks` Stage, only the events of agent Stages may.
+Its outcomes verify no Change Proposal head, so a Stage they activate may take the `event` input, but not a required `change_proposal` input; the summary in the event input names the default branch's head that the Stage evaluated.
+Its `deadline` may reach `6h`, since the default branch may run deployment checks that take longer than a Pull Request's.
+`checks: required` selects the checks that the default branch requires, and a list of selectors works as for a Change Proposal; both read the head's own check runs and commit statuses, as there is no test merge.
+
+`checks: all` waits until every check suite on the head has completed, every latest check run of a name and App has completed, and no latest commit status of a context is pending, and only then decides.
+It passes when every latest check run concluded `success`, `neutral`, or `skipped`, as GitHub's branch protection counts them, and every latest commit status is `success`; otherwise it fails, so a failure is never decided while a suite is still running.
+A GitHub Actions check suite is one workflow run, and it stays in progress until the jobs that wait on others through `needs:` have run, even while every check run it has so far succeeded.
+A completed check suite whose conclusion is not `success`, `neutral`, or `skipped`, without a failed check run of its own, such as a workflow that never started, also fails the Stage.
+The summary of `failed` names the failed check runs, commit statuses, and check suites; the summary of `timed_out` names the unfinished check runs and pending commit statuses, and each unfinished check suite without an unfinished check run by its App and ID, since GitHub reports no workflow name on a check suite.
+A head without any check suite, check run, or commit status passes only once the registration grace has passed since the activation started, because GitHub creates the check suites of a commit shortly after it is pushed.
+Every check suite on the head counts, whichever App it belongs to: GitHub may create an empty suite that stays `queued` for an installed App that never reports a check run on the commit, and such a suite keeps the Stage waiting until its deadline, whose `timed_out` summary names it.
+Use `checks: all` on a repository whose default-branch commits receive check suites only from Apps that complete them, such as GitHub Actions, or select the checks explicitly instead.
 
 ## Merge Stage (`github_merge` Stages)
 

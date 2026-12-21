@@ -1429,6 +1429,12 @@ func (g *workflowQualificationGitHub) ObserveCI(_ context.Context, token, _, _, 
 	return githubapi.CIObservation{Availability: githubapi.CIAvailable, RepositoryID: repo, HeadSHA: head, Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: state, TargetURL: "https://ci.example.test/build/1"}}}
 }
 
+// GetCheckSuites is read only by a github_checks Stage on the default
+// branch with checks: all, which the qualification Workflow has none of.
+func (*workflowQualificationGitHub) GetCheckSuites(context.Context, string, string, string, string) ([]githubapi.CheckSuite, error) {
+	return nil, errors.New("unexpected check suite read")
+}
+
 // setCI sets the state of the build status that ObserveCI reports.
 func (g *workflowQualificationGitHub) setCI(state string) {
 	g.mutex.Lock()

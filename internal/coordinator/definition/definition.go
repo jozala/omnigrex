@@ -480,7 +480,7 @@ func (definition Definition) emitters() map[string][]emitter {
 			emitters[event] = append(emitters[event], emitter{stage: stageName, budgeted: kind.budgeted})
 		}
 		for _, outcome := range stage.Outcomes() {
-			verifiesHead := kind.outcomesVerifyHead || outcomeKinds[outcome.Kind].verifiesHead
+			verifiesHead := stage.OutcomesVerifyHead() || outcomeKinds[outcome.Kind].verifiesHead
 			for _, event := range emittedEvents(stage.actions[outcome.Name]) {
 				emitters[event] = append(emitters[event], emitter{stage: stageName, outcome: outcome.Name, budgeted: kind.budgeted, verifiesHead: verifiesHead})
 			}
@@ -501,7 +501,11 @@ func (definition Definition) emitters() map[string][]emitter {
 // activates the Stage without it (decided 2026-12-10).
 func (definition Definition) validateInputs(stage Stage, emitters map[string][]emitter) error {
 	inputs := slices.Clone(stage.inputs)
-	for _, source := range stageKinds[stage.kind].triggerInputs {
+	var triggerInputs []string
+	if kind := stageKinds[stage.kind]; kind.triggerInputs != nil {
+		triggerInputs = kind.triggerInputs(stage)
+	}
+	for _, source := range triggerInputs {
 		if !slices.ContainsFunc(inputs, func(input Input) bool { return input.Source == source }) {
 			inputs = append(inputs, Input{Source: source})
 		}
@@ -620,6 +624,19 @@ func (stage Stage) Evaluated() bool { return stageKinds[stage.kind].evaluated }
 // outcome does not cancel the Attempt.
 func (stage Stage) Closes(outcome string) bool {
 	return slices.Contains(stageKinds[stage.kind].closingOutcomes, outcome)
+}
+
+// OutcomesVerifyHead reports a Stage whose outcomes always verify the
+// Change Proposal head they decided on, whatever their outcome kind, so the
+// events their actions emit provide the change_proposal input (Q17). An
+// evaluated Stage that reports it evaluates the Work Item's Change Proposal
+// at a head, such as a github_checks Stage without on (Q10); one that does
+// not evaluates no Change Proposal, such as a github_checks Stage with on:
+// default_branch, which a trigger without a Change Proposal head may start
+// (M7-Q66).
+func (stage Stage) OutcomesVerifyHead() bool {
+	kind := stageKinds[stage.kind]
+	return kind.outcomesVerifyHead != nil && kind.outcomesVerifyHead(stage)
 }
 
 // UsesApprovedHead reports an evaluated Stage whose evaluation needs the

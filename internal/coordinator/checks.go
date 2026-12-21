@@ -150,10 +150,18 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if !defined {
 				return fmt.Errorf("the provider decided the outcome %s, which the Stage %s does not define", evaluation.Outcome, stage.Name())
 			}
-			activation.Outcome, activation.OutcomeHead = outcome.Name, checks.Head
+			// The outcome of a Stage that evaluates no Change Proposal, such
+			// as a github_checks Stage on the default branch, verifies no
+			// Change Proposal head, so its events carry none; its summary
+			// names the head it evaluated (M7-Q66).
+			verified := ""
+			if stage.OutcomesVerifyHead() {
+				verified = checks.Head
+			}
+			activation.Outcome, activation.OutcomeHead = outcome.Name, verified
 			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
-			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: checks.Head, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
+			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: verified, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
 		if evaluation.SubjectClosed {
 			if _, err := coordinator.close(ctx, &item, false); err != nil {

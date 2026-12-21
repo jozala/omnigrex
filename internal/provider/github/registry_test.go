@@ -44,6 +44,11 @@ package github_test
 // registers the github_merge Stage kind, and the schema golden gains its
 // Stage alternative only.
 //
+// M7 S10 (M7 plan section 3.14, M7-Q66, Q75, Q76): the github_checks Stage
+// gains the member on, the selection all, and the descriptions that name
+// them, so the schema golden gains those in its github_checks alternative
+// only.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.

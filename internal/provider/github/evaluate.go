@@ -59,6 +59,9 @@ type checksRead struct {
 // waiting for the next poll, and names what it could not read for a
 // timeout.
 //
+// A Stage on the default branch reads the checks of the default branch's
+// head instead (readDefaultBranchChecks, M7-Q66).
+//
 // A decided evaluation decides its Stage's outcome, with a bounded,
 // sanitized summary of the checks (Q17, Q18). A deadline that passes
 // decides timed_out, or, when the Stage defines none, hands the Attempt off
@@ -76,9 +79,14 @@ func (provider *Integration) Evaluate(ctx context.Context, request integration.E
 	if request.Unread != 0 {
 		return decide(stage, request, unread(request, unreadRead(request.Unread)), request.State)
 	}
-	read, failure := provider.readChecks(ctx, request, stage)
+	read, failure := checksRead{}, error(nil)
+	if OnDefaultBranch(stage) {
+		read, failure = provider.readDefaultBranchChecks(ctx, request, stage)
+	} else {
+		read, failure = provider.readChecks(ctx, request, stage)
+	}
 	state := request.State
-	if failure == nil && read.headRead {
+	if failure == nil && read.handoff == nil {
 		state, failure = json.Marshal(read.state)
 	}
 	if failure != nil {
@@ -203,6 +211,70 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 	return read, nil
 }
 
+// readDefaultBranchChecks reads the checks of the default branch's head for
+// the activation of stage, a Stage on the default branch (M7-Q66): the head
+// that its first successful read of the default branch found once the
+// activation had started, which the evaluation keeps whatever lands on the
+// default branch later, so it needs no Change Proposal. A required selection
+// reads the checks that the default branch requires, frozen as for a Change
+// Proposal, and a checks: all selection also reads the head's check suites
+// (EvaluateAll, M7-Q75). There is no test merge, so the head's own checks
+// alone decide. The head is no Change Proposal's, so the read never reports
+// one (checksRead.headRead), and a read that fails before the head is known
+// leaves it unread. A read that fails is an unavailableRead naming it.
+func (provider *Integration) readDefaultBranchChecks(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) (checksRead, error) {
+	read := checksRead{head: request.Head, started: request.Started}
+	subject, err := DecodeSubject(request.WorkItem.Subject)
+	if err != nil {
+		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The Subject of the Work Item is not a GitHub Issue."}
+		return read, nil
+	}
+	state, err := DecodeChecksState(request.State)
+	if err != nil {
+		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The checks state of the activation is not the GitHub provider's."}
+		return read, nil
+	}
+	target, github := subject.Repository, provider.config.GitHub
+	credential, err := provider.credential(ctx, target)
+	if err != nil {
+		return checksRead{}, unavailableRead{read: "the credential of the Developer App", err: err}
+	}
+	if read.head == "" {
+		branch, err := github.ResolveDefaultBranch(ctx, credential, target.Owner, target.Name)
+		if err != nil {
+			return checksRead{}, unavailableRead{read: "the head of the default branch", err: err}
+		}
+		read.head, state.Branch = branch.CommitSHA, branch.Name
+	}
+	selection := Checks(stage)
+	evidence := Evidence{Mapping: githubapi.CITargetMapping{RepositoryID: target.ID, ReviewedHead: read.head, State: "head_only"}}
+	if selection.Required {
+		if state.RequiredFrozen {
+			evidence.Inventory = frozenInventory(state.Required)
+		} else {
+			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, state.Branch)
+			if inventory := evidence.Inventory; inventory.Availability == githubapi.CIAvailable && len(inventory.Failures) == 0 && len(inventory.Unresolved) == 0 {
+				state.RequiredFrozen, state.Required = true, requiredChecks(inventory)
+			}
+		}
+	}
+	observed := github.ObserveCI(ctx, credential, target.Owner, target.Name, read.head, target.ID)
+	evidence.Observations = []githubapi.CIObservation{observed}
+	window := Window{Started: read.started, Deadline: request.Deadline, Grace: Grace(stage)}
+	read.state = state
+	read.unavailable = unavailableEvidence(selection, state.Branch, evidence)
+	if !selection.All {
+		read.evaluation = Evaluate(selection, evidence, window, request.Now())
+		return read, nil
+	}
+	suites, err := github.GetCheckSuites(ctx, credential, target.Owner, target.Name, read.head)
+	if err != nil {
+		read.unavailable = append(read.unavailable, "the check suites of "+Sanitize(read.head))
+	}
+	read.evaluation = EvaluateAll(observed, suites, err == nil, window, request.Now())
+	return read, nil
+}
+
 // unavailableRead is a read of the checks that failed: read names what
 // could not be read.
 type unavailableRead struct {
@@ -240,7 +312,7 @@ func unreadRead(reason integration.Unread) string {
 // mapping, and the check runs or commit statuses of a commit, only of a
 // source that the selection reads.
 func unavailableEvidence(selection CheckSelection, baseRef string, evidence Evidence) []string {
-	read := map[string]bool{"repository": true, "checks": selection.Required, "statuses": selection.Required}
+	read := map[string]bool{"repository": true, "checks": selection.Required || selection.All, "statuses": selection.Required || selection.All}
 	for _, selector := range selection.Checks {
 		switch SelectedSource(selector) {
 		case CheckSourceRun:
@@ -337,21 +409,37 @@ func restartedAt(now, deadline time.Time) time.Time {
 // text, never parsed as a command or trigger (Q18). A failure lists the
 // failing selected checks only, each value sanitized, as many whole entries
 // as the bound allows, never cutting a link, and says how many failing
-// checks it omitted; a pass names no check.
+// checks it omitted; a pass names no check. A timeout of every check of the
+// default branch's head names what was unfinished (M7-Q76). A summary of a
+// Stage on the default branch names the default branch's head it evaluated
+// (M7-Q66).
 func checksSummary(stage definition.Stage, head string, read checksRead) string {
 	evaluation := read.evaluation
+	if OnDefaultBranch(stage) {
+		head = "the default branch's head " + head
+		if read.head == "" {
+			head = "the default branch, whose head could not be read"
+		}
+	}
 	switch evaluation.Verdict {
 	case Passed:
-		if evaluation.AllSuccessful {
+		switch {
+		case evaluation.AllSuccessful:
 			return fmt.Sprintf("Every selected check succeeded on %s.", head)
+		case Checks(stage).All:
+			return fmt.Sprintf("Every check passed on %s, some as neutral or skipped, or it has none.", head)
 		}
 		return fmt.Sprintf("The selected checks passed on %s, some as neutral or skipped, or the base branch requires none.", head)
 	case TimedOut:
+		unfinished := ""
+		if len(evaluation.Unfinished) > 0 {
+			unfinished = " Unfinished: " + strings.Join(evaluation.Unfinished, ", ") + "."
+		}
 		if len(read.unavailable) > 0 {
-			return bounded(fmt.Sprintf("The selected checks could not be read within %s on %s: %s.", stage.Deadline(), head, unavailableReads(read.unavailable)),
+			return bounded(fmt.Sprintf("The selected checks could not be read within %s on %s: %s.%s", stage.Deadline(), head, unavailableReads(read.unavailable), unfinished),
 				definition.MaxSummaryLength)
 		}
-		return fmt.Sprintf("The selected checks did not finish within %s on %s.", stage.Deadline(), head)
+		return bounded(fmt.Sprintf("The selected checks did not finish within %s on %s.%s", stage.Deadline(), head, unfinished), definition.MaxSummaryLength)
 	}
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "Selected checks failed on %s.", head)
