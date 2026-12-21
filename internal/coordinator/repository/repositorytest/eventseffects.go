@@ -107,6 +107,7 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 	runEventAndEffectInvariants(t, binding)
 	runDueEffects(t, binding)
 	runDueEffectsAfterAnIgnoredFailure(t, binding)
+	runDueEffectsInRecordingOrder(t, binding)
 	t.Run("SaveStoresTheOptionsOfAnEffect", func(t *testing.T) {
 		repositories := open(t)
 		item := withEventsAndEffects(repositories, t, create(t, repositories, "work-item-1"))
@@ -386,7 +387,10 @@ func runDueEffects(t *testing.T, binding Binding) {
 			t.Errorf("DueEffects() three hours earlier = (%q, %v), want only the effect without NotBefore", got, err)
 		}
 	})
-	t.Run("DueEffectsTiesByWorkItemID", func(t *testing.T) {
+	// M7 slice S2 (M7-Q20): a tie of due times is broken by the order in
+	// which the effects were recorded, no longer by Work Item ID
+	// (runDueEffectsInRecordingOrder).
+	t.Run("DueEffectsTiesByRecordingOrder", func(t *testing.T) {
 		repositories := binding.Open(t)
 		for index, id := range []string{"work-item-c", "work-item-a", "work-item-b"} {
 			item := activeAttempt(repositories, t, createWithSubject(t, repositories, id, index+1))
@@ -396,8 +400,8 @@ func runDueEffects(t *testing.T, binding Binding) {
 			saved(t, repositories, item)
 		}
 		got, err := repositories.WorkItems.DueEffects(t.Context(), effectsEpoch, 10)
-		if err != nil || !slices.Equal(got, []string{"work-item-a", "work-item-b", "work-item-c"}) {
-			t.Errorf("DueEffects() = (%q, %v), want the Work Items of one due time by ID", got, err)
+		if err != nil || !slices.Equal(got, []string{"work-item-c", "work-item-a", "work-item-b"}) {
+			t.Errorf("DueEffects() = (%q, %v), want the Work Items of one due time in the order their effects were recorded", got, err)
 		}
 	})
 	t.Run("DueEffectsNeedsAPositiveLimit", func(t *testing.T) {

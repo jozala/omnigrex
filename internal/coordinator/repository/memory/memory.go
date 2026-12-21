@@ -5,8 +5,10 @@ package memory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +20,7 @@ import (
 
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
-	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, collaborations: map[string]*workItemCollaboration{}}
+	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, collaborations: map[string]*workItemCollaboration{}, effects: map[string][]uint64{}}
 	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}}
 }
 
@@ -30,6 +32,48 @@ type store struct {
 	collaborations map[string]*workItemCollaboration
 	// started are the links of Started Work Items, in reservation order.
 	started []repository.StartedWorkItem
+	// recorded orders every effect ever stored across the Work Items:
+	// effects[id][position] is the order in which the store first recorded
+	// the effect at position of Work Item id, which DueEffects breaks a tie
+	// of due times by, as PostgreSQL's coordinator_effects.recorded does.
+	recorded uint64
+	effects  map[string][]uint64
+}
+
+// record numbers the effects of item that the store records for the first
+// time, its new effects, since a Work Item only appends effects. Callers
+// hold the mutex.
+func (shared *store) record(item repository.WorkItem) {
+	for len(shared.effects[item.ID]) < len(item.Effects) {
+		shared.recorded++
+		shared.effects[item.ID] = append(shared.effects[item.ID], shared.recorded)
+	}
+}
+
+// recordedDue returns the earliest recording order of the next due effects
+// of item at now, one per lane, as WorkItem.NextDueEffect takes them, if
+// any is due. Callers hold the mutex.
+func (shared *store) recordedDue(item repository.WorkItem, now time.Time) (uint64, bool) {
+	due := func(index int, found bool) bool {
+		if !found {
+			return false
+		}
+		effect := item.Effects[index]
+		return effect.State == repository.EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
+	}
+	order, found := uint64(0), false
+	consider := func(index int) {
+		if recorded := shared.effects[item.ID][index]; !found || recorded < order {
+			order, found = recorded, true
+		}
+	}
+	if index, stop := item.NextStop(); due(index, stop) && !item.SubmissionInFlight(item.Effects[index], now) {
+		consider(index)
+	}
+	if index, queued := item.NextEffect(); due(index, queued) {
+		consider(index)
+	}
+	return order, found
 }
 
 // snapshotStored reports whether hash is stored. Callers hold the mutex.
@@ -76,6 +120,7 @@ func (items workItems) Create(_ context.Context, item repository.WorkItem) (repo
 	created := item.Clone()
 	created.Revision = 1
 	items.store.workItems[created.ID] = created
+	items.store.record(created)
 	return created.Clone(), nil
 }
 
@@ -128,6 +173,7 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 	saved := item.Clone()
 	saved.Revision = stored.Revision + 1
 	items.store.workItems[saved.ID] = saved
+	items.store.record(saved)
 	return saved.Clone(), nil
 }
 
@@ -138,17 +184,27 @@ func (items workItems) DueEffects(_ context.Context, now time.Time, limit int) (
 	items.store.mutex.Lock()
 	defer items.store.mutex.Unlock()
 	type due struct {
-		id string
-		at time.Time
+		id       string
+		at       time.Time
+		recorded uint64
 	}
 	var found []due
 	for id, item := range items.store.workItems {
 		if at, isDue := item.DueAt(now); isDue {
-			found = append(found, due{id: id, at: at})
+			// A Work Item without a due effect, due only for its projection
+			// or checks, follows those with one at the same time.
+			recorded, effectDue := items.store.recordedDue(item, now)
+			if !effectDue {
+				recorded = math.MaxUint64
+			}
+			found = append(found, due{id: id, at: at, recorded: recorded})
 		}
 	}
 	slices.SortFunc(found, func(left, right due) int {
 		if order := left.at.Compare(right.at); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(left.recorded, right.recorded); order != 0 {
 			return order
 		}
 		return strings.Compare(left.id, right.id)

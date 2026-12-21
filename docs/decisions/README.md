@@ -173,10 +173,10 @@ Do not copy an existing ADR into a second record.
 
 - [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, and to settle a closure of the Issue during a merge; amends 0077.
 
-- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20.
+- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
 
 - [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20.
 
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
 
-- [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amends the series target of 0062.
+- [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amended the same day for the ceiling of 2129 series after `get_plan`, and again when `list_work_items` takes the tool that ceiling reserved, so the current vocabulary reaches the ceiling and the next MCP tool needs a new budget; amends the series target of 0062.

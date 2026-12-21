@@ -85,6 +85,8 @@ func BuiltinPolicyCatalog() PolicyCatalog {
 
 // NewBuiltinPolicyCatalog validates the built-in policies against the Roles referenced by a Workflow Definition.
 func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
+	// Every Role reads its Work Item's plans and the Pinned plans it was
+	// started under through get_plan (M7-Q34).
 	builtin := map[ID]Policy{
 		Planner: {
 			Role: Planner,
@@ -93,6 +95,7 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 				"refresh_default_branch", "comment_on_issue", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
+				"get_plan",
 			},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
 			AllowFileEdits:                true, DiscardWorkspace: true, AllowHumanSessionControl: true,
@@ -104,6 +107,7 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 				"refresh_default_branch", "publish_changes", "open_pr", "comment_on_issue", "comment_on_pull_request", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
+				"get_plan",
 			},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
 			AllowFileEdits:                true,
@@ -116,20 +120,23 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 				"refresh_default_branch", "submit_review", "comment_on_issue", "comment_on_pull_request", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
+				"get_plan",
 			},
 			RequiresChangeProposal: true, RepositoryCredentialAuthority: OrchestratorAuthority,
 			ToolCredentialAuthorities: map[string]CredentialAuthority{"submit_review": ReviewerAuthority},
 			DiscardWorkspace:          true, AllowHumanSessionControl: true,
 		},
-		// The Dispatcher starts Work Items and reads and comments on its own
-		// Issue (M7-Q19); it alone holds create_work_item (M7-Q11), writes
-		// no repository content, and has no tool that resumes, answers for,
-		// or closes another Work Item (M7-Q4).
+		// The Dispatcher starts Work Items, reads the state of those it
+		// started, and reads and comments on its own Issue (M7-Q19, Q28);
+		// it alone holds create_work_item (M7-Q11), writes no repository
+		// content, and has no tool that resumes, answers for, or closes
+		// another Work Item (M7-Q4).
 		Dispatcher: {
 			Role: Dispatcher,
 			MCPTools: []string{
-				"get_issue", "list_issue_comments", "comment_on_issue", "create_work_item", "complete_stage",
+				"get_issue", "list_issue_comments", "comment_on_issue", "create_work_item", "list_work_items", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
+				"get_plan",
 			},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
 			DiscardWorkspace:              true, AllowHumanSessionControl: true,

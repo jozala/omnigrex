@@ -783,11 +783,13 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	// and the queue never waits for a stop; or when its
 	// projection job is wanted, due, and unclaimed (Q19); or when the
 	// active github_checks activation of its active Attempt is due for its
-	// next poll and unclaimed (Q10).
+	// next poll and unclaimed (Q10). Work Items due at the same time come
+	// in the order in which their next due effect was first recorded
+	// (M7-Q20), those due only for a projection or poll after them.
 	rows, err := items.store.pool.Query(ctx, `
 SELECT due.work_item_id
 FROM (
-    SELECT effect.work_item_id, effect.not_before AS due_at
+    SELECT effect.work_item_id, effect.not_before AS due_at, effect.recorded
     FROM coordinator_effects AS effect
     WHERE effect.state = 'PENDING'
       AND (effect.not_before IS NULL OR effect.not_before <= $1)
@@ -808,13 +810,13 @@ FROM (
             AND submission.state = 'PENDING' AND submission.claimed_until > $1
       ))
     UNION ALL
-    SELECT item.id, item.projection_not_before
+    SELECT item.id, item.projection_not_before, NULL::bigint
     FROM coordinator_work_items AS item
     WHERE item.projection_requested > item.projection_projected AND NOT item.projection_failed
       AND (item.projection_not_before IS NULL OR item.projection_not_before <= $1)
       AND (item.projection_claimed_until IS NULL OR item.projection_claimed_until <= $1)
     UNION ALL
-    SELECT activation.work_item_id, activation.checks_next_poll
+    SELECT activation.work_item_id, activation.checks_next_poll, NULL::bigint
     FROM coordinator_activations AS activation
     JOIN coordinator_attempts AS attempt
       ON attempt.work_item_id = activation.work_item_id AND attempt.number = activation.attempt_number
@@ -823,7 +825,7 @@ FROM (
       AND (activation.checks_claimed_until IS NULL OR activation.checks_claimed_until <= $1)
 ) AS due
 GROUP BY due.work_item_id
-ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), due.work_item_id
+ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), MIN(due.recorded) NULLS LAST, due.work_item_id
 LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)

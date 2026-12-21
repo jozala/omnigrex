@@ -44,16 +44,16 @@ CREATE OR REPLACE FUNCTION public.reject_coordinator_started_work_item_change() 
     AS $$
 BEGIN
     IF TG_OP = 'DELETE'
-        OR (NEW.source_work_item_id, NEW.key, NEW.workflow, NEW.title, NEW.content_sha256, NEW.reserved_at)
-            IS DISTINCT FROM (OLD.source_work_item_id, OLD.key, OLD.workflow, OLD.title, OLD.content_sha256, OLD.reserved_at)
-        OR (OLD.work_item_id IS NOT NULL AND (NEW.work_item_id, NEW.subject) IS DISTINCT FROM (OLD.work_item_id, OLD.subject))
+        OR (NEW.source_work_item_id, NEW.key, NEW.workflow, NEW.title, NEW.content_sha256, NEW.reserved_at, NEW.depends_on, NEW.reservation_order)
+            IS DISTINCT FROM (OLD.source_work_item_id, OLD.key, OLD.workflow, OLD.title, OLD.content_sha256, OLD.reserved_at, OLD.depends_on, OLD.reservation_order)
+        OR (OLD.work_item_id IS NOT NULL AND (NEW.work_item_id, NEW.subject, NEW.plan_pins) IS DISTINCT FROM (OLD.work_item_id, OLD.subject, OLD.plan_pins))
         OR NEW.called_at < OLD.called_at
         OR (OLD.work_item_id IS NOT NULL AND NEW.called_at <> OLD.called_at)
         OR (OLD.linked IS NOT NULL AND NEW.linked IS DISTINCT FROM OLD.linked)
         OR (OLD.reported AND NOT NEW.reported)
         OR (OLD.settled IS NOT NULL AND (NEW.settled, NEW.settled_at) IS DISTINCT FROM (OLD.settled, OLD.settled_at)
             AND NOT (OLD.settled = 'RETIRED' AND NEW.settled IS NULL AND OLD.work_item_id IS NULL)) THEN
-        RAISE EXCEPTION 'coordinator_started_work_items records change only when they are called again, record their Started Work Item, its linking comment, or its report, or settle once';
+        RAISE EXCEPTION 'coordinator_started_work_items records change only when they are called again, record their Started Work Item, its linking comment, or its report, or settle once; their plan pins change only before they record their Started Work Item';
     END IF;
     RETURN NEW;
 END;

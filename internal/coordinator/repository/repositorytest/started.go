@@ -20,7 +20,10 @@ import (
 // settlement fits it, except that a call again or the record of its
 // Started Work Item ends a retirement, and a retirement read before a call
 // again loses to it. A link records its linking comment once, and
-// Unfinished lists the links the coordinator has yet to finish.
+// Unfinished lists the links the coordinator has yet to finish. A link
+// records its Pinned plans, nearest source first, with its reservation; a
+// later call replaces them until the link records its Started Work Item,
+// and then they never change (M7 slice S6, M7-Q34, Q42).
 func RunStartedWorkItems(t *testing.T, open Open) {
 	reserved := time.Date(2026, 12, 20, 10, 0, 0, 123456000, time.UTC)
 	linkOf := func(source, key, workflow string) repository.StartedWorkItem {
@@ -140,15 +143,15 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		settle("bound", repository.StartBound)
 		settle("unlinked", repository.StartBound)
 		settle("retired", repository.StartRetired)
-		if _, err := links.Link(t.Context(), "source-1", "bound", repository.StartLinked); err != nil {
+		if _, _, err := links.Link(t.Context(), "source-1", "bound", repository.StartLinked); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := links.Link(t.Context(), "source-1", "unbound", repository.StartLinked); err != nil {
+		if _, _, err := links.Link(t.Context(), "source-1", "unbound", repository.StartLinked); err != nil {
 			t.Fatal(err)
 		}
 		// A call again two hours after the reservation of "called" moves its
 		// latest call past the cutoff.
-		if got, err := links.Call(t.Context(), "source-1", "called", reserved.Add(2*time.Hour)); err != nil || !got.Called.Equal(reserved.Add(2*time.Hour)) {
+		if got, err := links.Call(t.Context(), "source-1", "called", reserved.Add(2*time.Hour), nil); err != nil || !got.Called.Equal(reserved.Add(2*time.Hour)) {
 			t.Fatalf("Call() = (%+v, %v), want its latest call moved", got, err)
 		}
 		keys := func(got []repository.StartedWorkItem) []string {
@@ -183,7 +186,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			if _, err := links.Start(t.Context(), "source-1", key, "started-"+key, json.RawMessage(fmt.Sprintf(`{"issue":%d}`, index+2))); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := links.Link(t.Context(), "source-1", key, repository.StartLinked); err != nil {
+			if _, _, err := links.Link(t.Context(), "source-1", key, repository.StartLinked); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -257,7 +260,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 
 		// A retirement read before a call again loses to it.
-		if _, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(time.Minute)); err != nil {
+		if _, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(time.Minute), nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := links.Settle(t.Context(), s2, repository.StartRetired, settledAt); err != nil || got.Settled != "" {
@@ -276,16 +279,16 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Errorf("Settle(BOUND) of a retired key = (%+v, %v), want it RETIRED", got, err)
 		}
 		calledAgain := reserved.Add(4 * time.Hour)
-		if got, err := links.Call(t.Context(), "source-1", "S2", calledAgain); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || !got.Called.Equal(calledAgain) {
+		if got, err := links.Call(t.Context(), "source-1", "S2", calledAgain, nil); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || !got.Called.Equal(calledAgain) {
 			t.Fatalf("Call() of a retired key = (%+v, %v), want it no longer settled and called at %s", got, err, calledAgain)
 		}
-		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(3*time.Hour)); err != nil || !got.Called.Equal(calledAgain) {
+		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(3*time.Hour), nil); err != nil || !got.Called.Equal(calledAgain) {
 			t.Errorf("Call() at an earlier time = (%+v, %v), want its latest call kept", got, err)
 		}
 		if got, err := links.Start(t.Context(), "source-1", "S2", "started-2", json.RawMessage(`{"issue":3}`)); err != nil || got.Settled != "" {
 			t.Fatalf("Start() of the called key = (%+v, %v), want it recorded and not settled", got, err)
 		}
-		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(5*time.Hour)); err != nil || !got.Called.Equal(calledAgain) {
+		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(5*time.Hour), nil); err != nil || !got.Called.Equal(calledAgain) {
 			t.Errorf("Call() of a link that records its Started Work Item = (%+v, %v), want it unchanged", got, err)
 		}
 		if got, err := links.Settle(t.Context(), s2, repository.StartBound, settledAt); err != nil || got.Settled != repository.StartBound {
@@ -310,7 +313,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, err := links.Settle(t.Context(), missing, repository.StartBound, settledAt); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Settle() of an unknown key error = %v, want ErrNotFound", err)
 		}
-		if _, err := links.Call(t.Context(), "source-1", "S9", settledAt); !errors.Is(err, repository.ErrNotFound) {
+		if _, err := links.Call(t.Context(), "source-1", "S9", settledAt, nil); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Call() of an unknown key error = %v, want ErrNotFound", err)
 		}
 		if _, err := links.Settle(t.Context(), s3, "DONE", settledAt); !errors.Is(err, repository.ErrInvalid) {
@@ -326,23 +329,94 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 				t.Fatal(err)
 			}
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S2", repository.StartLinked); err != nil || got.Linked != "" {
+		if got, wrote, err := links.Link(t.Context(), "source-1", "S2", repository.StartLinked); err != nil || got.Linked != "" || wrote {
 			t.Errorf("Link() of a reserved key = (%+v, %v), want it unchanged", got, err)
 		}
 		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartUnlinkable); err != nil || got.Linked != repository.StartUnlinkable {
+		if got, wrote, err := links.Link(t.Context(), "source-1", "S1", repository.StartUnlinkable); err != nil || got.Linked != repository.StartUnlinkable || !wrote {
 			t.Fatalf("Link(ABANDONED) = (%+v, %v), want it ABANDONED", got, err)
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || got.Linked != repository.StartUnlinkable {
+		if got, wrote, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || got.Linked != repository.StartUnlinkable || wrote {
 			t.Errorf("Link(POSTED) of an ABANDONED link = (%+v, %v), want it ABANDONED: the state is recorded once", got, err)
 		}
-		if _, err := links.Link(t.Context(), "source-1", "S1", "LOST"); !errors.Is(err, repository.ErrInvalid) {
+		if _, _, err := links.Link(t.Context(), "source-1", "S1", "LOST"); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Link() of an unknown state error = %v, want ErrInvalid", err)
 		}
-		if _, err := links.Link(t.Context(), "source-1", "S9", repository.StartLinked); !errors.Is(err, repository.ErrNotFound) {
+		if _, _, err := links.Link(t.Context(), "source-1", "S9", repository.StartLinked); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Link() of an unknown key error = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("PinsChangeOnlyWithALaterCallUntilTheStartedWorkItemIsRecorded", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		links := repositories.StartedWorkItems
+		pinned := linkOf("source-1", "S1", "slice")
+		pinned.Pins = []repository.PlanPin{{WorkItem: "source-1", Revision: 2}, {WorkItem: "root-1", Revision: 1}}
+		if got, created, err := links.Reserve(t.Context(), pinned, 5); err != nil || !created || !reflect.DeepEqual(got, pinned) {
+			t.Fatalf("Reserve() with pins = (%+v, %t, %v), want %+v", got, created, err, pinned)
+		}
+		repinned := []repository.PlanPin{{WorkItem: "source-1", Revision: 3}, {WorkItem: "root-1", Revision: 1}}
+		other := pinned
+		other.Pins = repinned
+		if got, created, err := links.Reserve(t.Context(), other, 5); err != nil || created || !reflect.DeepEqual(got.Pins, pinned.Pins) {
+			t.Errorf("Reserve() of the key with other pins = (%+v, %t, %v), want the stored pins %+v unchanged", got, created, err, pinned.Pins)
+		}
+		calledAgain := reserved.Add(time.Hour)
+		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain, repinned); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Call() with newer pins = (%+v, %v), want the pins %+v of the latest call", got, err, repinned)
+		}
+		if got, err := links.Call(t.Context(), "source-1", "S1", reserved.Add(time.Minute), pinned.Pins); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Call() earlier than the latest call = (%+v, %v), want the pins %+v of the latest call kept", got, err, repinned)
+		}
+		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain, nil); err != nil || got.Pins != nil {
+			t.Errorf("Call() as late as the latest call without pins = (%+v, %v), want no pins", got, err)
+		}
+		if _, err := links.Call(t.Context(), "source-1", "S1", calledAgain, []repository.PlanPin{{WorkItem: "source-1"}}); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Call() with a pin before P1 error = %v, want ErrInvalid", err)
+		}
+		if _, err := links.Call(t.Context(), "source-1", "S1", calledAgain.Add(time.Minute), repinned); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain.Add(time.Hour), pinned.Pins); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Call() after the record of the Started Work Item = (%+v, %v), want its pins %+v frozen", got, err, repinned)
+		}
+		got, err := links.Source(t.Context(), "started-1")
+		if err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Source() = (%+v, %v), want the pins %+v, nearest first", got, err, repinned)
+		}
+		if got, err := links.Settle(t.Context(), got, repository.StartBound, reserved.Add(3*time.Hour)); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Settle() = (%+v, %v), want the pins %+v kept", got, err, repinned)
+		}
+		if got, _, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Link() = (%+v, %v), want the pins %+v kept", got, err, repinned)
+		}
+		unpinned := linkOf("source-1", "S2", "slice")
+		unpinned.Pins = []repository.PlanPin{}
+		if got, _, err := links.Reserve(t.Context(), unpinned, 5); err != nil || got.Pins != nil {
+			t.Errorf("Reserve() without pins = (%+v, %v), want no pins", got, err)
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S2"); err != nil || got.Pins != nil {
+			t.Errorf("Get() of a link without pins = (%+v, %v), want no pins", got, err)
+		}
+	})
+	t.Run("ReserveRejectsInvalidPins", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		for name, pins := range map[string][]repository.PlanPin{
+			"a revision before P1":      {{WorkItem: "source-1", Revision: 0}},
+			"a pin without a Work Item": {{Revision: 1}},
+			"a Work Item pinned twice":  {{WorkItem: "source-1", Revision: 2}, {WorkItem: "source-1", Revision: 1}},
+		} {
+			link := linkOf("source-1", "S1", "slice")
+			link.Pins = pins
+			if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), link, 5); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("Reserve() with %s error = %v, want ErrInvalid", name, err)
+			}
 		}
 	})
 	t.Run("ReserveRejectsAnInvalidLink", func(t *testing.T) {
@@ -353,5 +427,69 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), invalid, 5); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Reserve() of an invalid link error = %v, want ErrInvalid", err)
 		}
+		for name, dependsOn := range map[string][]string{
+			"its own key": {"S1"}, "a key twice": {"S0", "S0"}, "an empty key": {""}, "a key too long": {strings.Repeat("k", repository.MaxStartKeyLength+1)},
+			"no keys but not nil": {}, "too many keys": manyKeys(repository.MaxDependsOn + 1),
+		} {
+			invalid := linkOf("source-1", "S1", "slice")
+			invalid.DependsOn = dependsOn
+			if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), invalid, 5); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("Reserve() of a link that depends on %s error = %v, want ErrInvalid", name, err)
+			}
+		}
 	})
+	// M7 slice S2 (M7-Q28, Q40): a link records the keys it depends on with
+	// its reservation, and List returns a source's links, the one reserved
+	// last first, whatever their reservation times.
+	t.Run("ReserveRecordsDependsOnAndListReturnsTheNewestFirst", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		create(t, repositories, "source-2")
+		links := repositories.StartedWorkItems
+		if listed, err := links.List(t.Context(), "source-1"); err != nil || len(listed) != 0 {
+			t.Fatalf("List() of a source without links = (%+v, %v), want none", listed, err)
+		}
+		dependent := linkOf("source-1", "S3", "slice")
+		dependent.DependsOn = []string{"S2", "S1"}
+		// The clock may go back between reservations: the order is theirs.
+		dependent.Reserved = reserved.Add(-time.Hour)
+		dependent.Called = dependent.Reserved
+		for _, link := range []repository.StartedWorkItem{linkOf("source-1", "S1", "slice"), linkOf("source-2", "T1", "slice"), linkOf("source-1", "S2", "feature"), dependent} {
+			if _, _, err := links.Reserve(t.Context(), link, 5); err != nil {
+				t.Fatalf("Reserve(%s) error = %v", link.Key, err)
+			}
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S3"); err != nil || !reflect.DeepEqual(got, dependent) {
+			t.Errorf("Get() = (%+v, %v), want %+v with its depends_on in order", got, err, dependent)
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S1"); err != nil || got.DependsOn != nil {
+			t.Errorf("Get() of a link without dependencies = (%+v, %v), want depends_on nil", got, err)
+		}
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+			t.Fatal(err)
+		}
+		listed, err := links.List(t.Context(), "source-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, link := range listed {
+			keys = append(keys, link.Key)
+		}
+		if want := []string{"S3", "S2", "S1"}; !reflect.DeepEqual(keys, want) {
+			t.Fatalf("List() keys = %q, want %q", keys, want)
+		}
+		if !reflect.DeepEqual(listed[0], dependent) || listed[2].WorkItem != "started-1" || !sameJSONValue(listed[2].Subject, subject) {
+			t.Errorf("List() = %+v, want the stored links", listed)
+		}
+	})
+}
+
+// manyKeys returns count distinct keys.
+func manyKeys(count int) []string {
+	keys := make([]string, 0, count)
+	for index := range count {
+		keys = append(keys, fmt.Sprintf("K%d", index))
+	}
+	return keys
 }

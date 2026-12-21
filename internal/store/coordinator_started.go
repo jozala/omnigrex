@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,17 +19,53 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked, reported`
+const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked, plan_pins, reported`
+
+// storedPin is the stored form of a Pinned plan in plan_pins.
+type storedPin struct {
+	WorkItem string `json:"work_item"`
+	Revision int    `json:"revision"`
+}
+
+// encodePins is the plan_pins of pins, nearest source first.
+func encodePins(pins []repository.PlanPin) ([]byte, error) {
+	stored := make([]storedPin, 0, len(pins))
+	for _, pin := range pins {
+		stored = append(stored, storedPin(pin))
+	}
+	return json.Marshal(stored)
+}
+
+// decodePins reads plan_pins, nil for none.
+func decodePins(raw []byte) ([]repository.PlanPin, error) {
+	var stored []storedPin
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, fmt.Errorf("decode the plan pins: %w", err)
+	}
+	var pins []repository.PlanPin
+	for _, pin := range stored {
+		pins = append(pins, repository.PlanPin(pin))
+	}
+	return pins, nil
+}
 
 func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var link repository.StartedWorkItem
 	var workItem, settled, linked *string
-	var subject []byte
+	var subject, pins []byte
 	var settledAt *time.Time
-	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.Reserved, &link.Called,
-		&workItem, &subject, &settled, &settledAt, &linked, &link.Reported); err != nil {
+	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.DependsOn, &link.Reserved, &link.Called,
+		&workItem, &subject, &settled, &settledAt, &linked, &pins, &link.Reported); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
+	if len(link.DependsOn) == 0 {
+		link.DependsOn = nil
+	}
+	decoded, err := decodePins(pins)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	link.Pins = decoded
 	link.Reserved, link.Called = link.Reserved.UTC(), link.Called.UTC()
 	if linked != nil {
 		link.Linked = repository.StartLink(*linked)
@@ -55,6 +92,10 @@ func (links coordinatorStarted) Reserve(ctx context.Context, link repository.Sta
 	if link.Started() || link.Settled != "" || link.Linked != "" || !link.Called.Equal(link.Reserved) || limit <= 0 {
 		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a reservation records no Started Work Item, settlement, or linking comment, is called when reserved, and has a positive limit", repository.ErrInvalid)
 	}
+	pins, err := encodePins(link.Pins)
+	if err != nil {
+		return repository.StartedWorkItem{}, false, err
+	}
 	tx, err := links.store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return repository.StartedWorkItem{}, false, fmt.Errorf("begin the Started Work Item reservation: %w", err)
@@ -78,8 +119,8 @@ func (links coordinatorStarted) Reserve(ctx context.Context, link repository.Sta
 		return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, link.Reserved); err != nil {
+INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, plan_pins)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, dependsOn(link.DependsOn), link.Reserved, pins); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23503" {
 			return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s: %w", link.Source, repository.ErrNotFound)
@@ -91,6 +132,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $6)`, link.Source, link.Key, link.Workflow, link
 	}
 	link.Reserved = link.Reserved.UTC().Truncate(time.Microsecond)
 	link.Called = link.Reserved
+	link.Pins = slices.Clone(link.Pins)
+	if len(link.Pins) == 0 {
+		link.Pins = nil
+	}
 	return link, true, nil
 }
 
@@ -145,6 +190,32 @@ func (links coordinatorStarted) Get(ctx context.Context, source, key string) (re
 	return link, nil
 }
 
+// List reads the source's links in reverse order of their reservations,
+// which the source's lock in Reserve serializes.
+func (links coordinatorStarted) List(ctx context.Context, source string) ([]repository.StartedWorkItem, error) {
+	rows, err := links.store.pool.Query(ctx, `
+SELECT `+startedColumns+`
+FROM coordinator_started_work_items
+WHERE source_work_item_id = $1
+ORDER BY reservation_order DESC`, source)
+	if err != nil {
+		return nil, fmt.Errorf("read the Started Work Items of Work Item %s: %w", source, err)
+	}
+	defer rows.Close()
+	var listed []repository.StartedWorkItem
+	for rows.Next() {
+		link, err := scanStarted(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read a Started Work Item of Work Item %s: %w", source, err)
+		}
+		listed = append(listed, link)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the Started Work Items of Work Item %s: %w", source, err)
+	}
+	return listed, nil
+}
+
 func (links coordinatorStarted) Source(ctx context.Context, workItem string) (repository.StartedWorkItem, error) {
 	link, err := scanStarted(links.store.pool.QueryRow(ctx, `SELECT `+startedColumns+` FROM coordinator_started_work_items WHERE work_item_id = $1`, workItem))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -156,17 +227,26 @@ func (links coordinatorStarted) Source(ctx context.Context, workItem string) (re
 	return link, nil
 }
 
-// Call moves the latest call forward and ends a retirement in one
-// statement on a link that records no Started Work Item, and otherwise
-// returns the stored link.
-func (links coordinatorStarted) Call(ctx context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
+// Call moves the latest call forward, replaces the pins unless the call is
+// earlier than the latest one, and ends a retirement in one statement on a
+// link that records no Started Work Item, and otherwise returns the stored
+// link.
+func (links coordinatorStarted) Call(ctx context.Context, source, key string, at time.Time, pins []repository.PlanPin) (repository.StartedWorkItem, error) {
+	if err := repository.ValidatePlanPins(pins); err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	encoded, err := encodePins(pins)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
 	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
 UPDATE coordinator_started_work_items
 SET called_at = GREATEST(called_at, $3),
+    plan_pins = CASE WHEN $3 >= called_at THEN $4 ELSE plan_pins END,
     settled = CASE WHEN settled = 'RETIRED' THEN NULL ELSE settled END,
     settled_at = CASE WHEN settled = 'RETIRED' THEN NULL ELSE settled_at END
 WHERE source_work_item_id = $1 AND key = $2 AND work_item_id IS NULL
-RETURNING `+startedColumns, source, key, at))
+RETURNING `+startedColumns, source, key, at.UTC().Truncate(time.Microsecond), encoded))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return links.Get(ctx, source, key)
 	}
@@ -199,22 +279,23 @@ RETURNING `+startedColumns, read.Source, read.Key, string(settlement), at, read.
 }
 
 // Link writes the linking comment's state once, in one statement, and
-// otherwise returns the stored link.
-func (links coordinatorStarted) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, error) {
+// otherwise returns the stored link, which it did not record.
+func (links coordinatorStarted) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, bool, error) {
 	if linked != repository.StartLinked && linked != repository.StartUnlinkable {
-		return repository.StartedWorkItem{}, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
+		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a linking comment of a Started Work Item is POSTED or ABANDONED", repository.ErrInvalid)
 	}
 	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
 UPDATE coordinator_started_work_items SET linked = $3
 WHERE source_work_item_id = $1 AND key = $2 AND work_item_id IS NOT NULL AND linked IS NULL
 RETURNING `+startedColumns, source, key, string(linked)))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return links.Get(ctx, source, key)
+		stored, err := links.Get(ctx, source, key)
+		return stored, false, err
 	}
 	if err != nil {
-		return repository.StartedWorkItem{}, fmt.Errorf("record the linking comment of the Started Work Item %s of Work Item %s: %w", key, source, err)
+		return repository.StartedWorkItem{}, false, fmt.Errorf("record the linking comment of the Started Work Item %s of Work Item %s: %w", key, source, err)
 	}
-	return link, nil
+	return link, true, nil
 }
 
 // Report records the report of a CLOSED link once, in one statement, and
@@ -263,6 +344,15 @@ LIMIT $2`, calledBefore, limit)
 		return nil, fmt.Errorf("read the unfinished Started Work Items: %w", err)
 	}
 	return unbound, nil
+}
+
+// dependsOn is the depends_on column of keys: an empty array for none, as
+// the column is NOT NULL.
+func dependsOn(keys []string) []string {
+	if keys == nil {
+		return []string{}
+	}
+	return keys
 }
 
 // sameSubject reports whether two subjects are the same JSON value, since

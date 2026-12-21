@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// M7 slice S3 (M7-Q78): migration 000008 records the closure of every
-// Started Work Item that 000007 already settled CLOSED as reported, since
+// M7 slice S3 (M7-Q78): migration 000011 records the closure of every
+// Started Work Item that the earlier migrations already settled CLOSED as reported, since
 // no report of those closures can follow, and leaves a BOUND link
 // unreported; neither is unfinished afterwards.
 func TestEventsToSourceMigrationRecordsExistingClosuresAsReported(t *testing.T) {
@@ -25,7 +25,7 @@ func TestEventsToSourceMigrationRecordsExistingClosuresAsReported(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if entry.Name() >= "000008" {
+		if entry.Name() >= "000011" {
 			continue
 		}
 		data, err := fs.ReadFile(Files, entry.Name())
@@ -35,7 +35,7 @@ func TestEventsToSourceMigrationRecordsExistingClosuresAsReported(t *testing.T) 
 		before[entry.Name()] = &fstest.MapFile{Data: data}
 	}
 	if err := run(ctx, pool, before); err != nil {
-		t.Fatalf("migrate to 000007: %v", err)
+		t.Fatalf("migrate to 000010: %v", err)
 	}
 	digest := strings.Repeat("a", 64)
 	if _, err := pool.Exec(ctx, `
@@ -44,10 +44,10 @@ INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, 
     work_item_id, subject, settled, settled_at, linked)
 VALUES ('source', 'S1', 'slice', 'S1', '`+digest+`', now(), now(), 'closed', '{}'::jsonb, 'CLOSED', now(), 'POSTED'),
        ('source', 'S2', 'slice', 'S2', '`+digest+`', now(), now(), 'bound', '{}'::jsonb, 'BOUND', now(), 'POSTED');`); err != nil {
-		t.Fatalf("insert the links of 000007: %v", err)
+		t.Fatalf("insert the links of 000010: %v", err)
 	}
 	if err := Run(ctx, pool); err != nil {
-		t.Fatalf("apply 000008: %v", err)
+		t.Fatalf("apply 000011: %v", err)
 	}
 
 	var closed, bound bool
@@ -67,6 +67,6 @@ WHERE settled IS NULL OR (settled = 'CLOSED' AND NOT reported) OR (work_item_id 
 		t.Fatal(err)
 	}
 	if unfinished != 0 {
-		t.Errorf("unfinished links after 000008 = %d, want none", unfinished)
+		t.Errorf("unfinished links after 000011 = %d, want none", unfinished)
 	}
 }

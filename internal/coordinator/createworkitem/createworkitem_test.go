@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -196,5 +197,45 @@ func TestPendingRefusalTellsTheAgentToCallAgainWithTheKey(t *testing.T) {
 	}
 	if replayed(t, tool, err) != message {
 		t.Errorf("the replayed pending refusal = %q, want %q", replayed(t, tool, err), message)
+	}
+}
+
+// M7 slice S2 (M7-Q40): depends_on reaches the coordinator in the call's
+// order without repeats, nil when omitted or empty, and a key outside the
+// key pattern is an invalid invocation that reaches nothing.
+func TestExecuteDecodesDependsOn(t *testing.T) {
+	for name, test := range map[string]struct {
+		dependsOn any
+		want      []string
+	}{
+		"omitted":    {nil, nil},
+		"empty":      {[]string{}, nil},
+		"in order":   {[]string{"S3", "S1"}, []string{"S3", "S1"}},
+		"a repeated": {[]string{"S2", "S1", "S2"}, []string{"S2", "S1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ports := &fakePorts{}
+			call := arguments("S4", "Body.")
+			if test.dependsOn != nil {
+				call["depends_on"] = test.dependsOn
+			}
+			if _, err := capability(t).Execute(t.Context(), invocation(t, ports, call)); err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			if got := ports.requests[0].DependsOn; !slices.Equal(got, test.want) || (got == nil) != (test.want == nil) {
+				t.Errorf("the request's depends_on = %#v, want %#v", got, test.want)
+			}
+		})
+	}
+	for _, key := range []string{"", "-S1", "S 1", strings.Repeat("k", 65)} {
+		ports := &fakePorts{}
+		call := arguments("S4", "Body.")
+		call["depends_on"] = []string{"S1", key}
+		if _, err := capability(t).Execute(t.Context(), invocation(t, ports, call)); !errors.Is(err, mcp.ErrInvalidInvocation) {
+			t.Errorf("Execute() with depends_on %q error = %v, want ErrInvalidInvocation", key, err)
+		}
+		if len(ports.requests) != 0 {
+			t.Errorf("Execute() with depends_on %q reached the coordinator", key)
+		}
 	}
 }

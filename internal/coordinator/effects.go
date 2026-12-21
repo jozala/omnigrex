@@ -356,6 +356,8 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectApplyIssueState:
 		_, err := coordinator.recordIssueState(ctx, referenceOf(item))
 		return err
+	case effectReportStarted:
+		return coordinator.reportOpenStarted(ctx, item, effect)
 	}
 	if effect.Kind != effectSubmitTurn {
 		actionContext, err := coordinator.actionContext(ctx, item, effect)

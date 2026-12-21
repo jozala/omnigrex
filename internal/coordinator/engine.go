@@ -52,6 +52,10 @@ const (
 	// github_merge Stage, before its poll: a closure that waits for that
 	// poll (Coordinator.close) would otherwise end nothing (M7-Q78, Q12).
 	effectApplyIssueState = "apply_issue_state"
+	// effectReportStarted comments on the subject of a Source Work Item
+	// that was closed with the Started Work Items that stay open
+	// (reportOpenStarted, M7-Q72).
+	effectReportStarted = "report_started"
 )
 
 // The effect lists of an activation, which name its effects' idempotency
@@ -88,6 +92,10 @@ const (
 	// rounds by a binding's next Attempt.
 	listRetain = "retain.%d"
 	listRetire = "retire"
+	// listReportStarted names the report of a closure of a Source Work
+	// Item's subject on its open Started Work Items, with the closure's
+	// ordinal among the Work Item's reports from 1 (M7-Q72).
+	listReportStarted = "started.%d"
 	// listUnbind names the removal of the earlier Workflow's binding by the
 	// first activation of a dormant Work Item that a binding of another
 	// Workflow bound again.
