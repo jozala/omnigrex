@@ -114,7 +114,10 @@ func (links started) stored(source, key string) (*repository.StartedWorkItem, er
 	return &links.store.started[index], nil
 }
 
-func (links started) Call(_ context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
+func (links started) Call(_ context.Context, source, key string, at time.Time, pins []repository.PlanPin) (repository.StartedWorkItem, error) {
+	if err := repository.ValidatePlanPins(pins); err != nil {
+		return repository.StartedWorkItem{}, err
+	}
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	link, err := links.stored(source, key)
@@ -122,8 +125,9 @@ func (links started) Call(_ context.Context, source, key string, at time.Time) (
 		return repository.StartedWorkItem{}, err
 	}
 	if !link.Started() {
-		if at = at.UTC().Truncate(time.Microsecond); at.After(link.Called) {
+		if at = at.UTC().Truncate(time.Microsecond); !at.Before(link.Called) {
 			link.Called = at
+			link.Pins = cloneLink(repository.StartedWorkItem{Pins: pins}).Pins
 		}
 		if link.Settled == repository.StartRetired {
 			link.Settled, link.SettledAt = "", time.Time{}

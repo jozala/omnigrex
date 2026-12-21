@@ -16,7 +16,12 @@ import (
 // recorded on its activation with its number and the commit its Turn
 // investigated (M6-Q6). A Started Work Item references, from its
 // creation, its Source Work Item's current plan and every plan the source
-// pinned (pinsOf); its link records the references and never changes them.
+// pinned (pinsOf). Its link records the references of the latest
+// create_work_item call that may create its subject, before that call
+// creates anything, and never changes them once it records the subject.
+// Which call created a subject that a later call or the effect worker finds
+// by its marker is not known, so such a subject pins the chain of the
+// latest call; the effect worker never changes the pins.
 // Plan revisions and pins are kept as long as their Work Item's records,
 // which the coordinator never deletes: there is no plan-specific retention
 // (M7-Q35).
@@ -51,6 +56,7 @@ func currentPlanRevision(item repository.WorkItem) int {
 }
 
 // pinsOf returns the Pinned plans of a Work Item that source starts now,
+// as a create_work_item call that may create its subject records them,
 // nearest source first (M7-Q34, Q42): source's current plan, if any, and
 // every plan source pinned, to the root, at the revisions source pinned; a
 // source without a plan of its own passes its pins on unchanged, and one

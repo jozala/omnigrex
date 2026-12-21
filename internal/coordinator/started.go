@@ -58,8 +58,11 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 // can (linkStarted), and binds the Work Item directly at the
 // default-branch commit it checked, starting its first Attempt at the
 // Stage of workflow.started (M7-Q13), unless its subject was closed by
-// then (bindStarted). The reservation records the Pinned plans of the
-// Started Work Item, which never change (pinsOf, M7-Q34, Q42). The binding
+// then (bindStarted). The reservation, and each call again before the
+// subject is recorded, records the Pinned plans of the Started Work Item as
+// the source's chain stands for that call, so the subject pins the chain
+// of the latest call that may have created it, frozen once the link
+// records it (pinsOf, M7-Q34, Q42). The binding
 // passes through no label event, so Omnigrex still ignores the events it
 // causes (M7-Q41). A call
 // with a reserved key, retired or not, looks for the subject an earlier
@@ -136,11 +139,13 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		if reason := coordinator.config.Provider.CheckStart(start); reason != "" {
 			return createworkitem.Started{}, refuse(reason)
 		}
+		// The pins are the source's chain as it stands for this call, which
+		// may create the subject (pinsOf).
+		pins, err := coordinator.pinsOf(ctx, source)
+		if err != nil {
+			return createworkitem.Started{}, err
+		}
 		if !reserved {
-			pins, err := coordinator.pinsOf(ctx, source)
-			if err != nil {
-				return createworkitem.Started{}, err
-			}
 			stored, first, err := links.Reserve(ctx, repository.StartedWorkItem{
 				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: start.Title, Content: content, Reserved: coordinator.config.Now(),
 				Pins: pins,
@@ -162,11 +167,12 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			}
 			link = stored
 		} else {
-			// A call again records itself before it creates anything: that
-			// ends a retirement and holds back the effect worker's lookup,
-			// and its retirement, until this call can no longer be live, so
-			// an Issue it creates is never left unbound.
-			if link, err = links.Call(ctx, source.ID, request.Key, coordinator.config.Now()); err != nil {
+			// A call again records itself, with its pins, before it creates
+			// anything: that ends a retirement and holds back the effect
+			// worker's lookup, and its retirement, until this call can no
+			// longer be live, so an Issue it creates is never left unbound
+			// and pins the source's chain as it stands now.
+			if link, err = links.Call(ctx, source.ID, request.Key, coordinator.config.Now(), pins); err != nil {
 				return createworkitem.Started{}, fmt.Errorf("record the call of the Started Work Item %s: %w", request.Key, err)
 			}
 			start.Reserved = link.Reserved

@@ -198,17 +198,26 @@ func (links coordinatorStarted) Source(ctx context.Context, workItem string) (re
 	return link, nil
 }
 
-// Call moves the latest call forward and ends a retirement in one
-// statement on a link that records no Started Work Item, and otherwise
-// returns the stored link.
-func (links coordinatorStarted) Call(ctx context.Context, source, key string, at time.Time) (repository.StartedWorkItem, error) {
+// Call moves the latest call forward, replaces the pins unless the call is
+// earlier than the latest one, and ends a retirement in one statement on a
+// link that records no Started Work Item, and otherwise returns the stored
+// link.
+func (links coordinatorStarted) Call(ctx context.Context, source, key string, at time.Time, pins []repository.PlanPin) (repository.StartedWorkItem, error) {
+	if err := repository.ValidatePlanPins(pins); err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	encoded, err := encodePins(pins)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
 	link, err := scanStarted(links.store.pool.QueryRow(ctx, `
 UPDATE coordinator_started_work_items
 SET called_at = GREATEST(called_at, $3),
+    plan_pins = CASE WHEN $3 >= called_at THEN $4 ELSE plan_pins END,
     settled = CASE WHEN settled = 'RETIRED' THEN NULL ELSE settled END,
     settled_at = CASE WHEN settled = 'RETIRED' THEN NULL ELSE settled_at END
 WHERE source_work_item_id = $1 AND key = $2 AND work_item_id IS NULL
-RETURNING `+startedColumns, source, key, at))
+RETURNING `+startedColumns, source, key, at.UTC().Truncate(time.Microsecond), encoded))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return links.Get(ctx, source, key)
 	}

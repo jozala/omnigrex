@@ -2,9 +2,8 @@ package configurabletarget_test
 
 // M7 slice S6 implementation: the edge cases of Pinned plans and get_plan
 // that the acceptance scenarios (m7_s6_test.go) leave out (M7-Q34, Q35,
-// Q42, decision 0100). A create_work_item call that failed after its key
-// was reserved keeps the pins of its reservation when it is called again
-// after a replan; a Work Item that no Dispatcher started reads only its
+// Q42, decision 0100). A create_work_item call again after a call that
+// created no Issue and a replan pins the newer plan; a Work Item that no Dispatcher started reads only its
 // own plans, and get_plan names what it holds when a call names no plan;
 // a plan reads without the deployment's credentials (LL3); and a Pinned
 // plan stays readable after its source's Issue is closed, since plans are
@@ -22,11 +21,12 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
-// The pins of a Started Work Item are recorded with its key's reservation
-// (M7-Q34, Q42): the Dispatcher's first create_work_item fails at GitHub
-// after the reservation, the milestone replans P2, and the call again with
-// the same key creates the slice, which still pins the milestone's P1.
-func TestCreateWorkItemCalledAgainAfterAReplanKeepsTheReservedPins(t *testing.T) {
+// A Started Work Item pins its source's chain as it stands when its Issue
+// is created (M7-Q34, Q42): the Dispatcher's first create_work_item fails
+// at GitHub after the key was reserved, before the Issue exists, the
+// milestone replans P2, and the call again with the same key creates the
+// slice, which pins the milestone's P2, not the P1 of the failed call.
+func TestCreateWorkItemCalledAgainAfterAReplanPinsTheNewerPlan(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, source := m7Run(t, target, s6Files())
@@ -58,9 +58,9 @@ func TestCreateWorkItemCalledAgainAfterAReplanKeepsTheReservedPins(t *testing.T)
 		roots := wantCheckouts(t, run, planner, 2)
 		wantDistinctCommits(t, roots...)
 		calls := wantPlanCalls(t, run, slicePlanner, 2)
-		wantPlanIndex(t, "S1's index", calls[0], nil, []planEntry{{source, 1, roots[0]}})
-		wantNotListed(t, "S1's index", calls[0], roots[1])
-		wantPlanText(t, "S1's level 1", calls[1], rootPlanOne, rootPlanTwo)
+		wantPlanIndex(t, "S1's index", calls[0], nil, []planEntry{{source, 2, roots[1]}})
+		wantNotListed(t, "S1's index", calls[0], roots[0])
+		wantPlanText(t, "S1's level 1", calls[1], rootPlanTwo, rootPlanOne)
 	})
 }
 

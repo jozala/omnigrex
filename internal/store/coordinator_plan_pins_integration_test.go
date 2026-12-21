@@ -3,11 +3,14 @@
 package store_test
 
 // M7 slice S6 (M7-Q34, Q42, decision 0100): the Pinned plans of a Started
-// Work Item are recorded with its link's reservation and never change, so a
-// later plan revision of a source never changes an existing pin; the table
+// Work Item are those of the latest call that may create its Issue: the
+// table lets them change while the link records no Started Work Item and
+// refuses any change once it records one, so a later plan revision of a
+// source never changes the pins of a Work Item that exists. The table
 // holds them as a JSON array.
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,7 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
-func TestPostgresPlanPinsNeverChange(t *testing.T) {
+func TestPostgresPlanPinsChangeOnlyBeforeTheStartedWorkItemIsRecorded(t *testing.T) {
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	source := coordinatorWorkItem(t, repositories)
@@ -35,13 +38,23 @@ func TestPostgresPlanPinsNeverChange(t *testing.T) {
 	if want := `[{"revision": 2, "work_item": "` + source.ID + `"}, {"revision": 1, "work_item": "root-1"}]`; stored != want {
 		t.Errorf("stored plan_pins = %s, want %s, nearest source first", stored, want)
 	}
+	update := func(assignment string) error {
+		_, err := pool.Exec(t.Context(), `UPDATE coordinator_started_work_items SET `+assignment+` WHERE source_work_item_id = $1 AND key = 'S1'`, source.ID)
+		return err
+	}
+	if err := update(`plan_pins = jsonb_set(plan_pins, '{0,revision}', '3')`); err != nil {
+		t.Fatalf("moving a pin of a link without its Started Work Item error = %v, want the change allowed", err)
+	}
+	if _, err := repositories.StartedWorkItems.Start(t.Context(), source.ID, "S1", "started-1", json.RawMessage(`{"issue":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	pins[0].Revision = 3
 	for change, assignment := range map[string]string{
-		"moving a pin to a newer revision": `plan_pins = jsonb_set(plan_pins, '{0,revision}', '3')`,
+		"moving a pin to a newer revision": `plan_pins = jsonb_set(plan_pins, '{0,revision}', '4')`,
 		"dropping the pins":                `plan_pins = '[]'`,
 	} {
-		_, err := pool.Exec(t.Context(), `UPDATE coordinator_started_work_items SET `+assignment+` WHERE source_work_item_id = $1 AND key = 'S1'`, source.ID)
-		if err == nil || !strings.Contains(err.Error(), "their plan pins never change") {
-			t.Errorf("%s error = %v, want the trigger to reject it", change, err)
+		if err := update(assignment); err == nil || !strings.Contains(err.Error(), "their plan pins change only before they record their Started Work Item") {
+			t.Errorf("%s once the Started Work Item is recorded error = %v, want the trigger to reject it", change, err)
 		}
 	}
 	_, err = pool.Exec(t.Context(), `INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, plan_pins)

@@ -21,8 +21,9 @@ import (
 // Started Work Item ends a retirement, and a retirement read before a call
 // again loses to it. A link records its linking comment once, and
 // Unfinished lists the links the coordinator has yet to finish. A link
-// records its Pinned plans with its reservation, nearest source first, and
-// they never change (M7 slice S6, M7-Q34, Q42).
+// records its Pinned plans, nearest source first, with its reservation; a
+// later call replaces them until the link records its Started Work Item,
+// and then they never change (M7 slice S6, M7-Q34, Q42).
 func RunStartedWorkItems(t *testing.T, open Open) {
 	reserved := time.Date(2026, 12, 20, 10, 0, 0, 123456000, time.UTC)
 	linkOf := func(source, key, workflow string) repository.StartedWorkItem {
@@ -150,7 +151,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		// A call again two hours after the reservation of "called" moves its
 		// latest call past the cutoff.
-		if got, err := links.Call(t.Context(), "source-1", "called", reserved.Add(2*time.Hour)); err != nil || !got.Called.Equal(reserved.Add(2*time.Hour)) {
+		if got, err := links.Call(t.Context(), "source-1", "called", reserved.Add(2*time.Hour), nil); err != nil || !got.Called.Equal(reserved.Add(2*time.Hour)) {
 			t.Fatalf("Call() = (%+v, %v), want its latest call moved", got, err)
 		}
 		keys := func(got []repository.StartedWorkItem) []string {
@@ -207,7 +208,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 
 		// A retirement read before a call again loses to it.
-		if _, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(time.Minute)); err != nil {
+		if _, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(time.Minute), nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := links.Settle(t.Context(), s2, repository.StartRetired, settledAt); err != nil || got.Settled != "" {
@@ -226,16 +227,16 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Errorf("Settle(BOUND) of a retired key = (%+v, %v), want it RETIRED", got, err)
 		}
 		calledAgain := reserved.Add(4 * time.Hour)
-		if got, err := links.Call(t.Context(), "source-1", "S2", calledAgain); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || !got.Called.Equal(calledAgain) {
+		if got, err := links.Call(t.Context(), "source-1", "S2", calledAgain, nil); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || !got.Called.Equal(calledAgain) {
 			t.Fatalf("Call() of a retired key = (%+v, %v), want it no longer settled and called at %s", got, err, calledAgain)
 		}
-		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(3*time.Hour)); err != nil || !got.Called.Equal(calledAgain) {
+		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(3*time.Hour), nil); err != nil || !got.Called.Equal(calledAgain) {
 			t.Errorf("Call() at an earlier time = (%+v, %v), want its latest call kept", got, err)
 		}
 		if got, err := links.Start(t.Context(), "source-1", "S2", "started-2", json.RawMessage(`{"issue":3}`)); err != nil || got.Settled != "" {
 			t.Fatalf("Start() of the called key = (%+v, %v), want it recorded and not settled", got, err)
 		}
-		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(5*time.Hour)); err != nil || !got.Called.Equal(calledAgain) {
+		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(5*time.Hour), nil); err != nil || !got.Called.Equal(calledAgain) {
 			t.Errorf("Call() of a link that records its Started Work Item = (%+v, %v), want it unchanged", got, err)
 		}
 		if got, err := links.Settle(t.Context(), s2, repository.StartBound, settledAt); err != nil || got.Settled != repository.StartBound {
@@ -260,7 +261,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, err := links.Settle(t.Context(), missing, repository.StartBound, settledAt); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Settle() of an unknown key error = %v, want ErrNotFound", err)
 		}
-		if _, err := links.Call(t.Context(), "source-1", "S9", settledAt); !errors.Is(err, repository.ErrNotFound) {
+		if _, err := links.Call(t.Context(), "source-1", "S9", settledAt, nil); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Call() of an unknown key error = %v, want ErrNotFound", err)
 		}
 		if _, err := links.Settle(t.Context(), s3, "DONE", settledAt); !errors.Is(err, repository.ErrInvalid) {
@@ -295,7 +296,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Errorf("Link() of an unknown key error = %v, want ErrNotFound", err)
 		}
 	})
-	t.Run("ReserveRecordsPinsThatNeverChange", func(t *testing.T) {
+	t.Run("PinsChangeOnlyWithALaterCallUntilTheStartedWorkItemIsRecorded", func(t *testing.T) {
 		repositories := open(t)
 		create(t, repositories, "source-1")
 		links := repositories.StartedWorkItems
@@ -304,26 +305,43 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if got, created, err := links.Reserve(t.Context(), pinned, 5); err != nil || !created || !reflect.DeepEqual(got, pinned) {
 			t.Fatalf("Reserve() with pins = (%+v, %t, %v), want %+v", got, created, err, pinned)
 		}
-		repinned := pinned
-		repinned.Pins = []repository.PlanPin{{WorkItem: "source-1", Revision: 3}, {WorkItem: "root-1", Revision: 1}}
-		if got, created, err := links.Reserve(t.Context(), repinned, 5); err != nil || created || !reflect.DeepEqual(got.Pins, pinned.Pins) {
-			t.Errorf("Reserve() of the key with newer pins = (%+v, %t, %v), want the stored pins %+v unchanged", got, created, err, pinned.Pins)
+		repinned := []repository.PlanPin{{WorkItem: "source-1", Revision: 3}, {WorkItem: "root-1", Revision: 1}}
+		other := pinned
+		other.Pins = repinned
+		if got, created, err := links.Reserve(t.Context(), other, 5); err != nil || created || !reflect.DeepEqual(got.Pins, pinned.Pins) {
+			t.Errorf("Reserve() of the key with other pins = (%+v, %t, %v), want the stored pins %+v unchanged", got, created, err, pinned.Pins)
 		}
-		if _, err := links.Call(t.Context(), "source-1", "S1", reserved.Add(time.Minute)); err != nil {
+		calledAgain := reserved.Add(time.Hour)
+		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain, repinned); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Call() with newer pins = (%+v, %v), want the pins %+v of the latest call", got, err, repinned)
+		}
+		if got, err := links.Call(t.Context(), "source-1", "S1", reserved.Add(time.Minute), pinned.Pins); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Call() earlier than the latest call = (%+v, %v), want the pins %+v of the latest call kept", got, err, repinned)
+		}
+		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain, nil); err != nil || got.Pins != nil {
+			t.Errorf("Call() as late as the latest call without pins = (%+v, %v), want no pins", got, err)
+		}
+		if _, err := links.Call(t.Context(), "source-1", "S1", calledAgain, []repository.PlanPin{{WorkItem: "source-1"}}); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Call() with a pin before P1 error = %v, want ErrInvalid", err)
+		}
+		if _, err := links.Call(t.Context(), "source-1", "S1", calledAgain.Add(time.Minute), repinned); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
 			t.Fatal(err)
 		}
+		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain.Add(time.Hour), pinned.Pins); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Call() after the record of the Started Work Item = (%+v, %v), want its pins %+v frozen", got, err, repinned)
+		}
 		got, err := links.Source(t.Context(), "started-1")
-		if err != nil || !reflect.DeepEqual(got.Pins, pinned.Pins) {
-			t.Errorf("Source() = (%+v, %v), want the pins %+v, nearest first", got, err, pinned.Pins)
+		if err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Source() = (%+v, %v), want the pins %+v, nearest first", got, err, repinned)
 		}
-		if got, err := links.Settle(t.Context(), got, repository.StartBound, reserved.Add(time.Hour)); err != nil || !reflect.DeepEqual(got.Pins, pinned.Pins) {
-			t.Errorf("Settle() = (%+v, %v), want the pins %+v kept", got, err, pinned.Pins)
+		if got, err := links.Settle(t.Context(), got, repository.StartBound, reserved.Add(3*time.Hour)); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Settle() = (%+v, %v), want the pins %+v kept", got, err, repinned)
 		}
-		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || !reflect.DeepEqual(got.Pins, pinned.Pins) {
-			t.Errorf("Link() = (%+v, %v), want the pins %+v kept", got, err, pinned.Pins)
+		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
+			t.Errorf("Link() = (%+v, %v), want the pins %+v kept", got, err, repinned)
 		}
 		unpinned := linkOf("source-1", "S2", "slice")
 		unpinned.Pins = []repository.PlanPin{}

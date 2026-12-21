@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -63,10 +64,12 @@ const (
 // then. Settled and SettledAt are why and when the link stopped needing a
 // binding, and Linked the state of its linking comment, empty until then.
 // Pins are the Pinned plans of the Started Work Item, nearest source first,
-// recorded with the reservation and nil for none (M7-Q34, Q42). A link
-// records its Started Work Item once, a final settlement once, and its
-// linking comment's state once, its Pins never change, and a Work Item has
-// at most one source (M7-Q14, Q71).
+// nil for none (M7-Q34, Q42): those of the latest call that may create its
+// subject, recorded with the reservation and replaced by each call again
+// before it creates anything, and never changed once the link records its
+// Started Work Item. A link records its Started Work Item once, a final
+// settlement once, and its linking comment's state once, and a Work Item
+// has at most one source (M7-Q14, Q71).
 type StartedWorkItem struct {
 	Source, Key, Workflow, Title, Content string
 	Reserved, Called                      time.Time
@@ -123,11 +126,13 @@ type StartedWorkItems interface {
 	// unknown link is ErrInvalid or ErrNotFound.
 	Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (StartedWorkItem, error)
 	// Call records at, unless it is earlier, as the latest call of the
-	// source's link of key that may create its subject and ends the link's
-	// retirement, in one write, before the call creates anything, and
-	// returns the link. A link that records its Started Work Item is
-	// returned unchanged. An unknown link is ErrNotFound.
-	Call(ctx context.Context, source, key string, at time.Time) (StartedWorkItem, error)
+	// source's link of key that may create its subject, with pins as the
+	// link's Pins, and ends the link's retirement, in one write, before the
+	// call creates anything, and returns the link. A call earlier than the
+	// latest one changes no Pins. A link that records its Started Work
+	// Item is returned unchanged. An unknown link is ErrNotFound, and
+	// invalid pins ErrInvalid.
+	Call(ctx context.Context, source, key string, at time.Time, pins []PlanPin) (StartedWorkItem, error)
 	// Get returns the source's link of key, or ErrNotFound.
 	Get(ctx context.Context, source, key string) (StartedWorkItem, error)
 	// Source returns the link that records workItem as its Started Work
@@ -179,16 +184,21 @@ func ValidateStartedWorkItem(link StartedWorkItem) error {
 	return nil
 }
 
-// validPins reports whether the Pins of link name each a plan revision,
-// numbered from 1, of another Work Item than the Started Work Item, and no
-// Work Item twice.
+// validPins reports whether the Pins of link are valid (ValidatePlanPins)
+// and name another Work Item than the Started Work Item.
 func validPins(link StartedWorkItem) bool {
-	seen := make(map[string]bool, len(link.Pins))
-	for _, pin := range link.Pins {
-		if pin.WorkItem == "" || len(pin.WorkItem) > 256 || pin.Revision < 1 || pin.WorkItem == link.WorkItem || seen[pin.WorkItem] {
-			return false
+	return ValidatePlanPins(link.Pins) == nil && !slices.ContainsFunc(link.Pins, func(pin PlanPin) bool { return pin.WorkItem == link.WorkItem })
+}
+
+// ValidatePlanPins checks that pins name each a plan revision, numbered
+// from 1, of a Work Item, and no Work Item twice.
+func ValidatePlanPins(pins []PlanPin) error {
+	seen := make(map[string]bool, len(pins))
+	for _, pin := range pins {
+		if pin.WorkItem == "" || len(pin.WorkItem) > 256 || pin.Revision < 1 || seen[pin.WorkItem] {
+			return invalid("Pinned plans name plan revisions numbered from 1 of distinct Work Items")
 		}
 		seen[pin.WorkItem] = true
 	}
-	return true
+	return nil
 }
