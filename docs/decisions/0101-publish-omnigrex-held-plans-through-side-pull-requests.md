@@ -30,13 +30,17 @@ Omnigrex owns a second kind of Pull Request, which no Stage repairs; a failing o
 ## Amendments
 2026-12-21: review of the first implementation (M7 slice S7) found that a resumed Stage built on and merged commits that a human had pushed to its Side Pull Request, against "merges only the head it pushed" (M7-Q54) and "a Side Pull Request carries only Omnigrex-held text" (M7-Q74).
 The orchestrator decided during S7 delivery, following those clauses, that the Stage builds on, waits for, and merges only a head that an activation of the Stage recorded, in any Attempt whose Definition makes it a publishing Stage.
-The one head it accepts without a record is its own write whose response GitHub lost: one commit, on a single parent that the Stage recorded or that the default branch holds, which adds or modifies only the plan's file, with the plan as its content.
-Commit authorship decides nothing, since whoever creates a commit asserts its author.
-Every other head hands off with `PUBLISH_REFUSED`, so a human recovers by closing the Side Pull Request and resuming, which publishes the plan anew from the default branch, or by merging it and then resuming, which finds the plan on the default branch and ends `published`.
+The one head it accepts without a record has the exact shape and message of its own write whose response GitHub lost: one commit, whose message is exactly the Stage's rendered message, on a single parent that the Stage recorded or that the default branch holds, which adds or modifies only the plan's file, with the plan as its content.
+The rule accepts such a commit whoever pushed it: GitHub documents that it signs a commit an App makes through its API, but not whom it records as committer, and whoever creates a commit asserts its author, so neither proves that the Developer App wrote it; such a commit still carries only the plan and the Stage's message (M7-Q74).
+Every other head hands off with `PUBLISH_REFUSED`, so a human recovers by closing the Side Pull Request and resuming, which publishes the plan anew from the default branch, or by merging it and then resuming.
+That resume ends `published` only when what was merged holds the plan unchanged; otherwise it publishes the stored plan anew and replaces the human's change, so a human who wants another plan replans instead.
 GitHub's "Update branch" merge commit is refused too, which the same recovery covers.
 
 2026-12-21: Mariusz decided during S7 delivery that the Side Pull Request branch is `omnigrex/publish/issue-<number>/<stage>` instead of `omnigrex/issue-<number>/publish-<stage>`, because git cannot hold the Change Proposal branch `omnigrex/issue-<number>` and a branch under it at once, so a Work Item with both a Change Proposal and a publish Stage could not create its Side Pull Request on GitHub.
 The marker operation `publish-<stage>` is unchanged.
+
+2026-12-21: review of S7 found that a Stage `message` with a GitHub closing keyword before an Issue reference, such as `Fix #{issue}`, would close that Issue when the commit reaches the default branch, which cancels a Work Item.
+The orchestrator directed during S7 delivery that such a message rejects the Definition, so a Side Pull Request's commit never closes an Issue (M7-Q74).
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md).
