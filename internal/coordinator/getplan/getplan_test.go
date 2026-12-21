@@ -108,7 +108,7 @@ func TestExecuteAnswersTheIndexOrOnePlan(t *testing.T) {
 			`{"issue":"Issue #2","revision":"P2","commit":"c2","text":"Slice plan two.","current":true}`},
 		"the index of a Work Item without a plan of its own": {getplan.Plans{Pinned: chain.Pinned}, `{}`,
 			`{"own_revisions":[],"pinned_plans":[{"level":1,"issue":"Issue #1","revision":"P1","commit":"m1"}],"current_plan":null,` +
-				`"note":"This Work Item has no plan of its own. Call get_plan with level 1 to read the plan of its nearest source."}`},
+				`"note":"This Work Item has no plan of its own. Call get_plan with level 1 to read its nearest pinned plan."}`},
 		"the index of a Work Item without plans": {getplan.Plans{}, `{}`,
 			`{"own_revisions":[],"pinned_plans":[],"current_plan":null,"note":"This Work Item has no plan of its own."}`},
 	} {

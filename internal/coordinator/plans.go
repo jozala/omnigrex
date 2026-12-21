@@ -29,7 +29,7 @@ import (
 // Plans returns the plan revisions of the Turn's Work Item and the Pinned
 // plans it was started under (get_plan).
 func (ports turnPorts) Plans(ctx context.Context) (getplan.Plans, error) {
-	return ports.coordinator.plans(ctx, ports.turn.WorkItem)
+	return ports.coordinator.plans(ctx, ports.turn.WorkItem, ports.turnSecrets()...)
 }
 
 // planRevisions returns the plan revisions of item, newest first: the
@@ -92,9 +92,11 @@ func describePins(pins []repository.PlanPin) string {
 // plans returns the plan revisions of the Work Item id, newest first, and
 // its Pinned plans, nearest source first, each with the provider's name of
 // its Work Item's subject, its commit, and its text without the
-// deployment's credentials (LL3). A pin whose revision its Work Item no
-// longer holds is an error: plan revisions are never removed.
-func (coordinator *Coordinator) plans(ctx context.Context, id string) (getplan.Plans, error) {
+// deployment's credentials (LL3): the copy redacted when it was declared,
+// redacted again as the deployment's secrets and secrets, such as the
+// reading Turn's credentials, stand now. A pin whose revision its Work Item
+// no longer holds is an error: plan revisions are never removed.
+func (coordinator *Coordinator) plans(ctx context.Context, id string, secrets ...string) (getplan.Plans, error) {
 	workItems := coordinator.config.Repositories.WorkItems
 	item, err := workItems.Get(ctx, id)
 	if err != nil {
@@ -107,7 +109,7 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string) (getplan.P
 	var plans getplan.Plans
 	current := currentPlanRevision(item)
 	for _, activation := range planRevisions(item) {
-		plan := planOf(issue, activation)
+		plan := coordinator.planOf(issue, activation, secrets)
 		plan.Current = activation.PlanRevision == current
 		plans.Own = append(plans.Own, plan)
 	}
@@ -132,16 +134,16 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string) (getplan.P
 		if err != nil {
 			return getplan.Plans{}, err
 		}
-		plans.Pinned = append(plans.Pinned, planOf(issue, revisions[index]))
+		plans.Pinned = append(plans.Pinned, coordinator.planOf(issue, revisions[index], secrets))
 	}
 	return plans, nil
 }
 
 // planOf is the plan revision that activation recorded, of the Work Item
-// whose subject the provider names issue.
-func planOf(issue string, activation repository.Activation) getplan.Plan {
+// whose subject the provider names issue, with its text without secrets.
+func (coordinator *Coordinator) planOf(issue string, activation repository.Activation, secrets []string) getplan.Plan {
 	return getplan.Plan{
 		Issue: issue, Revision: activation.PlanRevision, Commit: activation.InvestigatedCommit,
-		Text: repository.Redacted(activation.OutcomeOutput, activation.RedactedOutcomeOutput),
+		Text: coordinator.redact(repository.Redacted(activation.OutcomeOutput, activation.RedactedOutcomeOutput), secrets...),
 	}
 }

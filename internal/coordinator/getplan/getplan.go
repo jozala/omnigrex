@@ -80,11 +80,11 @@ func (tool) Definition() mcp.ToolDefinition {
 			"Without arguments it returns an index, the current Work Item's own revisions, newest first, and its pinned chain, nearest source first, " +
 			"each with its Issue, revision, and commit, and the text of the current Work Item's current plan. " +
 			"A pinned plan is the revision its source held when this Work Item was started; later revisions of a source never change it. " +
-			"Pass level to read the text of one pinned plan, 1 for the nearest source, or revision, such as P1, to read one of the current Work Item's own revisions; one plan per call.",
+			"Pass level to read the text of one pinned plan, 1 for the nearest pinned plan, since a source without a plan of its own is skipped, or revision, such as P1, to read one of the current Work Item's own revisions; one plan per call.",
 		InputSchema: mcp.ObjectSchema(map[string]any{
 			"level": map[string]any{
 				"type": "integer", "minimum": 1, "maximum": math.MaxInt32,
-				"description": "The pinned plan to read, counted from the nearest source, 1, as the index lists them.",
+				"description": "The pinned plan to read, counted from the nearest pinned plan, 1, as the index lists them; a source without a plan of its own has no level.",
 			},
 			"revision": map[string]any{
 				"type": "string", "minLength": 2, "maxLength": 10, "pattern": revisionPattern,
@@ -240,7 +240,7 @@ func indexOf(plans Plans) index {
 	if answer.CurrentPlan == nil {
 		answer.Note = "This Work Item has no plan of its own."
 		if len(plans.Pinned) != 0 {
-			answer.Note += " Call get_plan with level 1 to read the plan of its nearest source."
+			answer.Note += " Call get_plan with level 1 to read its nearest pinned plan."
 		}
 	}
 	return answer
