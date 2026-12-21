@@ -29,6 +29,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/getplan"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
@@ -790,7 +791,8 @@ type TurnCapabilities struct {
 // TurnPorts are the core's registration-bound ports of one Turn, which the
 // provider's ports of the Turn serve beside its own (Provider.Capabilities):
 // the execution's authority, the Stage declaration and its review and
-// clarification evidence, the clarification records of the Work Item's
+// clarification evidence, the Work Items it starts and the plans it reads,
+// the clarification records of the Work Item's
 // collaboration, and the admission of the Turn's mutations and native
 // reviews.
 type TurnPorts interface {
@@ -800,6 +802,7 @@ type TurnPorts interface {
 	completestage.ClarificationPorts
 	createworkitem.Ports
 	createworkitem.RecordPorts
+	getplan.Ports
 	clarification.RequestPorts
 	clarification.TurnAdmissionPorts
 	clarification.ResolutionPorts

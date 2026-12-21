@@ -4,9 +4,9 @@ package role_test
 // plan section 3.1): the Dispatcher's catalog entry and the exact tool list
 // of its Role Policy are no effect a scenario observes, so this unit test
 // checks them; the scenario of the same name checks the grant through the
-// MCP gateway (internal/scenario/configurabletarget/m7_s1_test.go). In S1
-// the policy holds only the tools that exist after S1: list_work_items
-// joins it in S2 and get_plan in S6.
+// MCP gateway (internal/scenario/configurabletarget/m7_s1_test.go). S6 adds
+// get_plan, which every Role's policy holds (M7-Q34); list_work_items joins
+// it in S2.
 
 import (
 	"slices"
@@ -37,7 +37,7 @@ func TestDispatcherRolePolicyStartsWorkItemsWithoutRepositoryWrites(t *testing.T
 	if !found {
 		t.Fatal("the built-in Role Policy has no DISPATCHER")
 	}
-	want := append([]string{"get_issue", "list_issue_comments", "comment_on_issue", "complete_stage", "create_work_item"}, clarificationTools...)
+	want := append([]string{"get_issue", "list_issue_comments", "comment_on_issue", "complete_stage", "create_work_item", "get_plan"}, clarificationTools...)
 	got := slices.Clone(policy.MCPTools)
 	slices.Sort(got)
 	slices.Sort(want)
