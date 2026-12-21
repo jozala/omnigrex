@@ -15,8 +15,9 @@ import (
 // slice S1, M7-Q6, Q14, Q22, Q23, Q71): a key is reserved once per Source
 // Work Item, a reservation over max_per_source of the link's Workflow is
 // refused, a link records its Started Work Item once and never changes, and
-// a Work Item has at most one source. Unbound lists the links whose Started
-// Work Item is not bound.
+// a Work Item has at most one source. A link settles once, as its
+// settlement fits it, except that the record of its Started Work Item ends
+// a retirement, and Unbound lists the links that are not settled.
 func RunStartedWorkItems(t *testing.T, open Open) {
 	reserved := time.Date(2026, 12, 20, 10, 0, 0, 123456000, time.UTC)
 	linkOf := func(source, key, workflow string) repository.StartedWorkItem {
@@ -100,17 +101,16 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Errorf("Source() of a Work Item without a source error = %v, want ErrNotFound", err)
 		}
 	})
-	t.Run("UnboundListsTheLinksWithoutABoundWorkItem", func(t *testing.T) {
+	t.Run("UnboundListsTheLinksThatAreNotSettled", func(t *testing.T) {
 		repositories := open(t)
 		create(t, repositories, "source-1")
-		create(t, repositories, "started-bound")
 		links := repositories.StartedWorkItems
 		at := func(key string, offset time.Duration) repository.StartedWorkItem {
 			link := linkOf("source-1", key, "slice")
 			link.Reserved = reserved.Add(offset)
 			return link
 		}
-		for _, link := range []repository.StartedWorkItem{at("old", 0), at("recent", 2*time.Hour), at("bound", time.Minute), at("unbound", 3*time.Hour)} {
+		for _, link := range []repository.StartedWorkItem{at("old", 0), at("recent", 2*time.Hour), at("bound", time.Minute), at("unbound", 3*time.Hour), at("retired", -time.Hour)} {
 			if _, _, err := links.Reserve(t.Context(), link, 10); err != nil {
 				t.Fatalf("Reserve(%s) error = %v", link.Key, err)
 			}
@@ -119,6 +119,12 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			t.Fatal(err)
 		}
 		if _, err := links.Start(t.Context(), "source-1", "unbound", "started-unbound", json.RawMessage(`{"issue":3}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := links.Settle(t.Context(), "source-1", "bound", repository.StartBound, reserved); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := links.Settle(t.Context(), "source-1", "retired", repository.StartRetired, reserved); err != nil {
 			t.Fatal(err)
 		}
 		keys := func(got []repository.StartedWorkItem) []string {
@@ -130,7 +136,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		got, err := links.Unbound(t.Context(), reserved.Add(time.Hour), 10)
 		if want := []string{"old", "unbound"}; err != nil || !reflect.DeepEqual(keys(got), want) {
-			t.Errorf("Unbound() = (%q, %v), want %q: a reserved key older than the bound and a link whose Work Item does not exist, oldest first", keys(got), err, want)
+			t.Errorf("Unbound() = (%q, %v), want %q: an unsettled reserved key older than the bound and an unsettled link that records its Started Work Item, oldest first", keys(got), err, want)
 		}
 		if len(got) == 2 && (got[1].WorkItem != "started-unbound" || !sameJSONValue(got[1].Subject, json.RawMessage(`{"issue":3}`))) {
 			t.Errorf("Unbound() link = %+v, want it to record its Started Work Item", got[1])
@@ -140,6 +146,58 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		if _, err := links.Unbound(t.Context(), reserved, 0); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Unbound() with limit 0 error = %v, want ErrInvalid", err)
+		}
+	})
+	t.Run("SettleRecordsOneFittingSettlement", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		links := repositories.StartedWorkItems
+		for _, key := range []string{"S1", "S2", "S3"} {
+			if _, _, err := links.Reserve(t.Context(), linkOf("source-1", key, "slice"), 5); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+			t.Fatal(err)
+		}
+		settledAt := reserved.Add(time.Hour)
+		if got, err := links.Settle(t.Context(), "source-1", "S1", repository.StartRetired, settledAt); err != nil || got.Settled != "" {
+			t.Errorf("Settle(RETIRED) of a link that records its Started Work Item = (%+v, %v), want it unchanged", got, err)
+		}
+		if got, err := links.Settle(t.Context(), "source-1", "S2", repository.StartClosed, settledAt); err != nil || got.Settled != "" {
+			t.Errorf("Settle(CLOSED) of a reserved key = (%+v, %v), want it unchanged", got, err)
+		}
+		got, err := links.Settle(t.Context(), "source-1", "S1", repository.StartClosed, settledAt)
+		if err != nil || got.Settled != repository.StartClosed || !got.SettledAt.Equal(settledAt) {
+			t.Fatalf("Settle(CLOSED) = (%+v, %v), want it CLOSED at %s", got, err, settledAt)
+		}
+		if got, err := links.Settle(t.Context(), "source-1", "S1", repository.StartBound, settledAt.Add(time.Hour)); err != nil || got.Settled != repository.StartClosed || !got.SettledAt.Equal(settledAt) {
+			t.Errorf("Settle(BOUND) of a CLOSED link = (%+v, %v), want it CLOSED: a settlement is final", got, err)
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S1"); err != nil || got.Settled != repository.StartClosed || !got.SettledAt.Equal(settledAt) {
+			t.Errorf("Get() of the CLOSED link = (%+v, %v), want it CLOSED", got, err)
+		}
+
+		// A call again creates the subject of a retired key: its record ends
+		// the retirement, and the binding settles it.
+		if got, err := links.Settle(t.Context(), "source-1", "S2", repository.StartRetired, settledAt); err != nil || got.Settled != repository.StartRetired {
+			t.Fatalf("Settle(RETIRED) of a reserved key = (%+v, %v), want it RETIRED", got, err)
+		}
+		if got, err := links.Settle(t.Context(), "source-1", "S2", repository.StartBound, settledAt); err != nil || got.Settled != repository.StartRetired {
+			t.Errorf("Settle(BOUND) of a retired key = (%+v, %v), want it RETIRED", got, err)
+		}
+		if got, err := links.Start(t.Context(), "source-1", "S2", "started-2", json.RawMessage(`{"issue":3}`)); err != nil || got.Settled != "" || !got.SettledAt.IsZero() {
+			t.Fatalf("Start() of a retired key = (%+v, %v), want it recorded and no longer settled", got, err)
+		}
+		if got, err := links.Settle(t.Context(), "source-1", "S2", repository.StartBound, settledAt); err != nil || got.Settled != repository.StartBound {
+			t.Errorf("Settle(BOUND) of the recorded key = (%+v, %v), want it BOUND", got, err)
+		}
+
+		if _, err := links.Settle(t.Context(), "source-1", "S9", repository.StartBound, settledAt); !errors.Is(err, repository.ErrNotFound) {
+			t.Errorf("Settle() of an unknown key error = %v, want ErrNotFound", err)
+		}
+		if _, err := links.Settle(t.Context(), "source-1", "S3", "DONE", settledAt); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Settle() of an unknown settlement error = %v, want ErrInvalid", err)
 		}
 	})
 	t.Run("ReserveRejectsAnInvalidLink", func(t *testing.T) {
