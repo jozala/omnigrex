@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf8"
 )
@@ -14,6 +15,9 @@ var ErrStartLimit = errors.New("the Source Work Item started as many Work Items 
 
 // MaxStartKeyLength bounds the key of a Started Work Item.
 const MaxStartKeyLength = 64
+
+// MaxDependsOn bounds the keys a Started Work Item depends on (M7-Q40).
+const MaxDependsOn = 100
 
 // StartSettlement is why a link of a Started Work Item needs no binding
 // any more (StartedWorkItems.Unfinished).
@@ -55,7 +59,10 @@ const (
 // Item (M7-Q22): the Source Work Item, the key that names the work within
 // it, the Workflow it was started into, its title, and the SHA-256 of its
 // content, by which a repeated create_work_item with the same key is the
-// same Work Item (M7-Q6). Reserved is when the key was reserved, on the
+// same Work Item (M7-Q6). DependsOn are the keys of the Started Work Items
+// of the same source that it depends on, distinct and never its own, nil
+// for none: recorded with the link and never acted on in M7 (M7-Q40).
+// Reserved is when the key was reserved, on the
 // coordinator's clock, before the Work Item's subject was created, and
 // Called when the latest call that may create the subject began, Reserved
 // until a call again. WorkItem and Subject are the Started Work Item and
@@ -67,6 +74,7 @@ const (
 // (M7-Q14, Q71).
 type StartedWorkItem struct {
 	Source, Key, Workflow, Title, Content string
+	DependsOn                             []string
 	Reserved, Called                      time.Time
 	WorkItem                              string
 	Subject                               json.RawMessage
@@ -116,6 +124,9 @@ type StartedWorkItems interface {
 	Call(ctx context.Context, source, key string, at time.Time) (StartedWorkItem, error)
 	// Get returns the source's link of key, or ErrNotFound.
 	Get(ctx context.Context, source, key string) (StartedWorkItem, error)
+	// List returns every link of the source, the one reserved last first
+	// (M7-Q28); none for a Work Item that started none.
+	List(ctx context.Context, source string) ([]StartedWorkItem, error)
 	// Source returns the link that records workItem as its Started Work
 	// Item, or ErrNotFound for a Work Item that no Dispatcher started.
 	Source(ctx context.Context, workItem string) (StartedWorkItem, error)
@@ -151,6 +162,8 @@ func ValidateStartedWorkItem(link StartedWorkItem) error {
 		return invalid("a Started Work Item link needs its Workflow and title")
 	case !sha256Hex(link.Content):
 		return invalid("a Started Work Item link needs the SHA-256 of its content")
+	case !validDependsOn(link):
+		return invalid(fmt.Sprintf("a Started Work Item link depends on at most %d distinct keys of at most 64 bytes, never its own", MaxDependsOn))
 	case link.Reserved.IsZero() || link.Called.Before(link.Reserved):
 		return invalid("a Started Work Item link needs the time its key was reserved, and its latest call began no earlier")
 	case (link.WorkItem == "") != (len(link.Subject) == 0) || len(link.Subject) != 0 && !jsonObject(link.Subject) || link.WorkItem == link.Source:
@@ -161,4 +174,21 @@ func ValidateStartedWorkItem(link StartedWorkItem) error {
 		return invalid("a Started Work Item link records its linking comment as POSTED or ABANDONED, and only with its Started Work Item")
 	}
 	return nil
+}
+
+// validDependsOn reports whether the keys link depends on are at most
+// MaxDependsOn distinct keys, none empty, too long, or its own, and nil
+// when there are none.
+func validDependsOn(link StartedWorkItem) bool {
+	if link.DependsOn != nil && len(link.DependsOn) == 0 || len(link.DependsOn) > MaxDependsOn {
+		return false
+	}
+	seen := make(map[string]bool, len(link.DependsOn))
+	for _, key := range link.DependsOn {
+		if key == "" || len(key) > MaxStartKeyLength || key == link.Key || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
 }

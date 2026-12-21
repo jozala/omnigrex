@@ -115,3 +115,46 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 		t.Errorf("the index of the links to finish = %q, want it partial on the unsettled and the unlinked links", index)
 	}
 }
+
+// M7 slice S2 (M7-Q40): the keys a link depends on are recorded with its
+// reservation and never change, never name the link's own key, an empty
+// key, or more than MaxDependsOn keys, and the order of a source's
+// reservations never changes.
+func TestPostgresStartedWorkItemDependsOnNeverChanges(t *testing.T) {
+	database, pool := openCleanStore(t, conformanceRoute)
+	repositories := database.CoordinatorRepositories()
+	source := coordinatorWorkItem(t, repositories)
+	reserved := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	for _, link := range []repository.StartedWorkItem{
+		{Source: source.ID, Key: "S1", Workflow: "slice", Title: "Slice S1", Content: strings.Repeat("a", 64), Reserved: reserved},
+		{Source: source.ID, Key: "S2", Workflow: "slice", Title: "Slice S2", Content: strings.Repeat("a", 64), DependsOn: []string{"S1"}, Reserved: reserved},
+	} {
+		if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), link, 5); err != nil {
+			t.Fatalf("Reserve(%s) error = %v", link.Key, err)
+		}
+	}
+	update := func(assignments string) error {
+		_, err := pool.Exec(t.Context(), `UPDATE coordinator_started_work_items SET `+assignments+` WHERE source_work_item_id = $1 AND key = 'S2'`, source.ID)
+		return err
+	}
+	insert := func(dependsOn string) error {
+		_, err := pool.Exec(t.Context(), `INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at)
+VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), `+dependsOn+`, $2, $2)`, source.ID, reserved)
+		return err
+	}
+	for change, test := range map[string]struct {
+		err    error
+		reason string
+	}{
+		"changing depends_on":         {update(`depends_on = '{}'`), "change only when they are called again"},
+		"reordering the reservations": {update(`reservation_order = DEFAULT`), "change only when they are called again"},
+		"depending on its own key":    {insert(`'{S1,S9}'`), "coordinator_started_work_items_depends_on_check"},
+		"depending on an empty key":   {insert(`'{""}'`), "coordinator_started_work_items_depends_on_check"},
+		"depending on too many keys":  {insert(`array_fill('K'::text, ARRAY[101])`), "coordinator_started_work_items_depends_on_check"},
+		"a NULL depends_on":           {insert(`NULL`), "depends_on"},
+	} {
+		if test.err == nil || !strings.Contains(test.err.Error(), test.reason) {
+			t.Errorf("%s error = %v, want the table to reject it with %q", change, test.err, test.reason)
+		}
+	}
+}

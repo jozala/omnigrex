@@ -301,5 +301,69 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), invalid, 5); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Reserve() of an invalid link error = %v, want ErrInvalid", err)
 		}
+		for name, dependsOn := range map[string][]string{
+			"its own key": {"S1"}, "a key twice": {"S0", "S0"}, "an empty key": {""}, "a key too long": {strings.Repeat("k", repository.MaxStartKeyLength+1)},
+			"no keys but not nil": {}, "too many keys": manyKeys(repository.MaxDependsOn + 1),
+		} {
+			invalid := linkOf("source-1", "S1", "slice")
+			invalid.DependsOn = dependsOn
+			if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), invalid, 5); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("Reserve() of a link that depends on %s error = %v, want ErrInvalid", name, err)
+			}
+		}
 	})
+	// M7 slice S2 (M7-Q28, Q40): a link records the keys it depends on with
+	// its reservation, and List returns a source's links, the one reserved
+	// last first, whatever their reservation times.
+	t.Run("ReserveRecordsDependsOnAndListReturnsTheNewestFirst", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		create(t, repositories, "source-2")
+		links := repositories.StartedWorkItems
+		if listed, err := links.List(t.Context(), "source-1"); err != nil || len(listed) != 0 {
+			t.Fatalf("List() of a source without links = (%+v, %v), want none", listed, err)
+		}
+		dependent := linkOf("source-1", "S3", "slice")
+		dependent.DependsOn = []string{"S2", "S1"}
+		// The clock may go back between reservations: the order is theirs.
+		dependent.Reserved = reserved.Add(-time.Hour)
+		dependent.Called = dependent.Reserved
+		for _, link := range []repository.StartedWorkItem{linkOf("source-1", "S1", "slice"), linkOf("source-2", "T1", "slice"), linkOf("source-1", "S2", "feature"), dependent} {
+			if _, _, err := links.Reserve(t.Context(), link, 5); err != nil {
+				t.Fatalf("Reserve(%s) error = %v", link.Key, err)
+			}
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S3"); err != nil || !reflect.DeepEqual(got, dependent) {
+			t.Errorf("Get() = (%+v, %v), want %+v with its depends_on in order", got, err, dependent)
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S1"); err != nil || got.DependsOn != nil {
+			t.Errorf("Get() of a link without dependencies = (%+v, %v), want depends_on nil", got, err)
+		}
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+			t.Fatal(err)
+		}
+		listed, err := links.List(t.Context(), "source-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, link := range listed {
+			keys = append(keys, link.Key)
+		}
+		if want := []string{"S3", "S2", "S1"}; !reflect.DeepEqual(keys, want) {
+			t.Fatalf("List() keys = %q, want %q", keys, want)
+		}
+		if !reflect.DeepEqual(listed[0], dependent) || listed[2].WorkItem != "started-1" || !sameJSONValue(listed[2].Subject, subject) {
+			t.Errorf("List() = %+v, want the stored links", listed)
+		}
+	})
+}
+
+// manyKeys returns count distinct keys.
+func manyKeys(count int) []string {
+	keys := make([]string, 0, count)
+	for index := range count {
+		keys = append(keys, fmt.Sprintf("K%d", index))
+	}
+	return keys
 }

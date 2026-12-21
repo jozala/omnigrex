@@ -18,16 +18,19 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked`
+const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked`
 
 func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var link repository.StartedWorkItem
 	var workItem, settled, linked *string
 	var subject []byte
 	var settledAt *time.Time
-	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.Reserved, &link.Called,
+	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.DependsOn, &link.Reserved, &link.Called,
 		&workItem, &subject, &settled, &settledAt, &linked); err != nil {
 		return repository.StartedWorkItem{}, err
+	}
+	if len(link.DependsOn) == 0 {
+		link.DependsOn = nil
 	}
 	link.Reserved, link.Called = link.Reserved.UTC(), link.Called.UTC()
 	if linked != nil {
@@ -78,8 +81,8 @@ func (links coordinatorStarted) Reserve(ctx context.Context, link repository.Sta
 		return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, link.Reserved); err != nil {
+INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, dependsOn(link.DependsOn), link.Reserved); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23503" {
 			return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s: %w", link.Source, repository.ErrNotFound)
@@ -143,6 +146,32 @@ func (links coordinatorStarted) Get(ctx context.Context, source, key string) (re
 		return repository.StartedWorkItem{}, fmt.Errorf("read the Started Work Item %s of Work Item %s: %w", key, source, err)
 	}
 	return link, nil
+}
+
+// List reads the source's links in reverse order of their reservations,
+// which the source's lock in Reserve serializes.
+func (links coordinatorStarted) List(ctx context.Context, source string) ([]repository.StartedWorkItem, error) {
+	rows, err := links.store.pool.Query(ctx, `
+SELECT `+startedColumns+`
+FROM coordinator_started_work_items
+WHERE source_work_item_id = $1
+ORDER BY reservation_order DESC`, source)
+	if err != nil {
+		return nil, fmt.Errorf("read the Started Work Items of Work Item %s: %w", source, err)
+	}
+	defer rows.Close()
+	var listed []repository.StartedWorkItem
+	for rows.Next() {
+		link, err := scanStarted(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read a Started Work Item of Work Item %s: %w", source, err)
+		}
+		listed = append(listed, link)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the Started Work Items of Work Item %s: %w", source, err)
+	}
+	return listed, nil
 }
 
 func (links coordinatorStarted) Source(ctx context.Context, workItem string) (repository.StartedWorkItem, error) {
@@ -247,6 +276,15 @@ LIMIT $2`, calledBefore, limit)
 		return nil, fmt.Errorf("read the unfinished Started Work Items: %w", err)
 	}
 	return unbound, nil
+}
+
+// dependsOn is the depends_on column of keys: an empty array for none, as
+// the column is NOT NULL.
+func dependsOn(keys []string) []string {
+	if keys == nil {
+		return []string{}
+	}
+	return keys
 }
 
 // sameSubject reports whether two subjects are the same JSON value, since

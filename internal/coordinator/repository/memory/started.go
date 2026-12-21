@@ -15,6 +15,7 @@ type started struct{ store *store }
 
 func cloneLink(link repository.StartedWorkItem) repository.StartedWorkItem {
 	link.Subject = bytes.Clone(link.Subject)
+	link.DependsOn = slices.Clone(link.DependsOn)
 	return link
 }
 
@@ -88,6 +89,20 @@ func (links started) Get(_ context.Context, source, key string) (repository.Star
 		return repository.StartedWorkItem{}, fmt.Errorf("Started Work Item %s of Work Item %s: %w", key, source, repository.ErrNotFound)
 	}
 	return cloneLink(links.store.started[index]), nil
+}
+
+// List returns the source's links in reverse order of their reservations,
+// which append them.
+func (links started) List(_ context.Context, source string) ([]repository.StartedWorkItem, error) {
+	links.store.mutex.Lock()
+	defer links.store.mutex.Unlock()
+	var listed []repository.StartedWorkItem
+	for index := len(links.store.started) - 1; index >= 0; index-- {
+		if link := links.store.started[index]; link.Source == source {
+			listed = append(listed, cloneLink(link))
+		}
+	}
+	return listed, nil
 }
 
 func (links started) Source(_ context.Context, workItem string) (repository.StartedWorkItem, error) {
