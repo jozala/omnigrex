@@ -452,7 +452,7 @@ A Pull Request that conflicts with its base branch ends the Stage with `conflict
 Before it merges, the Stage compares the base branch with the approved head itself, whatever `mergeable_state` GitHub reports, since GitHub may report `blocked` rather than `behind`, or merge a behind head past a requirement that a bypass covers.
 A head that is behind a base branch that requires branches to be up to date before merging, through branch protection or a ruleset, ends the Stage with `conflicted` and merges nothing; a read of either that finds the requirement decides, whatever the other read failed with.
 Behind a base branch whose policy is readable and has no such requirement, the Stage merges.
-A comparison, or a read of the policy, that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll; one that GitHub refuses for good hands off with `MERGE_REFUSED`, as below.
+A comparison, or a read of the policy, that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll; one that GitHub refuses for good hands off with `MERGE_REFUSED`, as below, unless another policy read may still pass, when the Stage waits and a `MERGE_TIMED_OUT` at the deadline names the refusal.
 A base branch that moves between the comparison and the merge can still let a bypass in mode `always` merge a behind head, a narrow residual.
 On a base branch that requires up-to-date branches and moves often, the Stage can decide `conflicted` again after each resolution; the activation budgets of the Developer and Reviewer Stages that resolve and review bound that loop.
 Otherwise it merges with `method` and deletes the head branch, and ends with `merged`.

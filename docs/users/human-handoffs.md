@@ -64,7 +64,7 @@ Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED
 | Provider access, GitHub App permissions, missing images, storage, or runtime failure | [Operator](../operators/troubleshooting.md) |
 | A merge Stage refused by branch protection or a ruleset, such as a missing approvals bypass of the Developer App | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
 | A merge Stage whose comparison or branch policy read GitHub denied the Developer App, such as for a missing Contents or Administration read permission | [Operator](../operators/github-apps.md) |
-| A merge Stage whose comparison or branch policy read found no base branch (HTTP 404) | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
+| A merge Stage whose comparison or branch policy read GitHub answered with HTTP 404, finding no such base branch or comparison | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
 | A merge Stage whose pull request moved or was closed after the review | Project maintainer |
 
 ## Reactivate after resolving the cause
@@ -102,7 +102,7 @@ A merge Stage merges only the head that the Reviewer approved, so it hands off r
 When GitHub refused the merge itself on a default branch that requires approving reviews, the usual fix is the Developer App's approvals bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes, which doctor also reports when it is missing; the repository owner sets it up.
 The Stage compares the base branch with the approved head, and reads the base branch's classic protection and rulesets when the head is behind, to tell whether the base requires up-to-date branches.
 When GitHub denied one of those reads, such as with HTTP 403 for a missing Contents read or Administration read permission of the Developer App, the operator restores the permission that the [GitHub App setup](../operators/github-apps.md) lists.
-When it answered HTTP 404 because the base branch no longer exists, such as after a rename, the repository owner restores the branch, since a retargeted pull request no longer matches the approved Change Proposal.
+When it answered HTTP 404, GitHub found no such base branch or no such comparison, and the detail quotes GitHub's message; the repository owner checks the base branch and restores it if it was deleted.
 After the fix, `omnigrex:run` restarts the merge Stage, which merges the approved head without another review.
 `CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, retargeted, or merged at another head, or that its head moved since the approval, so a new review must approve the new head before anything merges.
 `omnigrex:run` alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as a review command the Workflow subscribes to, so the new head is reviewed and then merged.
