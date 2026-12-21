@@ -445,6 +445,34 @@ func (coordinator *Coordinator) Subscribes(ctx context.Context, workItemID, kind
 	return found, err
 }
 
+// Subscriptions implements integration.Core: every trigger of kind of the
+// Work Item's Workflow on its latest Attempt's Definition snapshot, with
+// the Stage it activates, in Stage name order and then in Definition order
+// (M7-Q61). A Work Item that does not exist subscribes none.
+func (coordinator *Coordinator) Subscriptions(ctx context.Context, workItemID, kind string) ([]integration.Subscription, error) {
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItemID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read Work Item %s: %w", workItemID, err)
+	}
+	restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
+	if err != nil {
+		return nil, err
+	}
+	var subscriptions []integration.Subscription
+	for _, name := range restored.StageNames() {
+		stage, _ := restored.Stage(name)
+		for _, trigger := range stage.Triggers() {
+			if trigger.Kind == kind {
+				subscriptions = append(subscriptions, integration.Subscription{Stage: name, Trigger: trigger})
+			}
+		}
+	}
+	return subscriptions, nil
+}
+
 // subscribed is the Stage and trigger that a human trigger occurrence
 // activates, of the Definition it is matched on.
 type subscribed struct {

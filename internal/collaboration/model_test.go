@@ -95,6 +95,25 @@ func TestAdmissionFencesAndDuplicateSources(t *testing.T) {
 		t.Fatal("lost input")
 	}
 }
+
+// M7-Q61: the feedback for an invalid command names the collaboration
+// commands and lists the Workflow's trigger commands, one per line with the
+// Stage it runs and where a command on the Change Proposal is made; a
+// Workflow without trigger commands lists nothing.
+func TestInvalidCommandFeedbackListsTheWorkflowTriggerCommands(t *testing.T) {
+	const collaborationHelp = "Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`."
+	var s collaboration.State
+	if r := s.Accept("A1", collaboration.Command{Kind: "invalid"}, admission("without")); r.Feedback != collaborationHelp {
+		t.Errorf("feedback without trigger commands = %q, want %q", r.Feedback, collaborationHelp)
+	}
+	a := admission("with")
+	a.TriggerCommands = []collaboration.TriggerCommand{{Name: "changelog", Stage: "notes"}, {Name: "tidy", Stage: "polish", OnChangeProposal: true}}
+	want := collaborationHelp + "\n\nThis Work Item's Workflow also runs these commands:\n- `/omnigrex changelog` runs the notes Stage.\n- `/omnigrex tidy` on the Change Proposal runs the polish Stage."
+	if r := s.Accept("A2", collaboration.Command{Kind: "invalid"}, a); r.Feedback != want {
+		t.Errorf("feedback with trigger commands = %q, want %q", r.Feedback, want)
+	}
+}
+
 func TestRequestRejectsChangedQuestionIdentityAndUnpublishedResolution(t *testing.T) {
 	var s collaboration.State
 	s.Request("R1", "developer", "T1", "h", []collaboration.Question{{ID: "Q1", Body: "First recommendation"}})

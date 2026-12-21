@@ -789,4 +789,17 @@ type Core interface {
 	// would be matched on now, such as a trigger command a provider's
 	// collaboration intake must tell apart from an invalid one.
 	Subscribes(ctx context.Context, workItem, kind, value string) (bool, error)
+	// Subscriptions returns every trigger of kind of the Work Item's
+	// Workflow on its latest Attempt's Definition snapshot, each with the
+	// Stage it activates, such as the trigger commands a provider's
+	// collaboration intake lists in its feedback for an invalid command
+	// (M7-Q61). A Work Item that does not exist subscribes none.
+	Subscriptions(ctx context.Context, workItem, kind string) ([]Subscription, error)
+}
+
+// Subscription is one trigger of a Work Item's Workflow and the name of the
+// Stage it activates.
+type Subscription struct {
+	Stage   string
+	Trigger definition.Trigger
 }

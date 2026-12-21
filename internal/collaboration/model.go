@@ -167,16 +167,29 @@ type Command struct {
 	Body   string
 }
 
+// TriggerCommand is a trigger command of a Work Item's Workflow: the
+// command Name, written "/omnigrex <name>", that runs Stage, made on the
+// Work Item's current Change Proposal when OnChangeProposal and otherwise on
+// its Issue.
+type TriggerCommand struct {
+	Name             string
+	Stage            string
+	OnChangeProposal bool
+}
+
 // HumanInput is one human command submitted on a Work Item through any
 // channel: SourceSequence orders the inputs of one source, and Source
 // identifies the channel's record of the command, such as an Issue comment.
+// TriggerCommands are the trigger commands of the Work Item's Workflow,
+// which the feedback for an invalid command lists (M7-Q61).
 type HumanInput struct {
-	SourceSequence uint64
-	WorkItemID     string
-	Command        Command
-	Actor          Actor
-	Source         Source
-	At             time.Time
+	SourceSequence  uint64
+	WorkItemID      string
+	Command         Command
+	Actor           Actor
+	Source          Source
+	At              time.Time
+	TriggerCommands []TriggerCommand
 }
 
 // Admission is how the Work Item admits one human input. Active reports
@@ -192,6 +205,10 @@ type HumanInput struct {
 // (decision 0076): input for any other Participant is queued until that
 // agent next runs, and its receipt says so, and a refusal offers to answer
 // another agent's open question only when such an answer would be queued.
+//
+// TriggerCommands are the trigger commands of the Work Item's Workflow,
+// which the feedback for an invalid command lists after the collaboration
+// commands (M7-Q61).
 type Admission struct {
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
@@ -202,10 +219,11 @@ type Admission struct {
 	// RoundsRetired treats every existing round as retired (Round.Retired)
 	// while the Work Item's new Attempt has not retired its earlier
 	// Attempts' rounds yet: an answer to any of them is refused.
-	RoundsRetired bool
-	Actor         Actor
-	Source        Source
-	At            time.Time
+	RoundsRetired   bool
+	Actor           Actor
+	Source          Source
+	At              time.Time
+	TriggerCommands []TriggerCommand
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -423,7 +441,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
 		}
 	default:
-		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")
+		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`." + triggerCommandList(a.TriggerCommands))
 	}
 	if a.Refusal != "" && participant == a.ParticipantID {
 		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
@@ -446,6 +464,25 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	}
 	s.Receipts = append(s.Receipts, receipt)
 	return receipt
+}
+
+// triggerCommandList lists the trigger commands of the Work Item's Workflow,
+// each on its own line with the Stage it runs (M7-Q61); nothing when the
+// Workflow has none.
+func triggerCommandList(commands []TriggerCommand) string {
+	if len(commands) == 0 {
+		return ""
+	}
+	var list strings.Builder
+	list.WriteString("\n\nThis Work Item's Workflow also runs these commands:")
+	for _, command := range commands {
+		where := ""
+		if command.OnChangeProposal {
+			where = " on the Change Proposal"
+		}
+		fmt.Fprintf(&list, "\n- `/omnigrex %s`%s runs the %s Stage.", command.Name, where, command.Stage)
+	}
+	return list.String()
 }
 
 // answerableElsewhere reports whether a published round of a Participant
