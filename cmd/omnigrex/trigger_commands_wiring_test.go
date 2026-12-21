@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
@@ -37,6 +38,10 @@ func (triggerConsumer) Complete(context.Context, webhook.Claim, webhook.Normaliz
 
 func (triggerConsumer) SubscribesTriggerCommand(context.Context, string, string) (bool, error) {
 	return true, nil
+}
+
+func (triggerConsumer) WorkflowTriggerCommands(context.Context, string) ([]collaboration.TriggerCommand, error) {
+	return nil, nil
 }
 
 func TestTheProcessorsCollaborationTakesTheCoordinatorsTriggerCommands(t *testing.T) {

@@ -342,10 +342,13 @@ func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
 // the provider, so that a replayed or reordered delivery applies the
 // current state (Q12). A subject without a Work Item changes nothing.
 //
-// The closure ends the Work Item: its ACTIVE Attempt, if any, is cancelled
-// (engine.cancel), and the retention of its Participants is scheduled once
-// per closure, if the platform keeps retention and the retention can
+// The closure ends the Work Item: its ACTIVE Attempt, if any, ends
+// (engine.closeAttempt), and the retention of its Participants is scheduled
+// once per closure, if the platform keeps retention and the retention can
 // succeed (retainable); a COMPLETED or handed-off Attempt stays as it is.
+// A closure while an evaluated Stage that may close the Issue polls, such
+// as a github_merge Stage, defers to that poll, which ends the Work Item
+// (close).
 // The reopening leaves the closed Work Item dormant: nothing runs until a
 // binding (rebind) or a human trigger (fire) starts its next Attempt.
 func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem integration.WorkItemReference) error {
@@ -369,9 +372,10 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 			return fmt.Errorf("read Work Item %s: %w", id, err)
 		}
 		next := item.Clone()
+		deferred := false
 		switch {
 		case !open && !item.Closed:
-			if err := coordinator.close(ctx, &next); err != nil {
+			if deferred, err = coordinator.close(ctx, &next, true); err != nil {
 				return err
 			}
 		case open && item.Closed:
@@ -387,10 +391,13 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 			return fmt.Errorf("record the Issue state of Work Item %s: %w", id, err)
 		}
 		coordinator.logChange(ctx, item, saved)
-		if saved.Closed {
+		switch {
+		case deferred:
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while an evaluated Stage that may close it polls; the end of its Work Item waits for its next poll", "work_item", id)
+		case saved.Closed:
 			cancelled := len(saved.Attempts) > 0 && saved.Attempts[len(saved.Attempts)-1].State == repository.AttemptCancelled && item.Attempts[len(item.Attempts)-1].State == repository.AttemptActive
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", "work_item", id, "attempt", saved.Attempts[len(saved.Attempts)-1].Number, "cancelled", cancelled)
-		} else {
+		default:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was reopened; its Work Item is dormant until a binding or a human trigger starts its next Attempt", "work_item", id)
 		}
 		return coordinator.drain(ctx, id)
@@ -398,20 +405,34 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 	return fmt.Errorf("record the Issue state of Work Item %s: %w", id, repository.ErrStale)
 }
 
-// close ends the Work Item of a closed Issue (Q12).
-func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem) error {
-	item.Closed, item.Dormant = true, false
+// close ends the Work Item of a closed Issue (Q12): its ACTIVE Attempt, if
+// any, ends (engine.closeAttempt), and the retention of its Participants is
+// scheduled. When deferrable, the closure defers to an active activation of
+// a Stage that may close the Issue (definition.Stage.Closes), such as a
+// github_merge Stage whose merge closed it (M7-Q25): it ends nothing and
+// reports deferred, and the activation's poll is due now, its claim, if a
+// poll holds one, taken over, so the poll that started before the closure
+// records nothing. That poll reads the Issue closed and ends the Work Item
+// (integration.Evaluation.SubjectClosed) after the outcome the activation
+// reached, such as merged, without acting further, or cancels the Attempt.
+func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool) (bool, error) {
 	latest := len(item.Attempts) - 1
 	restored, err := coordinator.restore(ctx, item.Attempts[latest].Definition)
 	if err != nil {
-		return err
+		return false, err
 	}
-	changed := &engine{item: item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
+	now := coordinator.config.Now()
+	changed := &engine{item: item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}
 	if _, active := item.ActiveAttempt(); active {
-		changed.cancel()
+		if activation, closing := changed.closingActivation(); closing && deferrable {
+			activation.Checks.NextPoll, activation.Checks.ClaimedUntil = now, time.Time{}
+			return true, nil
+		}
+		changed.closeAttempt()
 	}
+	item.Closed, item.Dormant = true, false
 	if coordinator.config.Retention == nil || !retainable(*item, item.Effects) {
-		return nil
+		return false, nil
 	}
 	closures := 0
 	for _, effect := range item.Effects {
@@ -420,9 +441,9 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 		}
 	}
 	activations := item.Attempts[latest].Activations
-	deadline := coordinator.config.Now().Add(coordinator.config.ParticipantRetention).UTC().Truncate(time.Microsecond)
+	deadline := now.Add(coordinator.config.ParticipantRetention).UTC().Truncate(time.Microsecond)
 	changed.enqueue(activations[len(activations)-1].ID, fmt.Sprintf(listRetain, closures+1), 0, effectRetainParticipants, deadline.Format(time.RFC3339Nano))
-	return nil
+	return false, nil
 }
 
 // live reports whether the platform holds the Participant (V7 r4 Q2): it is

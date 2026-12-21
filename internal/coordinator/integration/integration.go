@@ -469,6 +469,13 @@ type EvaluationRequest struct {
 	Head              string
 	Started, Deadline time.Time
 	State             json.RawMessage
+	// Approved is the Change Proposal head that the Work Item's latest
+	// review_approved declaration verified, in any of its Attempts, or ""
+	// when it has none or a later review declaration of another kind, such
+	// as review_changes_requested, superseded it: the head a github_merge
+	// Stage merges (M7-Q26). It is "" for a Stage that does not use it
+	// (definition.Stage.UsesApprovedHead).
+	Approved string
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,
 	// or times out at its deadline, which the provider reports naming it.
@@ -518,6 +525,17 @@ type Evaluation struct {
 	Handoff  *Handoff
 	Failing  int
 	Failure  error
+	// Warning, beside a decided outcome, is what the decision left undone,
+	// such as a head branch GitHub refused to delete, for the core to log.
+	Warning string
+	// SubjectClosed reports that the provider read the Work Item's subject
+	// closed, so the core ends the Work Item as the subject's closure does
+	// (Q12), after the decided outcome, if any: an outcome that may close
+	// the subject completes the Attempt, and otherwise the Attempt is
+	// cancelled. Only a Stage that may close its subject
+	// (definition.Stage.Closes) reports it, since the closure of the
+	// subject defers to its active activation's next poll (M7-Q25).
+	SubjectClosed bool
 }
 
 // Handoff is an evaluation that hands the Attempt off, with its cause and
@@ -847,4 +865,17 @@ type Core interface {
 	// would be matched on now, such as a trigger command a provider's
 	// collaboration intake must tell apart from an invalid one.
 	Subscribes(ctx context.Context, workItem, kind, value string) (bool, error)
+	// Subscriptions returns every trigger of kind of the Work Item's
+	// Workflow on its latest Attempt's Definition snapshot, each with the
+	// Stage it activates, such as the trigger commands a provider's
+	// collaboration intake lists in its feedback for an invalid command
+	// (M7-Q61). A Work Item that does not exist subscribes none.
+	Subscriptions(ctx context.Context, workItem, kind string) ([]Subscription, error)
+}
+
+// Subscription is one trigger of a Work Item's Workflow and the name of the
+// Stage it activates.
+type Subscription struct {
+	Stage   string
+	Trigger definition.Trigger
 }

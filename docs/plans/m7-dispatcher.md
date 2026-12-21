@@ -677,10 +677,11 @@ merge:
 
 - The coordinator decides the outcome, as for `github_checks`; the Stage runs no agent and has outcomes `merged` and `conflicted` (M7-Q25).
 - Like `github_checks`, it takes no `max_activations_per_attempt` or `on_limit_exhausted`, and the existing rule that, among events, only a budgeted Stage's event may activate it bounds its loops; human triggers may activate it too, and `repository_publish` follows the same rule.
-- It merges only the head that the Attempt's latest `review_approved` declaration verified, and passes that SHA to GitHub's merge API as the expected head (M7-Q26).
-  An Attempt with no such declaration, or a Change Proposal whose head moved since it, hands off with the cause.
+- It merges only the head that the Work Item's latest `review_approved` declaration verified, in any of its Attempts unless a later `review_changes_requested` declaration superseded it, and passes that SHA to GitHub's merge API as the expected head (M7-Q26, decision 0099 as amended).
+  A Work Item with no such declaration, or a Change Proposal whose head moved since it, hands off with the cause.
 - It polls the Pull Request every 15 seconds, as `github_checks` does, until GitHub has computed `mergeable`, within `deadline` (M7-Q26).
-- `mergeable: false`, or a `mergeable_state` of `behind` on a base branch that requires up-to-date branches, gives `conflicted` (M7-Q26).
+- `mergeable: false` gives `conflicted` (M7-Q26).
+  Before it merges, the Stage compares the base branch with the approved head itself, whatever `mergeable_state` says: a behind head on a base branch that requires up-to-date branches gives `conflicted`, a behind head on a readable base without the requirement merges, a comparison or policy read that fails for now waits for the next poll, and one that GitHub refuses for good hands off with `MERGE_REFUSED` unless another policy read may still pass, when the Stage waits and a deadline handoff names the refusal (M7-Q25, Q26, decision 0099 as amended).
 - `method` is required: `squash`, `merge`, or `rebase`; the head branch is deleted after the merge (M7-Q26).
 - It merges with the Developer App, whose documented permissions already allow it (M7-Q26).
 - On a base branch that requires approving reviews, the Developer App needs a bypass of that requirement; GitHub then enforces no review for the merge, and the pinned approved head is the review gate (M7-Q26, Q74, Q79).

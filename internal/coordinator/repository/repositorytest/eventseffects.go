@@ -53,7 +53,11 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 		wantEventsAndEffects(t, "Get()", got, item)
 
 		// Events and effects are appended, and an effect's try is recorded.
-		got.Events = append(got.Events, event("event-3", "work.again", repository.RefusalBudgetExhausted, ""))
+		// An event that routed a human trigger's budget refusal records the
+		// trigger occurrence (M7-Q39).
+		routed := event("event-3", "work.exhausted", repository.RefusalBudgetExhausted, "")
+		routed.Occurrence = "delivery-3"
+		got.Events = append(got.Events, routed)
 		got.Effects[1].Tries, got.Effects[1].LastError = 3, "a later failure"
 		got.Effects[1].NotBefore, got.Effects[1].ClaimedUntil = effectsEpoch.Add(4*time.Minute), time.Time{}
 		got.Effects = append(got.Effects, effect("effect-3", "github_comment", "Done.", repository.EffectPending))
@@ -134,6 +138,14 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 		{"EventProvenanceIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Events[1].SourceStage = "review" }},
 		{"EventActivationIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Events[1].Activation = "" }},
 		{"EventRefusalIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Events[0].Refusal = repository.RefusalAttemptCompleted }},
+		{"EventOccurrenceIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Events[0].Occurrence = "delivery-1" }},
+		// A trigger occurrence requests at most one activation or routed
+		// event (M7-Q39).
+		{"EventOccurrencesAreUnique", withEventsAndEffects, func(item *repository.WorkItem) {
+			first, second := event("event-3", "work.exhausted", "", ""), event("event-4", "work.exhausted", "", "")
+			first.Occurrence, second.Occurrence = "delivery-1", "delivery-1"
+			item.Events = append(item.Events, first, second)
+		}},
 		// Every event is whole.
 		{"EventIDsAreUnique", withEventsAndEffects, func(item *repository.WorkItem) {
 			item.Events = append(item.Events, event("event-1", "work.again", "", ""))

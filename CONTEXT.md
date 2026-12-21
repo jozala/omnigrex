@@ -25,7 +25,7 @@ _Avoid_: Run, execution
 
 **Stage**:
 A named step of a Workflow Definition that its triggers activate.
-An agent Stage runs Agent Turns of the Agent Profile it names; a `github_checks` Stage evaluates the Change Proposal's checks without an agent.
+An agent Stage runs Agent Turns of the Agent Profile it names; an evaluated Stage runs without an agent: a `github_checks` Stage evaluates the Change Proposal's checks, and a `github_merge` Stage merges the Change Proposal's approved head.
 _Avoid_: Status, step number, successor
 
 **Stage activation**:
@@ -34,8 +34,8 @@ One activation is active per Work Item at a time, and each Stage's activations a
 _Avoid_: Stage Assignment, purpose, run
 
 **Outcome**:
-The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for a `github_checks` Stage.
-Each named outcome maps to a built-in outcome kind whose evidence Omnigrex verifies, and it runs its configured actions.
+The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for an evaluated Stage, such as a `github_checks` or `github_merge` Stage.
+Each named outcome of an agent Stage maps to a built-in outcome kind whose evidence Omnigrex verifies, and every outcome runs its configured actions.
 _Avoid_: Settlement, Turn result, summary
 
 **Stage output**:

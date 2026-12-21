@@ -15,6 +15,7 @@ import (
 var handoffCauses = [...]string{
 	"LIMIT_EXHAUSTED", "EFFECT_FAILED", "NO_OUTCOME", "STEP_BUDGET_EXHAUSTED", "PROMPT_FAILED", "TURN_FAILED",
 	"MUTATIONS_UNRECONCILED", "BLOCKED", "CHECKS_TIMED_OUT", "CHANGE_PROPOSAL_CHANGED", "CHECKS_UNREADABLE",
+	"MERGE_REFUSED", "MERGE_TIMED_OUT",
 }
 
 // Coordinator implements the configurable coordinator's neutral telemetry

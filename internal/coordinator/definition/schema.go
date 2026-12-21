@@ -81,7 +81,7 @@ func buildSchema() map[string]any {
 				"description": "How many activations of the Stage one Attempt may have pending, active, or ended with an agent-declared outcome (Q11); 1 without it.",
 				"type":        "integer", "minimum": 1, "maximum": MaxActivationBudget,
 			}
-			properties["on_limit_exhausted"] = ActionsSchema("The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19).")
+			properties["on_limit_exhausted"] = ActionsSchema("The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19); an omnigrex_event among them instead starts its subscribing Stage, once per Attempt, without a Human Handoff (M7-Q39).")
 		}
 		required := append(slices.Clone(kind.required), "triggers", "outcomes")
 		if !kind.implicit {

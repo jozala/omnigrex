@@ -154,6 +154,7 @@ func TestAPIClientClassifiesGitHubFailures(t *testing.T) {
 		name       string
 		status     int
 		headers    map[string]string
+		message    string
 		assertions func(*testing.T, error)
 	}{
 		{
@@ -223,6 +224,30 @@ func TestAPIClientClassifiesGitHubFailures(t *testing.T) {
 			},
 		},
 		{
+			name:    "secondary rate limit without its headers",
+			status:  http.StatusForbidden,
+			message: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+			assertions: func(t *testing.T, err error) {
+				var target *githubapi.RateLimitError
+				var permission *githubapi.PermissionError
+				if !errors.As(err, &target) || errors.As(err, &permission) || target.StatusCode != http.StatusForbidden || !target.Transient() {
+					t.Errorf("error = %T %#v, want a transient 403 RateLimitError", err, err)
+				}
+			},
+		},
+		{
+			name:    "rate limit named in a 403 without its headers",
+			status:  http.StatusForbidden,
+			message: "API rate limit exceeded for installation ID 7.",
+			assertions: func(t *testing.T, err error) {
+				var target *githubapi.RateLimitError
+				var permission *githubapi.PermissionError
+				if !errors.As(err, &target) || errors.As(err, &permission) || !target.Transient() {
+					t.Errorf("error = %T %#v, want a transient 403 RateLimitError", err, err)
+				}
+			},
+		},
+		{
 			name:   "too many requests",
 			status: http.StatusTooManyRequests,
 			assertions: func(t *testing.T, err error) {
@@ -271,7 +296,11 @@ func TestAPIClientClassifiesGitHubFailures(t *testing.T) {
 				}
 				writer.Header().Set("X-GitHub-Request-Id", "request-123")
 				writer.WriteHeader(test.status)
-				_, _ = fmt.Fprint(writer, `{"message":"failure detail"}`)
+				message := test.message
+				if message == "" {
+					message = "failure detail"
+				}
+				_, _ = fmt.Fprintf(writer, `{"message":%q}`, message)
 			}))
 			defer server.Close()
 			client, err := githubapi.NewAPIClient(server.Client(), server.URL)
