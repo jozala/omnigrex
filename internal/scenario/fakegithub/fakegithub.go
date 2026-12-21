@@ -114,8 +114,10 @@ type Delivery struct {
 // "head_sha", "status", and "conclusion" for check runs, the last three
 // also for check suites, "branch",
 // "before", and "after" for pushes, whose before is the zero SHA when the
-// push creates the branch, "sha" and "merge_method" for merges, and
-// "branch" for branch deletions; other mutations have no Details.
+// push creates the branch, "sha" and "merge_method" for merges, "branch"
+// for branch deletions, "branch" and "sha" for branch creations, and
+// "branch", "path", and "message" for file writes through the contents
+// API; other mutations have no Details.
 type Mutation struct {
 	Actor, Method, Path string
 	Details             map[string]string

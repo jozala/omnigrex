@@ -245,6 +245,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return server.listCheckSuites(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
 		return server.listStatuses(rest[1])
+	case len(rest) == 2 && rest[0] == "git" && rest[1] == "refs" && post:
+		return server.createBranchAsApp(call)
 	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodDelete:
 		return server.deleteBranchAsApp(call, strings.Join(rest[3:], "/"))
 	case len(rest) >= 2 && rest[0] == "compare" && get:
@@ -268,6 +270,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return ok(server.branchRules(rest[2]))
 	case len(rest) >= 2 && rest[0] == "contents" && get:
 		return server.serveContents(strings.Join(rest[1:], "/"), call.query.Get("ref"))
+	case len(rest) >= 2 && rest[0] == "contents" && call.method == http.MethodPut:
+		return server.writeContentsAsApp(call, strings.Join(rest[1:], "/"))
 	case len(rest) == 1 && rest[0] == "labels" && get:
 		labels := make([]any, 0, len(server.labels))
 		for _, name := range server.labels {
@@ -618,7 +622,7 @@ func (server *Server) serveContents(path, ref string) (int, any, *apiError) {
 	if file {
 		name := path[strings.LastIndex(path, "/")+1:]
 		return ok(map[string]any{
-			"type": "file", "path": path, "name": name, "encoding": "base64", "size": len(content),
+			"type": "file", "path": path, "name": name, "sha": blobSHA(content), "encoding": "base64", "size": len(content),
 			"content": base64.StdEncoding.EncodeToString([]byte(content)),
 		})
 	}

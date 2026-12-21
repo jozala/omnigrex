@@ -22,6 +22,9 @@ type commit struct {
 	parent      string
 	files       map[string]string
 	committedAt time.Time
+	// message is the commit message of a commit an App wrote through the
+	// contents API, "" for the other commits.
+	message string
 }
 
 // recordCommit stores a commit of files on parent and returns its SHA. The
@@ -195,13 +198,17 @@ func (server *Server) advanceBranch(pusher *account, branch, head, kind string) 
 		before = zeroSHA
 	}
 	parent := server.commits[head].parent
+	var previous map[string]string
+	if base := server.commits[parent]; base != nil {
+		previous = base.files
+	}
 	server.branches[branch] = head
 	server.recordActivity(pusher, branch, before, head, kind)
 	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), map[string]string{
 		"branch": branch, "before": before, "after": head,
 	})
 	var added, modified, removed []string
-	previous, current := server.commits[parent].files, server.commits[head].files
+	current := server.commits[head].files
 	for _, path := range slices.Sorted(maps.Keys(current)) {
 		content, present := previous[path]
 		switch {
