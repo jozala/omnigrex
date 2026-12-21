@@ -49,6 +49,13 @@ Rollback after migration requires the coordinated pre-upgrade database/state rec
 For a PostgreSQL major version change, logically dump and restore into a new volume using the target version.
 Do not reuse the physical data volume across major versions.
 
+### Role Policy changes hand off in-flight activations
+
+An activation freezes its Role's MCP tool grant at its first Turn submission, and every later Turn request of the same activation, such as a queued, retried, or continued Turn, must still match the current Role Policy at launch.
+An upgrade that changes a Role Policy, as the release that adds `get_plan` to every Role does, therefore fails such a Turn of an activation started before the upgrade as a prerequisite conflict, which is never retried, and moves its Work Item to a `TURN_FAILED` [Human Handoff](../users/human-handoffs.md).
+Before such an upgrade, let running Work Items reach a Human Handoff, a waiting state, or their end, or expect the Work Items whose activations were in flight to hand off and have a user resume each with `omnigrex:run`, which starts a new Attempt with the new Role Policy.
+Check the Release notes for a Role Policy change.
+
 ## Runtime Profile image change
 
 ### Normal rollout without Session migration
