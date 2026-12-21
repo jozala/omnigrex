@@ -7,7 +7,7 @@
 # with /omnigrex redesign. /omnigrex dispatch publishes the plan to the
 # default branch through a Side Pull Request and starts the Dispatcher, which
 # starts each slice of the plan as a Started Work Item of the slice Workflow
-# once the slices it depends on are resolved, and relays their questions and
+# once the slices it depends on merged, and relays their questions and
 # stops here. When every slice is resolved, the milestone waits for every
 # check on the default branch's head, and the same Planner, in its design
 # Agent Session, accepts the delivery against the approved record: accepted
@@ -21,18 +21,13 @@
 # docs/repository-owners/deliver-a-milestone.md explains how to adopt and
 # change it, and docs/users/commands.md lists its commands.
 #
-#   design --designed--> (idle)
-#     ^                    |
-#     +- /omnigrex redesign+-- /omnigrex dispatch --> publish_plan
-#                                                        |
-#                                         plan.published v
-#   slice.finished, slice.asks,   ---------------->  dispatch --all_resolved--> main_checks
-#   slice.stopped, work_item.closed (from: started)     ^                         |
-#                                                       |         passed, failed, | timed_out
-#                                        plan.published |                         v
-#                                                  publish_plan <--gaps_found-- acceptance
-#                                                                                 |
-#                                                       COMPLETED <-- publish_final <--accepted
+#   design (planner) --designed--> idle
+#     /omnigrex redesign --> design
+#     /omnigrex dispatch --> publish_plan --plan.published--> dispatch (dispatcher)
+#   dispatch <-- slice.finished | slice.asks | slice.stopped | work_item.closed (from: started)
+#   dispatch --all_resolved--> main_checks --passed | failed | timed_out--> acceptance (planner)
+#     accepted   --> publish_final --> COMPLETED
+#     gaps_found --> publish_plan --plan.published--> dispatch
 #
 # Closing the milestone's Issue closes none of its slices; Omnigrex comments
 # with the slices that stay open.
