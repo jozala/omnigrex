@@ -340,9 +340,12 @@ type Server struct {
 	// mergeability is the mergeable state a scenario set for an open Pull
 	// Request by number, for the head it was set on.
 	mergeability map[int]mergeability
-	checkRuns    []*checkRun
-	checkSuites  []*checkSuite
-	activities   []*activity
+	// headLags are the stale heads that reads of a Pull Request by number
+	// still report after its head moved (LagPullRequestHead).
+	headLags    map[int]*headLag
+	checkRuns   []*checkRun
+	checkSuites []*checkSuite
+	activities  []*activity
 	// activityShown, when set, is how many recorded activities the
 	// repository activity serves (DelayActivity).
 	activityShown *int
@@ -374,7 +377,7 @@ func New(config Config) (*Server, error) {
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 		protections: map[string][]RequiredCheck{},
-		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{},
+		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{}, headLags: map[int]*headLag{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {

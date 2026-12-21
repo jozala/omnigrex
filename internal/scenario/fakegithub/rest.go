@@ -452,6 +452,9 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		// The single Pull Request endpoint reports mergeability, which GitHub
 		// has computed by the time anyone reads it in a scenario.
 		payload := server.pullRequestPayload(target)
+		if head := server.laggedHead(target); head != target.pull.headSHA {
+			payload["head"].(map[string]any)["sha"] = head
+		}
 		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
 		if target.state == "open" {
 			state, mergeable := server.mergeableState(target)

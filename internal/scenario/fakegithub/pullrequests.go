@@ -25,6 +25,47 @@ func (server *Server) openPull(number int) (*item, error) {
 	return target, nil
 }
 
+// headLag is a head that reads of a Pull Request still report after its
+// head moved, for reads more of them.
+type headLag struct {
+	head  string
+	reads int
+}
+
+// LagPullRequestHead makes the next reads reads of the open Pull Request
+// number through the single Pull Request endpoint that come after its head
+// moved still report its current head, as GitHub, which updates a Pull
+// Request after a push asynchronously, may. Reads before the head moves
+// report it as it is and use none of them.
+func (server *Server) LagPullRequestHead(number, reads int) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	target, err := server.openPull(number)
+	if err != nil {
+		return err
+	}
+	if reads <= 0 {
+		return fmt.Errorf("fakegithub: a lag of %d reads", reads)
+	}
+	server.headLags[number] = &headLag{head: target.pull.headSHA, reads: reads}
+	return nil
+}
+
+// laggedHead is the head that a read of the Pull Request target reports:
+// a stale head of LagPullRequestHead while reads of it remain, which this
+// read uses one of, or else its head. Callers hold the mutex.
+func (server *Server) laggedHead(target *item) string {
+	lag := server.headLags[target.number]
+	if lag == nil || lag.head == target.pull.headSHA {
+		return target.pull.headSHA
+	}
+	lag.reads--
+	if lag.reads == 0 {
+		delete(server.headLags, target.number)
+	}
+	return lag.head
+}
+
 // ClosePullRequest closes the open Pull Request number as user without
 // merging it.
 func (server *Server) ClosePullRequest(user User, number int) error {
