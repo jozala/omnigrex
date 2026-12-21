@@ -25,7 +25,10 @@ type activity struct {
 // recordActivity records the change of branch from before to after as
 // actor, as GitHub's repository activity does: a branch_creation when
 // before is the zero SHA, a branch_deletion when after is, and otherwise a
-// change of kind, such as push or pr_merge. Callers hold the mutex.
+// change of kind, such as push or pr_merge. GitHub stamps it with the clock
+// of its comments, which a target may set to its platform's clock
+// (UseCommentClock), so a github_checks activation compares it with its own
+// start. Callers hold the mutex.
 func (server *Server) recordActivity(actor *account, branch, before, after, kind string) {
 	switch {
 	case before == zeroSHA:
@@ -35,7 +38,7 @@ func (server *Server) recordActivity(actor *account, branch, before, after, kind
 	}
 	server.activities = append(server.activities, &activity{
 		id: server.newID(activityIDs), branch: branch, before: before, after: after, kind: kind, actor: actor,
-		timestamp: server.now().UTC().Truncate(time.Second),
+		timestamp: server.commentTime().UTC().Truncate(time.Second),
 	})
 }
 
