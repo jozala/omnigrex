@@ -2,12 +2,15 @@
 
 ## Document status
 
-**Status: proposed.**
+**Status: delivered on main through slices S1 to S10 (S1 in #310, S2 in #312, S3 in #313, S4 in #304, S5 in #307, S6 in #311, S7 in #314, S8 in #303, S9 in #315, S10 in #308) and qualified at 072e73d5 on 2026-12-22: CI passed on every slice pull request and on `main` at 072e73d5 (`check`, `docker-check`, `microsandbox`, `development-qualification`, and the deploy smoke gates); locally on macOS, `mise run check` passed apart from four packages that do not run on that host, `go test -race ./.github/workflows` and `mise run docs-site-check` passed, and `mise run test-integration` failed only on five Docker and filesystem-safety tests that fail on unmodified `main` there too, which CI runs on Linux.**
 Mariusz settled the design in a design review from 2026-12-17 to 2026-12-20, including the audit points of section 4; this document cites those decisions as "(M7-Q12)".
 Section 2 records every question with Mariusz's answer quoted verbatim and the clause it settles; section 3 turns the clauses into design and never narrows a clause of section 2.
 Questions that were reshaped during the review stay in section 2 with a note naming the questions that settled them.
 Section 4 summarizes the independent audits that followed the design review; Mariusz settled their open points as M7-Q66 to Q79.
-Implementation is not authorized yet; no release tag or production deployment is part of this plan.
+Delivery amended the record twice, each with a dated line after its clause and a decision record: Mariusz renamed the Side Pull Request branch (M7-Q54, decision 0101), and the orchestrator added `state_since` and the Human Handoff's Stage to `list_work_items` during S9 (M7-Q28, decision 0097).
+S9 verified the recommended bypass setup on a real repository on 2026-12-21 (section 3.10).
+Decision 0103 came from delivery, and the amendments of decisions 0099 and 0101 record the further choices made in slices S5 and S7.
+No release tag or production deployment is part of this plan.
 It builds on the [phase-two plan](omnigrex-2.0-phase-2-configurable-coordinator.md) and the [M6 plan](omnigrex-2.0-m6-planner.md), whose decisions and terms it uses.
 This file under `docs/plans/` is the authoritative copy of the M7 plan.
 
@@ -220,6 +223,8 @@ Clause: `merge.conflicted` starts a Developer Stage in the implementing Agent Se
 Answer: "yes"
 
 Clause: `list_work_items` returns, for each Work Item this Work Item created, newest first: key, Issue number, title, Workflow; Issue open or closed; latest Attempt state (active, idle, waiting for input, Human Handoff with cause, completed, cancelled) and active Stage; and its Change Proposal (number, head, open, merged, or closed), if any. No comments, bodies, or agent outputs.
+
+Amended 2026-12-21 by the orchestrator during S9 delivery: the latest Attempt also shows `state_since`, since when it waits, stopped, or is idle, and in Human Handoff the Stage a resume restarts, so a Dispatcher can tell a slice's new wait or stop from one it already relayed; still no comments, bodies, or agent outputs ([decision 0097 amendment](../decisions/0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md#amendments)).
 
 ### M7-Q29 The plan for started Work Items
 
@@ -879,6 +884,7 @@ Every slice follows the slice delivery process: its own worktree and branch from
 - [0100: Pin plans by reference and read them through `get_plan`](../decisions/0100-pin-plans-by-reference-and-read-them-through-get-plan.md): M7-Q29, Q34, Q35, Q42, Q68.
 - [0101: Publish Omnigrex-held plans through Side Pull Requests](../decisions/0101-publish-omnigrex-held-plans-through-side-pull-requests.md): M7-Q43, Q51, Q54, Q68, Q74.
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](../decisions/0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md): M7-Q9, Q45 to Q47, Q50, Q52, Q53, Q55 to Q60, Q62, Q66, Q69, Q70, Q75, Q76.
+- [0103: Count the Dispatcher Role in a 2150-series target](../decisions/0103-count-the-dispatcher-role-in-a-2150-series-target.md): from S1 delivery, approved by Mariusz on 2026-12-21.
 
 ## 8. Out of scope
 
