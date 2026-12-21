@@ -112,7 +112,7 @@ The Workflow's `on_handoff` hook emits no `omnigrex_event` within its Work Item,
 A Stage's `on_limit_exhausted` hook may emit one `omnigrex_event`, which routes the exhausted budget within the Work Item instead of handing it off, as [Routing an exhausted budget](#routing-an-exhausted-budget) describes.
 The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` within its Work Item either, since a cancelled Attempt activates no Stage; it too may send one with `to: source`.
 An outcome with `ends_attempt: true` starts no Stage of its own Work Item, so a Definition whose ending outcome emits an event that a Stage of the Workflow subscribes to is rejected with the advice to move `ends_attempt` to the last Stage; the outcome may send the event with `to: source` instead.
-An outcome of kind `blocked`, which a Developer, a Reviewer, a Planner, or a Dispatcher may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
+An outcome of kind `blocked`, which a Developer, a Reviewer, a Planner, or a Dispatcher may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event within its Work Item, though it may send one with `to: source`, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done`, which a Developer, a Reviewer, or a Dispatcher may declare, needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
 An outcome of kind `plan_published`, which only a Planner declares, needs the plan as its [Stage output](#outcome-guidance-and-published-output) and may end the Attempt or emit an event.
 Omnigrex numbers its plan revisions per Work Item, P1, P2, and so on, and records with each the default-branch commit that the Planner's Turn investigated: the commit of its latest `refresh_default_branch`, or else the commit its workspace started from.
@@ -218,13 +218,16 @@ An `omnigrex_event` action with `to: source` sends its event to the Source Work 
 
 `source` is the only value of `to`, and an action without it emits the event within its Work Item, as before.
 An agent Stage's outcome, including a `needs_human_input` outcome, a `github_checks` or `github_merge` outcome, `on_handoff`, and `on_cancel` may send events; `on_start` and `on_limit_exhausted` may not.
-An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and detail, and one sent by `on_cancel` says that the Issue was closed.
+An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and its detail, redacted, and one sent by `on_cancel` says that the Issue was closed.
+Every event names the sender's Stage: the Stage of the outcome, or of the activation that the hook ran on.
 The Work Item records the event with its outcome or hook and delivers it once to the Source Work Item's latest Attempt.
-The events of an outcome that ends the Attempt are delivered after the Attempt completed, so the Source Work Item sees it completed.
+The events of an outcome that ends the Attempt are delivered after its other actions and the Attempt's completion, so the Source Work Item usually sees it completed; when one of those actions fails for good, the Attempt moves to Human Handoff instead and the events are still delivered.
 A Human Handoff or the closure of the Issue never drops a delivery that is already queued.
 
 Omnigrex itself sends the built-in event `work_item.closed` to the Source Work Item whenever a Started Work Item's Issue closes, whatever its Attempt's state and whoever closed it: a human, or a merge that closed it through its Change Proposal.
 It also sends it when the Issue was closed, or is gone, before Omnigrex bound the Started Work Item, which then has no Work Item.
+Omnigrex records that closure first, so the event still reaches the Source Work Item after a failed delivery, even when the Issue is reopened meanwhile.
+The event names no Stage.
 
 A Stage of the Source Work Item's Workflow subscribes to these events with a trigger that sets `from: started`:
 
@@ -242,13 +245,14 @@ A Stage of the Source Work Item's Workflow subscribes to these events with a tri
 ```
 
 A trigger with `from: started` matches only events that a Started Work Item sent, and a trigger without it matches only events of its own Work Item, so the two with the same name are separate subscriptions; at most one Stage holds each.
+`workflow.started` never comes from a Started Work Item, so a trigger `{omnigrex_event: workflow.started, from: started}` is rejected, as is `from` on any trigger kind but `omnigrex_event`.
 The receiving Stage must be of a budgeted kind, such as an agent Stage, whose `max_activations_per_attempt` bounds how often its Started Work Items wake it, so a `github_checks` Stage cannot subscribe.
-It may take the `event` input, which names the sender's Issue, Workflow, and Stage, and never the `change_proposal` input, since the event carries no head of the Source Work Item's Change Proposal.
+It may take the `event` input, which names the sender's Issue, Workflow, and Stage; such a trigger never gives the `change_proposal` input, since the event carries no head of the Source Work Item's Change Proposal, so the Stage may take it only as optional.
 Validation, which covers every Definition of the default branch at once, requires a Workflow whose `started_by` admits the subscribing Workflow to send each subscribed event with `to: source`, except `work_item.closed`; a Workflow may send an event that nothing subscribes to.
 
 The subscribing Stage is the one in the Source Work Item's current Attempt's Definition snapshot.
 While that Attempt is active, running, idle, or waiting for an answer, the event requests the Stage like any `omnigrex_event`: a newer request replaces the queued one, and the Stage's budget applies, with its `on_limit_exhausted` routing or the Human Handoff that follows an exhausted budget.
-While the Attempt is in Human Handoff, completed, completing, or cancelled, the event is recorded and logged and starts nothing, since events never start an Attempt; a human trigger with `reactivates`, such as a `/omnigrex dispatch` command, wakes a completed Source Work Item.
+While the Attempt is in Human Handoff, completed, completing, or cancelled, the event is recorded and logged and starts nothing, since events never start an Attempt; a human trigger with `reactivates`, such as a `github_command` trigger with `reactivates: [completed]`, wakes a completed Source Work Item.
 An event that no Stage subscribes to, and an event of a Work Item that no Dispatcher started, such as one a human bound, are recorded and logged and start nothing.
 
 ## Outcome guidance and published output
