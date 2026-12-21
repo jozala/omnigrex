@@ -4,6 +4,7 @@ package configurabletarget_test
 // it creates anything: that ends a retirement and holds back the effect
 // worker's lookup and retirement until the call can no longer be live, so
 // an Issue that a cut call again created is always bound (M7-Q6, Q13). A
+// closure that arrives while a Started Work Item is being bound ends it. A
 // Started Work Item that fails on every try never fails the effect worker.
 
 import (
@@ -192,6 +193,65 @@ func TestCoordinatorNeverRetiresAKeyUnderALiveCallAgain(t *testing.T) {
 	intake := cutCallAgain(t, func(called *calledLinks, step func(context.Context)) { called.onCall = step })
 	if records := logged(intake, retiredMessage, "S1"); len(records) != 0 {
 		t.Errorf("coordinator log records %q of S1 = %+v, want none: a live call again holds the retirement back", retiredMessage, records)
+	}
+}
+
+// closingWorkItems closes the Issue of the second Work Item, the Started
+// Work Item after the Source Work Item, just before its creation, and lets
+// the coordinator take the closure's delivery, which changes nothing while
+// no Work Item exists: the binding read the Issue open before.
+type closingWorkItems struct {
+	repository.WorkItems
+	mutex   sync.Mutex
+	creates int
+	close   func(context.Context)
+}
+
+func (items *closingWorkItems) Create(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	items.mutex.Lock()
+	items.creates++
+	closing := items.creates == 2
+	items.mutex.Unlock()
+	if closing {
+		items.close(ctx)
+	}
+	return items.WorkItems.Create(ctx, item)
+}
+
+// N4: a human closes the Started Work Item's Issue after the call read it
+// open and before the Work Item exists, and the closure's delivery
+// arrives in between. The binding reads the Issue again once the Work Item
+// exists, so the closure ends it and no Turn runs on it.
+func TestCreateWorkItemEndsAStartedWorkItemClosedDuringItsBinding(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	closing := &closingWorkItems{WorkItems: repositories.WorkItems}
+	repositories.WorkItems = closing
+	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	var stepped error
+	closing.close = func(ctx context.Context) {
+		run.CloseIssue(maintainer, source+1)
+		stepped = run.StepOthers(ctx)
+	}
+	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+	startMilestone(t, run, maintainer, source)
+	settleForADay(run)
+
+	if stepped != nil {
+		t.Fatalf("the coordinator during the binding: %v", stepped)
+	}
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
+	link, err := links.link(t, "S1")
+	if err != nil || link.Settled != repository.StartBound {
+		t.Fatalf("the link of S1 = (%+v, %v), want it BOUND", link, err)
+	}
+	if item, err := repositories.WorkItems.Get(t.Context(), link.WorkItem); err != nil || !item.Closed {
+		t.Errorf("the Started Work Item = (closed %t, %v), want it closed", item.Closed, err)
 	}
 }
 

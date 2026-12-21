@@ -224,7 +224,9 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 // Started Work Item of a closed subject is never bound but settled CLOSED,
 // which the coordinator never binds later, and stays a closed Started Work
 // Item of its source; a human's binding label starts it once its subject
-// is reopened (restartsStarted). It returns the link.
+// is reopened (restartsStarted). The state is read again once the Work
+// Item exists, so a closure in between ends it (applyIssueState). It
+// returns the link.
 func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
 	if link.Settled != "" {
 		return link, nil
@@ -274,6 +276,17 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow)
 	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
+	// A closure delivered after the state was read and before the Work Item
+	// existed changed no Work Item, so the state is read again now.
+	if open, err := reads.Open(ctx); err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the state of a Started Work Item's Issue was not read again after its binding; its next closure or reopening applies it",
+			"work_item", created.ID, "error", err)
+	} else if !open {
+		if err := coordinator.applyIssueState(ctx, referenceOf(created)); err != nil {
+			coordinator.config.Logger.WarnContext(ctx, "the closure of a Started Work Item's Issue during its binding was not applied; the next delivery of its state applies it",
+				"work_item", created.ID, "error", err)
+		}
+	}
 	return coordinator.settleStarted(ctx, link, repository.StartBound), nil
 }
 
