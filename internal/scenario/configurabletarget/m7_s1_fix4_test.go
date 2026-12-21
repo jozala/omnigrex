@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +25,10 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
-const unfinishedMessage = "the coordinator could not finish a Started Work Item; it tries again later"
+const (
+	unfinishedMessage = "the coordinator could not finish a Started Work Item; it tries again later"
+	unappliedMessage  = "the state of a bound Started Work Item's Issue was not applied; the effect worker applies it before it settles the link"
+)
 
 // calledLinks runs onCall after each call again records itself, while the
 // call is live, and onGet once at the next read of a link once armed, as
@@ -306,34 +310,65 @@ func (items *closingWorkItems) Create(ctx context.Context, item repository.WorkI
 // exists, so the closure ends it and no Turn runs on it.
 func TestCreateWorkItemEndsAStartedWorkItemClosedDuringItsBinding(t *testing.T) {
 	t.Parallel()
-	repositories := repositorymemory.New()
-	closing := &closingWorkItems{WorkItems: repositories.WorkItems}
-	repositories.WorkItems = closing
-	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
-	repositories.StartedWorkItems = links
-	var intake *configurabletarget.Intake
-	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
-	var stepped error
-	closing.close = func(ctx context.Context) {
-		run.CloseIssue(maintainer, source+1)
-		stepped = run.StepOthers(ctx)
-	}
-	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
-	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
-	startMilestone(t, run, maintainer, source)
-	settleForADay(run)
+	for _, read := range []struct {
+		name string
+		// fails makes the read again after the creation fail once, so the
+		// call leaves the link unsettled and the effect worker reads the
+		// state again and applies the closure before it settles it (fix
+		// round 5). The Work Item's first Turn may be admitted meanwhile,
+		// as for any closure that arrives after a binding, and the closure
+		// then ends it.
+		fails      bool
+		admissions []string
+	}{
+		{name: "read again"},
+		{name: "read again fails", fails: true, admissions: []string{"implement DEVELOPER #2"}},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			t.Parallel()
+			repositories := repositorymemory.New()
+			closing := &closingWorkItems{WorkItems: repositories.WorkItems}
+			repositories.WorkItems = closing
+			links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+			repositories.StartedWorkItems = links
+			var intake *configurabletarget.Intake
+			run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+			var stepped error
+			var failed func() int
+			closing.close = func(ctx context.Context) {
+				run.CloseIssue(maintainer, source+1)
+				stepped = run.StepOthers(ctx)
+				if read.fails {
+					failed = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: issuesPath + "/" + strconv.Itoa(source+1), Status: http.StatusBadGateway, Times: 1})
+				}
+			}
+			run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+			run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+			startMilestone(t, run, maintainer, source)
+			settleForADay(run)
 
-	if stepped != nil {
-		t.Fatalf("the coordinator during the binding: %v", stepped)
-	}
-	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
-	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
-	link, err := links.link(t, "S1")
-	if err != nil || link.Settled != repository.StartBound {
-		t.Fatalf("the link of S1 = (%+v, %v), want it BOUND", link, err)
-	}
-	if item, err := repositories.WorkItems.Get(t.Context(), link.WorkItem); err != nil || !item.Closed {
-		t.Errorf("the Started Work Item = (closed %t, %v), want it closed", item.Closed, err)
+			if stepped != nil {
+				t.Fatalf("the coordinator during the binding: %v", stepped)
+			}
+			wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
+			wantIssueAdmissions(t, run, append([]string{fmt.Sprintf("dispatch DISPATCHER #%d", source)}, read.admissions...)...)
+			link, err := links.link(t, "S1")
+			if err != nil || link.Settled != repository.StartBound {
+				t.Fatalf("the link of S1 = (%+v, %v), want it BOUND", link, err)
+			}
+			if item, err := repositories.WorkItems.Get(t.Context(), link.WorkItem); err != nil || !item.Closed {
+				t.Errorf("the Started Work Item = (closed %t, %v), want it closed", item.Closed, err)
+			}
+			if !read.fails {
+				return
+			}
+			if hits := failed(); hits != 1 {
+				t.Errorf("failed reads of the Started Work Item's Issue = %d, want one", hits)
+			}
+			if records := logged(intake, unappliedMessage, "S1"); len(records) != 1 || records[0].Level != slog.LevelWarn {
+				t.Errorf("coordinator log records %q of S1 = %+v, want one warning", unappliedMessage, records)
+			}
+		})
 	}
 }
 

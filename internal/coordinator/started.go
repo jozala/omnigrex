@@ -95,7 +95,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			return coordinator.started(link)
 		}
 		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
-			return coordinator.started(coordinator.settleStarted(ctx, link, repository.StartBound))
+			return coordinator.started(coordinator.settleBound(ctx, link))
 		} else if !errors.Is(err, repository.ErrNotFound) {
 			return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
@@ -233,7 +233,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	}
 	workItems := coordinator.config.Repositories.WorkItems
 	if _, err := workItems.Get(ctx, link.WorkItem); err == nil {
-		return coordinator.settleStarted(ctx, link, repository.StartBound), nil
+		return coordinator.settleBound(ctx, link), nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return link, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 	}
@@ -262,7 +262,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	}
 	created, err := workItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
-		return coordinator.settleStarted(ctx, link, repository.StartBound), nil
+		return coordinator.settleBound(ctx, link), nil
 	}
 	if errors.Is(err, repository.ErrOutcomeUnknown) {
 		// The Work Item may have been created: the call stays unresolved
@@ -276,18 +276,35 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow)
 	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
-	// A closure delivered after the state was read and before the Work Item
-	// existed changed no Work Item, so the state is read again now.
-	if open, err := reads.Open(ctx); err != nil {
-		coordinator.config.Logger.WarnContext(ctx, "the state of a Started Work Item's Issue was not read again after its binding; its next closure or reopening applies it",
-			"work_item", created.ID, "error", err)
-	} else if !open {
-		if err := coordinator.applyIssueState(ctx, referenceOf(created)); err != nil {
-			coordinator.config.Logger.WarnContext(ctx, "the closure of a Started Work Item's Issue during its binding was not applied; the next delivery of its state applies it",
-				"work_item", created.ID, "error", err)
+	return coordinator.settleBound(ctx, link), nil
+}
+
+// settleBound settles BOUND the link of a Started Work Item whose Work Item
+// exists, once it read the subject's state again and applied a closure it
+// found (applyIssueState): a closure delivered after the binding read the
+// state and before the Work Item existed changed no Work Item. A failed
+// read or closure is logged as a warning and leaves the link unsettled, so
+// the effect worker reads the state again before it settles it
+// (completeStarted).
+func (coordinator *Coordinator) settleBound(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
+	reference := integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject}
+	err := func() error {
+		reads, err := coordinator.reads(ctx, "", reference)
+		if err != nil {
+			return err
 		}
+		open, err := reads.Open(ctx)
+		if err != nil || open {
+			return err
+		}
+		return coordinator.applyIssueState(ctx, reference)
+	}()
+	if err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the state of a bound Started Work Item's Issue was not applied; the effect worker applies it before it settles the link",
+			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "error", err)
+		return link
 	}
-	return coordinator.settleStarted(ctx, link, repository.StartBound), nil
+	return coordinator.settleStarted(ctx, link, repository.StartBound)
 }
 
 // settleStarted settles link now and returns it. A failure leaves the link

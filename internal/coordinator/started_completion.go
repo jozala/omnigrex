@@ -179,7 +179,9 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 	if link.Started() && link.Settled == "" {
 		// A binding that stopped before it settled its link.
 		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
-			link = coordinator.settleStarted(ctx, link, repository.StartBound)
+			if link = coordinator.settleBound(ctx, link); link.Settled == "" {
+				return false, nil
+			}
 		} else if !errors.Is(err, repository.ErrNotFound) {
 			return false, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
