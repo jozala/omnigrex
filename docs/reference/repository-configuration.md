@@ -228,7 +228,7 @@ An `omnigrex_event` action with `to: source` sends its event to the Source Work 
 ```
 
 `source` is the only value of `to`, and an action without it emits the event within its Work Item, as before.
-An agent Stage's outcome, including a `needs_human_input` outcome, a `github_checks` or `github_merge` outcome, `on_handoff`, and `on_cancel` may send events; `on_start` and `on_limit_exhausted` may not.
+An agent Stage's outcome, including a `needs_human_input` outcome, a `github_checks`, `github_merge`, or `repository_publish` outcome, `on_handoff`, and `on_cancel` may send events; `on_start` and `on_limit_exhausted` may not.
 An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and its detail, redacted, and one sent by `on_cancel` says that the Issue was closed.
 Every event names the sender's Stage: the Stage of the outcome, or of the activation that the hook ran on.
 The Work Item records the event with its outcome or hook and delivers it once to the Source Work Item's latest Attempt.
@@ -800,6 +800,7 @@ publish_plan:
 Quote a `message` that contains ` #`, as the example does, since YAML ends a plain value at ` #`.
 A placeholder outside these three, a path that leaves the repository, such as an absolute path, one with an empty, `.`, `..`, or `.git` segment, a backslash, or a control character, and a blank message reject the Definition.
 A `repository_publish` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
+Its `published` outcome may emit an event within its Work Item or, in a Started Work Item, send one to its Source Work Item with `to: source`, as [Events to the Source Work Item](#events-to-the-source-work-item) describes.
 
 The Stage writes the plan text exactly as Omnigrex holds it, without the deployment's credentials, as Omnigrex publishes Stage outputs by default.
 It writes with the Developer App through GitHub's contents API onto its own branch, `omnigrex/publish/issue-<number>/<stage>`, which git can hold beside the Work Item's Change Proposal branch `omnigrex/issue-<number>`, and opens the Side Pull Request from it onto the default branch with its own marker and without a closing reference, so merging it never closes the Issue.
