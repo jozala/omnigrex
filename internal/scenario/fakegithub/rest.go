@@ -207,6 +207,11 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 // repository and records successful mutations.
 func (server *Server) serveRepository(call *request, path string) (int, any, *apiError) {
 	segments := call.segments
+	if len(segments) == 3 && segments[0] == "repositories" && segments[1] == strconv.FormatInt(server.repositoryID, 10) && segments[2] == "activity" {
+		// GitHub links the pages of the repository activity by the
+		// repository's ID.
+		return server.route(call, segments[2:])
+	}
 	if len(segments) < 3 || segments[0] != "repos" || segments[1] != server.owner || segments[2] != server.repository {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
@@ -234,6 +239,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return ok(map[string]any{"sha": sha, "node_id": "C_" + sha})
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-runs" && get:
 		return server.listCheckRuns(rest[1])
+	case len(rest) == 1 && rest[0] == "activity" && get:
+		return server.listActivity(call)
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-suites" && get:
 		return server.listCheckSuites(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:

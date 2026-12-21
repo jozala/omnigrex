@@ -126,7 +126,7 @@ func (server *Server) RemoveDefaultBranchFiles(user User, paths ...string) (stri
 		delete(snapshot, path)
 	}
 	head := server.recordCommit(parent, snapshot)
-	server.advanceBranch(pusher, server.defaultBranch, head)
+	server.advanceBranch(pusher, server.defaultBranch, head, "push")
 	return head, nil
 }
 
@@ -155,7 +155,7 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	if err != nil {
 		return "", err
 	}
-	server.advanceBranch(pusher, branch, head)
+	server.advanceBranch(pusher, branch, head, "push")
 	return head, nil
 }
 
@@ -185,13 +185,14 @@ func (server *Server) writeCommit(parent string, files map[string]string) (strin
 // advanceBranch moves branch to head as pusher, records the push, and emits
 // its push delivery and the pull_request.synchronize of every open Pull
 // Request from branch. Callers hold the mutex.
-func (server *Server) advanceBranch(pusher *account, branch, head string) {
+func (server *Server) advanceBranch(pusher *account, branch, head, kind string) {
 	before, exists := server.branches[branch]
 	if !exists {
 		before = zeroSHA
 	}
 	parent := server.commits[head].parent
 	server.branches[branch] = head
+	server.recordActivity(pusher, branch, before, head, kind)
 	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), map[string]string{
 		"branch": branch, "before": before, "after": head,
 	})

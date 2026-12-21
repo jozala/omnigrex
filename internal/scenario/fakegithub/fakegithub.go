@@ -185,13 +185,14 @@ const (
 	tokenIDs
 	reviewCommentIDs
 	checkSuiteIDs
+	activityIDs
 	sequenceKinds
 )
 
 // sequenceBase keeps the identities of different kinds apart.
 var sequenceBase = [sequenceKinds]int64{
 	accountIDs: 1000, itemIDs: 2_000_000, commentIDs: 3_000_000, reviewIDs: 4_000_000, checkRunIDs: 5_000_000,
-	checkSuiteIDs: 6_000_000, reviewCommentIDs: 7_000_000,
+	checkSuiteIDs: 6_000_000, reviewCommentIDs: 7_000_000, activityIDs: 8_000_000,
 }
 
 // ciLogin is the bot account that reports check runs.
@@ -335,6 +336,7 @@ type Server struct {
 	mergeability map[int]mergeability
 	checkRuns    []*checkRun
 	checkSuites  []*checkSuite
+	activities   []*activity
 	statuses     []*commitStatus
 	mutations    []Mutation
 	requests     []Request
@@ -383,6 +385,7 @@ func New(config Config) (*Server, error) {
 		}
 	}
 	server.branches[server.defaultBranch] = server.recordCommit("", config.Files)
+	server.recordActivity(nil, server.defaultBranch, zeroSHA, server.branches[server.defaultBranch], "branch_creation")
 	server.http = httptest.NewServer(http.HandlerFunc(server.serveAPI))
 	return server, nil
 }
