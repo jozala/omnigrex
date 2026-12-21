@@ -40,8 +40,8 @@ func TestLatestAttemptReportsTheStateWithItsActiveStage(t *testing.T) {
 		activation.Ended = at
 		return activation
 	}
-	idle := attempt(repository.AttemptActive, endedAt(ended, stopped),
-		endedAt(repository.Activation{ID: "a2", Stage: "review", State: repository.ActivationEnded, Dropped: repository.DropSuperseded}, began))
+	idle := attempt(repository.AttemptActive, endedAt(ended, began),
+		endedAt(repository.Activation{ID: "a2", Stage: "review", State: repository.ActivationEnded, Dropped: repository.DropSuperseded}, stopped))
 	answered := attempt(repository.AttemptActive, repository.Activation{ID: "a2", Stage: "review", State: repository.ActivationActive})
 	answered.Waits = []repository.Wait{{Activation: "a2", Continuation: "a2.c"}}
 	completing := attempt(repository.AttemptActive, ended)
