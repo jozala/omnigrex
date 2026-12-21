@@ -26,13 +26,16 @@ import (
 // a target does (plan section 3.8). Options are the kind's own members of
 // its context form (ContextForm.Members), such as the labels of a new
 // Issue, as a canonical JSON object, or "" for none; only the kind's
-// provider reads them.
+// provider reads them. ToSource records to: source: the omnigrex_event
+// action sends its event to the Source Work Item that started its Work Item
+// instead of within its own Work Item (M7-Q16, Q24).
 type Action struct {
 	Kind, Value                                         string
 	IgnoreFailure                                       bool
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
 	OnChangeProposal                                    bool
 	Options                                             string
+	ToSource                                            bool
 	// redactStated records that the action states redact, which the
 	// Definition's validation allows only where the action takes agent
 	// text. It is no part of the action's canonical form, in which redact:
@@ -93,12 +96,15 @@ func actionSchema() map[string]any {
 		if kind.target != "" {
 			properties[memberOn] = targetSchema(kind.target)
 		}
+		if kind.to != "" {
+			properties[memberTo] = map[string]any{"description": kind.to, "type": "string", "enum": []any{ToSource}}
+		}
 		alternative := ClosedObject(properties, name)
 		alternative["description"] = fmt.Sprintf("A %s action.", name)
 		alternatives = append(alternatives, alternative)
 	}
 	return map[string]any{
-		"description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail, and redact where the action carries the agent's text.",
+		"description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail, redact where the action carries the agent's text, and to where its event may go to the Source Work Item.",
 		"oneOf":       alternatives,
 	}
 }
@@ -146,9 +152,10 @@ func decodeActions(value any) []Action {
 		var action Action
 		action.IgnoreFailure, _ = members[ignoreFailure].(bool)
 		action.OnChangeProposal = members[memberOn] == TargetChangeProposal
+		action.ToSource = members[memberTo] == ToSource
 		action.decodeRedact(members)
 		for kind, member := range members {
-			if kind == ignoreFailure || kind == memberRedact || kind == memberOn {
+			if kind == ignoreFailure || kind == memberRedact || kind == memberOn || kind == memberTo {
 				continue
 			}
 			action.Kind = kind
@@ -201,8 +208,9 @@ func (action *Action) decodeRedact(members map[string]any) {
 // option only when it differs from its default, so ignore_failure: false,
 // include_agent_output: false, and redact: true are the same action as one
 // without the member, and the context form without an option or a member of
-// the kind's own is the value alone; and the target of a kind that takes one
-// always, so on: issue and no member are the same action.
+// the kind's own is the value alone; the target of a kind that takes one
+// always, so on: issue and no member are the same action; and to: source
+// only when it is set, so the actions of earlier snapshots keep their form.
 func encodeActions(actions []Action) []any {
 	encoded := make([]any, 0, len(actions))
 	for _, action := range actions {
@@ -241,6 +249,9 @@ func encodeActions(actions []Action) []any {
 		if kind.target != "" {
 			members[memberOn] = target(action.OnChangeProposal)
 		}
+		if action.ToSource {
+			members[memberTo] = ToSource
+		}
 		encoded = append(encoded, members)
 	}
 	return encoded
@@ -252,11 +263,20 @@ func LabelSchema(description string) map[string]any {
 	return map[string]any{"description": description, "type": "string", "minLength": 1, "maxLength": MaxLabelLength}
 }
 
-// emittedEvents returns the events of the omnigrex_event actions of a list.
-func emittedEvents(actions []Action) []string {
+// emittedEvents returns the events that the omnigrex_event actions of a
+// list emit within their Work Item, without to: source.
+func emittedEvents(actions []Action) []string { return actionEvents(actions, false) }
+
+// sentEvents returns the events that the omnigrex_event actions of a list
+// send to the Source Work Item, with to: source (M7-Q24).
+func sentEvents(actions []Action) []string { return actionEvents(actions, true) }
+
+// actionEvents returns the events of the omnigrex_event actions of a list
+// that send theirs to the Source Work Item, or that do not.
+func actionEvents(actions []Action, toSource bool) []string {
 	var events []string
 	for _, action := range actions {
-		if action.Kind == ActionEvent && !slices.Contains(events, action.Value) {
+		if action.Kind == ActionEvent && action.ToSource == toSource && !slices.Contains(events, action.Value) {
 			events = append(events, action.Value)
 		}
 	}
@@ -268,10 +288,13 @@ func emittedEvents(actions []Action) []string {
 // marks an agent Stage's outcome actions, whose context holds the declared
 // outcome's summary, and handoff the Workflow's on_handoff hook, whose
 // context holds the Human Handoff's cause and detail and the summary of the
-// blocked declaration that caused it.
+// blocked declaration that caused it. sends marks a place whose
+// omnigrex_event actions may send their events to the Source Work Item:
+// every outcome's actions, on_handoff, and on_cancel (M7-Q24, Q37, Q39,
+// Q63), but no Stage's on_start or on_limit_exhausted hook.
 type actionPlace struct {
-	name             string
-	outcome, handoff bool
+	name                    string
+	outcome, handoff, sends bool
 }
 
 // validate checks that every action of a list appends and redacts only
@@ -281,7 +304,8 @@ type actionPlace struct {
 // context form only beside one of them, and redact on an action that
 // carries its outcome's summary, omnigrex_event, only in an agent Stage's
 // outcome actions. An action of the context form without its text must
-// append something.
+// append something, and only a place that sends to the Source Work Item
+// holds an action with to: source.
 func (place actionPlace) validate(actions []Action) error {
 	for _, action := range actions {
 		kind := actionKinds[action.Kind]
@@ -296,6 +320,8 @@ func (place actionPlace) validate(actions []Action) error {
 			return fmt.Errorf("%s: the %s action sets %s but appends no agent text to redact; %s applies beside %s or %s", place.name, action.Kind, memberRedact, memberRedact, memberAgentOutput, memberHandoffCause)
 		case action.redactStated && kind.redact != "" && !place.outcome:
 			return fmt.Errorf("%s: the %s action sets %s, but only the event of an agent Stage's outcome carries an agent's summary", place.name, action.Kind, memberRedact)
+		case action.ToSource && !place.sends:
+			return fmt.Errorf("%s: the %s action %s sets %s: %s, but only an outcome's actions, on_handoff, and on_cancel send an event to the Source Work Item", place.name, action.Kind, action.Value, memberTo, ToSource)
 		}
 	}
 	return nil

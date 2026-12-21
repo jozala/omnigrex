@@ -184,6 +184,19 @@ func (links started) Link(_ context.Context, source, key string, linked reposito
 	return cloneLink(*link), recorded, nil
 }
 
+func (links started) Report(_ context.Context, source, key string) (repository.StartedWorkItem, error) {
+	links.store.mutex.Lock()
+	defer links.store.mutex.Unlock()
+	link, err := links.stored(source, key)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	if link.Settled == repository.StartClosed {
+		link.Reported = true
+	}
+	return cloneLink(*link), nil
+}
+
 func (links started) Unfinished(_ context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: a positive limit of unfinished Started Work Items", repository.ErrInvalid)
@@ -193,7 +206,8 @@ func (links started) Unfinished(_ context.Context, calledBefore time.Time, limit
 	var unbound []repository.StartedWorkItem
 	for _, link := range links.store.started {
 		unsettled := link.Settled == "" && (link.Started() || !link.Called.After(calledBefore))
-		if !unsettled && !(link.Started() && link.Linked == "") {
+		unreported := link.Settled == repository.StartClosed && !link.Reported
+		if !unsettled && !unreported && !(link.Started() && link.Linked == "") {
 			continue
 		}
 		unbound = append(unbound, cloneLink(link))

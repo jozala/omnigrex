@@ -289,9 +289,10 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 // Work Item that a change left due. Its subject's state is read first, as
 // a binding reads it: a closed subject starts no work (Q12), so the
 // Started Work Item of a closed subject is never bound but settled CLOSED,
-// which the coordinator never binds later, and stays a closed Started Work
-// Item of its source; a human's binding label starts it once its subject
-// is reopened (restartsStarted). A subject that the provider reports as
+// and work_item.closed then reported to its source (closeStarted, M7-Q78), which the
+// coordinator never binds later, and stays a closed Started Work Item of
+// its source; a human's binding label starts it once its subject is
+// reopened (restartsStarted). A subject that the provider reports as
 // gone, deleted or transferred, fails the binding with errStartedGone and
 // settles nothing, since GitHub can answer so for a moment; the effect
 // worker settles it CLOSED only after a second such answer (settleGone).
@@ -321,7 +322,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	if !open {
 		coordinator.config.Logger.InfoContext(ctx, "the Issue of a Started Work Item was closed before its binding; it starts no work",
 			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow)
-		return coordinator.settleStarted(ctx, link, repository.StartClosed), nil
+		return coordinator.closeStarted(ctx, link), nil
 	}
 	start, err := coordinator.firstAttempt(ctx, set, target)
 	if err != nil {

@@ -101,20 +101,26 @@ func (reactivation Reactivation) encode() any {
 // Trigger is one trigger of a Stage, in Definition order: its kind, its
 // value (the event, label, command name, review state, or push target), its
 // actor policy (write, maintain, or admin; "" for omnigrex_event), the
-// finished Attempt states it reactivates from (Q12, Q16), and whether it
+// finished Attempt states it reactivates from (Q12, Q16), whether it
 // fires on the Work Item's current Change Proposal instead of its Issue
-// (on: change_proposal), which only a kind that takes a target may.
+// (on: change_proposal), which only a kind that takes a target may, and
+// whether an omnigrex_event trigger subscribes to the event that the Work
+// Item's Started Work Items send to it (from: started, M7-Q67) instead of
+// one of its own Work Item.
 type Trigger struct {
 	Kind             string
 	Value            string
 	Actor            string
 	Reactivates      Reactivation
 	OnChangeProposal bool
+	FromStarted      bool
 }
 
 // stageTrigger is one decoded trigger of a Stage. modified marks a trigger
-// written with a modifier, which only a human kind takes, and targeted one
-// written with on, which only a kind that takes a target does.
+// written with a modifier, which only a human kind takes, targeted one
+// written with on, which only a kind that takes a target does, and
+// fromStarted one written with from: started, which only an omnigrex_event
+// trigger takes (M7-Q67).
 type stageTrigger struct {
 	kind             string
 	value            string
@@ -123,6 +129,7 @@ type stageTrigger struct {
 	onChangeProposal bool
 	modified         bool
 	targeted         bool
+	fromStarted      bool
 }
 
 // decodeTrigger reads one structurally valid trigger object: exactly one
@@ -138,6 +145,8 @@ func decodeTrigger(members map[string]any) stageTrigger {
 			trigger.reactivates, trigger.modified = decodeReactivation(member), true
 		case memberOn:
 			trigger.onChangeProposal, trigger.targeted = member == TargetChangeProposal, true
+		case memberFrom:
+			trigger.fromStarted = member == FromStarted
 		default:
 			trigger.kind, trigger.value = name, member.(string)
 		}
@@ -149,8 +158,9 @@ func decodeTrigger(members map[string]any) stageTrigger {
 }
 
 // encode returns the canonical trigger object, with every default of a
-// human trigger made explicit (Q8), and the target of a kind that takes
-// one, so that on: issue and no member are one Definition.
+// human trigger made explicit (Q8), the target of a kind that takes one, so
+// that on: issue and no member are one Definition, and from: started only
+// when it is set, so the triggers of earlier snapshots keep their form.
 func (trigger stageTrigger) encode() map[string]any {
 	encoded := map[string]any{trigger.kind: trigger.value}
 	kind := triggerKinds[trigger.kind]
@@ -160,11 +170,29 @@ func (trigger stageTrigger) encode() map[string]any {
 	if kind.target != "" {
 		encoded[memberOn] = target(trigger.onChangeProposal)
 	}
+	if trigger.fromStarted {
+		encoded[memberFrom] = FromStarted
+	}
 	return encoded
 }
 
 func (trigger stageTrigger) public() Trigger {
-	return Trigger{Kind: trigger.kind, Value: trigger.value, Actor: trigger.actor, Reactivates: trigger.reactivates, OnChangeProposal: trigger.onChangeProposal}
+	return Trigger{
+		Kind: trigger.kind, Value: trigger.value, Actor: trigger.actor, Reactivates: trigger.reactivates, OnChangeProposal: trigger.onChangeProposal,
+		FromStarted: trigger.fromStarted,
+	}
+}
+
+// ownEvent reports whether the trigger subscribes to an event of its own
+// Work Item: an omnigrex_event trigger without from: started.
+func (trigger stageTrigger) ownEvent() bool {
+	return trigger.kind == ActionEvent && !trigger.fromStarted
+}
+
+// startedEvent reports whether the trigger subscribes to an event that the
+// Work Item's Started Work Items send to it (from: started, M7-Q67).
+func (trigger stageTrigger) startedEvent() bool {
+	return trigger.kind == ActionEvent && trigger.fromStarted
 }
 
 // occurrence identifies the occurrences the trigger subscribes to, on its
@@ -199,6 +227,10 @@ func triggerSchema() map[string]any {
 				},
 			},
 		},
+		memberFrom: map[string]any{
+			"description": "Where the omnigrex_event trigger's event comes from (M7-Q67): started subscribes to the event that a Work Item this Work Item started sends with to: source; without it, the event of this Work Item.",
+			"type":        "string", "enum": []any{FromStarted},
+		},
 	}
 	var alternatives []any
 	for _, name := range Registered().Triggers {
@@ -216,7 +248,7 @@ func triggerSchema() map[string]any {
 		properties[memberOn] = targetSchema(kind.target)
 	}
 	schema := ClosedObject(properties)
-	schema["description"] = "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers."
+	schema["description"] = "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, or for an omnigrex_event trigger, from."
 	schema["oneOf"] = alternatives
 	return schema
 }
@@ -224,17 +256,32 @@ func triggerSchema() map[string]any {
 // validateTriggers applies the semantic rules of the triggers: only a human
 // trigger takes a modifier, only a kind that takes a target takes on, each
 // kind's own rules hold, and one occurrence, on its target, activates at
-// most one Stage, as one event does.
+// most one Stage, as one event does. Only an omnigrex_event trigger takes
+// from: started, never of workflow.started, and only on a Stage of a
+// budgeted kind, whose budget bounds the events of the Started Work Items
+// (M7-Q67); at most one Stage subscribes so to an event, apart from the
+// Stage that subscribes to the same event of its own Work Item.
 func (definition Definition) validateTriggers() error {
 	subscribers := map[string]string{}
 	for _, stageName := range definition.StageNames() {
-		for _, trigger := range definition.stages[stageName].triggers {
+		stage := definition.stages[stageName]
+		for _, trigger := range stage.triggers {
 			kind := triggerKinds[trigger.kind]
 			if kind.target == "" && trigger.targeted {
 				return fmt.Errorf("Stage %s: the %s trigger %s takes no member %s; only a trigger that may fire on the Change Proposal does", stageName, trigger.kind, trigger.value, memberOn)
 			}
 			if !kind.human && trigger.modified {
 				return fmt.Errorf("Stage %s: the %s trigger %s takes no actor or reactivates", stageName, trigger.kind, trigger.value)
+			}
+			if trigger.fromStarted {
+				if err := validateStartedTrigger(stage, trigger); err != nil {
+					return fmt.Errorf("Stage %s: %w", stageName, err)
+				}
+				occurrence := memberFrom + ":" + trigger.value
+				if other, taken := subscribers[occurrence]; taken {
+					return fmt.Errorf("the Stages %s and %s both subscribe to the event %s from Started Work Items; at most one Stage may", other, stageName, trigger.value)
+				}
+				subscribers[occurrence] = stageName
 			}
 			if !kind.human {
 				continue
@@ -251,6 +298,23 @@ func (definition Definition) validateTriggers() error {
 			}
 			subscribers[occurrence] = stageName
 		}
+	}
+	return nil
+}
+
+// validateStartedTrigger checks a trigger of stage written with from:
+// started (M7-Q67): an omnigrex_event trigger of an event that a Started
+// Work Item may send, which workflow.started never is, on a Stage whose
+// activation budget bounds how often the events of its Started Work Items
+// activate it.
+func validateStartedTrigger(stage Stage, trigger stageTrigger) error {
+	switch {
+	case trigger.kind != ActionEvent:
+		return fmt.Errorf("the %s trigger %s takes no member %s; only an %s trigger subscribes to the events of Started Work Items", trigger.kind, trigger.value, memberFrom, ActionEvent)
+	case builtinEvents[trigger.value]:
+		return fmt.Errorf("the trigger %s sets %s: %s, but Omnigrex emits %s only within a Work Item, never to its source", trigger.value, memberFrom, FromStarted, trigger.value)
+	case !stageKinds[stage.kind].budgeted:
+		return fmt.Errorf("the trigger %s sets %s: %s, but a %s Stage has no activation budget to bound the events of Started Work Items; only a Stage of a budgeted kind may subscribe to them", trigger.value, memberFrom, FromStarted, stage.kind)
 	}
 	return nil
 }

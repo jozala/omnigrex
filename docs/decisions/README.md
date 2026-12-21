@@ -171,7 +171,7 @@ Do not copy an existing ADR into a second record.
 
 - [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
 
-- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, and to settle a closure of the Issue during a merge; amends 0077.
+- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, to settle a closure of the Issue during a merge, and to read the Issue again after a Human Handoff that ends the Stage before its deferred poll; amends 0077.
 
 - [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
 
@@ -179,4 +179,4 @@ Do not copy an existing ADR into a second record.
 
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
 
-- [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amended the same day for the ceiling of 2129 series after `get_plan`, for `list_work_items` filling it, and for the ceiling of 2141 series after the `repository_publish` Stage's Handoff causes; amends the series target of 0062.
+- [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amended the same day for the ceiling of 2129 series after `get_plan`, again when `list_work_items` takes the tool that ceiling reserved, so the current vocabulary reaches the ceiling and the next MCP tool needs a new budget, and for the ceiling of 2141 series after the `repository_publish` Stage's Handoff causes; amends the series target of 0062.

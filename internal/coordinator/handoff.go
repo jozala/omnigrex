@@ -114,9 +114,16 @@ func bounded(text string, limit int) string {
 // of after succeeded, and only then.
 func (coordinator *Coordinator) logChange(ctx context.Context, before, after repository.WorkItem) {
 	for _, event := range after.Events[len(before.Events):] {
-		if event.Refusal != "" {
+		switch {
+		case event.Refusal != "":
 			coordinator.config.Logger.WarnContext(ctx, "an emitted event activated no Stage",
-				"work_item", after.ID, "event", event.ID, "name", event.Name, "refusal", string(event.Refusal))
+				"work_item", after.ID, "event", event.ID, "name", event.Name, "refusal", string(event.Refusal), "sender", event.Sender)
+		case event.Sender != "" && event.Activation != "":
+			coordinator.config.Logger.InfoContext(ctx, "an event from a Started Work Item activated a Stage of its Source Work Item",
+				"work_item", after.ID, "event", event.ID, "name", event.Name, "sender", event.Sender, "activation", event.Activation)
+		case event.Sender != "":
+			coordinator.config.Logger.InfoContext(ctx, "an event from a Started Work Item started nothing: no Stage of its Source Work Item subscribes to it with from: started",
+				"work_item", after.ID, "event", event.ID, "name", event.Name, "sender", event.Sender)
 		}
 	}
 	for index, attempt := range after.Attempts {

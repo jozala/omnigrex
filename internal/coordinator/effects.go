@@ -351,6 +351,14 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.retainParticipants(ctx, item, effect)
 	case effectRetireRounds:
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
+	case effectDeliverEvent:
+		return coordinator.deliverToSource(ctx, item, effect)
+	case effectApplyIssueState:
+		_, err := coordinator.recordIssueState(ctx, referenceOf(item))
+		if errors.Is(err, integration.ErrPermanent) {
+			return fmt.Errorf("%w: %w", errPermanent, err)
+		}
+		return err
 	case effectReportStarted:
 		return coordinator.reportOpenStarted(ctx, item, effect)
 	}

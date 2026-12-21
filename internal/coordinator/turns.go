@@ -1110,7 +1110,8 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 
 // renderInput renders one input (Q17), after its prefix line, if it has
 // one: a literal's text as the Definition wrote it; the triggering event
-// with its provenance and payload, whose summary is quoted as reported text
+// with its provenance, the Stage that emitted it or the Started Work Item
+// that sent it with its Stage and Workflow (M7-Q24), and payload, whose summary is quoted as reported text
 // and whose Stage output follows quoted line by line (M6-Q22); or the provider's entry of an input
 // source it renders, such as the Work Item's subject or the Change Proposal
 // at the head the Turn works on.
@@ -1127,17 +1128,35 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 		line = "- " + input.Literal + "\n"
 	case input.Source == definition.InputEvent && turn.Event != nil:
 		var event strings.Builder
-		fmt.Fprintf(&event, "- Event %s from Stage %s", turn.Event.Name, turn.Event.SourceStage)
+		var payload eventPayload
+		decoded := json.Unmarshal(turn.Event.Payload, &payload) == nil
+		switch sender := payload.Sender; {
+		case sender != nil && turn.Event.SourceStage != "":
+			// An event that a Started Work Item sent (M7-Q24).
+			fmt.Fprintf(&event, "- Event %s from Stage %s of %s, a Started Work Item in Workflow %s", turn.Event.Name, turn.Event.SourceStage, sender.Name, sender.Workflow)
+		case sender != nil:
+			fmt.Fprintf(&event, "- Event %s from %s, a Started Work Item in Workflow %s", turn.Event.Name, sender.Name, sender.Workflow)
+		default:
+			fmt.Fprintf(&event, "- Event %s from Stage %s", turn.Event.Name, turn.Event.SourceStage)
+		}
 		if turn.Event.Revision != "" {
 			fmt.Fprintf(&event, " at head %s", turn.Event.Revision)
 		}
-		var payload eventPayload
-		if json.Unmarshal(turn.Event.Payload, &payload) == nil {
+		if decoded {
 			switch {
 			case payload.Outcome != "":
 				fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+			case payload.Cause != "":
+				// The event that a Started Work Item's on_handoff sent
+				// (M7-Q24, Q39).
+				fmt.Fprintf(&event, ", after a Human Handoff with the cause %s", payload.Cause)
+				if payload.Reason != "" {
+					fmt.Fprintf(&event, ", because %s", strings.TrimSuffix(payload.Reason, "."))
+				}
 			case payload.Reason != "":
-				// The event that routed an exhausted budget (M7-Q39).
+				// The event that routed an exhausted budget (M7-Q39), or
+				// that a Started Work Item's hook or closure sent (M7-Q24,
+				// Q78).
 				fmt.Fprintf(&event, ", because %s", strings.TrimSuffix(payload.Reason, "."))
 			}
 		}

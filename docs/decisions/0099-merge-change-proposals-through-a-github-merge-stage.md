@@ -54,5 +54,10 @@ A comparison or policy read that fails for now, such as for a server error, a ra
 A policy read that GitHub refuses for good while another policy read may still pass waits instead, and a deadline handoff then names the refusal.
 A base branch that moves between the comparison and the merge call can still let a bypass in mode `always` merge a behind head, a narrow residual.
 
+2026-12-21: review of M7 slice S3 found that a Human Handoff that ends the Stage before the deferred poll runs, such as for an earlier action that failed for good, left the closure ending nothing, so a Started Work Item's source never learned of it, against M7-Q78; the orchestrator decided during S3 delivery how such a closure ends the Work Item.
+Such a Handoff reads the Issue again after it and applies its state, so the closure ends the Work Item, which stays in Human Handoff.
+The Stage's own `MERGE_TIMED_OUT` Handoff reads the Issue no more, so the first residual above stands as approved.
+When the read after the Handoff fails for good, at once for a deleted or transferred Issue or after its retries, the Work Item stays open in Human Handoff on the closed Issue, with a logged effect failure as its only trace, and recovers as after `MERGE_TIMED_OUT`, by reopening and closing the Issue again, a further residual.
+
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md).
