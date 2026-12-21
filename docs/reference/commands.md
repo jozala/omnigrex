@@ -123,6 +123,10 @@ Failed reads, duplicate chunks, and retrieval of only the final chunk do not cle
 Unread input is carried to the retained Session's next Turn if execution ends early; successful reads do not reset budgets or interpret the contents.
 Neither retrieval nor command acceptance resolves questions or grants implementation authorization.
 
+## Agent plan reads
+
+Developer, Reviewer, Planner, and Dispatcher can call the read tool `get_plan`, which returns the Work Item's plan revisions and the [Pinned plans](repository-configuration.md#pinned-plans-and-get_plan) it was started under.
+
 ### Interpretation recovery evidence
 
 `resolve_clarification` requires a nonempty batch of interpretations.

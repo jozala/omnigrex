@@ -8,6 +8,7 @@ Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` 
 Development uses `DEVELOPER` and `REVIEWER`.
 Planning uses `PLANNER`, for the planning Stage of the [planned-development Workflow](planning-workflow.md), of the [new-Issue planning](new-issue-planning.md) template, or of your own Workflow Definition; see [planning](../users/planning.md).
 Starting Work Items from a Source Work Item uses `DISPATCHER`, for a Stage of your own Workflow Definition whose outcomes are of kind `done`, `needs_human_input`, or `blocked` and whose agent calls `create_work_item`; see [Started Work Items](../reference/repository-configuration.md#started-work-items).
+Every Role's agent can read its Work Item's plan revisions and the plans it was started under with `get_plan`; a Stage whose agent must follow such a plan names it in its instructions, as [Pinned plans](../reference/repository-configuration.md#pinned-plans-and-get_plan) describes.
 The filename is arbitrary; front matter defines Profile identity and Role.
 A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, for example a quick and a thorough Reviewer named by different Stages.
