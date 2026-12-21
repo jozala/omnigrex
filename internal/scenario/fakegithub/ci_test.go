@@ -153,7 +153,7 @@ func TestBranchProtectionServesTheRequiredStatusChecks(t *testing.T) {
 	mutations := len(fixture.fake.Mutations())
 	discover := func() githubapi.CIInventory {
 		t.Helper()
-		inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main")
+		inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, repositoryID, "main")
 		if inventory.Availability != githubapi.CIAvailable || len(inventory.Failures) != 0 || len(inventory.Unresolved) != 0 || inventory.BranchSHA != head {
 			t.Fatalf("DiscoverRequiredCI() = %+v, want an available inventory of %s", inventory, head)
 		}
@@ -291,13 +291,13 @@ func TestBranchRulesServeRulesetRequirements(t *testing.T) {
 	fixture.must(fixture.fake.SetBranchRules("main",
 		fakegithub.RulesetRule{Type: "required_status_checks", RulesetID: 41, Required: []fakegithub.RequiredCheck{{Context: "lint", AppID: 7}}},
 		fakegithub.RulesetRule{Type: "workflows", RulesetID: 42}))
-	inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main")
+	inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, repositoryID, "main")
 	want := []githubapi.CIRequirement{{Context: "lint", AppID: 7, Source: owner + "/" + repository, SourceType: "Repository", RulesetID: 41}}
 	if !slices.Equal(inventory.Requirements, want) || len(inventory.Unresolved) != 1 || inventory.Unresolved[0].RulesetID != 42 || len(inventory.Failures) != 0 {
 		t.Fatalf("DiscoverRequiredCI() = %+v, want the ruleset's lint and its unresolved workflows rule", inventory)
 	}
 	fixture.must(fixture.fake.SetBranchRules("main"))
-	if inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main"); len(inventory.Requirements) != 0 || len(inventory.Unresolved) != 0 {
+	if inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, repositoryID, "main"); len(inventory.Requirements) != 0 || len(inventory.Unresolved) != 0 {
 		t.Errorf("DiscoverRequiredCI() after clearing the rules = %+v, want none", inventory)
 	}
 	for name, rule := range map[string]fakegithub.RulesetRule{

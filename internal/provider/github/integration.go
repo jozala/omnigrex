@@ -71,7 +71,7 @@ type Reader interface {
 
 // CIObserver reads the CI of a Change Proposal's head (Q10).
 type CIObserver interface {
-	DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory
+	DiscoverRequiredCI(ctx context.Context, credential, owner, repository string, repositoryID int64, branch string) githubapi.CIInventory
 	ObserveCI(ctx context.Context, credential, owner, repository, head string, repositoryID int64) githubapi.CIObservation
 	VerifyCITarget(ctx context.Context, credential, owner, repository string, repositoryID, pullRequestID int64, number int, head, headRef, baseRef string) githubapi.CITargetMapping
 }

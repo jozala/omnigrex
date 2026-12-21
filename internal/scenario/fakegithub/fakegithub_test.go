@@ -443,7 +443,7 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 	if len(reviews) != 1 || reviews[0].State != "APPROVED" || reviews[0].CommitID != head || reviews[0].User.Login != "bob" {
 		t.Fatalf("ListPullRequestReviews() = %+v, want bob's approval of %s", reviews, head)
 	}
-	checks, err := fixture.client.GetCheckRuns(ctx, fixture.token, owner, repository, head)
+	checks, err := fixture.client.GetCheckRuns(ctx, fixture.token, owner, repository, repositoryID, head)
 	fixture.must(err)
 	if len(checks) != 1 || checks[0].Name != "ci/test" || checks[0].Status != "completed" || checks[0].Conclusion != "success" {
 		t.Fatalf("GetCheckRuns() = %+v, want one successful ci/test", checks)

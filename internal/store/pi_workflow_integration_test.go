@@ -1408,7 +1408,7 @@ func (*workflowQualificationGitHub) ListPullRequestFiles(context.Context, string
 	return nil, nil
 }
 
-func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, token, _, _, branch string) githubapi.CIInventory {
+func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, token, _, _ string, _ int64, branch string) githubapi.CIInventory {
 	if token != "developer-token" {
 		return githubapi.CIInventory{Availability: githubapi.CIUnavailable}
 	}

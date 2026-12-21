@@ -281,8 +281,8 @@ func (api *ReconciliationGitHub) ListReviewThreads(ctx context.Context, credenti
 	return api.Backend().ListReviewThreads(ctx, credential, owner, repository, number)
 }
 
-func (api *ReconciliationGitHub) GetCheckRuns(ctx context.Context, credential, owner, repository, head string) ([]githubapi.CheckRun, error) {
-	return api.Backend().GetCheckRuns(ctx, credential, owner, repository, head)
+func (api *ReconciliationGitHub) GetCheckRuns(ctx context.Context, credential, owner, repository string, repositoryID int64, head string) ([]githubapi.CheckRun, error) {
+	return api.Backend().GetCheckRuns(ctx, credential, owner, repository, repositoryID, head)
 }
 
 func (api *ReconciliationGitHub) OpenPullRequest(ctx context.Context, credential, owner, repository string, request githubapi.OpenPullRequestRequest) (githubapi.PullRequest, error) {

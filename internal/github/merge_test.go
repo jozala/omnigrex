@@ -177,7 +177,7 @@ func TestRequiredCIInventoryReportsUpToDateBranches(t *testing.T) {
 				}
 			}))
 			defer done()
-			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", "main")
+			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", 9123, "main")
 			if len(inventory.Failures) != 0 || inventory.UpToDate != tc.want {
 				t.Errorf("inventory = %+v, want UpToDate %t without failures", inventory, tc.want)
 			}

@@ -46,11 +46,11 @@ type drainGitHub struct {
 	discovered []string
 }
 
-func (github *drainGitHub) DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory {
+func (github *drainGitHub) DiscoverRequiredCI(ctx context.Context, credential, owner, repository string, repositoryID int64, branch string) githubapi.CIInventory {
 	github.mutex.Lock()
 	github.discovered = append(github.discovered, branch)
 	github.mutex.Unlock()
-	return github.APIClient.DiscoverRequiredCI(ctx, credential, owner, repository, branch)
+	return github.APIClient.DiscoverRequiredCI(ctx, credential, owner, repository, repositoryID, branch)
 }
 
 // discoveries returns the branches whose required checks the drain read.

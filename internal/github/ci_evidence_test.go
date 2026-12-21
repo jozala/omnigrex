@@ -30,7 +30,7 @@ func TestRequiredCIInventoryCombinesSourcesAndDoesNotHideUnavailable(t *testing.
 				}
 			}))
 			defer done()
-			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", "main")
+			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", 9123, "main")
 			want := 3
 			if inaccessible {
 				want = 2

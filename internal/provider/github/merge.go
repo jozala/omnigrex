@@ -169,7 +169,7 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 			fmt.Sprintf("The comparison of %s at %s with %s, which tells whether it is behind, can never be read: %s", number, approved, base, refusal(err)))
 	}
 	if behind > 0 {
-		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
+		inventory := github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, target.ID, association.BaseRef)
 		// A read that found the requirement decides, whatever another
 		// read of the policy failed with.
 		if inventory.UpToDate {

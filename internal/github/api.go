@@ -267,7 +267,7 @@ type API interface {
 	ListPullRequestFiles(context.Context, string, string, string, int) ([]PullRequestFile, error)
 	ListPullRequestReviews(context.Context, string, string, string, int) ([]Review, error)
 	ListReviewThreads(context.Context, string, string, string, int) ([]ReviewThread, error)
-	GetCheckRuns(context.Context, string, string, string, string) ([]CheckRun, error)
+	GetCheckRuns(context.Context, string, string, string, int64, string) ([]CheckRun, error)
 	OpenPullRequest(context.Context, string, string, string, OpenPullRequestRequest) (PullRequest, error)
 	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
 	CreatePullRequestComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
@@ -1296,9 +1296,14 @@ func (client *APIClient) doGraphQL(ctx context.Context, installationToken, query
 	return metadata, nil
 }
 
-func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, owner, repository, commitSHA string) ([]CheckRun, error) {
+// GetCheckRuns reads every check run of commitSHA. GitHub links the pages by
+// the repository's ID, which must be repositoryID.
+func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, owner, repository string, repositoryID int64, commitSHA string) ([]CheckRun, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
 	}
 	if !validCommitSHA(commitSHA) {
 		return nil, &ConfigurationError{Cause: ErrInvalidCommitSHA}
@@ -1340,7 +1345,7 @@ func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, ow
 		if next == "" {
 			break
 		}
-		path, err = client.ciPaginationPath(firstPath, next)
+		path, err = client.ciPaginationPath(firstPath, repositoryID, next)
 		if err != nil {
 			return nil, err
 		}

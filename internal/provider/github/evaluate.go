@@ -177,7 +177,7 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 		if state.RequiredFrozen {
 			evidence.Inventory = frozenInventory(state.Required)
 		} else {
-			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
+			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, target.ID, association.BaseRef)
 			if inventory := evidence.Inventory; inventory.Availability == githubapi.CIAvailable && len(inventory.Failures) == 0 && len(inventory.Unresolved) == 0 {
 				state.RequiredFrozen, state.Required = true, requiredChecks(inventory)
 			}

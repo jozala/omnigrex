@@ -61,7 +61,7 @@ func TestAPIClientReadsTheApprovalRulesOfABranch(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", "main", developer)
+	got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", 9123, "main", developer)
 	want := []githubapi.ApprovalRule{
 		{Approvals: 1, Bypass: true},
 		{Ruleset: "Require approvals", RulesetID: 7, Approvals: 2},
@@ -80,17 +80,17 @@ func TestAPIClientReadsTheApprovalRulesOfABranch(t *testing.T) {
 			t.Errorf("reads = %q, want %s, which includes the rulesets of the organization", paths, read)
 		}
 	}
-	if got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", "main", 55); err != nil || !got[0].Bypass {
+	if got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", 9123, "main", 55); err != nil || !got[0].Bypass {
 		t.Errorf("BranchApprovalRules(main) for App 55 = %+v, %v, want the classic protection bypassed", got, err)
 	}
-	if got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", "main", 56); err != nil || got[0].Bypass {
+	if got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", 9123, "main", 56); err != nil || got[0].Bypass {
 		t.Errorf("BranchApprovalRules(main) for App 56 = %+v, %v, want the classic protection not bypassed", got, err)
 	}
-	if got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", "release", developer); err != nil || len(got) != 0 {
+	if got, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", 9123, "release", developer); err != nil || len(got) != 0 {
 		t.Errorf("BranchApprovalRules(release) = %+v, %v, want none for a branch without protection or rules", got, err)
 	}
 	var permission *githubapi.PermissionError
-	if _, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", "locked", developer); !errors.As(err, &permission) {
+	if _, err := client.BranchApprovalRules(ctx, "installation-token", "acme", "widgets", 9123, "locked", developer); !errors.As(err, &permission) {
 		t.Errorf("BranchApprovalRules(locked) error = %v, want the PermissionError of the protection read", err)
 	}
 }
@@ -116,7 +116,7 @@ func TestAPIClientReadsACodeOwnerReviewAsAnApprovalRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAPIClient() error = %v", err)
 	}
-	got, err := client.BranchApprovalRules(context.Background(), "installation-token", "acme", "widgets", "main", 101)
+	got, err := client.BranchApprovalRules(context.Background(), "installation-token", "acme", "widgets", 9123, "main", 101)
 	want := []githubapi.ApprovalRule{{CodeOwners: true}, {Ruleset: "Code owners", RulesetID: 12, CodeOwners: true}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("BranchApprovalRules(main) = %+v, %v, want %+v", got, err, want)

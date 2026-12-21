@@ -31,10 +31,15 @@ type ApprovalRule struct {
 // branch's effective rulesets, inherited ones included, each of which the
 // App may bypass when GitHub reports any bypass of its ruleset for it
 // (current_user_can_bypass always, pull_requests_only, or exempt). Reading
-// classic protection needs the App's Administration read permission.
-func (client *APIClient) BranchApprovalRules(ctx context.Context, installationToken, owner, repository, branch string, appID int64) ([]ApprovalRule, error) {
+// classic protection needs the App's Administration read permission. GitHub
+// links the pages of the effective rules by the repository's ID, which must
+// be repositoryID.
+func (client *APIClient) BranchApprovalRules(ctx context.Context, installationToken, owner, repository string, repositoryID int64, branch string, appID int64) ([]ApprovalRule, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
 	}
 	if !validGitRefName(branch) {
 		return nil, &ConfigurationError{Cause: ErrInvalidBranch}
@@ -76,7 +81,7 @@ func (client *APIClient) BranchApprovalRules(ctx context.Context, installationTo
 			CodeOwners bool `json:"require_code_owner_review"`
 		} `json:"parameters"`
 	}
-	effective, err := ciArray(client, ctx, installationToken, root+"/rules/branches/"+url.PathEscape(branch)+"?per_page=100", func(rule effectiveRule) error {
+	effective, err := ciArray(client, ctx, installationToken, root+"/rules/branches/"+url.PathEscape(branch)+"?per_page=100", repositoryID, func(rule effectiveRule) error {
 		if rule.Type == "" || rule.RulesetID <= 0 || rule.Type == "pull_request" && rule.Parameters == nil {
 			return fmt.Errorf("%w: invalid branch rule", ErrInvalidAPIResponse)
 		}
