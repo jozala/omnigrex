@@ -114,8 +114,10 @@ type Delivery struct {
 // "head_sha", "status", and "conclusion" for check runs, the last three
 // also for check suites, "branch",
 // "before", and "after" for pushes, whose before is the zero SHA when the
-// push creates the branch, "sha" and "merge_method" for merges, and
-// "branch" for branch deletions; other mutations have no Details.
+// push creates the branch, "sha" and "merge_method" for merges, "branch"
+// for branch deletions, "branch" and "sha" for branch creations, and
+// "branch", "path", and "message" for file writes through the contents
+// API; other mutations have no Details.
 type Mutation struct {
 	Actor, Method, Path string
 	Details             map[string]string
@@ -338,9 +340,18 @@ type Server struct {
 	// mergeability is the mergeable state a scenario set for an open Pull
 	// Request by number, for the head it was set on.
 	mergeability map[int]mergeability
-	checkRuns    []*checkRun
-	checkSuites  []*checkSuite
-	activities   []*activity
+	// headLags are the stale heads that reads of a Pull Request by number
+	// still report after its head moved (LagPullRequestHead).
+	headLags map[int]*headLag
+	// listLags are the stale heads that lists of Pull Requests still
+	// report after a head moved (LagPullRequestListHead).
+	listLags map[int]*headLag
+	// blobs and trees are the git data API's objects by SHA (gitdata.go).
+	blobs       map[string]string
+	trees       map[string]map[string]string
+	checkRuns   []*checkRun
+	checkSuites []*checkSuite
+	activities  []*activity
 	// activityShown, when set, is how many recorded activities the
 	// repository activity serves (DelayActivity).
 	activityShown *int
@@ -372,7 +383,8 @@ func New(config Config) (*Server, error) {
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 		protections: map[string][]RequiredCheck{},
-		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{},
+		rules:       map[string][]RulesetRule{}, upToDate: map[string]bool{}, mergeability: map[int]mergeability{}, headLags: map[int]*headLag{}, listLags: map[int]*headLag{},
+		blobs: map[string]string{}, trees: map[string]map[string]string{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {

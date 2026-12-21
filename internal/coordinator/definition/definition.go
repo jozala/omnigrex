@@ -748,6 +748,25 @@ func (stage Stage) OutcomesVerifyHead() bool {
 // github_merge Stage (M7-Q26).
 func (stage Stage) UsesApprovedHead() bool { return stageKinds[stage.kind].usesApprovedHead }
 
+// The Omnigrex-held plans that a Stage may publish (M7-Q43, Q54).
+const (
+	// DocumentPlan is the Work Item's own latest plan revision.
+	DocumentPlan = "plan"
+	// DocumentPinnedPlan is the Work Item's nearest Pinned plan.
+	DocumentPinnedPlan = "pinned_plan"
+)
+
+// Publishes returns the Omnigrex-held plan that an evaluated Stage writes
+// into the repository, DocumentPlan or DocumentPinnedPlan, such as a
+// repository_publish Stage's document (M7-Q43), or "" for a Stage that
+// publishes none.
+func (stage Stage) Publishes() string {
+	if kind := stageKinds[stage.kind]; kind.publishes != nil {
+		return kind.publishes(stage)
+	}
+	return ""
+}
+
 // Deadline is the deadline of an evaluated Stage's activation from its
 // start, and 0 for an agent Stage.
 func (stage Stage) Deadline() time.Duration {

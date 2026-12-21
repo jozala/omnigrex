@@ -225,7 +225,14 @@ func (fake *mergeBypassGitHub) ServeHTTP(response http.ResponseWriter, request *
 // definition whose default branch has policy.
 func mergeBypassResult(t *testing.T, definition string, policy branchPolicy) error {
 	t.Helper()
-	state, contents, _ := repositoryPreflight(t, mergeFiles(definition))
+	return bypassResult(t, mergeFiles(definition), policy)
+}
+
+// bypassResult runs the agent-profiles check of the repository with files
+// whose default branch has policy.
+func bypassResult(t *testing.T, files map[string]string, policy branchPolicy) error {
+	t.Helper()
+	state, contents, _ := repositoryPreflight(t, files)
 	server := httptest.NewServer(&mergeBypassGitHub{contents: contents, policy: policy})
 	t.Cleanup(server.Close)
 	state.settings.GitHubAPIURL = server.URL

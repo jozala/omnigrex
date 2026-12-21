@@ -231,12 +231,26 @@ const (
 	// HandoffMergeTimedOut hands off a github_merge activation whose
 	// deadline passed before it could merge or decide a conflict (M7-Q26).
 	HandoffMergeTimedOut HandoffCause = "MERGE_TIMED_OUT"
+	// HandoffPublishRefused hands off a repository_publish activation that
+	// cannot publish its plan into a Side Pull Request (M7-Q43, Q54): the
+	// Work Item holds no plan to publish, a placeholder of its path or
+	// message has no value, its path or message is invalid, GitHub refused
+	// the branch, the commit, the Pull Request, the comment that links it on
+	// the Issue, or the merge, the required checks failed, the Side Pull
+	// Request conflicts, or it was closed, or changed by someone else,
+	// before the Stage published the plan through it.
+	HandoffPublishRefused HandoffCause = "PUBLISH_REFUSED"
+	// HandoffPublishTimedOut hands off a repository_publish activation whose
+	// deadline passed before it could publish its plan, or, with merge,
+	// before the required checks and the mergeability let it merge (M7-Q54).
+	HandoffPublishTimedOut HandoffCause = "PUBLISH_TIMED_OUT"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
 	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
 	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
+	HandoffPublishRefused, HandoffPublishTimedOut,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -395,9 +409,14 @@ type Activation struct {
 	RedactedOutcomeOutput string
 	PlanRevision          int
 	InvestigatedCommit    string
-	OutcomeOperation      string
-	Capabilities          []string
-	EvidenceState         json.RawMessage
+	// PublishedRevision is the number of the Work Item's own plan revision
+	// that the decided outcome of a Stage publishing it, a repository_publish
+	// Stage with document: plan, published (M7-Q68); 0 for any other
+	// activation. It is recorded with the outcome and never changes.
+	PublishedRevision int
+	OutcomeOperation  string
+	Capabilities      []string
+	EvidenceState     json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -442,8 +461,10 @@ type Activation struct {
 // ProviderHead marks an evaluation of a head that its provider reads once
 // the activation has started, instead of the Change Proposal head that its
 // trigger carried, such as a github_checks Stage's on the default branch
-// (M7-Q66): its Head is "" until the provider read it, and never changes
-// once read.
+// (M7-Q66), a repository_publish Stage's, which records the head it pushed
+// (M7-Q43), or a github_merge Stage's that a trigger without a Change
+// Proposal head started (M7-Q25): its Head is "" until the provider read
+// it, and never changes once read.
 type ChecksEvaluation struct {
 	Head                                      string
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
@@ -1155,7 +1176,7 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		participants[participant.ID], current[participant.ID] = true, participant.Current()
 	}
 	activationIDs, turnRequests, occurrences := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	planRevisions := map[int]bool{}
+	planRevisions, published := map[int]bool{}, map[int]bool{}
 	activeActivations := 0
 	for index, attempt := range next.Attempts {
 		if attempt.Number != index+1 {
@@ -1231,6 +1252,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 				}
 				planRevisions[activation.PlanRevision] = true
 			}
+			if activation.PublishedRevision != 0 {
+				published[activation.PublishedRevision] = true
+			}
 			if activation.Stopping && (activation.State != ActivationEnded || activation.Capabilities == nil) {
 				return invalid("only an ended activation with a Turn grant stops")
 			}
@@ -1270,6 +1294,11 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 	}
 	if activeActivations > 1 {
 		return invalid("a Work Item has at most one active activation")
+	}
+	for revision := range published {
+		if !planRevisions[revision] {
+			return invalid("a published plan revision is one of the Work Item's plan revisions")
+		}
 	}
 	if stored == nil {
 		return nil
@@ -1740,6 +1769,9 @@ func validateDeclaration(activation Activation) error {
 	if activation.PlanRevision < 0 || (activation.PlanRevision == 0) != (activation.InvestigatedCommit == "") {
 		return invalid("a plan revision is numbered from 1 and recorded with the commit its Turn investigated")
 	}
+	if activation.PublishedRevision < 0 || activation.PublishedRevision != 0 && (activation.Checks == nil || activation.PlanRevision != 0) {
+		return invalid("a published plan revision is numbered from 1 and recorded with the outcome of an evaluated activation")
+	}
 	return nil
 }
 
@@ -1757,7 +1789,7 @@ func Redacted(written, redacted string) string {
 // that a wait moved from it.
 type recordedDeclaration struct {
 	outcome, head, summary, redactedSummary, output, redactedOutput, operation string
-	planRevision                                                               int
+	planRevision, publishedRevision                                            int
 	investigatedCommit                                                         string
 }
 
@@ -1766,7 +1798,7 @@ func declaration(activation Activation) recordedDeclaration {
 	return recordedDeclaration{
 		outcome: activation.Outcome, head: activation.OutcomeHead, summary: activation.OutcomeSummary, redactedSummary: activation.RedactedOutcomeSummary,
 		output: activation.OutcomeOutput, redactedOutput: activation.RedactedOutcomeOutput, operation: activation.OutcomeOperation,
-		planRevision: activation.PlanRevision, investigatedCommit: activation.InvestigatedCommit,
+		planRevision: activation.PlanRevision, investigatedCommit: activation.InvestigatedCommit, publishedRevision: activation.PublishedRevision,
 	}
 }
 

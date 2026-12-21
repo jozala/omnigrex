@@ -478,11 +478,36 @@ type EvaluationRequest struct {
 	// Stage merges (M7-Q26). It is "" for a Stage that does not use it
 	// (definition.Stage.UsesApprovedHead).
 	Approved string
+	// Publication is the Omnigrex-held plan that a Stage which publishes one
+	// writes (definition.Stage.Publishes, M7-Q43), as the core reads it for
+	// this poll, or nil when the Work Item holds no such plan or the Stage
+	// publishes none.
+	Publication *Publication
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,
 	// or times out at its deadline, which the provider reports naming it.
 	Unread Unread
 	Now    func() time.Time
+}
+
+// Publication is the plan that a Stage which publishes one writes (M7-Q43,
+// Q54): the plan revision's number in its Work Item, counted from 1 (P1,
+// P2, and so on, M6-Q6), its text as the core holds it, without the
+// deployment's credentials (LL3), and the subject of the Source Work Item
+// of the Work Item the Stage runs for, or nil when no Dispatcher started it.
+//
+// Pushed are the heads that the Work Item's activations of the Stage
+// recorded, in any Attempt: the heads the Stage pushed. States are the
+// evaluation states that those activations recorded
+// (Evaluation.State), opaque to the core, in which the provider finds the
+// commits an activation recorded before a branch pointed at them. The Stage
+// builds on and merges only the heads these record (M7-Q54).
+type Publication struct {
+	Revision int
+	Text     string
+	Source   json.RawMessage
+	Pushed   []string
+	States   []json.RawMessage
 }
 
 // Unread is what the core could not read for a poll of an evaluated Stage
@@ -497,6 +522,9 @@ const (
 	// UnreadDefinitionSnapshot is a poll that could not read the
 	// Attempt's Definition snapshot.
 	UnreadDefinitionSnapshot
+	// UnreadPublication is a poll that could not read the plan its Stage
+	// publishes (EvaluationRequest.Publication).
+	UnreadPublication
 )
 
 // Evaluation is the provider's evaluation of an activation, which is not
@@ -538,6 +566,13 @@ type Evaluation struct {
 	// (definition.Stage.Closes) reports it, since the closure of the
 	// subject defers to its active activation's next poll (M7-Q25).
 	SubjectClosed bool
+	// Published, beside a decided outcome of a Stage that publishes a plan
+	// (definition.Stage.Publishes), is the number of the plan revision that
+	// the provider wrote, which may be an earlier revision of the request's
+	// Publication when it wrote that one in an earlier poll of the
+	// activation; 0 otherwise. The revision of a Stage that publishes the
+	// Work Item's own plan becomes its current plan (M7-Q68).
+	Published int
 }
 
 // Handoff is an evaluation that hands the Attempt off, with its cause and

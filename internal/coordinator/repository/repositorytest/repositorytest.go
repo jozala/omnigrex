@@ -470,6 +470,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runStopLaneR4(t, binding)
 	runStageRoles(t, binding)
 	runStageOutput(t, binding)
+	runPublishedRevision(t, binding)
 }
 
 // runWorkItemInvariants checks that Save rejects every change that breaks an

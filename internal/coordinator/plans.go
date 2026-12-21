@@ -2,19 +2,25 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
 // Pinned plans (M7 plan section 3.8, M7-Q29, Q34, Q35, Q42, decision 0100).
 // A plan revision is the Stage output of a plan_published declaration,
 // recorded on its activation with its number and the commit its Turn
-// investigated (M6-Q6). A Started Work Item references, from its
+// investigated (M6-Q6). A Work Item's current plan is its latest revision
+// that a Stage publishing its own plan published, or its latest revision
+// when none was published (M7-Q68). A Started Work Item references, from its
 // creation, its Source Work Item's current plan and every plan the source
 // pinned (pinsOf). Its link records the references of the latest
 // create_work_item call that may create its subject, before that call
@@ -48,11 +54,133 @@ func planRevisions(item repository.WorkItem) []repository.Activation {
 }
 
 // currentPlanRevision is the number of the Work Item's current plan, or 0
-// when it has none: its latest plan revision (M7-Q34, Q42). Pins take a
-// source's current plan, and get_plan returns the text of the Work Item's
-// current plan by default.
+// when it has none: its latest plan revision that a Stage publishing its own
+// plan published, or its latest plan revision when none was published
+// (M7-Q34, Q42, Q68). Pins take a source's current plan, and get_plan
+// returns the text of the Work Item's current plan by default.
 func currentPlanRevision(item repository.WorkItem) int {
+	if published := publishedRevisions(item); len(published) != 0 {
+		return slices.Max(slices.Collect(maps.Keys(published)))
+	}
 	return nextPlanRevision(item) - 1
+}
+
+// publishedRevisions are the numbers of the Work Item's own plan revisions
+// that the decided outcome of a Stage publishing its own plan published,
+// such as a repository_publish Stage with document: plan (M7-Q68).
+func publishedRevisions(item repository.WorkItem) map[int]bool {
+	published := map[int]bool{}
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.PublishedRevision != 0 {
+				published[activation.PublishedRevision] = true
+			}
+		}
+	}
+	return published
+}
+
+// publicationFor is the Omnigrex-held plan that the evaluated Stage stage of
+// the snapshot publishes (definition.Stage.Publishes, M7-Q43, Q54), or nil
+// for a Stage that publishes none and for a Work Item that holds no such
+// plan: for definition.DocumentPlan the Work Item's own latest plan
+// revision, and for definition.DocumentPinnedPlan its nearest Pinned plan,
+// each with its text without the deployment's credentials, as get_plan
+// returns it (LL3), with the subject of the Work Item's Source Work Item,
+// if a Dispatcher started it, and with the heads that the Work Item's
+// activations of the Stage recorded, which are the heads it pushed.
+func (coordinator *Coordinator) publicationFor(ctx context.Context, item repository.WorkItem, snapshot definition.Definition, stage string) (*integration.Publication, error) {
+	publishing, found := snapshot.Stage(stage)
+	if !found || publishing.Publishes() == "" {
+		return nil, nil
+	}
+	workItems := coordinator.config.Repositories.WorkItems
+	link, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, item.ID)
+	started := err == nil
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, fmt.Errorf("read the Source Work Item of Work Item %s: %w", item.ID, err)
+	}
+	publication := &integration.Publication{}
+	if started {
+		source, err := workItems.Get(ctx, link.Source)
+		if err != nil {
+			return nil, fmt.Errorf("read Work Item %s, the Source Work Item of Work Item %s: %w", link.Source, item.ID, err)
+		}
+		publication.Source = source.Subject
+	}
+	var revision repository.Activation
+	switch publishing.Publishes() {
+	case definition.DocumentPlan:
+		revisions := planRevisions(item)
+		if len(revisions) == 0 {
+			return nil, nil
+		}
+		revision = revisions[0]
+	case definition.DocumentPinnedPlan:
+		if !started || len(link.Pins) == 0 {
+			return nil, nil
+		}
+		pin := link.Pins[0]
+		pinned, err := workItems.Get(ctx, pin.WorkItem)
+		if err != nil {
+			return nil, fmt.Errorf("read Work Item %s, whose plan Work Item %s pins: %w", pin.WorkItem, item.ID, err)
+		}
+		revisions := planRevisions(pinned)
+		index := slices.IndexFunc(revisions, func(activation repository.Activation) bool { return activation.PlanRevision == pin.Revision })
+		if index < 0 {
+			return nil, fmt.Errorf("Work Item %s holds no plan revision P%d, which Work Item %s pins", pin.WorkItem, pin.Revision, item.ID)
+		}
+		revision = revisions[index]
+	default:
+		return nil, fmt.Errorf("the Stage %s publishes %q, which is no plan the coordinator holds", stage, publishing.Publishes())
+	}
+	if publication.Pushed, publication.States, err = coordinator.pushedHeads(ctx, item, stage); err != nil {
+		return nil, err
+	}
+	publication.Revision = revision.PlanRevision
+	publication.Text = coordinator.redact(repository.Redacted(revision.OutcomeOutput, revision.RedactedOutcomeOutput))
+	return publication, nil
+}
+
+// pushedHeads are the heads that the Work Item's activations of the Stage
+// stage recorded in any Attempt whose Definition snapshot makes stage a
+// Stage that publishes, such as repository_publish: the heads that Stage
+// pushed (M7-Q54), and the evaluation states those activations recorded,
+// which the core passes on without reading them, so the provider also
+// trusts a commit that an activation recorded but ended before it saw the
+// branch point at it. An activation of a Stage of another kind by the same
+// name in an earlier snapshot pushed nothing.
+func (coordinator *Coordinator) pushedHeads(ctx context.Context, item repository.WorkItem, stage string) ([]string, []json.RawMessage, error) {
+	publishes := map[string]bool{}
+	var heads []string
+	var states []json.RawMessage
+	for _, attempt := range item.Attempts {
+		known, read := publishes[attempt.Definition]
+		if !read {
+			snapshot, err := coordinator.restore(ctx, attempt.Definition)
+			if err != nil {
+				return nil, nil, fmt.Errorf("read the Definition snapshot of Attempt %d of Work Item %s: %w", attempt.Number, item.ID, err)
+			}
+			publishing, found := snapshot.Stage(stage)
+			known = found && publishing.Publishes() != ""
+			publishes[attempt.Definition] = known
+		}
+		if !known {
+			continue
+		}
+		for _, activation := range attempt.Activations {
+			if activation.Stage != stage || activation.Checks == nil {
+				continue
+			}
+			if activation.Checks.Head != "" {
+				heads = append(heads, activation.Checks.Head)
+			}
+			if len(activation.Checks.State) != 0 {
+				states = append(states, slices.Clone(activation.Checks.State))
+			}
+		}
+	}
+	return heads, states, nil
 }
 
 // pinsOf returns the Pinned plans of a Work Item that source starts now,
@@ -107,10 +235,10 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string, secrets ..
 		return getplan.Plans{}, err
 	}
 	var plans getplan.Plans
-	current := currentPlanRevision(item)
+	current, published := currentPlanRevision(item), publishedRevisions(item)
 	for _, activation := range planRevisions(item) {
 		plan := coordinator.planOf(issue, activation, secrets)
-		plan.Current = activation.PlanRevision == current
+		plan.Current, plan.Published = activation.PlanRevision == current, published[activation.PlanRevision]
 		plans.Own = append(plans.Own, plan)
 	}
 	link, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, id)

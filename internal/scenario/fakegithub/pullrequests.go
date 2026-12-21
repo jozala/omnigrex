@@ -25,6 +25,59 @@ func (server *Server) openPull(number int) (*item, error) {
 	return target, nil
 }
 
+// headLag is a head that reads of a Pull Request still report after its
+// head moved, for reads more of them.
+type headLag struct {
+	head  string
+	reads int
+}
+
+// LagPullRequestHead makes the next reads reads of the open Pull Request
+// number through the single Pull Request endpoint that come after its head
+// moved still report its current head, as GitHub, which updates a Pull
+// Request after a push asynchronously, may. Reads before the head moves
+// report it as it is and use none of them.
+func (server *Server) LagPullRequestHead(number, reads int) error {
+	return server.lag(server.headLags, number, reads)
+}
+
+// LagPullRequestListHead makes the next reads lists of Pull Requests that
+// hold the open Pull Request number and come after its head moved still
+// report its current head, as LagPullRequestHead does for the single Pull
+// Request endpoint.
+func (server *Server) LagPullRequestListHead(number, reads int) error {
+	return server.lag(server.listLags, number, reads)
+}
+
+func (server *Server) lag(lags map[int]*headLag, number, reads int) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	target, err := server.openPull(number)
+	if err != nil {
+		return err
+	}
+	if reads <= 0 {
+		return fmt.Errorf("fakegithub: a lag of %d reads", reads)
+	}
+	lags[target.number] = &headLag{head: target.pull.headSHA, reads: reads}
+	return nil
+}
+
+// laggedHead is the head that a read of the Pull Request target reports:
+// a stale head of lags while reads of it remain, which this read uses one
+// of, or else its head. Callers hold the mutex.
+func (server *Server) laggedHead(lags map[int]*headLag, target *item) string {
+	lag := lags[target.number]
+	if lag == nil || lag.head == target.pull.headSHA {
+		return target.pull.headSHA
+	}
+	lag.reads--
+	if lag.reads == 0 {
+		delete(lags, target.number)
+	}
+	return lag.head
+}
+
 // ClosePullRequest closes the open Pull Request number as user without
 // merging it.
 func (server *Server) ClosePullRequest(user User, number int) error {

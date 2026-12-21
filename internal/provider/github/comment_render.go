@@ -31,6 +31,8 @@ var causeExplanations = map[repository.HandoffCause]string{
 	repository.HandoffChecksUnreadable:      "Omnigrex could not read the checks of the Change Proposal.",
 	repository.HandoffMergeRefused:          "Omnigrex could not merge the Change Proposal.",
 	repository.HandoffMergeTimedOut:         "GitHub did not report whether the Change Proposal can merge before the Stage's deadline.",
+	repository.HandoffPublishRefused:        "Omnigrex could not publish the plan through a Side Pull Request.",
+	repository.HandoffPublishTimedOut:       "Omnigrex could not publish the plan through a Side Pull Request before the Stage's deadline.",
 }
 
 // fallbackExplanation explains a cause that causeExplanations does not know.

@@ -37,6 +37,10 @@ The next MCP tool beyond the reserved one revises this budget.
 Its 18 series on each of the `mcp_server` and `mcp_client` layers take the tool that the ceiling reserved, so the current vocabulary of 25 MCP tools enumerates 2129 series, the documented ceiling, leaving 21 backend metadata series under the unchanged 2150 target.
 The ceiling reserves no further MCP tool, so the next MCP tool revises this budget.
 
+2026-12-21: during S7 delivery the orchestrator directed recording the series count of slice S7, which adds the `repository_publish` Stage's Human Handoff causes `PUBLISH_REFUSED` and `PUBLISH_TIMED_OUT` ([decision 0101](0101-publish-omnigrex-held-plans-through-side-pull-requests.md)), merged after S2.
+The Human Handoff counter grows by 12 series (2 causes × 6 roles), to 272 baseline series and an 867-series step-budget subtotal, so the current vocabulary of 25 MCP tools enumerates 2141 series (867 + 1274), the documented ceiling, leaving 9 backend metadata series under the unchanged 2150 target instead of 21.
+The ceiling reserves no MCP tool, so the next Handoff cause, Role, or MCP tool revises this budget.
+
 ## Links
 - [Application series budget](../observability/application.md#revised-bounded-series-budget)
 - [Decision 0097: Let a Dispatcher start Work Items](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md)

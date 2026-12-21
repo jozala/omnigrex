@@ -101,6 +101,9 @@ func (server *Server) pushCommit(credential, branch, expected, sha string) error
 	if err := server.expectHead(branch, expected); err != nil {
 		return err
 	}
+	if conflict := server.refConflict(branch); expected == "" && conflict != "" {
+		return fmt.Errorf("%w: cannot lock ref 'refs/heads/%s': 'refs/heads/%s' exists", workspace.ErrPushRejected, branch, conflict)
+	}
 	server.advanceBranch(app.bot, branch, sha, "push")
 	return nil
 }

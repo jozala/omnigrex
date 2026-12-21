@@ -43,7 +43,7 @@ A Work Item starts when a maintainer adds the binding label of a Workflow Defini
 
 Configure GitHub branch protection if CI checks must be mandatory before merge.
 Omnigrex does not enforce required CI checks.
-A Workflow with a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) merges with the Developer App, so on a default branch that requires approving reviews, give the Developer App the approvals bypass that the reference describes, or its merges hand off; doctor reports a missing bypass as a notice.
+A Workflow with a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), or a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) with `merge`, merges with the Developer App, so on a default branch that requires approving reviews, give the Developer App the approvals bypass that the reference describes, or its merges hand off; doctor reports a missing bypass as a notice.
 
 Setup is complete when access, default-branch configuration, preflight, and webhook delivery are ready.
 Next: [Your first Work Item](../users/first-work-item.md).

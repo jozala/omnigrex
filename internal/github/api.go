@@ -1422,19 +1422,52 @@ func (client *APIClient) OpenPullRequest(ctx context.Context, installationToken,
 	if !validMarker(input.Marker) {
 		return PullRequest{}, &ConfigurationError{Cause: ErrInvalidMarker}
 	}
-	body := JoinBodyParts(input.Body, fmt.Sprintf("Closes #%d", input.IssueNumber), input.Marker)
+	return client.openPullRequest(ctx, installationToken, owner, repository, input.Title,
+		JoinBodyParts(input.Body, fmt.Sprintf("Closes #%d", input.IssueNumber), input.Marker), input.Head, input.Base)
+}
+
+// SidePullRequestRequest is a Pull Request that references no Issue it
+// would close, such as a Side Pull Request (M7-Q54): its title, its visible
+// body, its head and base branches, and its hidden marker.
+type SidePullRequestRequest struct {
+	Title  string
+	Body   string
+	Head   string
+	Base   string
+	Marker string
+}
+
+// OpenSidePullRequest opens a Pull Request from head into base whose body
+// is the visible body and the marker, without the closing reference that
+// OpenPullRequest adds, so merging it closes no Issue.
+func (client *APIClient) OpenSidePullRequest(ctx context.Context, installationToken, owner, repository string, input SidePullRequestRequest) (PullRequest, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return PullRequest{}, err
+	}
+	if strings.TrimSpace(input.Title) == "" || !validGitRefName(input.Head) || !validGitRefName(input.Base) || input.Head == input.Base {
+		return PullRequest{}, &ConfigurationError{Cause: ErrInvalidPullRequest}
+	}
+	if input.Marker == "" || !validMarker(input.Marker) {
+		return PullRequest{}, &ConfigurationError{Cause: ErrInvalidMarker}
+	}
+	return client.openPullRequest(ctx, installationToken, owner, repository, input.Title, JoinBodyParts(input.Body, input.Marker), input.Head, input.Base)
+}
+
+// openPullRequest opens the Pull Request from head into base with title and
+// the exact body, and verifies GitHub's answer.
+func (client *APIClient) openPullRequest(ctx context.Context, installationToken, owner, repository, title, body, head, base string) (PullRequest, error) {
 	payload := struct {
 		Title string `json:"title"`
 		Body  string `json:"body"`
 		Head  string `json:"head"`
 		Base  string `json:"base"`
-	}{Title: input.Title, Body: body, Head: input.Head, Base: input.Base}
+	}{Title: title, Body: body, Head: head, Base: base}
 	path := fmt.Sprintf("/repos/%s/%s/pulls", url.PathEscape(owner), url.PathEscape(repository))
 	var pullRequest PullRequest
 	if err := client.doJSON(ctx, http.MethodPost, path, installationToken, payload, &pullRequest); err != nil {
 		return PullRequest{}, err
 	}
-	if pullRequest.ID <= 0 || pullRequest.NodeID == "" || pullRequest.Number <= 0 || pullRequest.Title != input.Title || pullRequest.Body != body || pullRequest.State != "open" || !resourcePathMatches(pullRequest.HTMLURL, fmt.Sprintf("/%s/%s/pull/%d", url.PathEscape(owner), url.PathEscape(repository), pullRequest.Number)) || pullRequest.Head.Ref != input.Head || !validCommitSHA(pullRequest.Head.SHA) || pullRequest.Base.Ref != input.Base || !validCommitSHA(pullRequest.Base.SHA) {
+	if pullRequest.ID <= 0 || pullRequest.NodeID == "" || pullRequest.Number <= 0 || pullRequest.Title != title || pullRequest.Body != body || pullRequest.State != "open" || !resourcePathMatches(pullRequest.HTMLURL, fmt.Sprintf("/%s/%s/pull/%d", url.PathEscape(owner), url.PathEscape(repository), pullRequest.Number)) || pullRequest.Head.Ref != head || !validCommitSHA(pullRequest.Head.SHA) || pullRequest.Base.Ref != base || !validCommitSHA(pullRequest.Base.SHA) {
 		return PullRequest{}, fmt.Errorf("%w: opened Pull Request response is incomplete or does not match request", ErrInvalidAPIResponse)
 	}
 	return pullRequest, nil

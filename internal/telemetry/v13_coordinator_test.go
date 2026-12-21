@@ -74,7 +74,7 @@ var v13HandoffCauses = []repository.HandoffCause{
 	repository.HandoffStepBudgetExhausted, repository.HandoffPromptFailed, repository.HandoffTurnFailed,
 	repository.HandoffMutationsUnreconciled, repository.HandoffBlocked, repository.HandoffChecksTimedOut,
 	repository.HandoffChangeProposalChanged, repository.HandoffChecksUnreadable, repository.HandoffMergeRefused,
-	repository.HandoffMergeTimedOut,
+	repository.HandoffMergeTimedOut, repository.HandoffPublishRefused, repository.HandoffPublishTimedOut,
 }
 
 // v13Roles are the role values of the Human Handoff counter.

@@ -48,7 +48,7 @@ The Handoff comment starts with the text that the Workflow Definition configures
 In the development Workflow it then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
 A Workflow whose `on_handoff` comment does not set `include_handoff_cause` posts its text alone; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
-The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, and a Pull Request that was closed, merged, or changed under the Workflow.
+The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, a publish Stage that could not publish or merge its plan or timed out, and a Pull Request that was closed, merged, or changed under the Workflow.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 Quoted agent text never mentions anyone or forms an `/omnigrex` command.
 When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the comment still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
@@ -66,6 +66,11 @@ Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED
 | A merge Stage whose comparison or branch policy read GitHub denied the Developer App, such as for a missing Contents or Administration read permission | [Operator](../operators/github-apps.md) |
 | A merge Stage whose comparison or branch policy read GitHub answered with HTTP 404, finding no such base branch or comparison | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
 | A merge Stage whose pull request moved or was closed after the review | Project maintainer |
+| A publish Stage refused by branch protection or a ruleset, or one whose path or message does not fit the Work Item | [Repository owner](../reference/repository-configuration.md#publish-stage-repository_publish-stages) |
+| A publish Stage whose Work Item holds no plan to publish yet | Project maintainer, who runs the Planner Stage first |
+| A publish Stage whose branch, commit, Side Pull Request, or merge GitHub denied the Developer App with HTTP 403, such as for a missing Contents or Pull requests write permission | [Operator](../operators/github-apps.md) |
+| A publish Stage whose Side Pull Request failed its checks, conflicts, is behind the default branch, or was changed or closed by someone else | Project maintainer |
+| A publish Stage whose linking comment GitHub refused, such as on a locked Issue, or whose branch another branch's name blocks | Project maintainer, who unlocks the Issue or renames or deletes the blocking branch |
 
 ## Reactivate after resolving the cause
 
@@ -110,3 +115,20 @@ A pull request merged at another head needs a new Issue for further work, and a 
 `MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read or the merge call kept failing; check the pull request on GitHub, then resume.
 Its detail may also name a read that GitHub refused, such as a denied branch policy read, which is fixed as for `MERGE_REFUSED` before you resume.
 A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.
+
+## Publish handoffs
+
+A publish Stage writes a plan that Omnigrex holds into the repository through a Side Pull Request, which is never the Issue's Change Proposal, and hands off rather than write or merge anything else.
+`PUBLISH_REFUSED` quotes why: the Work Item holds no plan to publish yet, a placeholder of the Stage's path or message has no value for this Work Item, GitHub refused the branch, the commit, the Side Pull Request, the comment that links it on the Issue, such as on a locked or deleted Issue, or the merge, with GitHub's answer, another branch's name, such as `omnigrex/publish` or `omnigrex/publish/issue-<number>`, blocks the Stage's branch, another pull request uses the Stage's branch, a required check failed, the Side Pull Request conflicts with the default branch or is behind one that requires up-to-date branches, the open Side Pull Request is at a commit that the Stage did not record, someone pushed to the Stage's branch while it wrote the plan, or someone else closed it, merged it at another head, retargeted it, or pushed to it before the Stage published the plan through it, with or without `merge`.
+A missing plan needs a Planner Stage to publish one first; a path or message that does not fit needs the repository owner to change the [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages).
+A branch that blocks the Stage's branch needs to be renamed or deleted before you resume.
+When GitHub refused the merge on a default branch that requires approving reviews, the usual fix is the same approvals bypass as for a merge Stage.
+A refusal that is not temporary, such as a ruleset's or push protection's, hands off at once with GitHub's answer; fix the policy, the plan, or the Stage's path and resume.
+The Stage records each commit before the branch points at it, and builds on and merges only recorded heads, so it never merges a fix pushed to the Side Pull Request, even one that holds exactly the plan with the Stage's commit message.
+For a failed check that a rerun passes, rerun it and resume.
+For anything else, such as a conflict, an out-of-date branch, or a commit someone else pushed, either close the Side Pull Request and resume, which deletes its branch with every commit on it and publishes the plan anew from the default branch's head, or review and merge the Side Pull Request yourself and then resume.
+That resume ends the Stage with `published` only when what you merged holds the plan unchanged; otherwise it publishes the stored plan anew in a new Side Pull Request, which replaces your change of the plan's file once it merges.
+To change the plan itself, replan instead, so the Planner declares a new revision that the Stage then publishes.
+A merge at the head the Stage pushed, yours included, ends the Stage with `published` on its own only while the Stage still waits to merge; after a handoff, it takes the resume.
+`PUBLISH_TIMED_OUT` means the required checks did not pass, GitHub did not report whether the Side Pull Request can merge, GitHub kept reporting the head the Stage wrote onto, the Stage created its commit but did not point the branch at it, or a GitHub read or write kept failing before the Stage's deadline; check the Side Pull Request on GitHub, then resume.
+After the fix, `omnigrex:run` on the Issue restarts the publish Stage, which adds a commit to the Side Pull Request while it is open and holds only what the Stage pushed, opens a new one when it was merged or closed, and publishes nothing again when the default branch already holds the plan.

@@ -28,13 +28,15 @@ const ToolName = "get_plan"
 // name of the subject of the Work Item that declared it, such as Issue #12,
 // its revision number, counted from 1 as P1, P2, and so on (M6-Q6), the
 // default-branch commit its Turn investigated, and its text. Current marks
-// the Work Item's current plan among its own revisions.
+// the Work Item's current plan among its own revisions, and Published an own
+// revision that a repository_publish Stage published (M7-Q68).
 type Plan struct {
-	Issue    string
-	Revision int
-	Commit   string
-	Text     string
-	Current  bool
+	Issue     string
+	Revision  int
+	Commit    string
+	Text      string
+	Current   bool
+	Published bool
 }
 
 // Plans are the plans a Turn reads: Own, its Work Item's plan revisions,
@@ -79,6 +81,7 @@ func (tool) Definition() mcp.ToolDefinition {
 		Description: "Read the plans of the current Work Item: its own plan revisions and the Pinned plans it was started under. " +
 			"Without arguments it returns an index, the current Work Item's own revisions, newest first, and its pinned chain, nearest source first, " +
 			"each with its Issue, revision, and commit, and the text of the current Work Item's current plan. " +
+			"Each own revision is marked published or not: the current plan is the latest revision a repository_publish Stage published, or the latest revision when none was published. " +
 			"A pinned plan is the revision its source held when this Work Item was started; later revisions of a source never change it. " +
 			"Pass level to read the text of one pinned plan, 1 for the nearest pinned plan, since a source without a plan of its own is skipped, or revision, such as P1, to read one of the current Work Item's own revisions; one plan per call.",
 		InputSchema: mcp.ObjectSchema(map[string]any{
@@ -120,7 +123,7 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 	case selector.revision != 0:
 		for _, plan := range plans.Own {
 			if plan.Revision == selector.revision {
-				return encode(ownText{planText: textOf(plan), Current: plan.Current})
+				return encode(ownText{planText: textOf(plan), Published: plan.Published, Current: plan.Current})
 			}
 		}
 		return nil, unknown{reason: fmt.Sprintf("this Work Item has %s of its own, so there is no revision P%d; call get_plan without arguments for the index", count(len(plans.Own), "plan revision"), selector.revision)}
@@ -183,7 +186,8 @@ type entry struct {
 
 type ownEntry struct {
 	entry
-	Current bool `json:"current,omitempty"`
+	Current   bool `json:"current,omitempty"`
+	Published bool `json:"published"`
 }
 
 type pinnedEntry struct {
@@ -199,7 +203,8 @@ type planText struct {
 
 type ownText struct {
 	planText
-	Current bool `json:"current,omitempty"`
+	Current   bool `json:"current,omitempty"`
+	Published bool `json:"published"`
 }
 
 type pinnedText struct {
@@ -228,7 +233,7 @@ func textOf(plan Plan) planText {
 func indexOf(plans Plans) index {
 	answer := index{Own: []ownEntry{}, Pinned: []pinnedEntry{}}
 	for _, plan := range plans.Own {
-		answer.Own = append(answer.Own, ownEntry{entry: entryOf(plan), Current: plan.Current})
+		answer.Own = append(answer.Own, ownEntry{entry: entryOf(plan), Published: plan.Published, Current: plan.Current})
 		if plan.Current {
 			current := textOf(plan)
 			answer.CurrentPlan = &current

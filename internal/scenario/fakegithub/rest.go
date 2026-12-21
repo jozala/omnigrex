@@ -245,8 +245,18 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return server.listCheckSuites(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
 		return server.listStatuses(rest[1])
+	case len(rest) == 2 && rest[0] == "git" && rest[1] == "refs" && post:
+		return server.createBranchAsApp(call)
 	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodDelete:
 		return server.deleteBranchAsApp(call, strings.Join(rest[3:], "/"))
+	case len(rest) >= 4 && rest[0] == "git" && rest[1] == "refs" && rest[2] == "heads" && call.method == http.MethodPatch:
+		return server.updateBranchAsApp(call, strings.Join(rest[3:], "/"))
+	case len(rest) == 2 && rest[0] == "git" && rest[1] == "blobs" && post:
+		return server.createBlob(call)
+	case len(rest) == 2 && rest[0] == "git" && rest[1] == "trees" && post:
+		return server.createTree(call)
+	case len(rest) == 2 && rest[0] == "git" && rest[1] == "commits" && post:
+		return server.createGitCommit(call)
 	case len(rest) >= 2 && rest[0] == "compare" && get:
 		return server.compare(strings.Join(rest[1:], "/"))
 	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
@@ -268,6 +278,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return ok(server.branchRules(rest[2]))
 	case len(rest) >= 2 && rest[0] == "contents" && get:
 		return server.serveContents(strings.Join(rest[1:], "/"), call.query.Get("ref"))
+	case len(rest) >= 2 && rest[0] == "contents" && call.method == http.MethodPut:
+		return server.writeContentsAsApp(call, strings.Join(rest[1:], "/"))
 	case len(rest) == 1 && rest[0] == "labels" && get:
 		labels := make([]any, 0, len(server.labels))
 		for _, name := range server.labels {
@@ -448,6 +460,9 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		// The single Pull Request endpoint reports mergeability, which GitHub
 		// has computed by the time anyone reads it in a scenario.
 		payload := server.pullRequestPayload(target)
+		if head := server.laggedHead(server.headLags, target); head != target.pull.headSHA {
+			payload["head"].(map[string]any)["sha"] = head
+		}
 		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
 		if target.state == "open" {
 			state, mergeable := server.mergeableState(target)
@@ -533,7 +548,11 @@ func (server *Server) listPullRequests(query url.Values) (int, any, *apiError) {
 			head != "" && head != server.owner+":"+found.pull.headRef || base != "" && base != found.pull.baseRef {
 			continue
 		}
-		pulls = append(pulls, server.pullRequestSimplePayload(found))
+		payload := server.pullRequestSimplePayload(found)
+		if lagged := server.laggedHead(server.listLags, found); lagged != found.pull.headSHA {
+			payload["head"].(map[string]any)["sha"] = lagged
+		}
+		pulls = append(pulls, payload)
 	}
 	return ok(pulls)
 }
@@ -627,7 +646,7 @@ func (server *Server) serveContents(path, ref string) (int, any, *apiError) {
 	if file {
 		name := path[strings.LastIndex(path, "/")+1:]
 		return ok(map[string]any{
-			"type": "file", "path": path, "name": name, "encoding": "base64", "size": len(content),
+			"type": "file", "path": path, "name": name, "sha": blobSHA(content), "encoding": "base64", "size": len(content),
 			"content": base64.StdEncoding.EncodeToString([]byte(content)),
 		})
 	}
