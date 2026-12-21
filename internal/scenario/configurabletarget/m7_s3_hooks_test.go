@@ -4,8 +4,9 @@ package configurabletarget_test
 // beside the acceptance scenarios of m7_s3_test.go: a Work Item without a
 // source sends from a waiting outcome and from on_handoff, which only logs;
 // the event that on_handoff sends carries the Handoff's cause, its detail
-// without the deployment's credential, and the sender's Stage; and an
-// event that a source refuses logs its refusal.
+// without the deployment's credential, and the sender's Stage, as the one
+// that on_cancel sends carries the Stage; and an event that a source
+// refuses logs its refusal.
 
 import (
 	"fmt"
@@ -94,6 +95,35 @@ func TestHandoffEventCarriesTheRedactedDetail(t *testing.T) {
 		}
 		if !strings.Contains(section, "was refused") {
 			t.Errorf("the rendered event = %q, want the Handoff's detail", section)
+		}
+		if !strings.Contains(section, senderStage) {
+			t.Errorf("the rendered event = %q, want it from the sender's Stage: %q", section, senderStage)
+		}
+	})
+}
+
+// senderStage is how the rendered event names the Stage implement of the
+// Started Work Item that sent it.
+const senderStage = "from Stage implement of"
+
+// A human closes S1's Issue while S1 waits for an answer. The source's
+// Dispatcher wakes with slice.cancelled from on_cancel, which names the
+// Stage of S1's latest activation.
+func TestCancelEventNamesTheSendersStage(t *testing.T) {
+	t.Parallel()
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, source, _ := eventRun(t, target, s3Files(s3Milestone(5, sliceCancelled), s3Slice(startedBy(byMilestone)), nil))
+		dispatchOne(run, "dispatched", 1)
+		run.Script(baseline.Developer, scriptedagent.Finish("asks", baseline.Question))
+		startMilestone(t, run, maintainer, source)
+		started := wantOneIssueCreatedAndLinked(t, run).Number
+		run.CloseIssue(maintainer, started)
+		run.Step()
+		settle(run)
+
+		section := wantSourceWoken(t, run, source, sliceCancelled, started, "slice", "implement")
+		if !strings.Contains(section, senderStage) {
+			t.Errorf("the rendered event = %q, want it from the sender's Stage: %q", section, senderStage)
 		}
 	})
 }
