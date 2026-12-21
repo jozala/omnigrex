@@ -95,7 +95,7 @@ func (server *Server) MergePullRequest(user User, number int) error {
 // each with its issues closed webhook. Callers hold the mutex.
 func (server *Server) merge(actor *account, target *item, closesReferences bool) string {
 	merged := server.recordCommit(server.branches[target.pull.baseRef], server.commits[target.pull.headSHA].files)
-	server.advanceBranch(actor, target.pull.baseRef, merged)
+	server.advanceBranch(actor, target.pull.baseRef, merged, "pr_merge")
 	target.pull.merged, target.pull.mergedAt = true, server.now()
 	server.setState(actor, target, "closed")
 	if closesReferences && target.pull.baseRef == server.defaultBranch {
@@ -231,6 +231,7 @@ func (server *Server) deleteBranchAsApp(call *request, name string) (int, any, *
 	if name == server.defaultBranch {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Cannot delete the default branch")
 	}
+	server.recordActivity(call.actor, name, server.branches[name], zeroSHA, "branch_deletion")
 	delete(server.branches, name)
 	call.path = server.repositoryPath("/git/refs/heads/" + name)
 	call.details = map[string]string{"branch": name}

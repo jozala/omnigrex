@@ -101,7 +101,7 @@ func (server *Server) pushCommit(credential, branch, expected, sha string) error
 	if err := server.expectHead(branch, expected); err != nil {
 		return err
 	}
-	server.advanceBranch(app.bot, branch, sha)
+	server.advanceBranch(app.bot, branch, sha, "push")
 	return nil
 }
 

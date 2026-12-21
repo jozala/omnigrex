@@ -258,7 +258,7 @@ func (client *APIClient) GetCheckRunDiagnostics(ctx context.Context, installatio
 	summaryChunk, summaryNext, summaryMore := chunkDiagnosticText(output.Summary, summaryOffset, MaxCIDiagnosticSummaryBytes)
 	textChunk, textNext, textMore := chunkDiagnosticText(output.Text, textOffset, MaxCIDiagnosticTextBytes)
 	title, _ := boundDiagnosticText(output.Title, 1024)
-	annotations, err := client.ListCheckRunAnnotations(ctx, installationToken, owner, repository, checkID)
+	annotations, err := client.ListCheckRunAnnotations(ctx, installationToken, owner, repository, repoID, checkID)
 	if err != nil {
 		return CheckDiagnostics{}, err
 	}
@@ -493,7 +493,7 @@ func (client *APIClient) getCheckRun(ctx context.Context, installationToken, own
 	return check, output, nil
 }
 
-func (client *APIClient) ListCheckRunAnnotations(ctx context.Context, installationToken, owner, repository string, checkID int64) ([]CheckAnnotation, error) {
+func (client *APIClient) ListCheckRunAnnotations(ctx context.Context, installationToken, owner, repository string, repositoryID, checkID int64) ([]CheckAnnotation, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
 	}
@@ -558,7 +558,7 @@ func (client *APIClient) ListCheckRunAnnotations(ctx context.Context, installati
 		if next == "" {
 			break
 		}
-		nextPath, paginationErr := client.ciPaginationPath(firstPath, next)
+		nextPath, paginationErr := client.ciPaginationPath(firstPath, repositoryID, next)
 		if paginationErr != nil {
 			return nil, paginationErr
 		}
@@ -705,7 +705,7 @@ func (client *APIClient) ListWorkflowRunsForHead(ctx context.Context, installati
 		if next == "" {
 			break
 		}
-		nextPath, paginationErr := client.ciPaginationPath(firstPath, next)
+		nextPath, paginationErr := client.ciPaginationPath(firstPath, repoID, next)
 		if paginationErr != nil {
 			return CIRunList{}, paginationErr
 		}
@@ -900,7 +900,7 @@ func (client *APIClient) GetWorkflowRunDetail(ctx context.Context, installationT
 		}
 		offset = decoded.Offset
 	}
-	jobs, err := client.listJobsForRun(ctx, installationToken, owner, repository, runID, attempt)
+	jobs, err := client.listJobsForRun(ctx, installationToken, owner, repository, repoID, runID, attempt)
 	if err != nil {
 		return CIRunDetail{}, err
 	}
@@ -949,7 +949,7 @@ func (client *APIClient) GetWorkflowRunDetail(ctx context.Context, installationT
 	return result, nil
 }
 
-func (client *APIClient) listJobsForRun(ctx context.Context, installationToken, owner, repository string, runID int64, attempt int) ([]CIJob, error) {
+func (client *APIClient) listJobsForRun(ctx context.Context, installationToken, owner, repository string, repositoryID, runID int64, attempt int) ([]CIJob, error) {
 	var path string
 	if attempt == 0 {
 		path = fmt.Sprintf("/repos/%s/%s/actions/runs/%d/jobs?per_page=100", url.PathEscape(owner), url.PathEscape(repository), runID)
@@ -993,7 +993,7 @@ func (client *APIClient) listJobsForRun(ctx context.Context, installationToken, 
 		if next == "" {
 			break
 		}
-		nextPath, paginationErr := client.ciPaginationPath(firstPath, next)
+		nextPath, paginationErr := client.ciPaginationPath(firstPath, repositoryID, next)
 		if paginationErr != nil {
 			return nil, paginationErr
 		}

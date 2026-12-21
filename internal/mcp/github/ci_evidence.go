@@ -13,7 +13,7 @@ import (
 // can consume. Older test backends without it get explicit unavailable evidence,
 // never an asserted empty policy or alternate read authority.
 type ciEvidenceAPI interface {
-	DiscoverRequiredCI(context.Context, string, string, string, string) githubapi.CIInventory
+	DiscoverRequiredCI(context.Context, string, string, string, int64, string) githubapi.CIInventory
 	ObserveCI(context.Context, string, string, string, string, int64) githubapi.CIObservation
 	VerifyCITarget(context.Context, string, string, string, int64, int64, int, string, string, string) githubapi.CITargetMapping
 	GetCheckRunMetadata(context.Context, string, string, string, int64) (githubapi.CheckRun, error)
@@ -85,13 +85,13 @@ func (provider *Provider) getCIEvidence(ctx context.Context, invocation mcp.Invo
 	inventory := githubapi.CIInventory{Availability: githubapi.CIUnavailable, Branch: scope.DefaultBranch, ObservedAt: time.Now().UTC(), Requirements: []githubapi.CIRequirement{}, Unresolved: []githubapi.CIUnresolvedRule{}, Failures: []githubapi.CIEvidenceFailure{{Operation: "policy", Code: "unavailable"}}}
 	var observed []githubapi.CIObservation
 	if api, ok := provider.github.(ciEvidenceAPI); ok {
-		inventory = api.DiscoverRequiredCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.DefaultBranch)
+		inventory = api.DiscoverRequiredCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.Repository.ID, scope.DefaultBranch)
 		observed = append(observed, api.ObserveCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.HeadSHA, scope.Repository.ID))
 		if mapping.State == "verified" {
 			observed = append(observed, api.ObserveCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, mapping.TestMergeSHA, scope.Repository.ID))
 		}
 	} else {
-		checks, err := provider.github.GetCheckRuns(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.HeadSHA)
+		checks, err := provider.github.GetCheckRuns(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.Repository.ID, scope.HeadSHA)
 		if err != nil {
 			return nil, newGitHubReadError(err)
 		}

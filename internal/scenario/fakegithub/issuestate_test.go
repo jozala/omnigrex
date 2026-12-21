@@ -111,7 +111,7 @@ func identities(t *testing.T, noise bool) map[string]int64 {
 
 	read, err := fixture.client.GetIssue(ctx, fixture.token, owner, repository, issue)
 	fixture.must(err)
-	checks, err := fixture.client.GetCheckRuns(ctx, fixture.token, owner, repository, head)
+	checks, err := fixture.client.GetCheckRuns(ctx, fixture.token, owner, repository, repositoryID, head)
 	fixture.must(err)
 	if len(checks) != 1 {
 		t.Fatalf("GetCheckRuns() = %+v, want one", checks)

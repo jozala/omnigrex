@@ -384,6 +384,8 @@ A trigger that fires while another activation is active or waiting for human inp
 A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
 A queued request whose revision is no longer the live Change Proposal head when it reaches the front ends dropped as `STALE_REVISION`, without running, whoever moved the head.
 After a CI gate, the live head is the one its last poll read from the Pull Request, also when other evidence was unavailable; a poll that could not read the Pull Request checks no queued request.
+After a [Stage on the default branch](#checks-on-the-default-branch), whose polls read no Pull Request, the live head is the one Omnigrex reads from the Pull Request once the Stage decided an outcome that neither ends the Attempt nor hands off.
+When that read fails, the Work Item has no Change Proposal, or its Change Proposal was replaced, there is no live head, and the outcome checks no queued request.
 A human trigger over its Stage's budget moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, naming the refused Stage and the activation that was running, if any, unless the Stage's `on_limit_exhausted` routes the exhaustion, and a redelivery of the same event changes nothing more.
 A Human Handoff stops the Turn that is running once the execution platform accepted its request, ahead of any effect still waiting to be retried, and after a submission still in flight, which the platform may yet accept, and Omnigrex refuses that Turn's GitHub mutations and clarification requests, such as publications, comments, reviews, and questions, from then on.
 A Turn whose submission failed for good leaves nothing to stop.
@@ -400,7 +402,7 @@ A Stage's `on_limit_exhausted` may emit one `omnigrex_event` that a Stage of the
 ```
 
 When an event or a human trigger is refused by the Stage's used budget, the hook's actions run in order, but no Human Handoff happens: the event requests the handling Stage like any `omnigrex_event`, and the Workflow's `on_handoff` does not run.
-The handling Stage may be of any kind, but keeps its kind's trigger rules: the event carries no Change Proposal head, so it cannot activate a `github_checks` Stage or provide the `change_proposal` input.
+The handling Stage may be of any kind, but keeps its kind's trigger rules: the event carries no Change Proposal head, so it cannot provide the `change_proposal` input or activate a `github_checks` Stage on the Change Proposal, while a `github_checks` Stage with `on: default_branch`, which needs no head, may handle the exhaustion of an agent Stage.
 Its `event` input names the Stage whose budget was used up and why the budget refused the activation.
 A Stage's `on_limit_exhausted` routes at most once per Attempt: the Stage's next exhaustion in the same Attempt runs the hook's other actions and moves the Work Item to Human Handoff, as an `on_limit_exhausted` without an event does.
 The handling Stage's own budget applies, and its exhaustion moves the Work Item to Human Handoff, so its own `on_limit_exhausted` emits no event.
@@ -417,6 +419,7 @@ When an exhausted budget interrupted nothing, the resume restarts the refused St
 When the handoff interrupted no activation, such as after an effect of the Attempt's ending outcome failed, it restarts the Stage whose effect failed.
 It continues the Agent Session of that Stage's Agent Participant.
 A resumed `github_checks` Stage runs no Turn: it starts a fresh evaluation of the checks of the Change Proposal's current head, and with no open Change Proposal the resume starts nothing and explains why on the Issue.
+A resumed `github_checks` Stage with `on: default_branch` needs no Change Proposal: the resume starts an Attempt whose Stage evaluates the default branch's head when the resumed activation starts, with a fresh deadline, so a commit that landed after the handoff, such as a fix of a failed deployment check, counts.
 A resumed `github_merge` Stage runs no Turn either: it starts a fresh merge of the head that the Work Item's latest `review_approved` declaration verified, also when an earlier Attempt declared it, so once the repository owner fixed what refused the merge, such as a missing approvals bypass, `omnigrex:run` merges the approved head; with no open Change Proposal the resume starts nothing and explains why on the Issue.
 While the Turn that the handoff, or the Issue's closure, stopped is still finishing, `omnigrex:run`, a reactivating trigger, and the binding label of a dormant Work Item start nothing: Omnigrex explains on the Issue that the trigger can be repeated once the Turn has finished, and removes `omnigrex:run` or the trigger label.
 The binding label stays on the Issue, so the explanation says to remove it and add it again.
@@ -457,7 +460,7 @@ On a new Agent Participant, that Turn's prompt also names the Change Proposal th
 
 ## CI gate (`github_checks` Stages)
 
-A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal.
+A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal, or, with `on: default_branch`, on the checks of the default branch's head, as described in [Checks on the default branch](#checks-on-the-default-branch).
 It runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status` indicator, and admits no Turn.
 
 ```yaml
@@ -480,16 +483,17 @@ ci:
 
 | Member | Contract |
 | --- | --- |
-| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read once per activation at the first poll that reads them all, or a non-empty list of unique selectors |
+| `on` | Optional `default_branch`: the Stage evaluates the checks of the default branch's head instead of the Change Proposal's |
+| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read once per activation at the first poll that reads them all; `all`, only with `on: default_branch`, every check of the default branch's head; or a non-empty list of unique selectors |
 | `checks[].name` | A check run name or commit status context of at most 256 characters, on one line and without leading or trailing white space |
 | `checks[].source` | Optional `check` or `status`; without it, both a check run and a commit status of the name count |
 | `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run; a selector with it matches check runs only, because a commit status has no App, so it cannot have `source: status` |
-| `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, such as `60m` or `1h30m` |
-| `registration_grace` | Optional, only with `checks: required`: how long the Stage waits for the required checks of a base branch that requires none to appear before it passes, a positive duration of whole seconds shorter than `deadline`, such as `3m`; one minute without it |
+| `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, or to `6h` with `on: default_branch`, such as `60m` or `1h30m` |
+| `registration_grace` | Optional, only with `checks: required` or `checks: all`: how long the Stage waits for the required checks of a branch that requires none, or for any check of a head that has none, to appear before it passes, a positive duration of whole seconds shorter than `deadline`, such as `3m`; one minute without it |
 | `outcomes` | `passed` and `failed`, and optionally `timed_out`, each with optional `actions` and `ends_attempt` and no `kind` |
 
 A `github_checks` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
-Every trigger of the Stage must carry a Change Proposal head, so `workflow.started` and the events of hooks cannot activate it.
+Without `on`, every trigger of the Stage must carry a Change Proposal head, so `workflow.started` and the events of hooks cannot activate it.
 The Stage has no activation budget, and only the events of agent Stages may activate it, so the budgets of the agent Stages that re-trigger it, such as a CI repair Stage, bound the loop.
 Budgets are per Attempt: a passing CI run does not reset the budget of a repair Stage.
 
@@ -511,8 +515,57 @@ A GitHub read that fails, such as a server error, only delays the decision to a 
 When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
 When a read was unavailable at the deadline, the summary of `timed_out` or the handoff detail names it instead of reporting checks that did not finish.
 
-The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
+Without `on`, the events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
 Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks, each counted once even when it failed on the head and on the test merge, with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
+
+### Checks on the default branch
+
+With `on: default_branch`, the Stage evaluates the checks of the default branch's head instead of the Change Proposal's, so a Work Item without a Change Proposal, such as a milestone whose slices have merged, can wait for the CI that runs only on a push to the default branch.
+
+```yaml
+main_checks:
+  kind: github_checks
+  on: default_branch
+  checks: all
+  deadline: 4h
+  triggers:
+    - omnigrex_event: work.resolved
+  outcomes:
+    passed:
+      actions:
+        - omnigrex_event: main.passed
+    failed:
+      actions:
+        - omnigrex_event: main.failed
+    timed_out:
+      actions:
+        - omnigrex_event: main.timed_out
+```
+
+The Stage evaluates the default branch's head as it was when its activation started, and a commit that lands on the default branch afterwards does not count.
+Its first poll, due when the activation starts, reads the branch's current head and GitHub's [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities) of the branch since the activation started, and takes the head that the branch had before the oldest change since then, or the current head when nothing changed.
+A read that fails is retried at the next poll, which still takes the head as of the activation's start.
+The poll that takes the head also resolves which branch is the default branch, so when the repository's default branch is switched or renamed between the activation's start and a delayed first successful read, the Stage takes the head of the new default branch, or, when GitHub's activity of that branch still refers to the old one, retries until its deadline.
+Omnigrex compares GitHub's time of a change with its own clock, so the host's clock must be [synchronized](../operators/requirements.md#host-prerequisites), as a clock that is off by some seconds counts the changes within those seconds on the wrong side of the start.
+GitHub records the time of a change to the second, so a change in the same second as the activation's start counts as before it, and while the activity does not yet lead to the current head, because GitHub has not recorded a change yet, the read is retried at the next poll.
+When the activity records no change of the branch at all, the Stage takes the current head only when GitHub reports that head's commit as committed at or before the activation's start, and otherwise retries, since GitHub may not have recorded a recent change yet; a head committed before the start but pushed after it, while the activity records nothing yet, is the one case this cannot tell.
+Its triggers need carry no Change Proposal head, so the event of any agent outcome may activate it, including one of kind `done` that verifies no head, and so may an agent Stage's `on_start` or `on_limit_exhausted` event, but still only the events of agent Stages: a Definition whose Stage on the default branch takes `workflow.started` or a human trigger, such as `github_label`, `github_command`, or `github_push`, is rejected.
+Its outcomes verify no Change Proposal head, so a Stage they activate may take the `event` input, but not a required `change_proposal` input; the summary in the event input names the default branch's head that the Stage evaluated.
+A request of the Stage keeps no Change Proposal revision, even when its triggering event carries one, so while it waits in the [activation queue](#the-activation-queue) a moved Change Proposal head never drops it as `STALE_REVISION`.
+Its `deadline` may reach `6h`, since the default branch may run deployment checks that take longer than a Pull Request's.
+`checks: required` selects the checks that the default branch requires, and a list of selectors works as for a Change Proposal; both read the head's own check runs and commit statuses, as there is no test merge.
+
+`checks: all` waits until every check suite on the head has completed, every latest check run of a name and App has completed, and no latest commit status of a context is pending, and only then decides.
+It passes when every latest check run concluded `success`, `neutral`, or `skipped`, as GitHub's branch protection counts them, and every latest commit status is `success`; otherwise it fails, so a failure is never decided while a suite is still running.
+A GitHub Actions check suite is one workflow run, and it stays in progress until every job of the run has run, including the jobs that wait on others through `needs:`, whose check runs GitHub creates only once those jobs start, even while every check run the suite has so far succeeded.
+A completed check suite whose conclusion is not `success`, `neutral`, or `skipped`, without a failed check run of its own, such as a workflow that never started, also fails the Stage.
+The summary of `failed` names the failed check runs, commit statuses, and check suites.
+The summary of `timed_out` names the check runs, commit statuses, and check suites that already failed, so the next Stage can report them too, and then the unfinished check runs and pending commit statuses, and each unfinished check suite without an unfinished check run by its App and ID, since GitHub reports no workflow name on a check suite.
+Both list as many whole entries as the 4000-character bound holds, followed by the number of entries they omitted.
+Without a `timed_out` outcome, the detail of the `CHECKS_TIMED_OUT` handoff of a Stage on the default branch is that summary, so it names the evaluated head, which no Change Proposal shows.
+A head without any check suite, check run, or commit status passes only once the registration grace has passed since the activation started, because GitHub creates the check suites of a commit shortly after it is pushed.
+Every check suite on the head counts, whichever App it belongs to: GitHub may create an empty suite that stays `queued` for an installed App that never reports a check run on the commit, and such a suite keeps the Stage waiting until its deadline, whose `timed_out` summary names it.
+Use `checks: all` on a repository whose default-branch commits receive check suites only from Apps that complete them, such as GitHub Actions, or select the checks explicitly instead.
 
 ## Merge Stage (`github_merge` Stages)
 

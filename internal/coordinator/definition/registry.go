@@ -50,15 +50,24 @@ type Provider struct {
 // kind, triggers, and outcomes, and Required the members it needs. Outcomes
 // is the JSON Schema of the kind's outcomes member, or nil for named
 // outcomes that each map to a registered outcome kind, which a Turn of the
-// Stage declares (Q5). OutcomesVerifyHead marks a kind whose outcomes always
-// verify the Change Proposal head they decided on, so the events their
-// actions emit provide the change_proposal input (Q17). Budgeted marks a
-// kind whose activations an activation budget bounds (Q11), and
-// TriggerInputs are the input sources that every trigger of a Stage of the
-// kind must provide (Q17). Configure reads the kind's own members of a
-// structurally valid Stage into the kind's settings of the Stage, Validate
-// applies the kind's semantic rules to a decoded Stage, and Canonical returns
-// the kind's own members of a Stage in canonical form (Q8). Evaluated marks
+// Stage declares (Q5). OutcomesVerifyHead, if set, reports a Stage of the
+// kind whose outcomes always verify the Change Proposal head they decided
+// on, so the events their actions emit provide the change_proposal input
+// (Q17); for an evaluated kind it also means that the Stage evaluates the
+// Work Item's Change Proposal at a head, which its activation needs.
+// Budgeted marks a kind whose activations an activation budget bounds
+// (Q11), and TriggerInputs, if set, returns the input sources that every
+// trigger of the Stage must provide (Q17). AgentEventsOnly, if set, reports
+// an unbudgeted Stage that only the events of budgeted Stages activate,
+// never a built-in event such as workflow.started or a human trigger, even
+// though its triggers need provide no input that would rule those out (plan
+// section 3.14). All three take the Stage, since its own members may decide
+// them, such as a github_checks Stage on the default branch, which
+// evaluates no Change Proposal (M7-Q66). Configure reads the kind's own
+// members of a structurally valid Stage into the kind's settings of the
+// Stage, Validate applies the kind's semantic rules to a decoded Stage, and
+// Canonical returns the kind's own members of a Stage in canonical form
+// (Q8). Evaluated marks
 // a kind that its provider evaluates instead of a Turn (Stage.Evaluated,
 // plan section 3.14), and Deadline, which such a kind must set and no other
 // kind may, returns the deadline of an activation of a Stage of the kind
@@ -72,9 +81,10 @@ type StageKind struct {
 	Properties         func() map[string]any
 	Required           []string
 	Outcomes           func() map[string]any
-	OutcomesVerifyHead bool
+	OutcomesVerifyHead func(stage Stage) bool
 	Budgeted           bool
-	TriggerInputs      []string
+	TriggerInputs      func(stage Stage) []string
+	AgentEventsOnly    func(stage Stage) bool
 	Configure          func(members map[string]any) (any, error)
 	Validate           func(stage Stage) error
 	Canonical          func(stage Stage) map[string]any
@@ -163,7 +173,7 @@ type ContextForm struct {
 func RegisterStageKind(kind StageKind) {
 	registerStageKind(stageKind{
 		name: kind.Name, properties: kind.Properties, required: kind.Required, outcomes: kind.Outcomes,
-		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, evaluated: kind.Evaluated, deadline: kind.Deadline,
+		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, agentEventsOnly: kind.AgentEventsOnly, evaluated: kind.Evaluated, deadline: kind.Deadline,
 		closingOutcomes: slices.Clone(kind.ClosingOutcomes), usesApprovedHead: kind.UsesApprovedHead,
 		configure: func(stage *Stage, members map[string]any) error {
 			settings, err := kind.Configure(members)
@@ -263,18 +273,24 @@ type stageKind struct {
 	// named outcomes that each map to a registered outcome kind, which a
 	// Turn of the Stage declares (Q5).
 	outcomes func() map[string]any
-	// outcomesVerifyHead marks a kind whose outcomes always verify the
+	// outcomesVerifyHead reports a Stage whose outcomes always verify the
 	// Change Proposal head they decided on, so the events their actions emit
-	// provide the change_proposal input (Q17), whatever their outcome kind.
-	outcomesVerifyHead bool
+	// provide the change_proposal input (Q17), whatever their outcome kind;
+	// nil for a kind whose outcomes never do.
+	outcomesVerifyHead func(stage Stage) bool
 	// budgeted marks a kind whose activations an activation budget bounds,
 	// with the members max_activations_per_attempt and on_limit_exhausted
 	// (Q11). A Stage of an unbudgeted kind is activated only by events that
 	// Stages of budgeted kinds emit, so their budgets bound its loop.
 	budgeted bool
-	// triggerInputs are the input sources that every trigger of a Stage of
-	// the kind must provide, beside the Stage's own inputs (Q17).
-	triggerInputs []string
+	// triggerInputs returns the input sources that every trigger of a Stage
+	// must provide, beside the Stage's own inputs (Q17); nil for a kind
+	// that needs none.
+	triggerInputs func(stage Stage) []string
+	// agentEventsOnly reports an unbudgeted Stage that only the events of
+	// budgeted Stages activate, never a built-in event or a human trigger;
+	// nil for a kind whose trigger inputs alone decide its triggers.
+	agentEventsOnly func(stage Stage) bool
 	// closingOutcomes are the outcomes of an evaluated kind that may close
 	// the Work Item's subject (Stage.Closes).
 	closingOutcomes []string

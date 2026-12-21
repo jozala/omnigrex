@@ -109,7 +109,7 @@ func TestMutationLogIsIndependentOfTokenMintingAndUnrelatedObjects(t *testing.T)
 			t.Fatalf("check-run update %+v has %s=%q, want %q", update, key, update.Details[key], value)
 		}
 	}
-	checks, err := quiet.client.GetCheckRuns(context.Background(), quiet.token, owner, repository, head)
+	checks, err := quiet.client.GetCheckRuns(context.Background(), quiet.token, owner, repository, repositoryID, head)
 	quiet.must(err)
 	if len(checks) != 1 {
 		t.Fatalf("GetCheckRuns() = %+v, want one check run", checks)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -17,14 +18,17 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 
 // commit is one snapshot of the repository's files.
 type commit struct {
-	sha    string
-	parent string
-	files  map[string]string
+	sha         string
+	parent      string
+	files       map[string]string
+	committedAt time.Time
 }
 
 // recordCommit stores a commit of files on parent and returns its SHA. The
-// SHA derives from the commit's position, parent, and contents. Callers hold
-// the mutex or construct.
+// SHA derives from the commit's position, parent, and contents. The commit
+// is committed now, to the second, by the clock that also stamps the
+// repository activity (UseCommentClock). Callers hold the mutex or
+// construct.
 func (server *Server) recordCommit(parent string, files map[string]string) string {
 	server.commitCount++
 	digest := sha1.New()
@@ -35,7 +39,7 @@ func (server *Server) recordCommit(parent string, files map[string]string) strin
 	sha := hex.EncodeToString(digest.Sum(nil))
 	snapshot := map[string]string{}
 	maps.Copy(snapshot, files)
-	server.commits[sha] = &commit{sha: sha, parent: parent, files: snapshot}
+	server.commits[sha] = &commit{sha: sha, parent: parent, files: snapshot, committedAt: server.commentTime().UTC().Truncate(time.Second)}
 	return sha
 }
 
@@ -126,7 +130,7 @@ func (server *Server) RemoveDefaultBranchFiles(user User, paths ...string) (stri
 		delete(snapshot, path)
 	}
 	head := server.recordCommit(parent, snapshot)
-	server.advanceBranch(pusher, server.defaultBranch, head)
+	server.advanceBranch(pusher, server.defaultBranch, head, "push")
 	return head, nil
 }
 
@@ -155,7 +159,7 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	if err != nil {
 		return "", err
 	}
-	server.advanceBranch(pusher, branch, head)
+	server.advanceBranch(pusher, branch, head, "push")
 	return head, nil
 }
 
@@ -185,13 +189,14 @@ func (server *Server) writeCommit(parent string, files map[string]string) (strin
 // advanceBranch moves branch to head as pusher, records the push, and emits
 // its push delivery and the pull_request.synchronize of every open Pull
 // Request from branch. Callers hold the mutex.
-func (server *Server) advanceBranch(pusher *account, branch, head string) {
+func (server *Server) advanceBranch(pusher *account, branch, head, kind string) {
 	before, exists := server.branches[branch]
 	if !exists {
 		before = zeroSHA
 	}
 	parent := server.commits[head].parent
 	server.branches[branch] = head
+	server.recordActivity(pusher, branch, before, head, kind)
 	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), map[string]string{
 		"branch": branch, "before": before, "after": head,
 	})
@@ -324,6 +329,18 @@ func (server *Server) gitCommit(sha string) (map[string]any, bool) {
 		listed = append(listed, map[string]any{"sha": parent, "url": server.apiURL("/git/commits/" + parent)})
 	}
 	return map[string]any{"sha": sha, "node_id": "C_" + sha, "url": server.apiURL("/git/commits/" + sha), "parents": listed}, true
+}
+
+// commitPayload answers GET /commits/{ref} for the commit sha: a recorded
+// commit carries its committer's date, as GitHub's commit object does; a
+// test merge commit carries none, as nothing reads it. Callers hold the
+// mutex.
+func (server *Server) commitPayload(sha string) map[string]any {
+	payload := map[string]any{"sha": sha, "node_id": "C_" + sha}
+	if recorded := server.commits[sha]; recorded != nil {
+		payload["commit"] = map[string]any{"committer": map[string]any{"name": "GitHub", "date": recorded.committedAt.Format(time.RFC3339)}}
+	}
+	return payload
 }
 
 var errNotFound = errors.New("not found")

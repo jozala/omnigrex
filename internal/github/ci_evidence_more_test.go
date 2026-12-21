@@ -46,7 +46,7 @@ func TestRequiredCIEmptyVersusIncompletePolicy(t *testing.T) {
 				}
 			}))
 			defer done()
-			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", "main")
+			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", 9123, "main")
 			if inventory.Availability != tc.available || len(inventory.Requirements) != 0 {
 				t.Fatalf("inventory=%+v", inventory)
 			}
@@ -76,7 +76,7 @@ func TestCIStatusPaginationAndCurrentResult(t *testing.T) {
 				}
 			}))
 			defer done()
-			statuses, err := client.GetCommitStatuses(context.Background(), "token", "acme", "widgets", ciHeadSHA)
+			statuses, err := client.GetCommitStatuses(context.Background(), "token", "acme", "widgets", 9123, ciHeadSHA)
 			if wrongPage {
 				if err == nil {
 					t.Fatal("foreign pagination accepted")
@@ -161,7 +161,7 @@ func TestRulesetOnlyProtectionDistinguishesExplicitAbsenceFromInaccessibleClassi
 				}
 			}))
 			defer done()
-			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", "main")
+			inventory := client.DiscoverRequiredCI(context.Background(), "token", "acme", "widgets", 9123, "main")
 			want := githubapi.CIAvailable
 			if message != "Branch not protected" {
 				want = githubapi.CIPartial

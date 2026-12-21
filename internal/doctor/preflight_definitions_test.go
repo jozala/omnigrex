@@ -40,10 +40,12 @@ import (
 const (
 	preflightOwner      = "acme"
 	preflightRepository = "widgets"
-	preflightCommit     = "cccccccccccccccccccccccccccccccccccccccc"
-	preflightToken      = "fixture-installation-token"
-	reviewPolicyPath    = ".omnigrex/review-policy.yaml"
-	preflightWorkflow   = ".omnigrex/workflows/delivery.yaml"
+	// preflightRepositoryID is the GitHub ID of acme/widgets.
+	preflightRepositoryID = 9123
+	preflightCommit       = "cccccccccccccccccccccccccccccccccccccccc"
+	preflightToken        = "fixture-installation-token"
+	reviewPolicyPath      = ".omnigrex/review-policy.yaml"
+	preflightWorkflow     = ".omnigrex/workflows/delivery.yaml"
 )
 
 // preflightProfile is an Agent Profile of the fixture repository.
@@ -122,7 +124,10 @@ func (fake *contentsGitHub) ServeHTTP(response http.ResponseWriter, request *htt
 	case request.Method != http.MethodGet:
 		http.NotFound(response, request)
 	case request.URL.Path == repositoryPath:
-		writeJSON(response, map[string]any{"default_branch": "main"})
+		writeJSON(response, map[string]any{
+			"id": preflightRepositoryID, "name": preflightRepository, "full_name": preflightOwner + "/" + preflightRepository,
+			"owner": map[string]any{"login": preflightOwner}, "default_branch": "main",
+		})
 	case request.URL.Path == repositoryPath+"/commits/main":
 		writeJSON(response, map[string]any{"sha": preflightCommit})
 	case strings.HasPrefix(request.URL.Path, repositoryPath+"/contents/"):

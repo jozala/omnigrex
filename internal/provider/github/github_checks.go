@@ -18,10 +18,14 @@ const (
 )
 
 // CheckSelection is the check selection of a github_checks Stage (Q10).
-// Required selects the checks the Change Proposal's base branch requires;
-// otherwise Checks lists the explicit selectors in Definition order.
+// Required selects the checks the evaluated branch requires, the Change
+// Proposal's base branch or the default branch; All, only on the default
+// branch, selects every check run and commit status of the head and waits
+// for every check suite on it (M7-Q75); otherwise Checks lists the explicit
+// selectors in Definition order.
 type CheckSelection struct {
 	Required bool
+	All      bool
 	Checks   []CheckSelector
 }
 
@@ -36,17 +40,21 @@ type CheckSelector struct {
 }
 
 // StageKindChecks is the Stage kind that gates the Workflow on the checks
-// of the Work Item's Change Proposal head (Q10).
+// of the Work Item's Change Proposal head (Q10), or of the default branch's
+// head (M7-Q66).
 const StageKindChecks = "github_checks"
 
 // ChecksSettings are the settings of a github_checks Stage (Q10), which its
 // kind configures and a Stage holds (definition.Stage.Settings): the check
-// selection, the deadline from the start of its activation, and the
-// registration grace it sets, or nil when it sets none (LL10).
+// selection, the deadline from the start of its activation, the
+// registration grace it sets, or nil when it sets none (LL10), and whether
+// it evaluates the default branch's head instead of the Change Proposal's
+// (on: default_branch, M7-Q66).
 type ChecksSettings struct {
-	Selection CheckSelection
-	Deadline  time.Duration
-	Grace     *time.Duration
+	Selection       CheckSelection
+	Deadline        time.Duration
+	Grace           *time.Duration
+	OnDefaultBranch bool
 }
 
 // Checks is the check selection of a github_checks Stage, the zero value for
@@ -65,6 +73,14 @@ func Deadline(stage definition.Stage) time.Duration {
 	return settings.Deadline
 }
 
+// OnDefaultBranch reports a github_checks Stage that evaluates the checks of
+// the default branch's head, read when its activation starts, instead of the
+// Change Proposal's (on: default_branch, M7-Q66).
+func OnDefaultBranch(stage definition.Stage) bool {
+	settings, _ := stage.Settings().(ChecksSettings)
+	return settings.OnDefaultBranch
+}
+
 // Grace is the registration grace of a github_checks Stage (LL10): its
 // registration_grace, or RegistrationGrace when it sets none, and 0 for a
 // Stage of another kind.
@@ -80,13 +96,22 @@ func Grace(stage definition.Stage) time.Duration {
 }
 
 const (
-	// ChecksRequired is the check selection of the checks that the Change
-	// Proposal's base branch requires.
+	// ChecksRequired is the check selection of the checks that the
+	// evaluated branch requires.
 	ChecksRequired = "required"
+	// ChecksAll is the check selection of every check of the default
+	// branch's head (M7-Q75).
+	ChecksAll = "all"
+	// ChecksOnDefaultBranch is the value of on of a github_checks Stage that
+	// evaluates the default branch's head (M7-Q66).
+	ChecksOnDefaultBranch = "default_branch"
 	// MinChecksDeadline and MaxChecksDeadline bound the deadline of a
-	// github_checks Stage, the bounds of the legacy CI timeout.
-	MinChecksDeadline = time.Second
-	MaxChecksDeadline = 2 * time.Hour
+	// github_checks Stage, the bounds of the legacy CI timeout;
+	// MaxDefaultBranchChecksDeadline bounds it with on: default_branch,
+	// whose checks include deployments that run only there (M7-Q76).
+	MinChecksDeadline              = time.Second
+	MaxChecksDeadline              = 2 * time.Hour
+	MaxDefaultBranchChecksDeadline = 6 * time.Hour
 	// MaxCheckNameLength bounds the name of a check selector, in characters.
 	MaxCheckNameLength = 256
 )
@@ -112,6 +137,15 @@ var (
 // (Q11). A required selection passes on a base branch that requires no
 // check only once its registration grace has passed (LL10). Its settings are
 // ChecksSettings.
+//
+// With on: default_branch, a Stage evaluates the default branch's head,
+// read when its activation starts, instead of the Change Proposal's, so a
+// Work Item without a Change Proposal may run it: its triggers need provide
+// no Change Proposal, though only the events of budgeted Stages may still
+// activate it (definition.StageKind.AgentEventsOnly, plan section 3.14),
+// and its outcomes verify no Change Proposal head, so their events provide
+// the event input only. Such a Stage may select
+// checks: all, and its deadline may reach 6h (M7-Q66, Q75, Q76).
 func init() {
 	outcome := func(description string) map[string]any {
 		schema := definition.ClosedObject(map[string]any{
@@ -140,20 +174,26 @@ func init() {
 			}, "name")
 			selector["description"] = "One selected check."
 			return map[string]any{
+				"on": map[string]any{
+					"description": "default_branch evaluates the checks of the default branch's head, read when the activation starts, instead of the Change Proposal's.",
+					"type":        "string", "enum": []any{ChecksOnDefaultBranch},
+				},
 				"checks": map[string]any{
-					"description": "The checks the Stage evaluates: required, the checks the Change Proposal's base branch requires, or a list of selectors.",
+					"description": "The checks the Stage evaluates: required, the checks the evaluated branch requires; all, with on: default_branch, " +
+						"every check run and commit status of the head once every check suite on it has completed; or a list of selectors.",
 					"oneOf": []any{
-						map[string]any{"type": "string", "enum": []any{ChecksRequired}},
+						map[string]any{"type": "string", "enum": []any{ChecksRequired, ChecksAll}},
 						map[string]any{"type": "array", "minItems": 1, "uniqueItems": true, "items": selector},
 					},
 				},
 				"deadline": map[string]any{
-					"description": "How long after its activation starts the Stage waits for the selected checks, from 1s to 2h in whole seconds, such as 60m.",
+					"description": "How long after its activation starts the Stage waits for the selected checks, from 1s to 2h, or to 6h with on: default_branch, in whole seconds, such as 60m.",
 					"type":        "string", "minLength": 2, "pattern": deadlineDuration.String(),
 				},
 				"registration_grace": map[string]any{
-					"description": "With checks: required, how long after the evaluation of a Change Proposal head starts the Stage waits for the base branch's required checks to appear " +
-						"before it passes a base branch that requires none, shorter than the deadline in whole seconds, such as 3m; 1m without it.",
+					"description": "With checks: required, how long after the evaluation of a head starts the Stage waits for the branch's required checks to appear " +
+						"before it passes a branch that requires none, and with checks: all, how long it waits for a check to appear before it passes a head without any, " +
+						"shorter than the deadline in whole seconds, such as 3m; 1m without it.",
 					"type": "string", "minLength": 2, "pattern": deadlineDuration.String(),
 				},
 			}
@@ -161,22 +201,29 @@ func init() {
 		Required: []string{"checks", "deadline"},
 		Outcomes: func() map[string]any {
 			schema := definition.ClosedObject(map[string]any{
-				"passed":    outcome("Every selected check succeeded on the Change Proposal head."),
-				"failed":    outcome("A selected check failed on the Change Proposal head."),
+				"passed":    outcome("Every selected check succeeded on the evaluated head."),
+				"failed":    outcome("A selected check failed on the evaluated head."),
 				"timed_out": outcome("The deadline passed before the selected checks finished; without it the Attempt moves to Human Handoff with cause CHECKS_TIMED_OUT."),
 			}, "passed", "failed")
 			schema["description"] = "The outcomes the coordinator decides from its own read of the checks (Q5, Q10)."
 			return schema
 		},
-		OutcomesVerifyHead: true,
-		TriggerInputs:      []string{definition.InputChangeProposal},
-		Evaluated:          true,
-		Deadline:           Deadline,
+		OutcomesVerifyHead: func(stage definition.Stage) bool { return !OnDefaultBranch(stage) },
+		TriggerInputs: func(stage definition.Stage) []string {
+			if OnDefaultBranch(stage) {
+				return nil
+			}
+			return []string{definition.InputChangeProposal}
+		},
+		AgentEventsOnly: OnDefaultBranch,
+		Evaluated:       true,
+		Deadline:        Deadline,
 		Configure: func(members map[string]any) (any, error) {
-			var settings ChecksSettings
+			settings := ChecksSettings{OnDefaultBranch: members["on"] == ChecksOnDefaultBranch}
 			switch selection := members["checks"].(type) {
 			case string:
-				settings.Selection.Required = true
+				settings.Selection.Required = selection == ChecksRequired
+				settings.Selection.All = selection == ChecksAll
 			case []any:
 				for _, value := range selection {
 					selector := value.(map[string]any)
@@ -209,16 +256,27 @@ func init() {
 			return settings, nil
 		},
 		Validate: func(stage definition.Stage) error {
-			deadline := Deadline(stage)
-			if deadline < MinChecksDeadline || deadline > MaxChecksDeadline || deadline%time.Second != 0 {
-				return fmt.Errorf("Stage %s: the deadline %s is not whole seconds from %s to %s", stage.Name(), deadline, MinChecksDeadline, MaxChecksDeadline)
+			settings, _ := stage.Settings().(ChecksSettings)
+			deadline, longest := Deadline(stage), MaxChecksDeadline
+			if settings.OnDefaultBranch {
+				longest = MaxDefaultBranchChecksDeadline
 			}
-			if settings, _ := stage.Settings().(ChecksSettings); settings.Grace != nil {
+			if deadline < MinChecksDeadline || deadline > longest || deadline%time.Second != 0 {
+				on := ""
+				if settings.OnDefaultBranch {
+					on = " on the default branch"
+				}
+				return fmt.Errorf("Stage %s: the deadline %s is not whole seconds from %s to %s%s", stage.Name(), deadline, MinChecksDeadline, longest, on)
+			}
+			if settings.Selection.All && !settings.OnDefaultBranch {
+				return fmt.Errorf("Stage %s: checks: %s selects every check of the default branch's head, so it needs on: %s", stage.Name(), ChecksAll, ChecksOnDefaultBranch)
+			}
+			if settings.Grace != nil {
 				switch grace := *settings.Grace; {
 				case grace <= 0:
 					return fmt.Errorf("Stage %s: the registration grace %s is not positive", stage.Name(), grace)
-				case !settings.Selection.Required:
-					return fmt.Errorf("Stage %s: a registration grace applies only to the required checks, not to a list of selectors", stage.Name())
+				case !settings.Selection.Required && !settings.Selection.All:
+					return fmt.Errorf("Stage %s: a registration grace applies only to the required checks or to all checks, not to a list of selectors", stage.Name())
 				case grace >= deadline:
 					return fmt.Errorf("Stage %s: the registration grace %s is not shorter than the deadline %s", stage.Name(), grace, deadline)
 				}
@@ -233,7 +291,14 @@ func init() {
 		Canonical: func(stage definition.Stage) map[string]any {
 			selection := Checks(stage)
 			members := map[string]any{"checks": ChecksRequired, "deadline": Deadline(stage).String()}
-			if !selection.Required {
+			if OnDefaultBranch(stage) {
+				members["on"] = ChecksOnDefaultBranch
+			}
+			switch {
+			case selection.Required:
+			case selection.All:
+				members["checks"] = ChecksAll
+			default:
 				checks := make([]any, 0, len(selection.Checks))
 				for _, check := range selection.Checks {
 					encoded := map[string]any{"name": check.Name}

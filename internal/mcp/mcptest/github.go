@@ -212,7 +212,7 @@ func (api *GitHub) ListReviewThreads(_ context.Context, credential, owner, repos
 	return []githubapi.ReviewThread{}, nil
 }
 
-func (api *GitHub) GetCheckRuns(_ context.Context, credential, owner, repository, head string) ([]githubapi.CheckRun, error) {
+func (api *GitHub) GetCheckRuns(_ context.Context, credential, owner, repository string, _ int64, head string) ([]githubapi.CheckRun, error) {
 	api.Record(mcp.ToolGetCheckRuns, credential, owner, repository, 0, head)
 	return []githubapi.CheckRun{}, nil
 }

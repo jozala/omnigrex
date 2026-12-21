@@ -330,6 +330,12 @@ func (engine *engine) budgetUsed(stage string) int {
 // pending activation at the end of the queue and returns its ID. A refused
 // request appends nothing.
 func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string, input json.RawMessage, onChangeProposal bool) (string, bool) {
+	if stage.Evaluated() && !stage.OutcomesVerifyHead() {
+		// A Stage that evaluates no Change Proposal head, such as a
+		// github_checks Stage on the default branch, keeps no revision, so
+		// a moved Change Proposal head never drops it as stale (M7-Q66).
+		revision = ""
+	}
 	attempt := engine.current()
 	for index := range attempt.Activations {
 		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
@@ -444,14 +450,20 @@ func (engine *engine) routed(stage string) bool {
 // Participant of the Stage's Agent Profile (Q22), and returns its ID. An
 // activation of an evaluated Stage, such as github_checks, runs no Turn and
 // holds no Participant: it evaluates revision, the Change Proposal head that
-// the triggering event carries (Q10, Q15).
+// the triggering event carries (Q10, Q15), unless the Stage evaluates no
+// Change Proposal, such as a github_checks Stage on the default branch,
+// whose provider reads the head it evaluates when its activation starts
+// (M7-Q66).
 func (engine *engine) activate(stage definition.Stage, trigger, revision string) string {
 	attempt := engine.current()
 	id := activationIdentity(engine.item.ID, attempt.Number, len(attempt.Activations)+1)
 	if stage.Evaluated() {
+		checks := &repository.ChecksEvaluation{Head: revision, Started: engine.now, Deadline: engine.now}
+		if !stage.OutcomesVerifyHead() {
+			checks.Head, checks.ProviderHead = "", true
+		}
 		attempt.Activations = append(attempt.Activations, repository.Activation{
-			ID: id, Stage: stage.Name(), Trigger: trigger, State: repository.ActivationPending,
-			Checks: &repository.ChecksEvaluation{Head: revision, Started: engine.now, Deadline: engine.now},
+			ID: id, Stage: stage.Name(), Trigger: trigger, State: repository.ActivationPending, Checks: checks,
 		})
 		return id
 	}

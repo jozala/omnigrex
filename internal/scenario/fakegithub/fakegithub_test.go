@@ -333,8 +333,8 @@ func TestContentsAreServedAtExactCommitsAndOmnigrexChangesEmitPush(t *testing.T)
 
 	branch, err := fixture.client.ResolveDefaultBranch(ctx, fixture.token, owner, repository)
 	fixture.must(err)
-	if branch != (githubapi.DefaultBranch{Name: "main", CommitSHA: first}) {
-		t.Fatalf("ResolveDefaultBranch() = %+v, want main at %s", branch, first)
+	if branch != (githubapi.DefaultBranch{Name: "main", CommitSHA: first, CommittedAt: start}) {
+		t.Fatalf("ResolveDefaultBranch() = %+v, want main at %s, committed at %s", branch, first, start)
 	}
 
 	second, err := fixture.fake.CommitDefaultBranch(alice, map[string]string{
@@ -443,7 +443,7 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 	if len(reviews) != 1 || reviews[0].State != "APPROVED" || reviews[0].CommitID != head || reviews[0].User.Login != "bob" {
 		t.Fatalf("ListPullRequestReviews() = %+v, want bob's approval of %s", reviews, head)
 	}
-	checks, err := fixture.client.GetCheckRuns(ctx, fixture.token, owner, repository, head)
+	checks, err := fixture.client.GetCheckRuns(ctx, fixture.token, owner, repository, repositoryID, head)
 	fixture.must(err)
 	if len(checks) != 1 || checks[0].Name != "ci/test" || checks[0].Status != "completed" || checks[0].Conclusion != "success" {
 		t.Fatalf("GetCheckRuns() = %+v, want one successful ci/test", checks)
