@@ -367,7 +367,7 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 		coordinator.logChange(ctx, item, saved)
 		switch {
 		case deferred:
-			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while an evaluated Stage that may close it polls; its next poll ends the Work Item", "work_item", id)
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while an evaluated Stage that may close it polls; the end of its Work Item waits for its next poll", "work_item", id)
 		case saved.Closed:
 			cancelled := len(saved.Attempts) > 0 && saved.Attempts[len(saved.Attempts)-1].State == repository.AttemptCancelled && item.Attempts[len(item.Attempts)-1].State == repository.AttemptActive
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", "work_item", id, "attempt", saved.Attempts[len(saved.Attempts)-1].Number, "cancelled", cancelled)
