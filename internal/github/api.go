@@ -267,7 +267,7 @@ type API interface {
 	ListPullRequestFiles(context.Context, string, string, string, int) ([]PullRequestFile, error)
 	ListPullRequestReviews(context.Context, string, string, string, int) ([]Review, error)
 	ListReviewThreads(context.Context, string, string, string, int) ([]ReviewThread, error)
-	GetCheckRuns(context.Context, string, string, string, string) ([]CheckRun, error)
+	GetCheckRuns(context.Context, string, string, string, int64, string) ([]CheckRun, error)
 	OpenPullRequest(context.Context, string, string, string, OpenPullRequestRequest) (PullRequest, error)
 	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
 	CreatePullRequestComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
@@ -1296,15 +1296,20 @@ func (client *APIClient) doGraphQL(ctx context.Context, installationToken, query
 	return metadata, nil
 }
 
-func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, owner, repository, commitSHA string) ([]CheckRun, error) {
+// GetCheckRuns reads every check run of commitSHA. GitHub links the pages by
+// the repository's ID, which must be repositoryID.
+func (client *APIClient) GetCheckRuns(ctx context.Context, installationToken, owner, repository string, repositoryID int64, commitSHA string) ([]CheckRun, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
 	}
 	if !validCommitSHA(commitSHA) {
 		return nil, &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
 	path := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100&filter=all", url.PathEscape(owner), url.PathEscape(repository), commitSHA)
-	return countedPages(client, ctx, installationToken, path, "check_runs", func(check CheckRun) (int64, error) {
+	return countedPages(client, ctx, installationToken, path, repositoryID, "check_runs", func(check CheckRun) (int64, error) {
 		if check.ID <= 0 || check.NodeID == "" || strings.TrimSpace(check.Name) == "" || check.HeadSHA != commitSHA || !validCheckRunStatus(check.Status) || !validCheckRunResult(check) || !validResponseURL(check.HTMLURL) || check.DetailsURL != "" && !validResponseURL(check.DetailsURL) {
 			return 0, fmt.Errorf("%w: check-run response is incomplete or does not match requested commit", ErrInvalidAPIResponse)
 		}
@@ -1328,16 +1333,20 @@ type CheckSuite struct {
 }
 
 // GetCheckSuites reads every check suite of the commit, of every GitHub
-// App, in GitHub's order. It needs the Checks read permission.
-func (client *APIClient) GetCheckSuites(ctx context.Context, installationToken, owner, repository, commitSHA string) ([]CheckSuite, error) {
+// App, in GitHub's order. GitHub links the pages by the repository's ID,
+// which must be repositoryID. It needs the Checks read permission.
+func (client *APIClient) GetCheckSuites(ctx context.Context, installationToken, owner, repository string, repositoryID int64, commitSHA string) ([]CheckSuite, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
+	}
+	if repositoryID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidRepositoryID}
 	}
 	if !validCommitSHA(commitSHA) {
 		return nil, &ConfigurationError{Cause: ErrInvalidCommitSHA}
 	}
 	path := fmt.Sprintf("/repos/%s/%s/commits/%s/check-suites?per_page=100", url.PathEscape(owner), url.PathEscape(repository), commitSHA)
-	return countedPages(client, ctx, installationToken, path, "check_suites", func(suite CheckSuite) (int64, error) {
+	return countedPages(client, ctx, installationToken, path, repositoryID, "check_suites", func(suite CheckSuite) (int64, error) {
 		if suite.ID <= 0 || suite.NodeID == "" || suite.HeadSHA != commitSHA || !validCheckRunStatus(suite.Status) || !validCheckSuiteResult(suite) {
 			return 0, fmt.Errorf("%w: check-suite response is incomplete or does not match requested commit", ErrInvalidAPIResponse)
 		}
@@ -1349,8 +1358,9 @@ func (client *APIClient) GetCheckSuites(ctx context.Context, installationToken, 
 // object with its total_count and the items under member, with a finite
 // safety bound: validate checks each item and returns its ID, which no two
 // items share, and the items must add up to the total count. Continuations
-// cannot change the endpoint, commit, or query selectors.
-func countedPages[T any](client *APIClient, ctx context.Context, token, path, member string, validate func(T) (int64, error)) ([]T, error) {
+// cannot change the repository (repositoryID), endpoint, commit, or query
+// selectors.
+func countedPages[T any](client *APIClient, ctx context.Context, token, path string, repositoryID int64, member string, validate func(T) (int64, error)) ([]T, error) {
 	firstPath := path
 	items := make([]T, 0)
 	seenPages := make(map[string]struct{})
@@ -1388,7 +1398,7 @@ func countedPages[T any](client *APIClient, ctx context.Context, token, path, me
 		if next == "" {
 			break
 		}
-		path, err = client.ciPaginationPath(firstPath, next)
+		path, err = client.ciPaginationPath(firstPath, repositoryID, next)
 		if err != nil {
 			return nil, err
 		}

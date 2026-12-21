@@ -79,9 +79,9 @@ type Reader interface {
 // default branch's head (M7-Q66), whose check suites a checks: all
 // selection waits for (M7-Q75).
 type CIObserver interface {
-	DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory
+	DiscoverRequiredCI(ctx context.Context, credential, owner, repository string, repositoryID int64, branch string) githubapi.CIInventory
 	ObserveCI(ctx context.Context, credential, owner, repository, head string, repositoryID int64) githubapi.CIObservation
-	GetCheckSuites(ctx context.Context, credential, owner, repository, head string) ([]githubapi.CheckSuite, error)
+	GetCheckSuites(ctx context.Context, credential, owner, repository string, repositoryID int64, head string) ([]githubapi.CheckSuite, error)
 	VerifyCITarget(ctx context.Context, credential, owner, repository string, repositoryID, pullRequestID int64, number int, head, headRef, baseRef string) githubapi.CITargetMapping
 }
 

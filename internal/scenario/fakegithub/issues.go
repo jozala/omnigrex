@@ -15,11 +15,44 @@ import (
 // maxIssueBody is GitHub's limit of an Issue body, in characters.
 const maxIssueBody = 65_536
 
-// Issue list defaults and limits of GET /repos/{owner}/{repo}/issues.
+// List defaults and limits of GitHub's paginated REST collections.
 const (
 	defaultPerPage = 30
 	maxPerPage     = 100
 )
+
+// pageOf returns the page size and the page of a list that query asks
+// for: per_page items, 30 by default and at most 100, on page, the first
+// by default.
+func pageOf(query url.Values) (perPage, page int, answer *apiError) {
+	perPage, page = defaultPerPage, 1
+	if value := query.Get("per_page"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 {
+			return 0, 0, failure(http.StatusUnprocessableEntity, "Validation Failed: per_page %q", value)
+		}
+		perPage = min(parsed, maxPerPage)
+	}
+	if value := query.Get("page"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 {
+			return 0, 0, failure(http.StatusUnprocessableEntity, "Validation Failed: page %q", value)
+		}
+		page = parsed
+	}
+	return perPage, page, nil
+}
+
+// nextPage is the Link header of a list that query asked for, whose page
+// is followed by another at path.
+func (server *Server) nextPage(path string, query url.Values, page int) string {
+	next := url.Values{}
+	for parameter, values := range query {
+		next[parameter] = slices.Clone(values)
+	}
+	next.Set("page", strconv.Itoa(page+1))
+	return fmt.Sprintf(`<%s%s?%s>; rel="next"`, server.http.URL, path, next.Encode())
+}
 
 // createIssueAsApp answers POST /repos/{owner}/{repo}/issues for an App, as
 // GitHub's REST API creates an Issue: a title that is not blank, an
@@ -98,20 +131,9 @@ func (server *Server) listIssues(call *request) (int, any, *apiError) {
 	if direction != "" && direction != "asc" && direction != "desc" {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: direction %q", direction)
 	}
-	perPage, page := defaultPerPage, 1
-	if value := call.query.Get("per_page"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 1 {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: per_page %q", value)
-		}
-		perPage = min(parsed, maxPerPage)
-	}
-	if value := call.query.Get("page"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 1 {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: page %q", value)
-		}
-		page = parsed
+	perPage, page, answer := pageOf(call.query)
+	if answer != nil {
+		return 0, nil, answer
 	}
 	var labels []string
 	if value := call.query.Get("labels"); value != "" {
@@ -138,12 +160,7 @@ func (server *Server) listIssues(call *request) (int, any, *apiError) {
 	start := min((page-1)*perPage, len(listed))
 	end := min(start+perPage, len(listed))
 	if end < len(listed) {
-		next := url.Values{}
-		for parameter, values := range call.query {
-			next[parameter] = slices.Clone(values)
-		}
-		next.Set("page", strconv.Itoa(page+1))
-		call.link = fmt.Sprintf(`<%s%s?%s>; rel="next"`, server.http.URL, server.repositoryPath("/issues"), next.Encode())
+		call.link = server.nextPage(server.repositoryPath("/issues"), call.query, page)
 	}
 	issues := make([]any, 0, end-start)
 	for _, found := range listed[start:end] {

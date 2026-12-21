@@ -256,7 +256,7 @@ func (*gatewayGitHub) ListPullRequestReviews(context.Context, string, string, st
 func (*gatewayGitHub) ListReviewThreads(context.Context, string, string, string, int) ([]githubapi.ReviewThread, error) {
 	return nil, errors.New("unexpected call")
 }
-func (*gatewayGitHub) GetCheckRuns(context.Context, string, string, string, string) ([]githubapi.CheckRun, error) {
+func (*gatewayGitHub) GetCheckRuns(context.Context, string, string, string, int64, string) ([]githubapi.CheckRun, error) {
 	return nil, errors.New("unexpected call")
 }
 func (*gatewayGitHub) GetCheckRunDiagnostics(context.Context, string, string, string, int64, string, int64, string) (githubapi.CheckDiagnostics, error) {

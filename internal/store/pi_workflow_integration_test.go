@@ -1408,7 +1408,7 @@ func (*workflowQualificationGitHub) ListPullRequestFiles(context.Context, string
 	return nil, nil
 }
 
-func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, token, _, _, branch string) githubapi.CIInventory {
+func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, token, _, _ string, _ int64, branch string) githubapi.CIInventory {
 	if token != "developer-token" {
 		return githubapi.CIInventory{Availability: githubapi.CIUnavailable}
 	}
@@ -1431,7 +1431,7 @@ func (g *workflowQualificationGitHub) ObserveCI(_ context.Context, token, _, _, 
 
 // GetCheckSuites is read only by a github_checks Stage on the default
 // branch with checks: all, which the qualification Workflow has none of.
-func (*workflowQualificationGitHub) GetCheckSuites(context.Context, string, string, string, string) ([]githubapi.CheckSuite, error) {
+func (*workflowQualificationGitHub) GetCheckSuites(context.Context, string, string, string, int64, string) ([]githubapi.CheckSuite, error) {
 	return nil, errors.New("unexpected check suite read")
 }
 

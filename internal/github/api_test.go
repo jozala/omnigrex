@@ -1249,7 +1249,7 @@ func TestAPIClientGetsCheckRunsForExactCommitAcrossAllPages(t *testing.T) {
 		t.Fatalf("NewAPIClient() error = %v", err)
 	}
 
-	checks, err := client.GetCheckRuns(context.Background(), "installation-token", "acme", "widgets", headSHA)
+	checks, err := client.GetCheckRuns(context.Background(), "installation-token", "acme", "widgets", 9123, headSHA)
 	if err != nil {
 		t.Fatalf("GetCheckRuns() error = %v", err)
 	}
@@ -1280,7 +1280,7 @@ func TestAPIClientGetsCheckSuitesForExactCommitAcrossAllPages(t *testing.T) {
 		t.Fatalf("NewAPIClient() error = %v", err)
 	}
 
-	suites, err := client.GetCheckSuites(context.Background(), "installation-token", "acme", "widgets", headSHA)
+	suites, err := client.GetCheckSuites(context.Background(), "installation-token", "acme", "widgets", 9123, headSHA)
 	if err != nil {
 		t.Fatalf("GetCheckSuites() error = %v", err)
 	}
@@ -1300,7 +1300,7 @@ func TestAPIClientGetsCheckSuitesForExactCommitAcrossAllPages(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewAPIClient() error = %v", err)
 		}
-		if _, err := client.GetCheckSuites(context.Background(), "token", "acme", "widgets", headSHA); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		if _, err := client.GetCheckSuites(context.Background(), "token", "acme", "widgets", 9123, headSHA); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
 			t.Errorf("GetCheckSuites() with %s error = %v, want ErrInvalidAPIResponse", name, err)
 		}
 		invalid.Close()
@@ -1342,7 +1342,7 @@ func TestAPIClientRejectsIncompletePaginatedResponses(t *testing.T) {
 			name: "completed check without conclusion",
 			body: fmt.Sprintf(`{"total_count":1,"check_runs":[{"id":501,"node_id":"CR_501","name":"test","head_sha":%q,"status":"completed","html_url":"https://github.test/acme/widgets/runs/501","completed_at":"2026-09-03T10:00:00Z"}]}`, headSHA),
 			call: func(client *githubapi.APIClient) error {
-				_, err := client.GetCheckRuns(context.Background(), "token", "acme", "widgets", headSHA)
+				_, err := client.GetCheckRuns(context.Background(), "token", "acme", "widgets", 9123, headSHA)
 				return err
 			},
 		},
@@ -1740,7 +1740,7 @@ func TestAPIClientRejectsInvalidRequestsAsPermanentConfigurationErrors(t *testin
 			name:  "invalid check-run commit",
 			cause: githubapi.ErrInvalidCommitSHA,
 			call: func() error {
-				_, err := client.GetCheckRuns(context.Background(), "token", "acme", "widgets", "main")
+				_, err := client.GetCheckRuns(context.Background(), "token", "acme", "widgets", 9123, "main")
 				return err
 			},
 		},

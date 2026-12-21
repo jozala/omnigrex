@@ -190,7 +190,7 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 		if state.RequiredFrozen {
 			evidence.Inventory = frozenInventory(state.Required)
 		} else {
-			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, association.BaseRef)
+			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, target.ID, association.BaseRef)
 			if inventory := evidence.Inventory; inventory.Availability == githubapi.CIAvailable && len(inventory.Failures) == 0 && len(inventory.Unresolved) == 0 {
 				state.RequiredFrozen, state.Required = true, requiredChecks(inventory)
 			}
@@ -266,7 +266,7 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 		if state.RequiredFrozen {
 			evidence.Inventory = frozenInventory(state.Required)
 		} else {
-			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, state.Branch)
+			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, target.ID, state.Branch)
 			if inventory := evidence.Inventory; inventory.Availability == githubapi.CIAvailable && len(inventory.Failures) == 0 && len(inventory.Unresolved) == 0 {
 				state.RequiredFrozen, state.Required = true, requiredChecks(inventory)
 			}
@@ -281,7 +281,7 @@ func (provider *Integration) readDefaultBranchChecks(ctx context.Context, reques
 		read.evaluation = Evaluate(selection, evidence, window, request.Now())
 		return read, nil
 	}
-	suites, err := github.GetCheckSuites(ctx, credential, target.Owner, target.Name, read.head)
+	suites, err := github.GetCheckSuites(ctx, credential, target.Owner, target.Name, target.ID, read.head)
 	if err != nil {
 		read.unavailable = append(read.unavailable, "the check suites of "+Sanitize(read.head))
 	}

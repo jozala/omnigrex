@@ -605,7 +605,11 @@ func (state *productionState) mergeBypassNotices(ctx context.Context, api *githu
 	if err != nil {
 		return []string{fmt.Sprintf("%s merge with github_merge, but doctor could not read the default branch to confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, err)}
 	}
-	rules, err := api.BranchApprovalRules(ctx, state.developerToken, state.repo.Owner, state.repo.Name, branch.Name, state.settings.GitHubDeveloperAppID)
+	identity, err := api.GetRepository(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	if err != nil {
+		return []string{fmt.Sprintf("%s merge with github_merge, but doctor could not read the repository's ID to confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, err)}
+	}
+	rules, err := api.BranchApprovalRules(ctx, state.developerToken, state.repo.Owner, state.repo.Name, identity.ID, branch.Name, state.settings.GitHubDeveloperAppID)
 	if err != nil {
 		return []string{fmt.Sprintf("%s merge with github_merge into %s, but doctor could not confirm that the Developer App may bypass the approving reviews it requires: %v", workflows, branch.Name, err)}
 	}

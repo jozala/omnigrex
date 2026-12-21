@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -153,7 +154,7 @@ func TestBranchProtectionServesTheRequiredStatusChecks(t *testing.T) {
 	mutations := len(fixture.fake.Mutations())
 	discover := func() githubapi.CIInventory {
 		t.Helper()
-		inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main")
+		inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, repositoryID, "main")
 		if inventory.Availability != githubapi.CIAvailable || len(inventory.Failures) != 0 || len(inventory.Unresolved) != 0 || inventory.BranchSHA != head {
 			t.Fatalf("DiscoverRequiredCI() = %+v, want an available inventory of %s", inventory, head)
 		}
@@ -291,13 +292,13 @@ func TestBranchRulesServeRulesetRequirements(t *testing.T) {
 	fixture.must(fixture.fake.SetBranchRules("main",
 		fakegithub.RulesetRule{Type: "required_status_checks", RulesetID: 41, Required: []fakegithub.RequiredCheck{{Context: "lint", AppID: 7}}},
 		fakegithub.RulesetRule{Type: "workflows", RulesetID: 42}))
-	inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main")
+	inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, repositoryID, "main")
 	want := []githubapi.CIRequirement{{Context: "lint", AppID: 7, Source: owner + "/" + repository, SourceType: "Repository", RulesetID: 41}}
 	if !slices.Equal(inventory.Requirements, want) || len(inventory.Unresolved) != 1 || inventory.Unresolved[0].RulesetID != 42 || len(inventory.Failures) != 0 {
 		t.Fatalf("DiscoverRequiredCI() = %+v, want the ruleset's lint and its unresolved workflows rule", inventory)
 	}
 	fixture.must(fixture.fake.SetBranchRules("main"))
-	if inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main"); len(inventory.Requirements) != 0 || len(inventory.Unresolved) != 0 {
+	if inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, repositoryID, "main"); len(inventory.Requirements) != 0 || len(inventory.Unresolved) != 0 {
 		t.Errorf("DiscoverRequiredCI() after clearing the rules = %+v, want none", inventory)
 	}
 	for name, rule := range map[string]fakegithub.RulesetRule{
@@ -311,6 +312,35 @@ func TestBranchRulesServeRulesetRequirements(t *testing.T) {
 	}
 	if err := fixture.fake.SetBranchRules("missing"); err == nil {
 		t.Error("SetBranchRules() of a missing branch succeeded")
+	}
+}
+
+// The fake lists a commit's check runs at most 100 at a time and links the
+// next page by the repository's ID, as GitHub does, so the real client
+// reads a head with more than 100 check runs across both pages.
+func TestCheckRunsArePagedByTheRepositoryID(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	head := fixture.fake.DefaultBranchHead()
+	for i := range 101 {
+		fixture.must(fixture.fake.SetCheckRun(head, fmt.Sprintf("check-%03d", i), "completed", "success"))
+	}
+	observed := fixture.client.ObserveCI(ctx, fixture.token, owner, repository, head, repositoryID)
+	if len(observed.Failures) != 0 || len(observed.Checks) != 101 || observed.Checks[100].Name != "check-100" {
+		t.Fatalf("ObserveCI() = %d check runs, failures %+v, want all 101 of them", len(observed.Checks), observed.Failures)
+	}
+	var pages []string
+	for _, request := range fixture.fake.Requests() {
+		if strings.HasSuffix(request.Path, "/commits/"+head+"/check-runs") {
+			pages = append(pages, request.Path)
+		}
+	}
+	want := []string{
+		"/repos/" + owner + "/" + repository + "/commits/" + head + "/check-runs",
+		fmt.Sprintf("/repositories/%d/commits/%s/check-runs", repositoryID, head),
+	}
+	if !slices.Equal(pages, want) {
+		t.Errorf("check-run pages read = %q, want the first by the repository's name and the second by its ID %q", pages, want)
 	}
 }
 
