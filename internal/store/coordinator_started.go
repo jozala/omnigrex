@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,17 +19,50 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked`
+const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked, plan_pins`
+
+// storedPin is the stored form of a Pinned plan in plan_pins.
+type storedPin struct {
+	WorkItem string `json:"work_item"`
+	Revision int    `json:"revision"`
+}
+
+// encodePins is the plan_pins of pins, nearest source first.
+func encodePins(pins []repository.PlanPin) ([]byte, error) {
+	stored := make([]storedPin, 0, len(pins))
+	for _, pin := range pins {
+		stored = append(stored, storedPin(pin))
+	}
+	return json.Marshal(stored)
+}
+
+// decodePins reads plan_pins, nil for none.
+func decodePins(raw []byte) ([]repository.PlanPin, error) {
+	var stored []storedPin
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, fmt.Errorf("decode the plan pins: %w", err)
+	}
+	var pins []repository.PlanPin
+	for _, pin := range stored {
+		pins = append(pins, repository.PlanPin(pin))
+	}
+	return pins, nil
+}
 
 func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var link repository.StartedWorkItem
 	var workItem, settled, linked *string
-	var subject []byte
+	var subject, pins []byte
 	var settledAt *time.Time
 	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.Reserved, &link.Called,
-		&workItem, &subject, &settled, &settledAt, &linked); err != nil {
+		&workItem, &subject, &settled, &settledAt, &linked, &pins); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
+	decoded, err := decodePins(pins)
+	if err != nil {
+		return repository.StartedWorkItem{}, err
+	}
+	link.Pins = decoded
 	link.Reserved, link.Called = link.Reserved.UTC(), link.Called.UTC()
 	if linked != nil {
 		link.Linked = repository.StartLink(*linked)
@@ -55,6 +89,10 @@ func (links coordinatorStarted) Reserve(ctx context.Context, link repository.Sta
 	if link.Started() || link.Settled != "" || link.Linked != "" || !link.Called.Equal(link.Reserved) || limit <= 0 {
 		return repository.StartedWorkItem{}, false, fmt.Errorf("%w: a reservation records no Started Work Item, settlement, or linking comment, is called when reserved, and has a positive limit", repository.ErrInvalid)
 	}
+	pins, err := encodePins(link.Pins)
+	if err != nil {
+		return repository.StartedWorkItem{}, false, err
+	}
 	tx, err := links.store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return repository.StartedWorkItem{}, false, fmt.Errorf("begin the Started Work Item reservation: %w", err)
@@ -78,8 +116,8 @@ func (links coordinatorStarted) Reserve(ctx context.Context, link repository.Sta
 		return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, link.Reserved); err != nil {
+INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at, plan_pins)
+VALUES ($1, $2, $3, $4, $5, $6, $6, $7)`, link.Source, link.Key, link.Workflow, link.Title, link.Content, link.Reserved, pins); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23503" {
 			return repository.StartedWorkItem{}, false, fmt.Errorf("Work Item %s: %w", link.Source, repository.ErrNotFound)
@@ -91,6 +129,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $6)`, link.Source, link.Key, link.Workflow, link
 	}
 	link.Reserved = link.Reserved.UTC().Truncate(time.Microsecond)
 	link.Called = link.Reserved
+	link.Pins = slices.Clone(link.Pins)
+	if len(link.Pins) == 0 {
+		link.Pins = nil
+	}
 	return link, true, nil
 }
 

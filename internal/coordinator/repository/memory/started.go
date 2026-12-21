@@ -15,6 +15,10 @@ type started struct{ store *store }
 
 func cloneLink(link repository.StartedWorkItem) repository.StartedWorkItem {
 	link.Subject = bytes.Clone(link.Subject)
+	link.Pins = slices.Clone(link.Pins)
+	if len(link.Pins) == 0 {
+		link.Pins = nil
+	}
 	return link
 }
 

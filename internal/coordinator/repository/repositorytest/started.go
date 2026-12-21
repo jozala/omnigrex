@@ -20,7 +20,9 @@ import (
 // settlement fits it, except that a call again or the record of its
 // Started Work Item ends a retirement, and a retirement read before a call
 // again loses to it. A link records its linking comment once, and
-// Unfinished lists the links the coordinator has yet to finish.
+// Unfinished lists the links the coordinator has yet to finish. A link
+// records its Pinned plans with its reservation, nearest source first, and
+// they never change (M7 slice S6, M7-Q34, Q42).
 func RunStartedWorkItems(t *testing.T, open Open) {
 	reserved := time.Date(2026, 12, 20, 10, 0, 0, 123456000, time.UTC)
 	linkOf := func(source, key, workflow string) repository.StartedWorkItem {
@@ -291,6 +293,60 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		if _, err := links.Link(t.Context(), "source-1", "S9", repository.StartLinked); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Link() of an unknown key error = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("ReserveRecordsPinsThatNeverChange", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		links := repositories.StartedWorkItems
+		pinned := linkOf("source-1", "S1", "slice")
+		pinned.Pins = []repository.PlanPin{{WorkItem: "source-1", Revision: 2}, {WorkItem: "root-1", Revision: 1}}
+		if got, created, err := links.Reserve(t.Context(), pinned, 5); err != nil || !created || !reflect.DeepEqual(got, pinned) {
+			t.Fatalf("Reserve() with pins = (%+v, %t, %v), want %+v", got, created, err, pinned)
+		}
+		repinned := pinned
+		repinned.Pins = []repository.PlanPin{{WorkItem: "source-1", Revision: 3}, {WorkItem: "root-1", Revision: 1}}
+		if got, created, err := links.Reserve(t.Context(), repinned, 5); err != nil || created || !reflect.DeepEqual(got.Pins, pinned.Pins) {
+			t.Errorf("Reserve() of the key with newer pins = (%+v, %t, %v), want the stored pins %+v unchanged", got, created, err, pinned.Pins)
+		}
+		if _, err := links.Call(t.Context(), "source-1", "S1", reserved.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+			t.Fatal(err)
+		}
+		got, err := links.Source(t.Context(), "started-1")
+		if err != nil || !reflect.DeepEqual(got.Pins, pinned.Pins) {
+			t.Errorf("Source() = (%+v, %v), want the pins %+v, nearest first", got, err, pinned.Pins)
+		}
+		if got, err := links.Settle(t.Context(), got, repository.StartBound, reserved.Add(time.Hour)); err != nil || !reflect.DeepEqual(got.Pins, pinned.Pins) {
+			t.Errorf("Settle() = (%+v, %v), want the pins %+v kept", got, err, pinned.Pins)
+		}
+		if got, err := links.Link(t.Context(), "source-1", "S1", repository.StartLinked); err != nil || !reflect.DeepEqual(got.Pins, pinned.Pins) {
+			t.Errorf("Link() = (%+v, %v), want the pins %+v kept", got, err, pinned.Pins)
+		}
+		unpinned := linkOf("source-1", "S2", "slice")
+		unpinned.Pins = []repository.PlanPin{}
+		if got, _, err := links.Reserve(t.Context(), unpinned, 5); err != nil || got.Pins != nil {
+			t.Errorf("Reserve() without pins = (%+v, %v), want no pins", got, err)
+		}
+		if got, err := links.Get(t.Context(), "source-1", "S2"); err != nil || got.Pins != nil {
+			t.Errorf("Get() of a link without pins = (%+v, %v), want no pins", got, err)
+		}
+	})
+	t.Run("ReserveRejectsInvalidPins", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		for name, pins := range map[string][]repository.PlanPin{
+			"a revision before P1":      {{WorkItem: "source-1", Revision: 0}},
+			"a pin without a Work Item": {{Revision: 1}},
+			"a Work Item pinned twice":  {{WorkItem: "source-1", Revision: 2}, {WorkItem: "source-1", Revision: 1}},
+		} {
+			link := linkOf("source-1", "S1", "slice")
+			link.Pins = pins
+			if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), link, 5); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("Reserve() with %s error = %v, want ErrInvalid", name, err)
+			}
 		}
 	})
 	t.Run("ReserveRejectsAnInvalidLink", func(t *testing.T) {
