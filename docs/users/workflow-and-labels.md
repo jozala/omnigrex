@@ -87,7 +87,7 @@ Next: [Human handoffs](human-handoffs.md).
 ## Waiting for human input
 
 `omnigrex:waiting-for-input` appears alongside the Stage label on the Work Item Issue only, not its Change Proposal.
-It covers [clarification](clarification.md) from a Developer, a Reviewer, or a Planner.
+It covers [clarification](clarification.md) from a Developer, a Reviewer, a Planner, or a Dispatcher.
 The latest published question round explains which response is needed; no separate progress comment is added.
 This is an observation, not an activation command or Human Handoff.
 
