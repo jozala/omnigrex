@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # End Work Items on Issue close and retry infrastructure failures within a deployment limit
 
+Its closure rule is amended by [decision 0099](0099-merge-change-proposals-through-a-github-merge-stage.md): a closure defers to an active polling Stage whose kind has closing outcomes, such as `github_merge`, a closure that meets a pending completion of `merged` completes the Attempt instead of cancelling it, and the actions of `merged` are never skipped.
+
 ## Context
 The configurable coordinator handed every Turn that ended without an outcome to a human, even when a worker died or a transport broke, and it ignored the Issue's lifecycle.
 The legacy coordinator retried infrastructure failures and fenced work on Issue close, so phase two needed the same robustness in Workflow terms (plan sections 3.9 and 3.10, Q11 and Q12).

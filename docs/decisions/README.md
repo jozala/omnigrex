@@ -127,7 +127,7 @@ Do not copy an existing ADR into a second record.
 
 - [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09; with 0084, supersedes 0059.
 
-- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09.
+- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09; closure rule amended by [0099](0099-merge-change-proposals-through-a-github-merge-stage.md).
 
 - [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10.
 
@@ -171,7 +171,7 @@ Do not copy an existing ADR into a second record.
 
 - [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
 
-- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts.
+- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, and to settle a closure of the Issue during a merge; amends 0077.
 
 - [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20.
 
