@@ -39,53 +39,65 @@ func wantSettledClosed(t *testing.T, links *recordedLinks) {
 	}
 }
 
-// The call is cut off after it recorded the link and before the binding,
-// and a human closes the Issue before the Dispatcher's Turn ends, so the
-// effect worker settles the link CLOSED and binds no Work Item. The
-// Started Work Item's Issue closed, so work_item.closed wakes the source.
+// A human closes the Started Work Item's Issue right after GitHub created
+// it, before the create_work_item call reads whether it is open for its
+// binding: the call settles the link CLOSED and binds no Work Item, and
+// it succeeds, so the Dispatcher's Turn ends. The Started Work Item's
+// Issue closed, so work_item.closed reaches the source, whose dispatch
+// Stage it requests and which runs once the Dispatcher's Turn has ended.
 func TestStartedItemClosedBeforeItsBindingWakesSource(t *testing.T) {
 	t.Parallel()
 	repositories := repositorymemory.New()
-	repositories.WorkItems = &cutWorkItems{WorkItems: repositories.WorkItems}
 	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
 	repositories.StartedWorkItems = links
 	var intake *configurabletarget.Intake
 	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), closedFiles())
+	closed := false
 	run.Script(dispatcher,
-		createSlice(),
 		scriptedagent.Hook(func(context.Context) error {
-			run.CloseIssue(maintainer, source+1)
+			run.GitHub().BeforeCall(http.MethodGet, issuesPath+"/"+strconv.Itoa(source+1), func() {
+				run.CloseIssue(maintainer, source+1)
+				closed = true
+			})
 			return nil
 		}),
+		createSlice(),
 		scriptedagent.Finish("dispatched", dispatchedSum))
 	run.Script(dispatcher, scriptedagent.Finish("dispatched", wokenSum))
 	startMilestone(t, run, maintainer, source)
 	settleForADay(run)
 
+	if !closed {
+		t.Fatal("the Started Work Item's Issue was never read, so the setup closed nothing before its binding")
+	}
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
 	wantSettledClosed(t, links)
 	dispatch := fmt.Sprintf("dispatch DISPATCHER #%d", source)
 	wantIssueAdmissions(t, run, dispatch, dispatch)
 	wantSourceWoken(t, run, source, workItemClosed, source+1, "slice")
 }
 
-// The call is cut off after it recorded the link and before the binding,
-// and the Issue is then deleted or transferred, so GitHub answers 404 for
-// good and the effect worker settles the link CLOSED. The Started Work
-// Item's Issue is gone, so work_item.closed wakes the source.
+// The Started Work Item's Issue is deleted or transferred right after
+// GitHub created it, so GitHub answers 404 to every read of it: the
+// create_work_item call fails as unavailable and binds nothing, so the
+// Dispatcher's Turn ends, and the effect worker settles the link CLOSED
+// once the call can no longer be live and a second read found the Issue
+// gone. The Started Work Item's Issue is gone, so work_item.closed reaches
+// the source, whose dispatch Stage it requests and which runs.
 func TestGoneStartedItemWakesSource(t *testing.T) {
 	t.Parallel()
 	repositories := repositorymemory.New()
-	repositories.WorkItems = &cutWorkItems{WorkItems: repositories.WorkItems}
 	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
 	repositories.StartedWorkItems = links
 	var intake *configurabletarget.Intake
 	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), closedFiles())
+	var gone func() int
 	run.Script(dispatcher,
-		createSlice(),
 		scriptedagent.Hook(func(context.Context) error {
-			run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: issuesPath + "/" + strconv.Itoa(source+1), Status: http.StatusNotFound, Times: -1})
+			gone = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: issuesPath + "/" + strconv.Itoa(source+1), Status: http.StatusNotFound, Times: -1})
 			return nil
 		}),
+		createSlice(),
 		scriptedagent.Finish("dispatched", dispatchedSum))
 	run.Script(dispatcher, scriptedagent.Finish("dispatched", wokenSum))
 	startMilestone(t, run, maintainer, source)
@@ -93,6 +105,13 @@ func TestGoneStartedItemWakesSource(t *testing.T) {
 	run.Step()
 	settleForADay(run)
 
+	if hits := gone(); hits < 2 {
+		t.Fatalf("reads of the gone Issue = %d, want the call's and at least one of the effect worker", hits)
+	}
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall)
+	if creations := issueCreations(run); len(creations) != 1 {
+		t.Errorf("the Developer App's Issue creations = %+v, want one", creations)
+	}
 	wantSettledClosed(t, links)
 	dispatch := fmt.Sprintf("dispatch DISPATCHER #%d", source)
 	wantIssueAdmissions(t, run, dispatch, dispatch)
