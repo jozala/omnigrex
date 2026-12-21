@@ -968,8 +968,9 @@ func (server *Server) commentTime() time.Time {
 // UseCommentClock stamps every comment posted from now on, on an Issue or
 // Pull Request or inline in a review, the creation of every Issue and Pull
 // Request from now on, and every change of a branch that the repository
-// activity records from now on, with now instead of the scenario clock. A target whose platform records times with a clock of its own,
-// such as the PostgreSQL target's real-time coordinator, uses it so a
+// activity records and every commit from now on, with now instead of the
+// scenario clock. A target whose platform records times with a clock of
+// its own, such as the PostgreSQL target's real-time coordinator, uses it so a
 // comment's time compares with the times the platform recorded (the V9
 // resume context compares them with handoff_at, and a github_issue_create
 // retry compares an Issue's creation with its effect's first try), and
@@ -982,14 +983,17 @@ func (server *Server) UseCommentClock(now func() time.Time) {
 }
 
 // ShiftCommentTimes moves the time of every comment, the creation of every
-// Issue and Pull Request, and the time of every recorded change of a
-// branch back by d, as a target that moves its persisted times back to
+// Issue and Pull Request, the time of every recorded change of a branch,
+// and the committer date of every commit back by d, as a target that moves its persisted times back to
 // advance its clock moves them.
 func (server *Server) ShiftCommentTimes(d time.Duration) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	for _, recorded := range server.activities {
 		recorded.timestamp = recorded.timestamp.Add(-d)
+	}
+	for _, recorded := range server.commits {
+		recorded.committedAt = recorded.committedAt.Add(-d)
 	}
 	for _, target := range server.items {
 		target.createdAt = target.createdAt.Add(-d)

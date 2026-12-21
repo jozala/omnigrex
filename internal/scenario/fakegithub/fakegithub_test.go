@@ -333,8 +333,8 @@ func TestContentsAreServedAtExactCommitsAndOmnigrexChangesEmitPush(t *testing.T)
 
 	branch, err := fixture.client.ResolveDefaultBranch(ctx, fixture.token, owner, repository)
 	fixture.must(err)
-	if branch != (githubapi.DefaultBranch{Name: "main", CommitSHA: first}) {
-		t.Fatalf("ResolveDefaultBranch() = %+v, want main at %s", branch, first)
+	if branch != (githubapi.DefaultBranch{Name: "main", CommitSHA: first, CommittedAt: start}) {
+		t.Fatalf("ResolveDefaultBranch() = %+v, want main at %s, committed at %s", branch, first, start)
 	}
 
 	second, err := fixture.fake.CommitDefaultBranch(alice, map[string]string{

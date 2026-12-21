@@ -58,6 +58,21 @@ func (server *Server) DelayActivity() (release func()) {
 	}
 }
 
+// WithholdActivity makes the repository activity record no change at all
+// until release is called, as GitHub's may hold none for a branch whose
+// changes it has not recorded, while the branches show every change.
+func (server *Server) WithholdActivity() (release func()) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	shown := 0
+	server.activityShown = &shown
+	return func() {
+		server.mutex.Lock()
+		defer server.mutex.Unlock()
+		server.activityShown = nil
+	}
+}
+
 // listActivity answers the repository activity of the branch that query's
 // ref names, as refs/heads/<branch> or <branch>, newest first, per_page at
 // a time, 30 by default and at most 100, continued from the cursor after,

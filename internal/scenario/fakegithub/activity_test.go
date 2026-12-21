@@ -96,3 +96,65 @@ func TestADelayedActivityWithholdsNewerChanges(t *testing.T) {
 		t.Errorf("released ListBranchActivity() = %+v, %v, want the push to %s first", activities, err, head)
 	}
 }
+
+// The fake answers a commit with its committer's date, to the second, by
+// the clock that stamps the activity, and a shift of the comment times moves
+// it with the activity, so a Stage on the default branch can tell a head
+// committed after its start while the activity records nothing (M7-Q66).
+func TestACommitCarriesItsCommitterDate(t *testing.T) {
+	now := start
+	fake, err := fakegithub.New(fakegithub.Config{
+		Owner: owner, Repository: repository, RepositoryID: repositoryID, DefaultBranch: "main",
+		Files:         map[string]string{"README.md": "widgets\n"},
+		Apps:          []fakegithub.App{{Slug: developerApp, ID: 101, InstallationID: installationID}},
+		WebhookSecret: secret,
+		Now:           func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("fakegithub.New() error = %v", err)
+	}
+	t.Cleanup(fake.Close)
+	client, err := githubapi.NewAPIClient(nil, fake.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5*time.Minute + 300*time.Millisecond)
+	head, err := fake.CommitDefaultBranch(fake.AddUser("alice", fakegithub.Write), map[string]string{"README.md": "widgets 2\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := client.CreateInstallationToken(context.Background(), fake.AppJWT(developerApp), installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, err := client.ResolveDefaultBranch(context.Background(), token.Token, owner, repository)
+	if err != nil || branch.CommitSHA != head || !branch.CommittedAt.Equal(now.Truncate(time.Second)) {
+		t.Fatalf("ResolveDefaultBranch() = %+v, %v, want %s committed at %s", branch, err, head, now.Truncate(time.Second))
+	}
+
+	fake.ShiftCommentTimes(time.Hour)
+	branch, err = client.ResolveDefaultBranch(context.Background(), token.Token, owner, repository)
+	activities, activityErr := client.ListBranchActivity(context.Background(), token.Token, owner, repository, repositoryID, "main", start.Add(-2*time.Hour))
+	if err != nil || activityErr != nil || !branch.CommittedAt.Equal(now.Truncate(time.Second).Add(-time.Hour)) || !activities[0].Timestamp.Equal(branch.CommittedAt) {
+		t.Errorf("after a shift, ResolveDefaultBranch() = %+v, %v and activity %+v, %v, want both moved back an hour", branch, err, activities, activityErr)
+	}
+}
+
+// A withheld activity records no change at all, while the branch shows
+// every change, until it is released.
+func TestAWithheldActivityRecordsNothing(t *testing.T) {
+	fixture := newFixture(t)
+	before := start.Add(-time.Second)
+	release := fixture.fake.WithholdActivity()
+	head, err := fixture.fake.CommitDefaultBranch(fixture.fake.AddUser("alice", fakegithub.Write), map[string]string{"README.md": "widgets 2\n"})
+	fixture.must(err)
+	activities, err := fixture.client.ListBranchActivity(context.Background(), fixture.token, owner, repository, repositoryID, "main", before)
+	if err != nil || len(activities) != 0 || fixture.fake.DefaultBranchHead() != head {
+		t.Errorf("withheld ListBranchActivity() = %+v, %v, want none while main is at %s", activities, err, head)
+	}
+	release()
+	activities, err = fixture.client.ListBranchActivity(context.Background(), fixture.token, owner, repository, repositoryID, "main", before)
+	if err != nil || len(activities) != 2 || activities[0].After != head {
+		t.Errorf("released ListBranchActivity() = %+v, %v, want the push to %s first", activities, err, head)
+	}
+}

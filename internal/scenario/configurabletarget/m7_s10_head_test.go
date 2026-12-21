@@ -148,6 +148,44 @@ func TestDefaultBranchChecksWaitForTheActivityToCatchUp(t *testing.T) {
 	})
 }
 
+// GitHub's activity records no change of the default branch, and its head
+// was committed before main_checks started: the poll takes that head,
+// whose checks pass (M7-Q66).
+func TestDefaultBranchChecksTakeAHeadCommittedBeforeTheStartWithoutActivity(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run := startWithFailedHeadRead(t, target)
+		run.GitHub().WithholdActivity()
+		run.SetCheckSuite(run.head, "CI", "completed", "success")
+		run.SetCheckRun(run.head, "check", "completed", "success")
+		run.poll()
+
+		run.wantAcceptance(t, "main.passed", "passed", nil, nil)
+		if checks := activationsOf(mustRead(t, run.read).Attempts[0], "main_checks"); checks[0].Checks.Head != run.head {
+			t.Errorf("main_checks evaluated %s, want the head %s committed before its start", checks[0].Checks.Head, run.head)
+		}
+	})
+}
+
+// GitHub's activity records no change of the default branch, whose head
+// was committed after main_checks started: the poll pins no head, not even
+// the current one, and once the activity records the push, the next poll
+// evaluates the head at the start (M7-Q66).
+func TestDefaultBranchChecksWaitForTheActivityOfAHeadCommittedAfterTheStart(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run := startWithFailedHeadRead(t, target)
+		release := run.GitHub().WithholdActivity()
+		later := run.landLater()
+		run.poll()
+		run.wantUnpinned(t, "while the activity records nothing and the head was committed after the start")
+		release()
+		run.poll()
+
+		run.wantHeadAtStart(t, later)
+	})
+}
+
 // A check run fails while another stays in progress past the deadline:
 // main_checks decides timed_out, whose summary in acceptance's event input
 // names both the failed and the unfinished check, so the Planner can
