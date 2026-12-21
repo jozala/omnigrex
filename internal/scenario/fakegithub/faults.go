@@ -18,13 +18,16 @@ import (
 // the App whose bot login it names, so a scenario can tell which App's
 // credential a call used. Message is the error message of the answer, as
 // GitHub's JSON error body carries it; without one the fake names the
-// injected fault.
+// injected fault. A Truncated fault answers 200 with a JSON body cut
+// short, as a connection reset during the response leaves it, instead of
+// an error status.
 type Fault struct {
 	Method, Path, Body string
 	Actor              string
 	Status             int
 	Message            string
 	AfterApply         bool
+	Truncated          bool
 	Times              int
 }
 
@@ -37,8 +40,8 @@ type injectedFault struct {
 // how many calls it has failed so far. A call matches at most one fault, the
 // first matching one with failures left.
 func (server *Server) InjectFault(fault Fault) (hits func() int) {
-	if fault.Status < http.StatusBadRequest {
-		panic("fakegithub: a fault answers an HTTP error status")
+	if fault.Truncated != (fault.Status == 0) || !fault.Truncated && fault.Status < http.StatusBadRequest {
+		panic("fakegithub: a fault answers an HTTP error status, or is truncated without one")
 	}
 	injected := &injectedFault{Fault: fault}
 	server.mutex.Lock()

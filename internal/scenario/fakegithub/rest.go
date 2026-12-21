@@ -110,6 +110,12 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			if fault == nil || fault.AfterApply {
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
 			}
+			if fault != nil && fault.Truncated {
+				response.Header().Set("Content-Type", "application/json; charset=utf-8")
+				response.WriteHeader(http.StatusOK)
+				_, _ = response.Write([]byte(`{"message":`))
+				return
+			}
 			if fault != nil {
 				message := fault.Message
 				if message == "" {

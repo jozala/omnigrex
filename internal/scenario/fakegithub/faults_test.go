@@ -83,3 +83,27 @@ func TestInjectedFaultsWithAnActorFailOnlyThatAppsCalls(t *testing.T) {
 		t.Errorf("fault hits = %d, %d, want 0 and 1", other(), own())
 	}
 }
+
+// A truncated fault answers 200 with a JSON body cut short, as a reset
+// connection leaves it, so the client's read fails without a GitHub error
+// status, and the next read succeeds.
+func TestATruncatedFaultCutsTheResponseShort(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	alice := fixture.fake.AddUser("alice", fakegithub.Write)
+	issue, err := fixture.fake.CreateIssue(alice, "Faults", "Body")
+	fixture.must(err)
+	truncated := fixture.fake.InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: path("/issues/1"), Truncated: true, Times: 1})
+
+	_, err = fixture.client.GetIssue(ctx, fixture.token, owner, repository, issue)
+	var apiErr *githubapi.APIError
+	if err == nil || errors.As(err, &apiErr) {
+		t.Fatalf("GetIssue() of a truncated response error = %v, want a failure without a GitHub error status", err)
+	}
+	if _, err := fixture.client.GetIssue(ctx, fixture.token, owner, repository, issue); err != nil {
+		t.Fatalf("GetIssue() after the truncated response error = %v", err)
+	}
+	if truncated() != 1 {
+		t.Errorf("truncated fault hits = %d, want 1", truncated())
+	}
+}
