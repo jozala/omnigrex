@@ -35,12 +35,14 @@ const (
 // startCompletion is the effect worker's state of the completion of
 // Started Work Items: when it next looks for them, the backoff of each
 // that it could not complete, and, by Source Work Item and key, the latest
-// call of each reserved key whose subject one lookup did not find.
+// call of each reserved key whose subject one lookup did not find, and of
+// each recorded Started Work Item whose subject one read found gone.
 type startCompletion struct {
 	mutex   sync.Mutex
 	next    time.Time
 	backoff *resumptionBackoff
 	missed  map[string]time.Time
+	gone    map[string]time.Time
 }
 
 // due reports whether a completion run is due at now and, if so, schedules
@@ -69,26 +71,44 @@ func (completion *startCompletion) expedite() {
 func (completion *startCompletion) miss(link repository.StartedWorkItem) bool {
 	completion.mutex.Lock()
 	defer completion.mutex.Unlock()
-	key := completionKey(link)
-	called, missed := completion.missed[key]
-	completion.missed[key] = link.Called
-	return missed && called.Equal(link.Called)
+	return again(completion.missed, link)
 }
 
-// done forgets the misses of a key whose link is finished.
+// goneAgain records a read of link's subject that found it gone and
+// reports whether an earlier read since the same latest call found it gone
+// too.
+func (completion *startCompletion) goneAgain(link repository.StartedWorkItem) bool {
+	completion.mutex.Lock()
+	defer completion.mutex.Unlock()
+	return again(completion.gone, link)
+}
+
+// again records link in answers, by Source Work Item and key, and reports
+// whether answers held it since the same latest call.
+func again(answers map[string]time.Time, link repository.StartedWorkItem) bool {
+	key := completionKey(link)
+	called, found := answers[key]
+	answers[key] = link.Called
+	return found && called.Equal(link.Called)
+}
+
+// done forgets the answers about a key whose link is finished.
 func (completion *startCompletion) done(key string) {
 	completion.mutex.Lock()
 	defer completion.mutex.Unlock()
 	delete(completion.missed, key)
+	delete(completion.gone, key)
 }
 
-// forget forgets the misses of every key but kept.
+// forget forgets the answers about every key but kept.
 func (completion *startCompletion) forget(kept []string) {
 	completion.mutex.Lock()
 	defer completion.mutex.Unlock()
-	for key := range completion.missed {
-		if !slices.Contains(kept, key) {
-			delete(completion.missed, key)
+	for _, answers := range []map[string]time.Time{completion.missed, completion.gone} {
+		for key := range answers {
+			if !slices.Contains(kept, key) {
+				delete(answers, key)
+			}
 		}
 	}
 }
@@ -101,7 +121,10 @@ func (completion *startCompletion) forget(kept []string) {
 // may never call again. It reads only the links it has yet to finish
 // (StartedWorkItems.Unfinished). A link that records its Started Work Item
 // is bound directly, or settled CLOSED when its subject was closed
-// (bindStarted). A link of a reserved key that records none, whose latest
+// (bindStarted), or gone, deleted or transferred, which takes a second
+// read that finds it gone since the latest call, both once that call can
+// no longer be live, as for a retirement (settleGone). A link of a
+// reserved key that records none, whose latest
 // call has ended, is completed when the provider finds the subject that
 // call created (Provider.FindStartedWorkItem), which never creates one.
 // When a second lookup since the same latest call finds no subject either,
@@ -125,7 +148,7 @@ func (coordinator *Coordinator) completeStarted(ctx context.Context) (bool, erro
 	}
 	backoff := coordinator.completion.backoff
 	limit := maxCompletedStarts + backoff.waiting(now)
-	calledBefore := now.Add(-coordinator.config.Gateway.MutationOperationTimeout() - startCompletionMargin)
+	calledBefore := now.Add(-coordinator.callLiveness())
 	links, err := coordinator.config.Repositories.StartedWorkItems.Unfinished(ctx, calledBefore, limit)
 	if err != nil {
 		return false, err
@@ -161,6 +184,13 @@ func (coordinator *Coordinator) completeStarted(ctx context.Context) (bool, erro
 		}
 	}
 	return found, nil
+}
+
+// callLiveness is how long after its start a create_work_item call can
+// still be live, as far as the coordinator can tell: the gateway's
+// mutation operation timeout and startCompletionMargin.
+func (coordinator *Coordinator) callLiveness() time.Duration {
+	return coordinator.config.Gateway.MutationOperationTimeout() + startCompletionMargin
 }
 
 // completionKey names a link in the completion's backoff.
@@ -224,13 +254,39 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 		}
 	}
 	link, linkFailure := coordinator.linkStarted(ctx, referenceOf(source), link)
-	if link, err = coordinator.bindStarted(ctx, set, target, link); err != nil {
+	link, err = coordinator.bindStarted(ctx, set, target, link)
+	if errors.Is(err, errStartedGone) {
+		return coordinator.settleGone(ctx, logger, link, err), linkFailure
+	}
+	if err != nil {
 		return false, errors.Join(err, linkFailure)
 	}
 	if link.Settled != repository.StartClosed {
 		logger.InfoContext(ctx, "the coordinator completed a Started Work Item that its create_work_item call left unbound", "work_item", link.WorkItem)
 	}
 	return linkFailure == nil && link.Settled != "", linkFailure
+}
+
+// settleGone settles CLOSED the link of a recorded Started Work Item whose
+// subject the provider reported as gone (errStartedGone), deleted or
+// transferred, once a second read since its latest call found it gone
+// too, both after that call can no longer be live (callLiveness), and
+// reports whether it settled it, logging it once. GitHub can answer 404
+// for a moment right after it created an Issue, or while its installation
+// briefly loses the repository, and 410 while the repository's Issues are
+// disabled, so an earlier answer only logs a warning and the link is read
+// again later.
+func (coordinator *Coordinator) settleGone(ctx context.Context, logger *slog.Logger, link repository.StartedWorkItem, failure error) bool {
+	if coordinator.config.Now().Before(link.Called.Add(coordinator.callLiveness())) || !coordinator.completion.goneAgain(link) {
+		logger.WarnContext(ctx, "the Issue of a Started Work Item was not found; the coordinator reads it again before it gives up",
+			"work_item", link.WorkItem, "called", link.Called, "error", failure)
+		return false
+	}
+	closed := coordinator.settleStarted(ctx, link, repository.StartClosed)
+	if closed.Settled == repository.StartClosed {
+		logger.WarnContext(ctx, "the Issue of a Started Work Item is gone; it starts no work", "work_item", link.WorkItem, "error", failure)
+	}
+	return closed.Settled != ""
 }
 
 // retireStart settles RETIRED the link of a reserved key whose subject a

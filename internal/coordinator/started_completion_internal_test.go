@@ -58,3 +58,33 @@ func TestStartCompletionCountsMissesSinceTheLatestCall(t *testing.T) {
 		}
 	}
 }
+
+// M7 S1 fix round 6: a read that finds a recorded Started Work Item's
+// subject gone counts toward its settlement only with an earlier such read
+// since the same latest call; the lookups that missed the subject before
+// it was recorded never count.
+func TestStartCompletionCountsGoneReadsApartFromMisses(t *testing.T) {
+	completion := &startCompletion{missed: map[string]time.Time{}, gone: map[string]time.Time{}}
+	reserved := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	link := repository.StartedWorkItem{Source: "source-1", Key: "S1", Reserved: reserved, Called: reserved}
+	calledAgain := link
+	calledAgain.Called = reserved.Add(3 * time.Hour)
+	completion.miss(link)
+	completion.miss(link)
+	for index, read := range []struct {
+		link  repository.StartedWorkItem
+		again bool
+	}{
+		{link: link},
+		{link: link, again: true},
+		{link: calledAgain},
+	} {
+		if again := completion.goneAgain(read.link); again != read.again {
+			t.Errorf("gone read %d of the link called at %s = %t, want %t", index+1, read.link.Called, again, read.again)
+		}
+	}
+	completion.done(completionKey(link))
+	if completion.goneAgain(link) {
+		t.Error("gone read after done = true, want the earlier reads forgotten")
+	}
+}

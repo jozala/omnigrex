@@ -181,10 +181,22 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		link = linked
 	}
 	if link, err = coordinator.bindStarted(ctx, set, target, link); err != nil {
+		if errors.Is(err, errStartedGone) {
+			// GitHub can answer 404 for a moment right after it created
+			// the Issue, so only the effect worker gives up on it.
+			coordinator.config.Logger.WarnContext(ctx, "the Issue of a Started Work Item was not found for its binding; the effect worker binds it later",
+				"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "error", err)
+		}
 		return createworkitem.Started{}, err
 	}
 	return coordinator.started(link)
 }
+
+// errStartedGone is the failure of a binding whose Started Work Item's
+// subject the provider reports as gone (integration.ErrPermanent), which
+// only the effect worker settles, after a second such answer
+// (settleGone).
+var errStartedGone = errors.New("the subject of the Started Work Item is gone")
 
 // startContent is the SHA-256 of the content of a Started Work Item, which
 // a call again under its key must repeat (M7-Q6): its Workflow, title,
@@ -227,9 +239,12 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 // Started Work Item of a closed subject is never bound but settled CLOSED,
 // which the coordinator never binds later, and stays a closed Started Work
 // Item of its source; a human's binding label starts it once its subject
-// is reopened (restartsStarted). The state is read again once the Work
-// Item exists, so a closure in between ends it (applyIssueState). It
-// returns the link.
+// is reopened (restartsStarted). A subject that the provider reports as
+// gone, deleted or transferred, fails the binding with errStartedGone and
+// settles nothing, since GitHub can answer so for a moment; the effect
+// worker settles it CLOSED only after a second such answer (settleGone).
+// The state is read again once the Work Item exists, so a closure in
+// between ends it (applyIssueState). It returns the link.
 func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
 	if link.Settled != "" {
 		return link, nil
@@ -246,10 +261,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	}
 	open, err := reads.Open(ctx)
 	if errors.Is(err, integration.ErrPermanent) {
-		// A subject that is gone never opens again, so no retry binds it.
-		coordinator.config.Logger.WarnContext(ctx, "the Issue of a Started Work Item is gone; it starts no work",
-			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "error", err)
-		return coordinator.settleStarted(ctx, link, repository.StartClosed), nil
+		return link, fmt.Errorf("%w: read whether the Started Work Item %s is open: %w", errStartedGone, link.Key, err)
 	}
 	if err != nil {
 		return link, fmt.Errorf("read whether the Started Work Item %s is open: %w", link.Key, err)
@@ -294,7 +306,8 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 // state and before the Work Item existed changed no Work Item. A failed
 // read or closure is logged as a warning and leaves the link unsettled, so
 // the effect worker reads the state again before it settles it
-// (completeStarted). A subject that is gone is settled BOUND as it is.
+// (completeStarted). A subject that is gone is settled BOUND as it is,
+// with a warning: its Work Item exists, and nothing is left to bind.
 func (coordinator *Coordinator) settleBound(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
 	reference := integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject}
 	err := func() error {
@@ -308,7 +321,10 @@ func (coordinator *Coordinator) settleBound(ctx context.Context, link repository
 		}
 		return coordinator.applyIssueState(ctx, reference)
 	}()
-	if err != nil && !errors.Is(err, integration.ErrPermanent) {
+	if errors.Is(err, integration.ErrPermanent) {
+		coordinator.config.Logger.WarnContext(ctx, "the Issue of a bound Started Work Item is gone; the coordinator settles its link as bound",
+			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "error", err)
+	} else if err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the state of a bound Started Work Item's Issue was not applied; the effect worker applies it before it settles the link",
 			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "error", err)
 		return link
