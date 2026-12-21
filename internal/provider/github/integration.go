@@ -52,6 +52,9 @@ type GitHub interface {
 	CreateBranch(ctx context.Context, credential, owner, repository, branch, sha string) error
 	WriteRepositoryFile(ctx context.Context, credential, owner, repository string, file githubapi.WriteFileRequest) (githubapi.WrittenFile, error)
 	OpenSidePullRequest(ctx context.Context, credential, owner, repository string, pullRequest githubapi.SidePullRequestRequest) (githubapi.PullRequest, error)
+	// ListPullRequestFiles lists the files a Pull Request changes, which
+	// tells a Side Pull Request that holds only the plan (M7-Q54).
+	ListPullRequestFiles(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.PullRequestFile, error)
 }
 
 // Reader is the part of GitHub that the provider reads for the core

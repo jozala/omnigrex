@@ -85,8 +85,9 @@ func publishedRevisions(item repository.WorkItem) map[int]bool {
 // plan: for definition.DocumentPlan the Work Item's own latest plan
 // revision, and for definition.DocumentPinnedPlan its nearest Pinned plan,
 // each with its text without the deployment's credentials, as get_plan
-// returns it (LL3), and with the subject of the Work Item's Source Work
-// Item, if a Dispatcher started it.
+// returns it (LL3), with the subject of the Work Item's Source Work Item,
+// if a Dispatcher started it, and with the heads that the Work Item's
+// activations of the Stage recorded, which are the heads it pushed.
 func (coordinator *Coordinator) publicationFor(ctx context.Context, item repository.WorkItem, snapshot definition.Definition, stage string) (*integration.Publication, error) {
 	publishing, found := snapshot.Stage(stage)
 	if !found || publishing.Publishes() == "" {
@@ -131,6 +132,13 @@ func (coordinator *Coordinator) publicationFor(ctx context.Context, item reposit
 		revision = revisions[index]
 	default:
 		return nil, fmt.Errorf("the Stage %s publishes %q, which is no plan the coordinator holds", stage, publishing.Publishes())
+	}
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.Stage == stage && activation.Checks != nil && activation.Checks.Head != "" {
+				publication.Pushed = append(publication.Pushed, activation.Checks.Head)
+			}
+		}
 	}
 	publication.Revision = revision.PlanRevision
 	publication.Text = coordinator.redact(repository.Redacted(revision.OutcomeOutput, revision.RedactedOutcomeOutput))

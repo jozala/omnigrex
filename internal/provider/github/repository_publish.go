@@ -30,7 +30,7 @@ const (
 	// write that GitHub failed for now before it hands off.
 	publishWriteDeadline = 15 * time.Minute
 	// maxPublishTemplate bounds a repository_publish Stage's path and
-	// message, in bytes.
+	// message, in characters, as JSON Schema's maxLength counts them.
 	maxPublishTemplate = 1024
 )
 

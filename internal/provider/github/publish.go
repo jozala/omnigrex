@@ -33,7 +33,16 @@ type PublishState struct {
 	// Opened records that the activation opened the Side Pull Request,
 	// rather than adding a commit to one that was open.
 	Opened bool `json:"opened,omitempty"`
+	// Parent is the head of the open Side Pull Request on which the
+	// activation added its commit, "" when it opened the Side Pull Request
+	// or added nothing: until GitHub reports the new head, it may still
+	// report this one.
+	Parent string `json:"parent,omitempty"`
 }
+
+// recoverSidePullRequest is how a human recovers from a Side Pull Request
+// that the Stage cannot build on or merge.
+const recoverSidePullRequest = " Close the Side Pull Request and resume to publish the plan anew from the default branch, or merge it yourself."
 
 // sidePullRequestOperation is the operation of the marker of the Side Pull
 // Requests of the repository_publish Stage stage: their own marker, beside
@@ -176,11 +185,17 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		if open.Base.Ref != defaultBranch.Name {
 			return stop(evaluation.handOff(fmt.Sprintf("The Side Pull Request #%d targets %s instead of the default branch %s.", open.Number, Sanitize(open.Base.Ref), Sanitize(defaultBranch.Name))))
 		}
+		if decided := provider.verifyOwnHead(ctx, evaluation, credential, open, path, text); decided != nil {
+			return stop(*decided)
+		}
 		head, decided := provider.commitPlan(ctx, evaluation, credential, branch, open.Head.SHA, path, message, text)
 		if decided != nil {
 			return stop(*decided)
 		}
 		state.PullRequest, state.Head = int64(open.Number), head
+		if head != open.Head.SHA {
+			state.Parent = open.Head.SHA
+		}
 	} else {
 		held, err := fileAt(ctx, github, credential, target, path, defaultBranch.CommitSHA)
 		if err != nil {
@@ -272,10 +287,44 @@ func (provider *Integration) openSidePullRequest(ctx context.Context, evaluation
 	return nil, nil
 }
 
+// verifyOwnHead returns nil when the Stage may build on the head of its
+// open Side Pull Request, or the evaluation that hands off instead: the
+// Stage builds on, waits for, and merges only what its own activations
+// pushed (M7-Q54). The head is the Stage's own when an activation of the
+// Stage recorded it (integration.Publication.Pushed), or, for a head whose
+// recording a lost response prevented, when the Side Pull Request changes
+// only path, which holds text.
+func (provider *Integration) verifyOwnHead(ctx context.Context, evaluation publishEvaluation, credential string, open *githubapi.PullRequest, path string, text []byte) *integration.Evaluation {
+	target, github, head := evaluation.subject.Repository, provider.config.GitHub, open.Head.SHA
+	if slices.Contains(evaluation.request.Publication.Pushed, head) {
+		return nil
+	}
+	files, err := github.ListPullRequestFiles(ctx, credential, target.Owner, target.Name, open.Number)
+	if err != nil {
+		decided := evaluation.waitOrRefused(fmt.Sprintf("the files of the Side Pull Request #%d", open.Number), err)
+		return &decided
+	}
+	if len(files) == 1 && files[0].Filename == path {
+		held, err := fileAt(ctx, github, credential, target, path, head)
+		if err != nil {
+			decided := evaluation.waitOrRefused(fmt.Sprintf("%s on the Side Pull Request #%d", Sanitize(path), open.Number), err)
+			return &decided
+		}
+		if held != nil && bytes.Equal(held, text) {
+			return nil
+		}
+	}
+	decided := evaluation.handOff(fmt.Sprintf("The Side Pull Request #%d is at %s, which no activation of the Stage %s pushed, and holds more than the plan: the Stage builds only on what it pushed."+recoverSidePullRequest,
+		open.Number, Sanitize(head), evaluation.stage.Name()))
+	return &decided
+}
+
 // commitPlan writes text to path with message onto branch, whose head is
 // parent, and returns the head it pushed; a file at parent that already
 // holds text, as a write whose response was lost left it, is not written
-// again, and parent is the head.
+// again, and parent is the head. A write that GitHub put on another
+// commit than parent, since someone pushed onto the branch meanwhile,
+// hands off: the Stage never builds on what it did not push.
 func (provider *Integration) commitPlan(ctx context.Context, evaluation publishEvaluation, credential, branch, parent, path, message string, text []byte) (string, *integration.Evaluation) {
 	target, github := evaluation.subject.Repository, provider.config.GitHub
 	held, err := fileAt(ctx, github, credential, target, path, parent)
@@ -293,6 +342,11 @@ func (provider *Integration) commitPlan(ctx context.Context, evaluation publishE
 	written, err := github.WriteRepositoryFile(ctx, credential, target.Owner, target.Name, write)
 	if err != nil {
 		decided := evaluation.waitOrRefused(fmt.Sprintf("the write of %s onto the branch %s", Sanitize(path), branch), err)
+		return "", &decided
+	}
+	if written.Parent != parent {
+		decided := evaluation.handOff(fmt.Sprintf("Someone pushed onto the branch %s while the Stage wrote the plan: GitHub wrote it on %s, not on %s, the head the Stage built on."+recoverSidePullRequest,
+			branch, Sanitize(written.Parent), parent))
 		return "", &decided
 	}
 	return written.Commit, nil
@@ -322,6 +376,9 @@ func title(message string) string {
 // with merge once it wrote its plan (evaluatePublish): it waits for the
 // required checks of the default branch on the head it pushed and for
 // GitHub's mergeability, merges only that head, and deletes the branch.
+// The head is the Stage's own: writePlan recorded it only after it pushed
+// it or verified it (verifyOwnHead), and the merge passes it to GitHub as
+// the expected head.
 func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) integration.Evaluation {
 	request, stage, state := evaluation.request, evaluation.stage, evaluation.state
 	target, github := evaluation.subject.Repository, provider.config.GitHub
@@ -342,11 +399,15 @@ func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluatio
 	case pullRequest.Merged:
 		return evaluation.handOff(fmt.Sprintf("%s was merged at %s, not at %s, the head the Stage pushed.", number, Sanitize(pullRequest.Head.SHA), state.Head))
 	case pullRequest.State != "open":
-		return evaluation.handOff(fmt.Sprintf("%s was closed before the Stage merged it.", number))
+		return evaluation.handOff(fmt.Sprintf("%s was closed before the Stage merged it; resume to publish the plan anew in a new Side Pull Request.", number))
+	case state.Parent != "" && pullRequest.Head.SHA == state.Parent:
+		// GitHub reports the head of a Pull Request after a push with a
+		// delay, so it may still report the head the Stage wrote onto.
+		return evaluation.waitOr(fmt.Sprintf("GitHub did not report %s, the head the Stage pushed, as the head of %s within %s.", state.Head, number, stage.Deadline()), nil)
 	case pullRequest.Head.SHA != state.Head:
-		return evaluation.handOff(fmt.Sprintf("The head of %s moved from %s, which the Stage pushed, to %s: the Stage merges only the head it pushed.", number, state.Head, Sanitize(pullRequest.Head.SHA)))
+		return evaluation.handOff(fmt.Sprintf("The head of %s moved from %s, which the Stage pushed, to %s: the Stage merges only the head it pushed."+recoverSidePullRequest, number, state.Head, Sanitize(pullRequest.Head.SHA)))
 	case pullRequest.Base.Ref != state.Base:
-		return evaluation.handOff(fmt.Sprintf("%s was retargeted from %s to %s.", number, Sanitize(state.Base), Sanitize(pullRequest.Base.Ref)))
+		return evaluation.handOff(fmt.Sprintf("%s was retargeted from %s to %s."+recoverSidePullRequest, number, Sanitize(state.Base), Sanitize(pullRequest.Base.Ref)))
 	}
 	evidence := Evidence{
 		Inventory: github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, target.ID, state.Base),
@@ -373,7 +434,7 @@ func (provider *Integration) mergeSidePullRequest(ctx context.Context, evaluatio
 	case pullRequest.Mergeable == nil:
 		return evaluation.waitOr(fmt.Sprintf("GitHub did not compute whether %s can merge within %s.", number, stage.Deadline()), nil)
 	case !*pullRequest.Mergeable:
-		return evaluation.handOff(fmt.Sprintf("%s at %s conflicts with %s.", number, state.Head, Sanitize(state.Base)))
+		return evaluation.handOff(fmt.Sprintf("%s at %s conflicts with %s."+recoverSidePullRequest, number, state.Head, Sanitize(state.Base)))
 	}
 	method := Publish(stage).Merge.Method
 	if _, err := github.MergePullRequest(ctx, credential, target.Owner, target.Name, int(state.PullRequest), state.Head, method); err != nil {
@@ -517,7 +578,10 @@ func (evaluation publishEvaluation) refusedMerge(number string, err error) integ
 		return evaluation.waitOr(fmt.Sprintf("The plan could not be published within %s: GitHub kept refusing the merge of %s (%s).",
 			evaluation.stage.Deadline(), number, Sanitize(apiError.Message)), err)
 	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusConflict:
-		return evaluation.handOff(fmt.Sprintf("GitHub refused to merge %s at %s, the head the Stage pushed: its head moved.", number, evaluation.state.Head))
+		return evaluation.handOff(fmt.Sprintf("GitHub refused to merge %s at %s, the head the Stage pushed: its head moved."+recoverSidePullRequest, number, evaluation.state.Head))
+	case errors.As(err, &apiError) && outOfDate(apiError):
+		return evaluation.handOff(fmt.Sprintf("GitHub refused to merge %s, whose branch is behind %s, which requires branches to be up to date."+recoverSidePullRequest,
+			number, Sanitize(evaluation.state.Base)))
 	}
 	return evaluation.handOff(fmt.Sprintf("GitHub refused to merge %s: %s", number, refusal(err)))
 }

@@ -495,10 +495,15 @@ type EvaluationRequest struct {
 // P2, and so on, M6-Q6), its text as the core holds it, without the
 // deployment's credentials (LL3), and the subject of the Source Work Item
 // of the Work Item the Stage runs for, or nil when no Dispatcher started it.
+//
+// Pushed are the heads that the Work Item's activations of the Stage
+// recorded, in any Attempt: the heads the Stage pushed, the only ones it
+// builds on or merges (M7-Q54).
 type Publication struct {
 	Revision int
 	Text     string
 	Source   json.RawMessage
+	Pushed   []string
 }
 
 // Unread is what the core could not read for a poll of an evaluated Stage
