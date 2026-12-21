@@ -95,13 +95,15 @@ func sidePullRequestLinkOperation(number int64) string {
 // and no closing reference. It writes in two polls (writePlan): it creates
 // the commit through the git data API and records it, and only a later
 // poll points the branch at it, so the branch can hold no commit of the
-// Stage's that the Stage did not record. A comment
-// on the Issue links each Side Pull Request. It then reads the Side Pull
-// Request (openAtHead), which must be open at the head it pushed or merged
-// there. Without merge, it then decides published; with merge, it waits, polling, for the required checks of the
-// default branch on the head it pushed and for GitHub's mergeability, merges
-// only that head with the Stage's method, deletes the branch, and decides
-// published.
+// Stage's that the Stage did not record. A comment on the Issue links each
+// Side Pull Request. It then reads the Side Pull Request (openAtHead),
+// which must be open at the head it pushed or merged there. One already
+// merged at that head is published at once, with merge after deleting the
+// branch and without waiting for checks. Otherwise, without merge, it
+// decides published; with merge, it waits, polling, for the required
+// checks of the default branch on the head it pushed and for GitHub's
+// mergeability, merges only that head with the Stage's method, deletes the
+// branch, and decides published.
 //
 // Every write is repeatable: a poll after a lost response creates another
 // commit, which no branch reaches, finds the branch at the recorded commit
@@ -113,8 +115,8 @@ func sidePullRequestLinkOperation(number int64) string {
 // A Work Item without the plan, an invalid path or message, a write, Pull
 // Request, or merge that GitHub refused, failed checks, a conflict, and a
 // Side Pull Request that someone else closed, merged at another head,
-// retargeted, or pushed to before the merge hand off with cause
-// PUBLISH_REFUSED. A read or write that failed for now waits for the next
+// retargeted, or pushed to before the Stage published the plan through it,
+// with or without merge, hand off with cause PUBLISH_REFUSED. A read or write that failed for now waits for the next
 // poll, and a deadline that passes first hands off with cause
 // PUBLISH_TIMED_OUT.
 func (provider *Integration) evaluatePublish(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) integration.Evaluation {
