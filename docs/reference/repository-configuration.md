@@ -320,7 +320,7 @@ A Stage's `on_limit_exhausted` may emit one `omnigrex_event` that a Stage of the
 ```
 
 When an event or a human trigger is refused by the Stage's used budget, the hook's actions run in order, but no Human Handoff happens: the event requests the handling Stage like any `omnigrex_event`, and the Workflow's `on_handoff` does not run.
-The handling Stage may be of any kind, but keeps its kind's trigger rules: the event carries no Change Proposal head, so it cannot activate a `github_checks` Stage or provide the `change_proposal` input.
+The handling Stage may be of any kind, but keeps its kind's trigger rules: the event carries no Change Proposal head, so it cannot provide the `change_proposal` input or activate a `github_checks` Stage on the Change Proposal, while a `github_checks` Stage with `on: default_branch`, which needs no head, may handle the exhaustion of an agent Stage.
 Its `event` input names the Stage whose budget was used up and why the budget refused the activation.
 A Stage's `on_limit_exhausted` routes at most once per Attempt: the Stage's next exhaustion in the same Attempt runs the hook's other actions and moves the Work Item to Human Handoff, as an `on_limit_exhausted` without an event does.
 The handling Stage's own budget applies, and its exhaustion moves the Work Item to Human Handoff, so its own `on_limit_exhausted` emits no event.
@@ -462,7 +462,7 @@ main_checks:
 The Stage evaluates the default branch's head as it was when its activation started, and a commit that lands on the default branch afterwards does not count.
 Its first poll that reads the head, which is due when the activation starts and is retried at the next poll when a read fails, reads the branch's current head and GitHub's [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities) of the branch since the activation started, and takes the head that the branch had before the oldest change since then.
 GitHub records the time of a change to the second, so a change in the same second as the activation's start counts as before it, and while the activity does not yet lead to the current head, because GitHub has not recorded a change yet, the read is retried at the next poll.
-Its triggers need carry no Change Proposal head, so the event of an agent outcome of kind `done` may activate it; as for every `github_checks` Stage, only the events of agent Stages may.
+Its triggers need carry no Change Proposal head, so the event of an agent outcome of kind `done` may activate it, and so may an agent Stage's `on_start` or `on_limit_exhausted` event, but still only the events of agent Stages: a Definition whose Stage on the default branch takes `workflow.started` or a human trigger, such as `github_label`, `github_command`, or `github_push`, is rejected.
 Its outcomes verify no Change Proposal head, so a Stage they activate may take the `event` input, but not a required `change_proposal` input; the summary in the event input names the default branch's head that the Stage evaluated.
 Its `deadline` may reach `6h`, since the default branch may run deployment checks that take longer than a Pull Request's.
 `checks: required` selects the checks that the default branch requires, and a list of selectors works as for a Change Proposal; both read the head's own check runs and commit statuses, as there is no test merge.

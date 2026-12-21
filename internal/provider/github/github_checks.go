@@ -141,8 +141,10 @@ var (
 // With on: default_branch, a Stage evaluates the default branch's head,
 // read when its activation starts, instead of the Change Proposal's, so a
 // Work Item without a Change Proposal may run it: its triggers need provide
-// no Change Proposal, and its outcomes verify no Change Proposal head, so
-// their events provide the event input only. Such a Stage may select
+// no Change Proposal, though only the events of budgeted Stages may still
+// activate it (definition.StageKind.AgentEventsOnly, plan section 3.14),
+// and its outcomes verify no Change Proposal head, so their events provide
+// the event input only. Such a Stage may select
 // checks: all, and its deadline may reach 6h (M7-Q66, Q75, Q76).
 func init() {
 	outcome := func(description string) map[string]any {
@@ -213,8 +215,9 @@ func init() {
 			}
 			return []string{definition.InputChangeProposal}
 		},
-		Evaluated: true,
-		Deadline:  Deadline,
+		AgentEventsOnly: OnDefaultBranch,
+		Evaluated:       true,
+		Deadline:        Deadline,
 		Configure: func(members map[string]any) (any, error) {
 			settings := ChecksSettings{OnDefaultBranch: members["on"] == ChecksOnDefaultBranch}
 			switch selection := members["checks"].(type) {

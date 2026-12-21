@@ -540,12 +540,24 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 // validateUnbudgetedTriggers checks that only events of budgeted Stages
 // activate a Stage of an unbudgeted kind, so the budgets of the Stages that
 // re-trigger it bound its loop (Q11): a github_checks Stage runs at most once
-// plus once per activation that those budgets admit.
+// plus once per activation that those budgets admit. A Stage whose kind
+// reports agent events only, such as a github_checks Stage on the default
+// branch, also takes no built-in event and no human trigger (plan section
+// 3.14), which its trigger inputs no longer rule out.
 func validateUnbudgetedTriggers(stage Stage, emitters map[string][]emitter) error {
-	if stageKinds[stage.kind].budgeted {
+	kind := stageKinds[stage.kind]
+	if kind.budgeted {
 		return nil
 	}
+	agentEventsOnly := kind.agentEventsOnly != nil && kind.agentEventsOnly(stage)
 	for _, trigger := range stage.triggers {
+		switch {
+		case !agentEventsOnly:
+		case trigger.kind != ActionEvent:
+			return fmt.Errorf("the %s trigger %s is a human trigger; only a budgeted Stage's event may activate this %s Stage", trigger.kind, trigger.value, stage.kind)
+		case builtinEvents[trigger.value]:
+			return fmt.Errorf("the built-in trigger %s is no Stage's event; only a budgeted Stage's event may activate this %s Stage", trigger.value, stage.kind)
+		}
 		for _, source := range emitters[trigger.value] {
 			if !source.budgeted {
 				return fmt.Errorf("the trigger %s is emitted by Stage %s, which has no activation budget to bound the loop; only a budgeted Stage's event may activate a %s Stage", trigger.value, source.stage, stage.kind)
