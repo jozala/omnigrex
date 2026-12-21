@@ -398,7 +398,9 @@ type Reads interface {
 	// Content is the content of the Work Item's repository, from which
 	// the core loads its Definitions and Agent Profiles (Q7, Q19).
 	definition.Content
-	// Open reports whether the Work Item's subject is open now (Q12).
+	// Open reports whether the Work Item's subject is open now (Q12). A
+	// subject that no longer exists as the one referenced, deleted,
+	// transferred, or replaced, is ErrPermanent.
 	Open(ctx context.Context) (bool, error)
 	// ChangeProposal reads the Change Proposal of the provider's
 	// reference now, such as the Work Item's association (Q20).

@@ -242,6 +242,12 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 		return link, err
 	}
 	open, err := reads.Open(ctx)
+	if errors.Is(err, integration.ErrPermanent) {
+		// A subject that is gone never opens again, so no retry binds it.
+		coordinator.config.Logger.WarnContext(ctx, "the Issue of a Started Work Item is gone; it starts no work",
+			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "error", err)
+		return coordinator.settleStarted(ctx, link, repository.StartClosed), nil
+	}
 	if err != nil {
 		return link, fmt.Errorf("read whether the Started Work Item %s is open: %w", link.Key, err)
 	}
@@ -285,7 +291,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 // state and before the Work Item existed changed no Work Item. A failed
 // read or closure is logged as a warning and leaves the link unsettled, so
 // the effect worker reads the state again before it settles it
-// (completeStarted).
+// (completeStarted). A subject that is gone is settled BOUND as it is.
 func (coordinator *Coordinator) settleBound(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
 	reference := integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject}
 	err := func() error {
@@ -299,7 +305,7 @@ func (coordinator *Coordinator) settleBound(ctx context.Context, link repository
 		}
 		return coordinator.applyIssueState(ctx, reference)
 	}()
-	if err != nil {
+	if err != nil && !errors.Is(err, integration.ErrPermanent) {
 		coordinator.config.Logger.WarnContext(ctx, "the state of a bound Started Work Item's Issue was not applied; the effect worker applies it before it settles the link",
 			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "error", err)
 		return link

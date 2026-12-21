@@ -24,12 +24,12 @@ const (
 	// final.
 	StartBound StartSettlement = "BOUND"
 	// StartClosed settles a link whose Started Work Item's subject was
-	// closed when the coordinator would have bound it: a closed subject
-	// starts no work (Q12), so the coordinator never binds it, and it stays
-	// a closed Started Work Item of its Source Work Item. It is final. It
-	// says nothing about whether the Work Item exists: a human who reopens
-	// the subject can bind it with its binding label, and a binding that
-	// raced the settlement can have created it.
+	// closed, or gone, when the coordinator would have bound it: a closed
+	// subject starts no work (Q12), so the coordinator never binds it, and
+	// it stays a closed Started Work Item of its Source Work Item. It is
+	// final. It says nothing about whether the Work Item exists: a human
+	// who reopens the subject can bind it with its binding label, and a
+	// binding that raced the settlement can have created it.
 	StartClosed StartSettlement = "CLOSED"
 	// StartRetired settles a link of a reserved key whose subject the
 	// coordinator did not find once no call of the key could still create

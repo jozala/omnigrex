@@ -9,6 +9,7 @@ package configurabletarget_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 const (
 	unfinishedMessage = "the coordinator could not finish a Started Work Item; it tries again later"
 	unappliedMessage  = "the state of a bound Started Work Item's Issue was not applied; the effect worker applies it before it settles the link"
+	goneMessage       = "the Issue of a Started Work Item is gone; it starts no work"
 )
 
 // calledLinks runs onCall after each call again records itself, while the
@@ -369,6 +371,48 @@ func TestCreateWorkItemEndsAStartedWorkItemClosedDuringItsBinding(t *testing.T) 
 				t.Errorf("coordinator log records %q of S1 = %+v, want one warning", unappliedMessage, records)
 			}
 		})
+	}
+}
+
+// M7 S1 fix round 5: the call is cut off after it recorded the Started
+// Work Item and before it bound it, and the Issue is then deleted or
+// transferred, so GitHub answers 404 to its state. The effect worker logs
+// a warning once and settles the link CLOSED, since no retry can bind it,
+// instead of trying again forever.
+func TestCoordinatorSettlesAStartedWorkItemWhoseIssueIsGone(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	repositories.WorkItems = &cutWorkItems{WorkItems: repositories.WorkItems}
+	links := &recordedLinks{StartedWorkItems: repositories.StartedWorkItems}
+	repositories.StartedWorkItems = links
+	var intake *configurabletarget.Intake
+	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), m7Files(startedBy(byMilestone), nil))
+	var gone func() int
+	run.Script(dispatcher,
+		createSlice(),
+		scriptedagent.Hook(func(context.Context) error {
+			gone = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: issuesPath + "/" + strconv.Itoa(source+1), Status: http.StatusNotFound, Times: -1})
+			return nil
+		}),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	startMilestone(t, run, maintainer, source)
+	settleForADay(run)
+
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unresolvedCall)
+	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
+	link, err := links.link(t, "S1")
+	if err != nil || link.Settled != repository.StartClosed {
+		t.Fatalf("the link of S1 = (%+v, %v), want it CLOSED", link, err)
+	}
+	if hits := gone(); hits != 1 {
+		t.Errorf("reads of the gone Issue = %d, want one: the coordinator stops reading it", hits)
+	}
+	if records := logged(intake, goneMessage, "S1"); len(records) != 1 || records[0].Level != slog.LevelWarn {
+		t.Errorf("coordinator log records %q of S1 = %+v, want one warning", goneMessage, records)
+	}
+	if _, err := repositories.WorkItems.Get(t.Context(), link.WorkItem); !errors.Is(err, repository.ErrNotFound) {
+		t.Errorf("the Started Work Item error = %v, want none bound", err)
 	}
 }
 

@@ -6,7 +6,7 @@
 -- call again moves forward before it creates anything. work_item_id and subject record the Started Work Item and its
 -- integration reference once its subject exists, both NULL until then. settled and settled_at record why and when the
 -- link stopped needing a binding by the effect worker: BOUND once its Started Work Item is bound, CLOSED when its
--- subject was closed when the coordinator would have bound it, which it then never does (Q12), though a human's
+-- subject was closed, or gone, when the coordinator would have bound it, which it then never does (Q12), though a human's
 -- binding label can still bind it after a reopening, and RETIRED when no subject of its reserved key was found once no
 -- call of the key could still create it. linked records the linking comment on the Source Work Item's subject: POSTED,
 -- or ABANDONED after a failure that no retry cures. A Work Item has at most one source (M7-Q14), a link records its
