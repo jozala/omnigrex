@@ -389,3 +389,57 @@ func TestCreateWorkItemOfAReservedKeyRechecksStartedBy(t *testing.T) {
 	}
 }
 
+// M7 S1 fix round 2 (nit 3): the content of a key compares labels in any
+// case, and omitted labels the same as an empty list, so each of these
+// calls again returns S1.
+func TestCreateWorkItemComparesLabelsWithoutCase(t *testing.T) {
+	t.Parallel()
+	run, maintainer, source := m7Run(t, targets["memory"], m7Files(startedBy(byMilestone), nil))
+	withLabels := func(key, title, body string, labels []any) scriptedagent.Intent {
+		arguments := createArguments(key, "slice", title, body)
+		arguments["labels"] = labels
+		return scriptedagent.Invoke(toolCreateWorkItem, arguments)
+	}
+	run.Script(dispatcher,
+		createSlice(),
+		withLabels("S1", sliceTitle, sliceBody, []any{"Slice-Work"}),
+		createWorkItem("S2", "slice", "S2: Link the greeting", "Link the greeting from the README."),
+		withLabels("S2", "S2: Link the greeting", "Link the greeting from the README.", []any{}),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented S1."))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented S2."))
+	startMilestone(t, run, maintainer, source)
+
+	calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, nil, nil, nil)
+	if calls[0].Text != calls[1].Text || calls[2].Text != calls[3].Text || calls[0].Text == calls[2].Text {
+		t.Errorf("create_work_item answers = %q, want each call again to return its first call's Started Work Item", []string{calls[0].Text, calls[1].Text, calls[2].Text, calls[3].Text})
+	}
+	if creations := issueCreations(run); len(creations) != 2 {
+		t.Errorf("the Developer App's Issue creations = %+v, want S1 and S2 only", creations)
+	}
+}
+
+// M7 S1 fix round 2 (nit 4): the link of a Started Work Item records its
+// title without the Turn's secrets, as its Issue publishes it, so a
+// refusal that names the key's Work Item never echoes a credential.
+func TestChangedContentRefusalNeverEchoesACredential(t *testing.T) {
+	t.Parallel()
+	run, maintainer, source := m7Run(t, targets["memory"], m7Files(startedBy(byMilestone), nil))
+	leaky := "S1: Use the key " + scenario.ProviderAPIKey
+	run.Script(dispatcher,
+		createWorkItem("S1", "slice", leaky, sliceBody),
+		createWorkItem("S1", "slice", "S1: Another title", sliceBody),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented S1."))
+	startMilestone(t, run, maintainer, source)
+
+	calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, regexp.MustCompile("already names"))
+	if strings.Contains(calls[1].Text, scenario.ProviderAPIKey) {
+		t.Errorf("the refusal of changed content = %q, want it without the provider credential", calls[1].Text)
+	}
+	if created := wantOneIssueCreatedAndLinked(t, run); strings.Contains(created.Title, scenario.ProviderAPIKey) {
+		t.Errorf("the Started Work Item's title = %q, want it without the provider credential", created.Title)
+	}
+}

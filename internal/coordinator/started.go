@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -125,7 +126,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		}
 		if !reserved {
 			stored, first, err := links.Reserve(ctx, repository.StartedWorkItem{
-				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: request.Title, Content: content, Reserved: coordinator.config.Now(),
+				Source: source.ID, Key: request.Key, Workflow: request.Workflow, Title: start.Title, Content: content, Reserved: coordinator.config.Now(),
 			}, limit)
 			if errors.Is(err, repository.ErrStartLimit) {
 				return createworkitem.Started{}, createworkitem.Refusal{Reason: fmt.Sprintf(
@@ -162,10 +163,15 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 
 // startContent is the SHA-256 of the content of a Started Work Item, which
 // a call again under its key must repeat (M7-Q6): its Workflow, title,
-// body, and labels, in any order.
+// body, and labels, in any order and case, as GitHub compares labels, and
+// with no labels the same whether they are omitted or empty.
 func startContent(request createworkitem.Request) (string, error) {
-	labels := slices.Clone(request.Labels)
+	labels := make([]string, 0, len(request.Labels))
+	for _, label := range request.Labels {
+		labels = append(labels, strings.ToLower(label))
+	}
 	slices.Sort(labels)
+	labels = slices.Compact(labels)
 	encoded, err := json.Marshal(struct {
 		Workflow string   `json:"workflow"`
 		Title    string   `json:"title"`
