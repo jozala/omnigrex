@@ -11,6 +11,7 @@ package configurabletarget_test
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -47,36 +48,110 @@ func wantMergedOnce(t *testing.T, run *scenario.Run, read workItemReader, approv
 	wantIssueClosed(t, run)
 }
 
+// mergedComment is the comment that the merged outcome of
+// commentingMergeWorkflow and lingeringMergeWorkflow posts.
+const mergedComment = "Merged the Change Proposal."
+
+var (
+	// commentingMergeWorkflow is mergeWorkflow, an on_cancel hook beside,
+	// whose merged outcome also comments before it completes the Attempt.
+	commentingMergeWorkflow = strings.Replace(strings.Replace(mergeWorkflow,
+		"      merged:\n        ends_attempt: true\n",
+		"      merged:\n        ends_attempt: true\n        actions:\n          - github_comment: "+mergedComment+"\n", 1),
+		"version: 1\n", "version: 1\non_cancel:\n  - github_comment: "+cancelComment+"\n", 1)
+
+	// lingeringMergeWorkflow is commentingMergeWorkflow whose merged outcome
+	// comments and does not end the Attempt.
+	lingeringMergeWorkflow = strings.Replace(commentingMergeWorkflow,
+		"      merged:\n        ends_attempt: true\n", "      merged:\n", 1)
+)
+
 // The merge closes the Issue, whose closure the coordinator takes in while
-// the poll that merged still deletes the head branch: the closure records
-// the merged outcome, which completes the Attempt, instead of cancelling
-// it, and the poll, which finds its activation ended, records nothing.
-func TestMergeStageCompletesWhenTheMergeClosesTheIssueDuringBranchDeletion(t *testing.T) {
+// the poll that merged still deletes the head branch: the closure makes
+// the merge Stage poll again at once, and that poll records the merged
+// outcome, whose comment still posts, and ends the Work Item, instead of
+// cancelling the Attempt with merged lost. A merged outcome that ends the
+// Attempt completes it; one that does not lets the closure cancel the
+// Attempt after its actions, with the on_cancel hook. The poll that merged
+// first records nothing.
+func TestMergeStageKeepsMergedWhenTheMergeClosesTheIssueDuringBranchDeletion(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		workflow  string
+		state     repository.AttemptState
+		cancelled bool
+	}{
+		"merged ends the Attempt":         {commentingMergeWorkflow, repository.AttemptCompleted, false},
+		"merged does not end the Attempt": {lingeringMergeWorkflow, repository.AttemptCancelled, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onReadableTargets(t, func(t *testing.T, target readableTarget) {
+				run, maintainer, issue, read := readableRun(t, target, workflowFile(tc.workflow))
+				var during repository.WorkItem
+				var hookErr error
+				run.GitHub().BeforeCall(http.MethodDelete, branchRefPath, func() {
+					if hookErr = run.StepOthers(t.Context()); hookErr == nil {
+						during, hookErr = read(t.Context())
+					}
+				})
+				scriptProposal(run)
+				approved := approveWith(run)
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				settle(run)
+
+				if hookErr != nil {
+					t.Fatal(hookErr)
+				}
+				if !during.Closed || len(during.Attempts) != 1 || during.Attempts[0].State != tc.state {
+					t.Errorf("Work Item while the poll deleted the head branch: closed %t, Attempts %s; want it closed with its Attempt %s", during.Closed, described(during.Attempts), tc.state)
+				}
+				wantMergedAt(t, run, *approved)
+				if got := merges(run); len(got) != 1 {
+					t.Errorf("merge calls = %+v, want exactly one", got)
+				}
+				item := mustRead(t, read)
+				if len(item.Attempts) != 1 || item.Attempts[0].State != tc.state {
+					t.Fatalf("Attempts = %s, want the one Attempt %s", described(item.Attempts), tc.state)
+				}
+				if outcomes := outcomesOf(item.Attempts[0], "merge"); !slices.Equal(outcomes, []string{"merged"}) {
+					t.Errorf("merge outcomes = %q, want one merged", outcomes)
+				}
+				bodies := omnigrexCommentBodies(t, run)
+				if !slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, mergedComment) }) {
+					t.Errorf("Omnigrex comments = %q, want the comment of merged", bodies)
+				}
+				if cancelled := slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, cancelComment) }); cancelled != tc.cancelled {
+					t.Errorf("Omnigrex comments = %q, want the on_cancel comment: %t", bodies, tc.cancelled)
+				}
+				wantIssueClosed(t, run)
+			})
+		})
+	}
+}
+
+// The merge's closure of the Issue that arrives after the merge Stage
+// recorded merged, while the comment of merged still waits for a retry,
+// completes the Attempt that merged ends, and the comment still posts.
+func TestMergeStageCompletesWhenTheIssueClosesWhileMergedStillComments(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := mergeRun(t, target)
-		var during repository.WorkItem
-		var hookErr error
-		run.GitHub().BeforeCall(http.MethodDelete, branchRefPath, func() {
-			if hookErr = run.StepOthers(t.Context()); hookErr == nil {
-				during, hookErr = read(t.Context())
-			}
-		})
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(commentingMergeWorkflow))
+		hits := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/comments", Body: mergedComment, Status: http.StatusBadGateway, Times: 1})
 		scriptProposal(run)
 		approved := approveWith(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
 
-		if hookErr != nil {
-			t.Fatal(hookErr)
+		item := mustRead(t, read)
+		if hits() != 1 || !item.Closed || len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
+			t.Fatalf("after the failed comment (%d tries): closed %t, Attempts %s; want it closed with its Attempt COMPLETED", hits(), item.Closed, described(item.Attempts))
 		}
-		if !during.Closed || len(during.Attempts) != 1 || during.Attempts[0].State == repository.AttemptCancelled {
-			t.Errorf("Work Item while the poll deleted the head branch: closed %t, Attempts %s; want it closed with its Attempt not cancelled", during.Closed, described(during.Attempts))
-		}
-		if outcomes := outcomesOf(during.Attempts[0], "merge"); !slices.Equal(outcomes, []string{"merged"}) {
-			t.Errorf("merge outcomes the closure recorded = %q, want merged", outcomes)
-		}
+		settle(run)
 		wantMergedOnce(t, run, read, *approved)
+		if bodies := omnigrexCommentBodies(t, run); !slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, mergedComment) }) {
+			t.Errorf("Omnigrex comments = %q, want the comment of merged", bodies)
+		}
 	})
 }
 

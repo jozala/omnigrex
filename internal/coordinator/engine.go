@@ -701,20 +701,19 @@ func (engine *engine) closedBy(id string) bool {
 // closeAttempt ends the ACTIVE current Attempt of a closed subject (Q12,
 // M7-Q25). An Attempt that an outcome that may close the subject is
 // completing (closedBy), such as the merged outcome whose merge closed the
-// Issue, completes now, in the closure's write, as its queued completion
-// would; that completion is done, and the outcome's other actions still
-// run. Any other Attempt is cancelled (cancel), which still runs the
-// actions of such an outcome (cancelSkips).
+// Issue, completes now, in the closure's write; its queued completion stays
+// PENDING behind the outcome's other actions, which still run, and changes
+// nothing when it ends, since the Attempt is no longer ACTIVE. Any other
+// Attempt is cancelled (cancel), which still runs the actions of such an
+// outcome (cancelSkips).
 func (engine *engine) closeAttempt() {
 	attempt := engine.current()
-	for position := range engine.item.Effects {
-		effect := &engine.item.Effects[position]
-		if effect.Attempt == attempt.Number && effect.Kind == effectCompleteAttempt && effect.State == repository.EffectPending && engine.closedBy(effect.Activation) {
-			effect.State, effect.FinishedAt, effect.ClaimedUntil = repository.EffectDone, engine.now, time.Time{}
-			attempt.State = repository.AttemptCompleted
-			engine.project()
-			return
-		}
+	if slices.ContainsFunc(engine.item.Effects, func(effect repository.Effect) bool {
+		return effect.Attempt == attempt.Number && effect.Kind == effectCompleteAttempt && effect.State == repository.EffectPending && engine.closedBy(effect.Activation)
+	}) {
+		attempt.State = repository.AttemptCompleted
+		engine.project()
+		return
 	}
 	engine.cancel()
 }
