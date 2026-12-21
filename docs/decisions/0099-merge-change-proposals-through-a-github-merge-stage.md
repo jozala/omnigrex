@@ -47,9 +47,9 @@ A poll whose merge landed but whose result a claim takeover discarded relies on 
 A human who closes the Issue between the Stage's last Issue read and its merge call cannot stop that merge, which is then recorded as `merged`.
 
 2026-12-21: review of S5 found that GitHub's `mergeable_state` does not reliably report a head behind its base, such as when a bypass in mode `always` covers a strict ruleset and GitHub reports `blocked`, and the orchestrator decided during S5 delivery how the Stage tells behind instead.
-Before it merges, the Stage compares the base branch with the approved head itself: a behind head on a base that requires up-to-date branches gives `conflicted`, a behind head on a readable base without the requirement merges, and a comparison that fails waits for the next poll.
-A behind head whose base's branch policy can never be read, such as for a denied permission, gives `conflicted` too, which extends M7-Q26; a policy read that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll.
-A needless resolution of a behind head is safe, while a merge of an untested behind head onto a base that may require up-to-date branches is not.
+Before it merges, the Stage compares the base branch with the approved head itself: a behind head on a base that requires up-to-date branches gives `conflicted`, and a behind head on a readable base without the requirement merges.
+A read of the classic protection or of the rulesets that finds the requirement decides `conflicted`, whatever the other read failed with.
+A comparison or policy read that fails for now, such as for a server error, a rate limit, or a timeout, waits for the next poll, and one that GitHub refuses for good, such as for a denied permission or a missing resource, hands off with `MERGE_REFUSED` and GitHub's refusal, as M7-Q25 says of any other failure, since whether a behind head may merge is then unknown.
 A base branch that moves between the comparison and the merge call can still let a bypass in mode `always` merge a behind head, a narrow residual.
 
 ## Links
