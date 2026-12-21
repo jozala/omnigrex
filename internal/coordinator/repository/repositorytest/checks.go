@@ -34,7 +34,9 @@ package repositorytest
 //   - An activation with Checks has no Participant, no Turn request, and
 //     no Turn grant: it runs no Turn (Q15, Q22).
 //   - Checks has a Head, a Started time, and a Deadline, and Started is not
-//     after Deadline.
+//     after Deadline. Only an evaluation whose provider reads its head
+//     (ProviderHead, M7 S10) lacks a Head, until that read; ProviderHead
+//     and a Head so read never change.
 //   - An activation's kind never changes: Checks is neither added to an
 //     activation stored without it nor removed from one stored with it.
 //
@@ -97,6 +99,39 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 			t.Errorf("Get() ended checks activation = %+v, want ENDED with outcome failed", activation)
 		}
 		wantChecks(t, "Get() after the activation ended", final.Attempts[0].Activations[1], moved.Attempts[0].Activations[1].Checks)
+	})
+	// M7 S10 (M7-Q66): an evaluation whose provider reads its head, such as
+	// a github_checks Stage's on the default branch, stores no head until
+	// that read, and keeps the head it read.
+	t.Run("SaveStoresAnEvaluationWhoseProviderReadsItsHead", func(t *testing.T) {
+		repositories := open(t)
+		unread := withChecksActivation(withAttempt(repositories, t, create(t, repositories, "work-item-1"), repository.AttemptActive))
+		unread.Attempts[0].Activations[1].Checks.Head, unread.Attempts[0].Activations[1].Checks.ProviderHead = "", true
+		item := saved(t, repositories, unread)
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantChecks(t, "Get() before the read", got.Attempts[0].Activations[1], unread.Attempts[0].Activations[1].Checks)
+		read := got.Clone()
+		read.Attempts[0].Activations[1].Checks.Head = "dddddddddddddddddddddddddddddddddddddddd"
+		saved(t, repositories, read)
+		again, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantChecks(t, "Get() after the read", again.Attempts[0].Activations[1], read.Attempts[0].Activations[1].Checks)
+		for name, change := range map[string]func(*repository.ChecksEvaluation){
+			"a head moved after the read":    func(checks *repository.ChecksEvaluation) { checks.Head = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
+			"a head cleared after the read":  func(checks *repository.ChecksEvaluation) { checks.Head = "" },
+			"the provider no longer reading": func(checks *repository.ChecksEvaluation) { checks.ProviderHead = false },
+		} {
+			changed := again.Clone()
+			change(changed.Attempts[0].Activations[1].Checks)
+			if _, err := repositories.WorkItems.Save(t.Context(), changed); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("Save() with %s: error = %v, want ErrInvalid", name, err)
+			}
+		}
 	})
 	t.Run("DueEffectsReturnsTheWorkItemsWhoseChecksPollIsDue", func(t *testing.T) {
 		repositories := open(t)
@@ -199,6 +234,9 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 		{"ChecksWithoutAHead", checksActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Checks.Head = ""
 		}},
+		{"ChecksOfAChangeProposalHeadTurnedToAProviderHead", checksActivation, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[1].Checks.ProviderHead = true
+		}},
 		{"ChecksWithoutADeadline", checksActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Checks.Deadline = time.Time{}
 		}},
@@ -287,7 +325,7 @@ func wantChecks(t *testing.T, what string, activation repository.Activation, wan
 	if got == nil {
 		t.Fatalf("%s: activation %+v has no checks evaluation, want %+v", what, activation, want)
 	}
-	if got.Head != want.Head || !got.Started.Equal(want.Started) || !got.Deadline.Equal(want.Deadline) || !got.NextPoll.Equal(want.NextPoll) || !got.ClaimedUntil.Equal(want.ClaimedUntil) {
+	if got.Head != want.Head || got.ProviderHead != want.ProviderHead || !got.Started.Equal(want.Started) || !got.Deadline.Equal(want.Deadline) || !got.NextPoll.Equal(want.NextPoll) || !got.ClaimedUntil.Equal(want.ClaimedUntil) {
 		t.Errorf("%s: checks evaluation = %+v, want %+v", what, *got, *want)
 	}
 }
