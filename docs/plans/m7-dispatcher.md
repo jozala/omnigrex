@@ -680,7 +680,8 @@ merge:
 - It merges only the head that the Work Item's latest `review_approved` declaration verified, in any of its Attempts unless a later `review_changes_requested` declaration superseded it, and passes that SHA to GitHub's merge API as the expected head (M7-Q26, decision 0099 as amended).
   A Work Item with no such declaration, or a Change Proposal whose head moved since it, hands off with the cause.
 - It polls the Pull Request every 15 seconds, as `github_checks` does, until GitHub has computed `mergeable`, within `deadline` (M7-Q26).
-- `mergeable: false`, or a `mergeable_state` of `behind` on a base branch that requires up-to-date branches, gives `conflicted` (M7-Q26).
+- `mergeable: false` gives `conflicted` (M7-Q26).
+  Before it merges, the Stage compares the base branch with the approved head itself, whatever `mergeable_state` says: a behind head on a base branch that requires up-to-date branches, or whose branch policy can never be read, gives `conflicted`, a behind head on a readable base without the requirement merges, and a comparison or policy read that fails for now waits for the next poll (M7-Q26, decision 0099 as amended).
 - `method` is required: `squash`, `merge`, or `rebase`; the head branch is deleted after the merge (M7-Q26).
 - It merges with the Developer App, whose documented permissions already allow it (M7-Q26).
 - On a base branch that requires approving reviews, the Developer App needs a bypass of that requirement; GitHub then enforces no review for the merge, and the pinned approved head is the review gate (M7-Q26, Q74, Q79).

@@ -13,6 +13,7 @@ They are diagnostics, not a reproduction of all GitHub mergeability, bypass or m
 It also returns:
 
 - `required_policy`: current target-branch classic protection and effective active branch rules, observation time, repository/branch provenance, separate requirements for every source/App constraint, unresolved rule types, and classified discovery failures.
+  Its `up_to_date` is `true` when a rule that requires status checks also requires a head branch to be up to date with the target branch before merging (classic protection's `strict`, a ruleset's `strict_required_status_checks_policy`), and is omitted otherwise.
 - `target_mapping`: repository, PR, reviewed head, observed base and orchestrator-verified test-merge mapping, when available.
 - `targets`: observations for the read head and, when verified, the distinct test-merge commit, with check producer/App and suite identity, legacy commit statuses, actual queried commit, observation time, failures and per-requirement results.
 - `has_more` and `next_cursor`: bounded continuation across all collections.
