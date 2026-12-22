@@ -175,18 +175,21 @@ They remain available when the collector is unreachable; no debug payload loggin
 
 For example, `signal=metrics, stage=export, error_kind=eof` establishes a metrics export that ended in EOF, not the reason the peer disconnected.
 It does not establish an idle-timeout race or change exporter retries.
-`error_kind=partial_success, stage=response` describes an HTTP success response with partial rejection or a server warning, not a failed export; `rejected_items` can be zero when only a warning was returned.
+`error_kind=partial_success, stage=response` describes an HTTP success response with partial rejection or a server warning, not a failed request; `rejected_items` can be zero when only a warning was returned.
+The exporters return such a response to the SDK as an export error, but the collector accepted the items it did not reject.
 The arbitrary server message is discarded.
 Durable-state observation failures still omit gauges and increment the existing failure counter; the local collection diagnostic adds no telemetry instruments.
 
 The pinned Go HTTP exporters do not expose typed HTTP rejection status to this boundary.
 Such failures retain their known signal and `stage=export`, but `error_kind=unknown`; no `http_status` is emitted or inferred from the SDK's secret-bearing formatted error.
 Malformed successful responses also remain unknown unless a typed underlying cause survives.
+Each failed export is logged once, at the exporter boundary; the SDK's repeat of the same error through its global handler, or from the metric provider's shutdown flush, adds no second record.
 Other SDK collection callbacks may fail before export without retaining signal/stage context; their global record explicitly remains unknown, never an assumed delivery failure.
 Partial-success extraction is pinned to the exact SDK types and safely degrades to unknown if their shape changes.
 
-A failed export may have both a signal-aware boundary record and an unknown global SDK record, and a shutdown flush may also report a shutdown record.
-These are not independent failed requests or a reliable loss counter; do not correlate unknown reports to a signal solely by timing.
+A `stage=shutdown` record is a failure of provider shutdown itself, not of the export a shutdown flush attempted.
+A partial-success or failed final metric export still makes telemetry shutdown end with the orchestrator's `shut down telemetry` error.
+The records are not a reliable loss counter; do not correlate unknown reports to a signal solely by timing.
 No URLs, headers, raw errors/stacks, response bodies, or telemetry content are included.
 Keep these fields out of metric/stream labels and use parsed JSON log queries instead.
 
