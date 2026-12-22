@@ -5,6 +5,8 @@ decision-makers: [OpenCode implementation agent, delegated by Mariusz]
 ---
 # Aggregate independent CI qualification behind the existing required check
 
+Its rule that `check` fails when a qualification is skipped is amended by [decision 0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md): a Pull Request that changes only documentation or website sources skips the three qualifications and passes `check` through `non-code-qualification`; pushes to `main` and manual runs still require all three.
+
 ## Context
 
 The CI `check` job serialized development-image build, module-source checks, and a real-image unit suite after the Docker checks, while Microsandbox qualification already ran independently.

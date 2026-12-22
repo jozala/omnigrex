@@ -36,18 +36,18 @@ type websiteWorkflow struct {
 	Jobs        map[string]websiteJob `yaml:"jobs"`
 }
 
-func websiteRoot(t *testing.T) string {
+func repositoryRoot(t *testing.T) string {
 	t.Helper()
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
-		t.Fatal("locate website workflow tests")
+		t.Fatal("locate workflow tests")
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
 }
 
 func readWebsiteWorkflow(t *testing.T) websiteWorkflow {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(websiteRoot(t), ".github/workflows/website.yaml"))
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(t), ".github/workflows/website.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestWebsiteRequiredCheckReportsAndFailsClosed(t *testing.T) {
 }
 
 func TestWebsiteBuildOnlyExportsAfterQualification(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(websiteRoot(t), "website/scripts/build.sh"))
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(t), "website/scripts/build.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestWebsiteDeployIsOneDirectRsyncAndCleansCredentials(t *testing.T) {
 			if scenario.missingKey != "" {
 				key = ""
 			}
-			cmd := exec.Command("sh", filepath.Join(websiteRoot(t), "website/scripts/deploy.sh"), "static-output/")
+			cmd := exec.Command("sh", filepath.Join(repositoryRoot(t), "website/scripts/deploy.sh"), "static-output/")
 			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "RUNNER_TEMP="+dir, "WEBSITE_SSH_HOST=example.invalid", "WEBSITE_SSH_USER=website-deploy", "WEBSITE_SSH_PORT="+scenario.port, "WEBSITE_SSH_KEY="+key, "WEBSITE_SSH_KNOWN_HOSTS=fixture-known-host", "WEBSITE_TEST_BINARY="+binary, "WEBSITE_TEST_ARGS="+filepath.Join(dir, "arguments"), "WEBSITE_TEST_FAIL="+scenario.fail, "WEBSITE_RSYNC_HELPER=1")
 			cmd.Env = append(cmd.Env, "WEBSITE_DEPLOY_PATH="+scenario.legacyPath)
 			output, err := cmd.CombinedOutput()

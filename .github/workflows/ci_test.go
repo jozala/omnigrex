@@ -6,7 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,11 +32,7 @@ type ciStep struct {
 
 func readCIJobs(t *testing.T) map[string]ciJob {
 	t.Helper()
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate CI workflow test")
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(source), "ci.yaml"))
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(t), ".github/workflows/ci.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,18 +66,26 @@ func ciNeeds(t *testing.T, job ciJob) []string {
 
 func TestCIQualificationDependencies(t *testing.T) {
 	jobs := readCIJobs(t)
+	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {
+		t.Errorf("change detection must run on every CI event, got needs %v, if %q", ciNeeds(t, job), job.If)
+	}
 	qualifications := []string{"docker-check", "development-qualification", "microsandbox"}
 	for _, name := range qualifications {
 		job, ok := jobs[name]
 		if !ok {
 			t.Fatalf("missing qualification %s", name)
 		}
-		if needs := ciNeeds(t, job); len(needs) != 0 || job.If != "" {
-			t.Errorf("%s must run independently on every CI event, got needs %v, if %q", name, needs, job.If)
+		if needs := ciNeeds(t, job); !reflect.DeepEqual(needs, []string{"changes"}) || job.If != "needs.changes.outputs.code_qualification == 'required'" {
+			t.Errorf("%s must run independently whenever code qualification is required, got needs %v, if %q", name, needs, job.If)
 		}
 	}
-	if got := ciNeeds(t, jobs["check"]); !reflect.DeepEqual(got, qualifications) {
-		t.Errorf("stable required check must gate all qualifications, got %v", got)
+	nonCode := jobs["non-code-qualification"]
+	if needs := ciNeeds(t, nonCode); !reflect.DeepEqual(needs, []string{"changes"}) || nonCode.If != "needs.changes.outputs.code_qualification == 'not-required'" {
+		t.Errorf("non-code qualification must replace code qualification only when it is not required, got needs %v, if %q", needs, nonCode.If)
+	}
+	want := append([]string{"changes"}, append(qualifications, "non-code-qualification")...)
+	if got := ciNeeds(t, jobs["check"]); !reflect.DeepEqual(got, want) {
+		t.Errorf("stable required check must gate change detection and every qualification, got %v", got)
 	}
 	if got := jobs["check"].If; got != "always()" {
 		t.Errorf("aggregate must run even when a qualification fails or is skipped, got %q", got)
@@ -93,41 +98,289 @@ func TestCIQualificationDependencies(t *testing.T) {
 	}
 }
 
+func TestCINonCodeQualificationRunsExistingTests(t *testing.T) {
+	var commands []string
+	for _, step := range readCIJobs(t)["non-code-qualification"].Steps {
+		if step.Run != "" {
+			commands = append(commands, step.Run)
+		}
+	}
+	want := []string{
+		"go test -count=1 ./...",
+		"sh scripts/test-documentation-context.sh",
+		"go test -race -count=1 ./.github/workflows",
+		"go test -tags=integration -count=1 ./internal/deployment -run '^(TestPiOperatorExamplesPreserveComposeSelection|TestQualificationContextKeepsWebsiteFixtures)$'",
+	}
+	if !reflect.DeepEqual(commands, want) {
+		t.Fatalf("non-code qualification commands = %q, want %q", commands, want)
+	}
+	// go test passes when -run matches nothing, so a renamed test would silently stop running.
+	pattern := regexp.MustCompile(`-run '\^\(([^)]*)\)\$'`).FindStringSubmatch(commands[3])
+	if pattern == nil {
+		t.Fatal("missing named integration tests")
+	}
+	sources, err := filepath.Glob(filepath.Join(repositoryRoot(t), "internal/deployment/*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code strings.Builder
+	for _, source := range sources {
+		data, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code.Write(data)
+	}
+	for _, name := range strings.Split(pattern[1], "|") {
+		if !strings.Contains(code.String(), "func "+name+"(t *testing.T)") {
+			t.Errorf("non-code qualification names missing test %s", name)
+		}
+	}
+}
+
+// cartesianProduct returns every combination that takes one value from each dimension, in order.
+func cartesianProduct(dimensions ...[]string) [][]string {
+	combinations := [][]string{{}}
+	for _, values := range dimensions {
+		var next [][]string
+		for _, prefix := range combinations {
+			for _, value := range values {
+				next = append(next, append(slices.Clone(prefix), value))
+			}
+		}
+		combinations = next
+	}
+	return combinations
+}
+
 func TestCIAggregateFailsClosed(t *testing.T) {
 	job := readCIJobs(t)["check"]
 	if len(job.Steps) != 1 || job.Steps[0].Run == "" {
 		t.Fatal("expected one executable aggregate step")
 	}
 	step := job.Steps[0]
-	// Execute the actual shell against every Actions prerequisite outcome.
+	// Each case gives one value per expression, in this order.
+	expressions := []string{
+		"${{ github.event_name }}",
+		"${{ needs.changes.result }}",
+		"${{ needs.changes.outputs.code_qualification }}",
+		"${{ needs.docker-check.result }}",
+		"${{ needs.development-qualification.result }}",
+		"${{ needs.microsandbox.result }}",
+		"${{ needs.non-code-qualification.result }}",
+	}
+	position := map[string]int{}
+	for index, expression := range expressions {
+		position[expression] = index
+	}
 	// Resolve the workflow's env expressions so a wrong needs reference fails too.
-	results := []string{"success", "failure", "cancelled", "skipped", ""}
-	for _, docker := range results {
-		for _, development := range results {
-			for _, microsandbox := range results {
-				t.Run(fmt.Sprintf("docker=%s/development=%s/microsandbox=%s", docker, development, microsandbox), func(t *testing.T) {
-					values := map[string]string{
-						"${{ needs.docker-check.result }}":              docker,
-						"${{ needs.development-qualification.result }}": development,
-						"${{ needs.microsandbox.result }}":              microsandbox,
-					}
-					cmd := exec.Command("sh", "-ec", step.Run)
-					cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-					for name, expression := range step.Env {
-						value, ok := values[expression]
-						if !ok {
-							t.Fatalf("unexpected aggregate expression %q", expression)
-						}
-						cmd.Env = append(cmd.Env, name+"="+value)
-					}
-					output, err := cmd.CombinedOutput()
-					wantSuccess := docker == "success" && development == "success" && microsandbox == "success"
-					if (err == nil) != wantSuccess {
-						t.Fatalf("success = %t, want %t: %s (%v)", err == nil, wantSuccess, output, err)
-					}
-				})
-			}
+	for name, expression := range step.Env {
+		if _, ok := position[expression]; !ok {
+			t.Fatalf("unexpected aggregate expression %q in %s", expression, name)
 		}
+	}
+	results := []string{"success", "failure", "cancelled", "skipped", ""}
+	jobResults := cartesianProduct(results, results, results, results)
+	for _, outer := range cartesianProduct([]string{"pull_request", "push"}, results, []string{"required", "not-required", ""}) {
+		event, changes, code := outer[0], outer[1], outer[2]
+		t.Run(fmt.Sprintf("event=%s/changes=%s/code_qualification=%s", event, changes, code), func(t *testing.T) {
+			t.Parallel()
+			// Execute the actual shell for every job outcome, each in its own subshell of one process,
+			// because thousands of separate processes make the suite slow.
+			var script strings.Builder
+			script.WriteString("aggregate() { (\nset -e\n" + step.Run + "\n) }\n")
+			for _, jobs := range jobResults {
+				values := append(slices.Clone(outer), jobs...)
+				for name, expression := range step.Env {
+					fmt.Fprintf(&script, "%s='%s'\n", name, values[position[expression]])
+				}
+				script.WriteString("aggregate >/dev/null 2>&1; echo $?\n")
+			}
+			cmd := exec.Command("sh")
+			cmd.Stdin = strings.NewReader(script.String())
+			output, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			exits := strings.Fields(string(output))
+			if len(exits) != len(jobResults) {
+				t.Fatalf("got %d aggregate results, want %d", len(exits), len(jobResults))
+			}
+			for index, jobs := range jobResults {
+				docker, development, microsandbox, nonCode := jobs[0], jobs[1], jobs[2], jobs[3]
+				full := code == "required" && docker == "success" && development == "success" && microsandbox == "success" && nonCode == "skipped"
+				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && development == "skipped" && microsandbox == "skipped"
+				wantSuccess := changes == "success" && (full || light)
+				if (exits[index] == "0") != wantSuccess {
+					t.Errorf("docker=%q development=%q microsandbox=%q non-code=%q: exit %s, want success %t", docker, development, microsandbox, nonCode, exits[index], wantSuccess)
+				}
+			}
+		})
+	}
+}
+
+func TestCIDocumentationContextChecksLinksInTheQualificationContext(t *testing.T) {
+	root := repositoryRoot(t)
+	dockerfile, err := os.ReadFile(filepath.Join(root, "agent/environments/omnigrex/Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	qualificationGo := regexp.MustCompile(`(?m)^FROM (golang:\S+) AS qualification-go$`).FindSubmatch(dockerfile)
+	if qualificationGo == nil {
+		t.Fatal("missing the qualification-go stage")
+	}
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fail=%t", fail), func(t *testing.T) {
+			dir := t.TempDir()
+			stub := "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$STUB_DIR/arguments\"\ncat > \"$STUB_DIR/dockerfile\"\ntest -z \"$STUB_FAIL\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(stub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			failure := ""
+			if fail {
+				failure = "1"
+			}
+			cmd := exec.Command("sh", "scripts/test-documentation-context.sh")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir, "STUB_FAIL="+failure)
+			output, err := cmd.CombinedOutput()
+			if (err == nil) == fail {
+				t.Fatalf("build failure propagation: %v\n%s", err, output)
+			}
+			arguments, err := os.ReadFile(filepath.Join(dir, "arguments"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(arguments)); got != "build --file - --build-context development-docs=./docs --progress plain ." {
+				t.Errorf("docker arguments = %q, want the repository context with docs/ added back", got)
+			}
+			generated, err := os.ReadFile(filepath.Join(dir, "dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "FROM " + string(qualificationGo[1]) + "\nWORKDIR /workspace\nCOPY . .\nCOPY --from=development-docs / docs/\nRUN go test -count=1 ./internal/documentation\n"
+			if string(generated) != want {
+				t.Errorf("generated Dockerfile = %q, want %q", generated, want)
+			}
+		})
+	}
+}
+
+// Website sources skip code qualification only because the Website workflow qualifies them.
+func TestCIWebsitePathsStayQualifiedByTheWebsiteWorkflow(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(t), "website/scripts/changes.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, covered := range []string{"file.startsWith('website/')"} {
+		if !strings.Contains(string(data), covered) {
+			t.Errorf("the Website workflow no longer builds on %s, which scripts/ci-changes.sh treats as non-code", covered)
+		}
+	}
+}
+
+func TestCIChangesSkipsCodeQualificationOnlyForDocumentationAndWebsitePullRequests(t *testing.T) {
+	git := func(t *testing.T, dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=CI", "GIT_AUTHOR_EMAIL=ci@example.invalid", "GIT_COMMITTER_NAME=CI", "GIT_COMMITTER_EMAIL=ci@example.invalid")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	write := func(t *testing.T, dir, name, content string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := []string{"README.md", "THIRD_PARTY_NOTICES.md", "docs/guide.md", "internal/code.go", "internal/agentinstructions/ci.md"}
+	for _, tc := range []struct {
+		name    string
+		event   string
+		changed []string
+		rename  [2]string
+		merge   bool
+		want    string
+		fail    bool
+	}{
+		{name: "documentation Pull Request", event: "pull_request", changed: []string{"README.md", "CONTEXT.md", "docs/guide.md", "docs/plans/milestone-1.md", "docs/images/flow.png", "docs/diagram.svg"}, merge: true, want: "not-required"},
+		{name: "website Pull Request", event: "pull_request", changed: []string{"website/src/pages/index.astro", "website/package.json", "website/README.md", "website/scripts/deploy.sh"}, merge: true, want: "not-required"},
+		{name: "documentation and website Pull Request", event: "pull_request", changed: []string{"docs/guide.md", "website/src/styles/site.css"}, merge: true, want: "not-required"},
+		{name: "code Pull Request", event: "pull_request", changed: []string{"docs/guide.md", "internal/code.go"}, merge: true, want: "required"},
+		{name: "website and code", event: "pull_request", changed: []string{"website/package.json", "internal/code.go"}, merge: true, want: "required"},
+		{name: "code under docs", event: "pull_request", changed: []string{"docs/tool.go"}, merge: true, want: "required"},
+		{name: "script under docs", event: "pull_request", changed: []string{"docs/setup.sh"}, merge: true, want: "required"},
+		{name: "Go under website", event: "pull_request", changed: []string{"website/tools/check.go"}, merge: true, want: "required"},
+		{name: "website change detector", event: "pull_request", changed: []string{"website/scripts/changes.mjs"}, merge: true, want: "required"},
+		{name: "website page mapping used by the detector", event: "pull_request", changed: []string{"website/scripts/publication.mjs"}, merge: true, want: "required"},
+		{name: "embedded Markdown", event: "pull_request", changed: []string{"internal/agentinstructions/ci.md"}, merge: true, want: "required"},
+		{name: "image license notice", event: "pull_request", changed: []string{"THIRD_PARTY_NOTICES.md"}, merge: true, want: "required"},
+		{name: "root configuration", event: "pull_request", changed: []string{"mise.toml"}, merge: true, want: "required"},
+		{name: "CI workflow", event: "pull_request", changed: []string{".github/workflows/ci.yaml"}, merge: true, want: "required"},
+		{name: "website workflow test", event: "pull_request", changed: []string{".github/workflows/website_test.go"}, merge: true, want: "required"},
+		{name: "website workflow", event: "pull_request", changed: []string{".github/workflows/website.yaml"}, merge: true, want: "required"},
+		{name: "code moved into docs", event: "pull_request", rename: [2]string{"internal/code.go", "docs/code.md"}, merge: true, want: "required"},
+		{name: "empty Pull Request", event: "pull_request", merge: true, want: "required"},
+		{name: "documentation push to main", event: "push", changed: []string{"docs/guide.md"}, want: "required"},
+		{name: "documentation dispatch", event: "workflow_dispatch", changed: []string{"docs/guide.md"}, want: "required"},
+		{name: "single commit instead of merge", event: "pull_request", changed: []string{"docs/guide.md"}, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			git(t, dir, "init", "--quiet", "--initial-branch=main")
+			for _, name := range base {
+				write(t, dir, name, "base\n")
+			}
+			git(t, dir, "add", ".")
+			git(t, dir, "commit", "--quiet", "--message=base")
+			if tc.merge {
+				git(t, dir, "checkout", "--quiet", "-b", "topic")
+			}
+			for _, name := range tc.changed {
+				write(t, dir, name, "changed\n")
+			}
+			if tc.rename[0] != "" {
+				git(t, dir, "mv", tc.rename[0], tc.rename[1])
+			}
+			git(t, dir, "add", ".")
+			git(t, dir, "commit", "--quiet", "--allow-empty", "--message=change")
+			if tc.merge {
+				// Move the base on, so the merge commit's first parent differs from the topic's fork point.
+				git(t, dir, "checkout", "--quiet", "main")
+				write(t, dir, "internal/base-moved.go", "base moved\n")
+				git(t, dir, "add", ".")
+				git(t, dir, "commit", "--quiet", "--message=base moved")
+				git(t, dir, "merge", "--quiet", "--no-ff", "--message=merge", "topic")
+			}
+			output := filepath.Join(t.TempDir(), "output")
+			cmd := exec.Command("sh", filepath.Join(repositoryRoot(t), "scripts/ci-changes.sh"))
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME="+tc.event, "GITHUB_OUTPUT="+output)
+			log, err := cmd.CombinedOutput()
+			if tc.fail {
+				if err == nil {
+					t.Fatalf("classified a checkout that is not a merge commit: %s", log)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("classify: %v\n%s", err, log)
+			}
+			got, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != "code_qualification="+tc.want+"\n" {
+				t.Fatalf("output = %q, want code_qualification=%s", got, tc.want)
+			}
+		})
 	}
 }
 

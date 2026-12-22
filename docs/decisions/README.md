@@ -42,7 +42,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0032: Own ChatGPT subscription credentials in the orchestrator](0032-own-chatgpt-subscription-credentials-in-the-orchestrator.md) | Accepted | 2026-10-20 |
 | [0033: Resolve orchestrator packages from signed distribution repositories](0033-resolve-orchestrator-packages-from-signed-alpine-repositories.md) | Accepted | 2026-10-20 |
 | [0034: Preserve Microsandbox failure evidence without changing cleanup policy](0034-microsandbox-diagnostics.md) | Accepted | 2026-10-20 |
-| [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted | 2026-10-21 |
+| [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted; amended by [0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) | 2026-10-21 |
 | [0037: Reuse PostgreSQL test processes while isolating databases](0037-reuse-postgres-processes-with-isolated-test-databases.md) | Accepted | 2026-10-21 |
 | [0038: Derive publication read targets without rebinding Turn authority](0038-derive-publication-read-targets-from-the-turn-ledger.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-24 |
 | [0039: Project Pi events at the owned RPC subscription](0039-project-pi-control-events.md) | Accepted | 2026-10-25 |
@@ -182,3 +182,5 @@ Do not copy an existing ADR into a second record.
 - [0103: Count the Dispatcher Role in a 2150-series target](0103-count-the-dispatcher-role-in-a-2150-series-target.md) - Accepted, 2026-12-21; amended the same day for the ceiling of 2129 series after `get_plan`, again when `list_work_items` takes the tool that ceiling reserved, so the current vocabulary reaches the ceiling and the next MCP tool needs a new budget, and for the ceiling of 2141 series after the `repository_publish` Stage's Handoff causes; amends the series target of 0062.
 
 - [0104: Log each failed telemetry export once](0104-log-each-failed-telemetry-export-once.md) - Accepted, 2026-12-22; amends 0046.
+
+- [0105: Skip code qualification for documentation and website Pull Requests](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) - Accepted, 2026-12-22; amends 0036.
