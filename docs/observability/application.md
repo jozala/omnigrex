@@ -494,6 +494,7 @@ Treat collection/export silence as unavailable coverage after allowing for the s
 No inactive environment is launched to collect temporary statistics, and no Session capability or immutable image/resource binding is changed to obtain coverage.
 Token/provider usage, first-token timing, VM-root `/var/tmp`, per-file measurement, and live deployment acceptance remain excluded.
 
-The current source candidate is Pi 1.10.0; production remains on the selected Pi 1.4.0 bundle until separate qualification and reviewed selection.
+The selected production bundle is Pi 1.10.0; retained Participants continue using their original exact images and resource inventories.
+Using the new selection requires coordinated provisioning of the new Pi and matching repository images, not merely an orchestrator restart.
 The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
 See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).

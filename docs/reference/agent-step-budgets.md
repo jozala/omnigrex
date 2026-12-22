@@ -39,7 +39,7 @@ Early conversational completion does not force a reserved budget-summary request
 The owned runner chains Pi's supported SDK hooks; it does not fork the loop or introduce a runtime service.
 At the final response boundary it ends the inner loop and synchronously requests public Session abort without awaiting idle inside the callback.
 This also stops queued-message and pre-settlement outer continuations.
-Pi 1.4.0 native compaction maintenance is not a conversational iteration and never resets or replenishes the allowance.
+Pi native compaction maintenance is not a conversational iteration and never resets or replenishes the allowance.
 Pre-prompt compaction, between-request threshold compaction, and overflow compact-and-retry share the admitted prompt's counter; the retried conversational request consumes the next iteration.
 See [native compaction](../operators/context-compaction.md) for its separate provider cost, cancellation, and failure behavior.
 Queued continuation input left by this stop is cleared rather than executed against another Turn's allowance.
@@ -113,6 +113,7 @@ The existing `TestPiControlledWorkflow` CI selection also includes bounded step-
 Run local Docker gates; executable Microsandbox qualification belongs to the PR's Linux/KVM CI job, not nested virtualization inside an Agent Turn.
 Passing local Docker tests alone does not prove native startup, packaging, transport, cancellation, or lifecycle compatibility.
 
-The current source candidate is Pi 1.10.0; production remains on the selected Pi 1.4.0 bundle until separate qualification and reviewed selection.
+The selected production bundle is Pi 1.10.0; retained Participants continue using their original exact images and resource inventories.
+Using the new selection requires coordinated provisioning of the new Pi and matching repository images, not merely an orchestrator restart.
 The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
 See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).

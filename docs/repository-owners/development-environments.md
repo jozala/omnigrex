@@ -25,7 +25,8 @@ docker image inspect registry.example/team/development:qualified --format '{{ind
 This build example runs from an Omnigrex source checkout or a build context containing the example Dockerfile.
 Replace placeholders with actual approved digests and package versions.
 Use a controlled package mirror/snapshot when reproducible rebuilding is required.
-Source builds currently target Pi 1.10.0; production selection remains Pi 1.4.0 pending the separately reviewed qualification/selection change (see [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection)).
+Production selects the qualified Pi 1.10.0 bundle (see [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection)).
+To use it, operators must provision that exact Pi image and repository owners must qualify and promote matching derived images through the coordinated upgrade procedure; old pins do not acquire the new resources automatically.
 Preserve Node 24.14.1, the selected Pi bundle and its locked package/resource inventory, the owned runner/extensions/bootstrap, mise, Git/shell/search resources, and UID/GID 10001.
 Labels or image ancestry do not replace executable/resource qualification.
 Install extra tools in `/usr/local/bin` or activate them through working-revision mise configuration.

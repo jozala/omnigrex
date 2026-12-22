@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -781,5 +782,61 @@ func TestLaterQualificationBindsExactCandidateNotBuildCommitOrSelection(t *testi
 	build.Images["pi"] = wrong.Image
 	if err := bundleQualification(t.Context(), bundleAPI(t, selected, jobs), build); err == nil || !strings.Contains(err.Error(), "different Pi image") {
 		t.Fatalf("C's R1 smokes authorized R2: %v", err)
+	}
+}
+
+// Offline regression using the receipt bytes supplied by the maintainer in #319
+// A1. The API transport is a fixture, not a live release-readiness attestation.
+// Live CI must still retrieve both unexpired artifacts after the selection merges.
+func TestPi110SelectionMatchesMaintainerReceipts(t *testing.T) {
+	data, err := os.ReadFile("../../agent/pi/testdata/pi-1.10.0-candidate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "8e673fe01fe52b103c1a458d88c17c338a820216a99dab753a91688977045e59" {
+		t.Fatal("captured receipt bytes changed")
+	}
+	candidate, err := piresources.ParseCandidate(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := piresources.SelectedBundle("linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(bundle.Candidate(), candidate) {
+		t.Fatal("selection differs from the captured build and both backend receipts")
+	}
+	want := piresources.BundleQualification{Commit: "01d370b6e2f92d2490e9e712b9541e6fdc53095f", Suite: "pi-bundle/v1", RunID: 51033002263, Attempt: 1, DockerJobID: 157561698521, MicrosandboxJobID: 157561698578}
+	if bundle.Version != 2 || bundle.Qualification != want {
+		t.Fatalf("selection changed qualification provenance: %+v", bundle.Qualification)
+	}
+	var zipped bytes.Buffer
+	z := zip.NewWriter(&zipped)
+	w, err := z.Create("candidate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Use the production release-readiness verifier with an offline API fixture;
+	// override its synthetic receipt body with the independently captured bytes.
+	base := bundleAPI(t, bundle, fixtureBundleJobs(bundle))
+	api := apiFunc(func(ctx context.Context, method, path string, body any) ([]byte, error) {
+		if strings.Contains(path, "actions/artifacts/987/zip") || strings.Contains(path, "actions/artifacts/988/zip") {
+			return zipped.Bytes(), nil
+		}
+		return base.call(ctx, method, path, body)
+	})
+	build := fixtureBuild()
+	build.SchemaVersion = 2
+	build.PiBundle = &bundle
+	build.Images["pi"] = bundle.Image
+	if err := bundleQualification(t.Context(), api, build); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -171,3 +171,76 @@ func TestCandidateCaptureUsesPublishedDigestAndCompleteSourceInventory(t *testin
 		}
 	}
 }
+
+func TestUpgradeSourceRemainsExplicitAfterSelection(t *testing.T) {
+	bundle, err := piresources.SelectedBundle("linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs("../test-pi-upgrade.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"selected", "candidate"} {
+		t.Run(source, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, data string) {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("go", "#!/bin/sh\nset -eu\ntest \"$*\" = 'run ./scripts/pi-bundle image'\nprintf '%s\\n' \"$SELECTED\"\n")
+			write("docker", `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$EVENTS"
+case "$1" in
+ run)
+  case "$*" in
+   *package.json*)
+    case "$*" in
+     *pi-upgrade-source:1.4.0*) echo 1.4.0 ;;
+     *) echo 1.10.0 ;;
+    esac ;;
+   *stat*) echo 0 ;;
+  esac ;;
+ image)
+  case "$*" in
+   *RootFS.Layers*) echo '[]' ;;
+   *Architecture*) echo amd64 ;;
+   *) echo sha256:fixture ;;
+  esac ;;
+ inspect) echo 0 ;;
+ build|pull|tag|volume|create|start|rm) ;;
+ *) exit 2 ;;
+esac
+`)
+			command := exec.Command("/bin/sh", script)
+			command.Dir = dir
+			// No ambient source/target, contract, version, archive or artifact overrides.
+			command.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir, "SELECTED=" + bundle.Image, "EVENTS=" + filepath.Join(dir, "events"), "OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE=" + source, "OMNIGREX_PI_UPGRADE_MODE=bundle"}
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("upgrade script: %v: %s", err, output)
+			}
+			events, err := os.ReadFile(filepath.Join(dir, "events"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantSource, wantVersion, selected := bundle.Image, "1.10.0", "1"
+			if source == "candidate" {
+				wantSource, wantVersion, selected = "omnigrex/pi-upgrade-source:1.4.0", "1.4.0", "0"
+			}
+			for _, want := range []string{"--entrypoint node " + wantSource + " -p", "OMNIGREX_PI_UPGRADE_SELECTED_SOURCE=" + selected, "OMNIGREX_PI_UPGRADE_SOURCE_VERSION=" + wantVersion, "OMNIGREX_PI_UPGRADE_TARGET_VERSION=1.10.0", "OMNIGREX_PI_UPGRADE_MODE=bundle"} {
+				if !strings.Contains(string(events), want) {
+					t.Fatalf("missing %q in script operations:\n%s", want, events)
+				}
+			}
+			if source == "selected" {
+				if !strings.Contains(string(events), "pull --platform linux/amd64 "+bundle.Image) || strings.Contains(string(events), "--target upgrade-source") {
+					t.Fatalf("selected source was rebuilt or not pulled: %s", events)
+				}
+			} else if !strings.Contains(string(events), "--target upgrade-source --tag omnigrex/pi-upgrade-source:1.4.0") || strings.Contains(string(events), bundle.Image) {
+				t.Fatalf("explicit historical fixture followed production selection: %s", events)
+			}
+		})
+	}
+}

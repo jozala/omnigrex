@@ -60,6 +60,14 @@ Check the Release notes for a Role Policy change.
 
 ## Runtime Profile image change
 
+### Pi 1.10.0 selection
+
+This revision selects the qualified Pi 1.10.0 bundle instead of Pi 1.4.0; it is not an orchestrator-only upgrade.
+Before using it, require normal main-push product packaging, release-readiness receipt validation, and both Docker/Microsandbox deployment smokes for the exact published orchestrator/selected-Pi pair.
+The [selection evidence](../contributors/pi-1.10.0-selection.md) records pre-merge qualification, not completion of those post-merge gates or any installation rollout.
+Provision the selected exact Pi digest and qualify/provision matching repository development images, then follow the coordinated cutover below.
+Retained Participants must keep their original images and full ledger contracts available, including Pi 1.4.0; do not rebuild them from this checkout or replace their inventories with the new selection.
+
 ### Normal rollout without Session migration
 
 Establishing the initial explicit baseline is itself a coordinated cutover if existing repository images contain a different formerly checkout-selected runner.
