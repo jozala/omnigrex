@@ -1,0 +1,23 @@
+# Dependabot raises security updates only here; version updates stay off
+# (open-pull-requests-limit: 0).
+version: 2
+updates:
+  # Pi upgrades are deliberate: the selected version is asserted by the Pi
+  # images and Compose files, and each upgrade goes through Pi qualification.
+  - package-ecosystem: npm
+    directory: /agent/pi
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "@earendil-works/pi-coding-agent"
+
+  # Frozen historical Pi dependency graph. Its lockfile is digest-pinned by
+  # TestPiUpgradePreservesFormerLockedGraph, so nothing here may be bumped.
+  - package-ecosystem: npm
+    directory: /agent/pi/upgrade-source
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
