@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Agent policy](agent-policy.md)
 
-Compaction-enabled Pi runtime images use Pi 1.4.0's native automatic context compaction and bounded overflow recovery.
+The selected Pi 1.10.0 bundle uses native automatic context compaction and bounded overflow recovery; historical Pi 1.4.0 images retain their qualified behavior.
 Pi estimates context, generates a checkpoint summary, and projects that summary plus retained recent messages into subsequent model requests.
 Successful recovery continues the authorized assignment without a new Session, a workspace reset, or human permission.
 Compaction is maintenance within the same Agent Turn, not a completion receipt or a new retry allowance.
@@ -10,7 +10,7 @@ Ordinary automatic provider retries remain disabled; compaction does not change 
 
 ## Thresholds and capacity
 
-The controlled in-memory settings enable compaction without overriding Pi's defaults: 16,384 reserved tokens and 20,000 recent tokens to retain in Pi 1.4.0.
+The controlled in-memory settings enable compaction without overriding Pi's defaults: 16,384 reserved tokens and 20,000 recent tokens to retain in the qualified Pi 1.10.0 bundle.
 Pi decides when to compact using these settings and the selected model's pinned catalog capacity metadata.
 Repository settings cannot supply thresholds, capacity overrides, extensions, or replacement summary logic.
 There is no new deployment setting or recovery-budget knob.
@@ -44,14 +44,15 @@ Historical Human Handoffs, including #116, have not been established as context-
 
 ## Runtime-image compatibility
 
-Use a qualified image containing both Pi 1.4.0 and the compaction-enabled owned runner/resources.
+Use the selected qualified Pi 1.10.0 image with its complete owned runner/resource inventory for fresh Participants.
 Pi 1.4.0 fixes cancellation during pre-prompt compaction; the integration must not be transplanted onto the older 1.0.4 runtime.
 New resource hashes are included through the existing owned-resource inventory and image qualification mechanisms.
-Newly qualified images also include a deployment-owned compatibility hook for Pi 1.4.0's same-millisecond compaction/retry timestamp collision; it does not add another recovery attempt or change settlement policy.
+The selected bundle retains the deployment-owned compatibility hook introduced for Pi 1.4.0's same-millisecond compaction/retry timestamp collision; it does not add another recovery attempt or change settlement policy.
 Existing Participants keep their exact pinned runtime images and do not automatically acquire this capability when the orchestrator is upgraded.
 Do not rebind existing Participants or migrate historical failed Sessions as an upgrade shortcut.
 Follow [upgrades](upgrades.md) and select only images with passing [both-backend qualification](../contributors/runtime-qualification.md).
 
-The current source candidate is Pi 1.10.0; production remains on the selected Pi 1.4.0 bundle until separate qualification and reviewed selection.
+The selected production bundle is Pi 1.10.0; retained Participants continue using their original exact images and resource inventories.
+Using the new selection requires coordinated provisioning of the new Pi and matching repository images, not merely an orchestrator restart.
 The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
 See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).

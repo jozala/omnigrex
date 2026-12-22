@@ -48,8 +48,8 @@ services:
         test "$$(id -u)" = 10001
         test "$$(id -g)" = 10001
         test "$$(node --version)" = v24.14.1
-        # Selected production baseline, not the unselected 1.10.0 source candidate.
-        test "$$(node -p 'JSON.parse(require("fs").readFileSync("/opt/omnigrex/pi/node_modules/@earendil-works/pi-coding-agent/package.json")).version')" = 1.4.0
+        # Match the reviewed production Pi 1.10.0 bundle selection.
+        test "$$(node -p 'JSON.parse(require("fs").readFileSync("/opt/omnigrex/pi/node_modules/@earendil-works/pi-coding-agent/package.json")).version')" = 1.10.0
         mise --version
         git --version
         for path in /workspace /state /home/omnigrex/.local/share/mise; do

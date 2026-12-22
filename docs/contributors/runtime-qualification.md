@@ -192,11 +192,13 @@ See [Agent Turn evidence](../plans/2026-10-09-complete-pi-agent-turns.md) and [r
 ## Source upgrade and production selection
 
 The checkout builds the Pi 1.10.0 candidate (`omnigrex/pi:1.10.0`) with Node 24.14.1.
-Production still selects the immutable Pi 1.4.0 bundle in `agent/pi/selected-bundle.json`.
-[Issue #301](https://github.com/jozala/omnigrex/issues/301) delivers source and regressions only; its follow-up **Qualify and select the Pi 1.10.0 production bundle** must build on main, qualify the exact candidate on both backends, and propose the reviewed selection update under [decision 0064](../decisions/0064-select-production-pi-bundle-explicitly.md).
-Merging source does not complete production adoption.
-Ordinary deployment/Workflow gates continue using the selected historical image and inventory; candidate gates explicitly build checkout resources.
-Operator provisioning is separate: follow [upgrades](../operators/upgrades.md).
+Production selects the exact qualified Pi 1.10.0 digest and captured inventory in `agent/pi/selected-bundle.json`.
+[Issue #301](https://github.com/jozala/omnigrex/issues/301) delivered source and regressions through #306; [Issue #319](https://github.com/jozala/omnigrex/issues/319) owns the separate production-selection change under [decision 0064](../decisions/0064-select-production-pi-bundle-explicitly.md).
+See the [selection evidence and remaining release gates](pi-1.10.0-selection.md) for the actual build, both backend receipts, and the distinction between pre-merge qualification and post-merge publication.
+Neither source merge nor candidate qualification alone completes production adoption.
+Ordinary deployment/Workflow gates use the selected exact image and inventory; candidate gates explicitly build checkout resources.
+Operators must provision the new Pi and matching repository images through the coordinated [upgrade procedure](../operators/upgrades.md#runtime-profile-image-change) before using this selection.
+Retain protected historical images and exact ledger contracts; this does not authorize Session migration or Participant rebinding.
 
 ## Pi upgrade and state recovery qualification
 
