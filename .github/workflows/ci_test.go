@@ -64,6 +64,52 @@ func ciNeeds(t *testing.T, job ciJob) []string {
 	}
 }
 
+// afterNeedsSucceed is the condition of a job downstream of a conditional job.
+// GitHub's implicit success() skips a job when any ancestor was skipped, even if its own needs succeeded, so such a job states its own status check.
+func afterNeedsSucceed(needs []string, condition string) string {
+	return "${{ " + needsSucceed(needs) + " && " + condition + " }}"
+}
+
+func needsSucceed(needs []string) string {
+	checks := []string{"!cancelled()"}
+	for _, need := range needs {
+		checks = append(checks, "needs."+need+".result == 'success'")
+	}
+	return strings.Join(checks, " && ")
+}
+
+func TestCIJobsDownstreamOfConditionalJobsRequireTheirNeedsExplicitly(t *testing.T) {
+	jobs := readCIJobs(t)
+	var conditionalAncestor func(name string, seen map[string]bool) bool
+	conditionalAncestor = func(name string, seen map[string]bool) bool {
+		for _, need := range ciNeeds(t, jobs[name]) {
+			if seen[need] {
+				continue
+			}
+			seen[need] = true
+			if jobs[need].If != "" || conditionalAncestor(need, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	checked := 0
+	for name, job := range jobs {
+		// The aggregate runs always() and checks every qualification result itself (TestCIAggregateFailsClosed).
+		if name == "check" || !conditionalAncestor(name, map[string]bool{}) {
+			continue
+		}
+		checked++
+		prefix := "${{ " + needsSucceed(ciNeeds(t, job)) + " && "
+		if !strings.HasPrefix(job.If, prefix) || !strings.HasSuffix(job.If, " }}") {
+			t.Errorf("%s follows a conditional job, so its condition must start with %q, got %q", name, prefix, job.If)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected jobs downstream of conditional qualifications")
+	}
+}
+
 func TestCIQualificationDependencies(t *testing.T) {
 	jobs := readCIJobs(t)
 	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {
@@ -93,7 +139,7 @@ func TestCIQualificationDependencies(t *testing.T) {
 	if got := ciNeeds(t, jobs["publish"]); !reflect.DeepEqual(got, []string{"check"}) {
 		t.Errorf("publication must require the aggregate, got %v", got)
 	}
-	if got := jobs["publish"].If; got != "github.event_name == 'push' && github.ref == 'refs/heads/main'" {
+	if got := jobs["publish"].If; got != afterNeedsSucceed([]string{"check"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
 		t.Errorf("publication must remain main-push-only, got %q", got)
 	}
 }
@@ -516,7 +562,7 @@ func TestPreAdoptionQualificationCannotPublishOrOverrideProduction(t *testing.T)
 	jobs := readCIJobs(t)
 	for _, backend := range []string{"docker", "microsandbox"} {
 		j := jobs["qualify-pi-bundle-"+backend]
-		if j.If != "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'qualify-candidate'" || !reflect.DeepEqual(ciNeeds(t, j), []string{"validate-pi-dispatch"}) {
+		if j.If != afterNeedsSucceed([]string{"validate-pi-dispatch"}, "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'qualify-candidate'") || !reflect.DeepEqual(ciNeeds(t, j), []string{"validate-pi-dispatch"}) {
 			t.Fatal("qualification must be explicit, main-source-only and independent of publication")
 		}
 		tested, receipt := false, false
@@ -551,7 +597,7 @@ func TestPublicationCapturesCandidateOriginWithoutChangingProductSelection(t *te
 		}
 	}
 	job := jobs["build-pi-candidate"]
-	if !reflect.DeepEqual(ciNeeds(t, job), []string{"validate-pi-dispatch", "check"}) || job.If != "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'build-candidate'" {
+	if !reflect.DeepEqual(ciNeeds(t, job), []string{"validate-pi-dispatch", "check"}) || job.If != afterNeedsSucceed([]string{"validate-pi-dispatch", "check"}, "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'build-candidate'") {
 		t.Fatal("candidate publication must be explicit, validated and qualified on trusted main")
 	}
 	for _, step := range job.Steps {
