@@ -25,7 +25,24 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code_qualification: ${{ steps.paths.outputs.code_qualification }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify changed paths
+        id: paths
+        run: sh scripts/ci-changes.sh
+
   docker-check:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -115,6 +132,8 @@ jobs:
           retention-days: 7
 
   development-qualification:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -130,6 +149,8 @@ jobs:
           sh scripts/test-development-image-unit.sh
 
   microsandbox:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -154,21 +175,72 @@ jobs:
           mise install
           mise run test-microsandbox
 
-  # Keep the existing required check context while all three qualifications run independently.
+  # A Pull Request that changes only documentation or website sources cannot change the product's code, images, or deployment files.
+  # Website deployment files such as website/scripts/deploy.sh are qualified by the Website workflow.
+  # These tests read docs/ or website/; the Website workflow builds, tests, and deploys the website sources themselves.
+  non-code-qualification:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'not-required'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run unit tests, including documentation links
+        run: go test -count=1 ./...
+
+      - name: Check documentation links in the qualification build context
+        run: sh scripts/test-documentation-context.sh
+
+      - name: Test CI and website workflow contracts
+        run: go test -race -count=1 ./.github/workflows
+
+      - name: Check documented Compose examples and website fixtures
+        run: go test -tags=integration -count=1 ./internal/deployment -run '^(TestPiOperatorExamplesPreserveComposeSelection|TestQualificationContextKeepsWebsiteFixtures)$'
+
+  # Keep the existing required check context while the qualifications run independently.
   check:
     if: always()
-    needs: [docker-check, development-qualification, microsandbox]
+    needs: [changes, docker-check, development-qualification, microsandbox, non-code-qualification]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every qualification to pass
+      - name: Require every applicable qualification to pass
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          CODE_QUALIFICATION: ${{ needs.changes.outputs.code_qualification }}
           DOCKER_CHECK: ${{ needs.docker-check.result }}
           DEVELOPMENT_QUALIFICATION: ${{ needs.development-qualification.result }}
           MICROSANDBOX: ${{ needs.microsandbox.result }}
+          NON_CODE_QUALIFICATION: ${{ needs.non-code-qualification.result }}
         run: |
-          test "$DOCKER_CHECK" = success
-          test "$DEVELOPMENT_QUALIFICATION" = success
-          test "$MICROSANDBOX" = success
+          test "$CHANGES" = success
+          case "$CODE_QUALIFICATION" in
+            required)
+              test "$DOCKER_CHECK" = success
+              test "$DEVELOPMENT_QUALIFICATION" = success
+              test "$MICROSANDBOX" = success
+              test "$NON_CODE_QUALIFICATION" = skipped
+              ;;
+            not-required)
+              # Only Pull Requests may skip code qualification; publication always follows it.
+              test "$EVENT_NAME" = pull_request
+              test "$NON_CODE_QUALIFICATION" = success
+              test "$DOCKER_CHECK" = skipped
+              test "$DEVELOPMENT_QUALIFICATION" = skipped
+              test "$MICROSANDBOX" = skipped
+              ;;
+            *) exit 1 ;;
+          esac
 
   publish:
     needs: check

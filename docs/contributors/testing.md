@@ -151,7 +151,11 @@ Never substitute real credentials into ordinary fixture gates.
 ## Release evidence
 
 CI runs `docker-check`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
-The stable `check` job succeeds only when all three pass, preserving the required branch-protection context and gating publication on every qualification.
+The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
+It succeeds only when all three pass, except as described next.
+A Pull Request that changes only documentation or website sources skips those three jobs; see [decision 0104](../decisions/0104-skip-code-qualification-for-documentation-and-website-pull-requests.md).
+Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
+A new integration test that reads `docs/` or `website/` must run in `non-code-qualification` or the Website workflow.
 The development job pulls the exact selected golden digest, verifies the cold/offline module source, and runs the real development-container unit suite with its resource limits.
 To check the dependency contract locally, run `mise exec -- go test -race ./.github/workflows`.
 CI runs these tests explicitly because `go test ./...` excludes hidden directories.
