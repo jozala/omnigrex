@@ -100,7 +100,7 @@ func TestAppCreatedTagsCannotTriggerReleaseOrCIBuildLoops(t *testing.T) {
 
 func TestDeploymentGuidanceFollowsReadiness(t *testing.T) {
 	job := readCIJobs(t)["release-candidate"]
-	if job.If != "github.event_name == 'push' && github.ref == 'refs/heads/main'" {
+	if job.If != afterNeedsSucceed([]string{"publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
 		t.Fatal("guidance must remain main-push only")
 	}
 	ready, download, render, upload := -1, -1, -1, -1

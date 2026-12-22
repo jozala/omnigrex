@@ -242,9 +242,11 @@ jobs:
             *) exit 1 ;;
           esac
 
+  # GitHub's implicit success() skips a job when any ancestor was skipped, even if its own needs succeeded.
+  # Qualifications are skipped by design, so every job downstream of a conditional job states !cancelled() and each need's result.
   publish:
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.check.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -287,7 +289,7 @@ jobs:
 
   deploy-smoke:
     needs: publish
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -323,7 +325,7 @@ jobs:
 
   deploy-smoke-microsandbox:
     needs: publish
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -365,7 +367,7 @@ jobs:
 
   development-smoke-microsandbox:
     needs: [publish, deploy-smoke, deploy-smoke-microsandbox]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.deploy-smoke.result == 'success' && needs.deploy-smoke-microsandbox.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     permissions:
@@ -405,7 +407,7 @@ jobs:
 
   release-candidate:
     needs: [publish, deploy-smoke, deploy-smoke-microsandbox, development-smoke-microsandbox]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.deploy-smoke.result == 'success' && needs.deploy-smoke-microsandbox.result == 'success' && needs.development-smoke-microsandbox.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -465,7 +467,7 @@ jobs:
 
   build-pi-candidate:
     needs: [validate-pi-dispatch, check]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'build-candidate'
+    if: ${{ !cancelled() && needs.validate-pi-dispatch.result == 'success' && needs.check.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'build-candidate' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -507,7 +509,7 @@ jobs:
 
   qualify-pi-bundle-docker:
     needs: validate-pi-dispatch
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'qualify-candidate'
+    if: ${{ !cancelled() && needs.validate-pi-dispatch.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'qualify-candidate' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -544,7 +546,7 @@ jobs:
 
   qualify-pi-bundle-microsandbox:
     needs: validate-pi-dispatch
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'qualify-candidate'
+    if: ${{ !cancelled() && needs.validate-pi-dispatch.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pi_mode == 'qualify-candidate' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
