@@ -15,12 +15,16 @@ import (
 
 // inspectError never calls Error, Is, or As: those methods can contain remote
 // text or arbitrary extraction code. Bound traversal also handles cyclic wraps.
+// Failures already logged at the exporter boundary are not visited again.
 func inspectError(err error, visit func(error) bool) {
 	pending := []error{err}
 	for budget := 0; len(pending) > 0 && budget < 32; budget++ {
 		e := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
 		if e == nil {
+			continue
+		}
+		if _, reported := e.(reportedError); reported {
 			continue
 		}
 		if visit(e) {
@@ -92,9 +96,9 @@ func diagnose(err error, signal, stage string) (d failureDiagnostic) {
 	return d
 }
 
-// v1.35.0 exposes PartialSuccess only from an internal package. Inspect only
-// the exact pinned SDK type, never similarly named user types or error text.
-// Missing/changed fields on upgrade safely degrade to unknown.
+// The OTLP/HTTP exporters expose PartialSuccess only from an internal package.
+// Inspect only that exact SDK type, never similarly named user types or error
+// text. Missing/changed fields on upgrade safely degrade to unknown.
 func partialSuccess(err error) (failureDiagnostic, bool) {
 	t := reflect.TypeOf(err)
 	if t == nil || t.Name() != "PartialSuccess" {
@@ -121,8 +125,69 @@ func partialSuccess(err error) (failureDiagnostic, bool) {
 	return failureDiagnostic{signal: signal, stage: "response", kind: "partial_success", rejected: &count}, true
 }
 
-func logTelemetryFailure(err error, signal, stage string) {
+// reportedError marks an export failure that the exporter boundary already
+// logged with its signal and stage. The SDK passes every error an exporter
+// returns on to the global error handler, and the metric reader also returns
+// its final export's error from shutdown, where the same failure would
+// otherwise be logged again.
+type reportedError struct{ error }
+
+func (e reportedError) Unwrap() error { return e.error }
+
+// reportExportFailure logs err once and returns it marked as logged.
+func reportExportFailure(err error, signal string) error {
 	if err == nil {
+		return nil
+	}
+	logTelemetryFailure(err, signal, "export")
+	return reportedError{err}
+}
+
+// reportedWalkBudget bounds the nodes allReported visits, so a cyclic wrap
+// ends. The SDK joins one error per failed export batch; a tree beyond the
+// budget counts as not reported and is logged again rather than dropped.
+const reportedWalkBudget = 1024
+
+// alreadyReported reports whether every failure in err was logged at the
+// exporter boundary. A broken error implementation counts as not reported.
+func alreadyReported(err error) (reported bool) {
+	defer func() {
+		if recover() != nil {
+			reported = false
+		}
+	}()
+	budget := reportedWalkBudget
+	return allReported(err, &budget)
+}
+
+func allReported(err error, budget *int) bool {
+	if *budget--; *budget < 0 {
+		return false
+	}
+	switch e := err.(type) {
+	case reportedError:
+		return true
+	case interface{ Unwrap() error }:
+		inner := e.Unwrap()
+		return inner != nil && allReported(inner, budget)
+	case interface{ Unwrap() []error }:
+		found := false
+		for _, child := range e.Unwrap() {
+			if child == nil {
+				continue
+			}
+			if !allReported(child, budget) {
+				return false
+			}
+			found = true
+		}
+		return found
+	}
+	return false
+}
+
+func logTelemetryFailure(err error, signal, stage string) {
+	if err == nil || alreadyReported(err) {
 		return
 	}
 	d := diagnose(err, signal, stage)
@@ -137,15 +202,11 @@ func logTelemetryFailure(err error, signal, stage string) {
 type diagnosticMetricExporter struct{ sdkmetric.Exporter }
 
 func (e diagnosticMetricExporter) Export(ctx context.Context, data *metricdata.ResourceMetrics) error {
-	err := e.Exporter.Export(ctx, data)
-	logTelemetryFailure(err, "metrics", "export")
-	return err
+	return reportExportFailure(e.Exporter.Export(ctx, data), "metrics")
 }
 
 type diagnosticTraceExporter struct{ sdktrace.SpanExporter }
 
 func (e diagnosticTraceExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
-	err := e.SpanExporter.ExportSpans(ctx, spans)
-	logTelemetryFailure(err, "traces", "export")
-	return err
+	return reportExportFailure(e.SpanExporter.ExportSpans(ctx, spans), "traces")
 }
