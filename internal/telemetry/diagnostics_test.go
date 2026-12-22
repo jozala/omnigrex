@@ -78,7 +78,7 @@ func TestOTLPDiagnosticFixtures(t *testing.T) {
 			t.Run(signal+"/"+scenario, func(t *testing.T) {
 				cleanEnvironment(t)
 				logs := captureDiagnosticLogs(t)
-				otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logTelemetryFailure(err, "unknown", "unknown") }))
+				otel.SetErrorHandler(otel.ErrorHandlerFunc(handleGlobalTelemetryError))
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.Header.Get("Authorization") != diagnosticSecret {
 						t.Error("fixture header missing")
@@ -210,7 +210,7 @@ func TestExportDiagnosticsPreserveErrors(t *testing.T) {
 func TestPeriodicExportFailureIsLoggedOncePerExport(t *testing.T) {
 	cleanEnvironment(t)
 	logs := captureDiagnosticLogs(t)
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logTelemetryFailure(err, "unknown", "unknown") }))
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(handleGlobalTelemetryError))
 	raw := &failingMetricExporter{err: io.EOF}
 	reader := sdkmetric.NewPeriodicReader(diagnosticMetricExporter{raw}, sdkmetric.WithInterval(time.Millisecond))
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -310,7 +310,7 @@ func TestBatchedSpanExportFailureIsLoggedOncePerExport(t *testing.T) {
 	previous := otel.GetErrorHandler()
 	t.Cleanup(func() { otel.SetErrorHandler(previous) })
 	logs := captureDiagnosticLogs(t)
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logTelemetryFailure(err, "unknown", "unknown") }))
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(handleGlobalTelemetryError))
 	raw := &failingSpanExporter{err: io.EOF}
 	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(diagnosticTraceExporter{raw}, sdktrace.WithBatchTimeout(time.Millisecond), sdktrace.WithMaxExportBatchSize(2)))
 	tracer := provider.Tracer("fixture")
@@ -334,6 +334,36 @@ func TestBatchedSpanExportFailureIsLoggedOncePerExport(t *testing.T) {
 	}
 	if n := int64(strings.Count(text, `"signal":"traces","stage":"export","error_kind":"eof"`)); n != calls {
 		t.Fatalf("export failure repeated without its export context: %s", text)
+	}
+}
+
+func TestGlobalHandlerDropsOnlyTheReaderShutdownCancellation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err    error
+		logged string
+	}{
+		"cancellation":               {err: context.Canceled},
+		"wrapped cancellation":       {err: fmt.Errorf("collect: %w", context.Canceled)},
+		"cancellation with reported": {err: errors.Join(context.Canceled, reportedError{io.EOF})},
+		"deadline":                   {err: context.DeadlineExceeded, logged: `"error_kind":"timeout"`},
+		"cancellation with failure":  {err: errors.Join(context.Canceled, io.EOF), logged: `"stage":"unknown"`},
+		"failure":                    {err: io.EOF, logged: `"error_kind":"eof"`},
+		"broken":                     {err: brokenDiagnosticError{}, logged: `"error_kind":"unknown"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureDiagnosticLogs(t)
+			handleGlobalTelemetryError(tc.err)
+			text := logs.String()
+			if n := strings.Count(text, "telemetry SDK failure"); tc.logged == "" && n != 0 || tc.logged != "" && (n != 1 || !strings.Contains(text, tc.logged)) {
+				t.Fatalf("%s logged %d times: %s", name, n, text)
+			}
+		})
+	}
+	// A caller-visible cancellation keeps its boundary record.
+	logs := captureDiagnosticLogs(t)
+	logTelemetryFailure(context.Canceled, "metrics", "shutdown")
+	if !strings.Contains(logs.String(), `"signal":"metrics","stage":"shutdown","error_kind":"cancelled"`) {
+		t.Fatalf("shutdown cancellation was dropped: %s", logs.String())
 	}
 }
 

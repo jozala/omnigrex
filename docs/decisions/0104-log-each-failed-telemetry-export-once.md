@@ -30,4 +30,5 @@ The partial-success type inspection of record 0046 stays, and must still be requ
 
 ## Links
 - Amends the duplicate-record and unchanged-returned-error consequences of [record 0046](0046-classify-telemetry-failures-without-error-prose.md).
+- Amended by [record 0106](0106-drop-the-metric-readers-own-shutdown-cancellation.md), which drops the metric reader's own shutdown cancellation at the global handler.
 - [Operator observability](../operators/observability.md#telemetry-sdk-diagnostics)

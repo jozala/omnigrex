@@ -84,9 +84,7 @@ func Init(ctx context.Context, version string) (func(context.Context) error, err
 		otel.SetMeterProvider(meterProvider)
 		metricsActive.Store(true)
 	}
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		logTelemetryFailure(err, "unknown", "unknown")
-	}))
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(handleGlobalTelemetryError))
 	return func(ctx context.Context) error {
 		// Give both providers the same fresh bounded budget, concurrently, so an
 		// unavailable signal cannot consume the other signal's entire shutdown.
