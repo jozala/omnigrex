@@ -5,6 +5,8 @@ package configurabletarget_test
 // reviews found untested.
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -190,5 +192,66 @@ func TestAnEqualActionBesideTheEndOfTheChangeProposalReturnsTheFirstResult(t *te
 		if result := run.act(clicked("polish", jan, "another-key", "")); result.Accepted || !strings.Contains(result.Reason, "no open Change Proposal") || result.By != (configurabletarget.Person{}) {
 			t.Errorf("a new action after the closure = %+v, want it refused without a person", result)
 		}
+	})
+}
+
+// failedRead fails the next read of a Work Item after a save, once armed.
+type failedRead struct {
+	repository.WorkItems
+	armed, saved bool
+	failures     int
+}
+
+func (items *failedRead) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	saved, err := items.WorkItems.Save(ctx, item)
+	items.saved = items.armed && err == nil
+	return saved, err
+}
+
+func (items *failedRead) Get(ctx context.Context, id string) (repository.WorkItem, error) {
+	if items.saved {
+		items.armed, items.saved = false, false
+		items.failures++
+		return repository.WorkItem{}, errors.New("the store is away")
+	}
+	return items.WorkItems.Get(ctx, id)
+}
+
+// action-whose-effects-wait (UI-Q12): the store saves ala's action and fails
+// before its effects run. The action is accepted, and the effect worker starts
+// its Stage.
+func TestAnActionIsAcceptedThoughItsEffectsWait(t *testing.T) {
+	t.Parallel()
+	items := &failedRead{}
+	run := faultyActions(t, actionFiles(), func(repositories *repository.Repositories) {
+		items.WorkItems = repositories.WorkItems
+		repositories.WorkItems = items
+	})
+	run.begin(scriptedagent.Finish("looked", "Looked at the greeting."))
+	key := run.seen("polish").Key
+	run.looks()
+	run.starts("polish", func() {
+		items.armed = true
+		run.accepted(clicked("polish", ala, key, ""), ala)
+		if items.failures != 1 {
+			t.Fatalf("%d reads failed, want the one after the save", items.failures)
+		}
+	}, "polish")
+	run.wantEntry(entryHumanAction, ala, "polish")
+}
+
+// refusal-of-another-workflow: bob adds the label of a Workflow that
+// does not exist to the reopened Issue of a Work Item of another Workflow. The
+// refusal names the Workflow that he asked for.
+func TestTheRefusalOfAnotherWorkflowNamesIt(t *testing.T) {
+	t.Parallel()
+	actionScenario(t, "refusal-of-another-workflow", actionFiles(), func(t *testing.T, run *actionRun) {
+		number := run.begin(scriptedagent.Finish("looked", "Looked at the greeting."))
+		dormant(run.Run, run.bob, number, bindingLabelX)
+		answer := run.answered(number, "the label of the Workflow y", func() { run.AddLabel(run.bob, number, "omnigrex:workflow:y") })
+		if want := "Omnigrex did not start a new Attempt of Workflow `y`: the default branch at " + run.GitHub().DefaultBranchHead() + " defines no Workflow `y` under .omnigrex/workflows."; answer != want {
+			t.Errorf("Omnigrex answered %q, want %q", answer, want)
+		}
+		run.inState(1, repository.AttemptCancelled)
 	})
 }

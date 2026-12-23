@@ -270,14 +270,15 @@ func TestASubmissionThatNoStoreHoldsIsInvalid(t *testing.T) {
 			"a key that is too long": func(action *configurabletarget.HumanAction) {
 				action.Key = strings.Repeat("k", coordinator.MaxSubmissionKey+1)
 			},
-			"a NUL in the name":             func(action *configurabletarget.HumanAction) { action.By.Name = "a\x00b" },
-			"invalid UTF-8 in the name":     func(action *configurabletarget.HumanAction) { action.By.Name = "a\xff" },
-			"a NUL in the external ID":      func(action *configurabletarget.HumanAction) { action.By.ExternalID = "a\x00b" },
-			"a line break in the name":      func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\n- System" },
-			"an escape in the name":         func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\x1b[2J" },
-			"a line separator in the name":  func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\u2028System" },
-			"a line break in the identity":  func(action *configurabletarget.HumanAction) { action.By.ExternalID = "ala\r\nroot" },
-			"invalid UTF-8 in the identity": func(action *configurabletarget.HumanAction) { action.By.ExternalID = "a\xff" },
+			"a NUL in the name":                 func(action *configurabletarget.HumanAction) { action.By.Name = "a\x00b" },
+			"invalid UTF-8 in the name":         func(action *configurabletarget.HumanAction) { action.By.Name = "a\xff" },
+			"a NUL in the external ID":          func(action *configurabletarget.HumanAction) { action.By.ExternalID = "a\x00b" },
+			"a line break in the name":          func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\n- System" },
+			"an escape in the name":             func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\x1b[2J" },
+			"a line separator in the name":      func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\u2028System" },
+			"a paragraph separator in the name": func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\u2029System" },
+			"a line break in the identity":      func(action *configurabletarget.HumanAction) { action.By.ExternalID = "ala\r\nroot" },
+			"invalid UTF-8 in the identity":     func(action *configurabletarget.HumanAction) { action.By.ExternalID = "a\xff" },
 		} {
 			for _, kind := range []configurabletarget.ActionKind{configurabletarget.ActionResume, configurabletarget.ActionComment, configurabletarget.ActionSteer} {
 				action := configurabletarget.HumanAction{Kind: kind, Text: "Call it welcome.txt.", By: ala, Key: "key"}
