@@ -39,7 +39,7 @@ Recording an entry is what posts a message or a question round: the agent's call
 A temporary failure is tried again with growing pauses and holds back the later entries of its Work Item; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.
 Comments, edits, closing, reopening, and asking for a new Issue need nothing from GitHub.
 Linking an existing Issue does: one that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
-So does an action that starts a new Attempt, such as a resume, because it runs the Definition of the default branch, and one whose Stage works on the Change Proposal; while GitHub cannot be read, it fails, changes nothing, and can be repeated under its key.
+So does an action that starts a new Attempt, such as a resume, because it runs the Definition of the default branch, and one whose Stage works on the Change Proposal; Mariusz decided that while GitHub cannot be read, such an action shows an error, changes nothing, and can be repeated under its key (UI-Q41).
 Editing, closing, reopening, and asking for or linking an Issue act once under their key, as the actions of [decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) do: a repeated one changes nothing and returns who acted first.
 An edit that changes nothing leaves no trace and keeps its key free.
 A question round that shows a credential of its own Turn is refused, because it is posted when nobody holds that credential any more; a message is recorded without it.

@@ -295,6 +295,9 @@ Answer: "yes"
 
 Clause: A UI action succeeds in Omnigrex first; mirroring is retried in the background, and a lasting failure shows on the Work Item but never stops the work.
 
+Amendment (2026-12-23): "yes, show an error while GitHub is down"
+Starting or resuming work, and an action that needs the pull request, reads GitHub; while GitHub cannot be read, it shows an error, changes nothing, and can be repeated.
+
 ### UI-Q42 Turning the integration off
 
 Answer: "yes, simplicity first. I don't want to build an app prepared for everything when I still don't know it is useful. Whenever we have questions like this we should choose simplicity. Continuation of the work is important, but handling all the edge-cases in the super user friendly way is not something we work on here if that makes the code more complex."
