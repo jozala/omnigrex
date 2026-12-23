@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
@@ -156,6 +157,38 @@ func TestACommandWithoutAWorkItemIsIgnored(t *testing.T) {
 		})
 		if answers := omnigrexCommentsOn(t, run.Run, other); len(answers) != 0 {
 			t.Errorf("Omnigrex answered %q, want nothing", answers)
+		}
+	})
+}
+
+// equal-actions-beside-a-closed-change-proposal (UI-Q12): ala and jan act with
+// one key on a Stage that needs the Change Proposal. While jan's action reads
+// it, ala's is accepted and bob closes the Change Proposal. Jan gets the first
+// result, with ala, instead of a refusal.
+func TestAnEqualActionBesideTheEndOfTheChangeProposalReturnsTheFirstResult(t *testing.T) {
+	t.Parallel()
+	workflow := strings.ReplaceAll(actionsWorkflow, "    inputs: [work_item]\n    max_activations_per_attempt: 9\n", "    inputs: [change_proposal]\n    max_activations_per_attempt: 9\n")
+	workflow = v4Replace(t, workflow, "      - github_label: "+polishActionLabel+"\n      - github_label", "      - github_label")
+	actionScenario(t, "equal-actions-beside-a-closed-change-proposal", workflowFile(workflow), func(t *testing.T, run *actionRun) {
+		run.begin(scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Added the greeting."))
+		pull, key, raced := run.proposal(), run.seen("polish").Key, false
+		run.looks()
+		run.GitHub().BeforeCall(http.MethodGet, fmt.Sprintf("/repos/%s/%s/pulls/%d", scenario.Owner, scenario.Repository, pull), func() {
+			run.accepted(clicked("polish", ala, key, ""), ala)
+			run.ClosePullRequest(run.bob, pull)
+			raced = true
+		})
+		run.accepted(clicked("polish", jan, key, ""), ala)
+		if !raced {
+			t.Fatal("ala's action was not accepted while jan's read the Change Proposal")
+		}
+		run.wantEntry(entryHumanAction, ala, "polish")
+		if entries := run.entriesOf(entryHumanAction, jan); len(entries) != 0 {
+			t.Errorf("entries by jan = %+v, want none", entries)
+		}
+		// An action of its own is refused now, without a person.
+		if result := run.act(clicked("polish", jan, "another-key", "")); result.Accepted || !strings.Contains(result.Reason, "no open Change Proposal") || result.By != (configurabletarget.Person{}) {
+			t.Errorf("a new action after the closure = %+v, want it refused without a person", result)
 		}
 	})
 }

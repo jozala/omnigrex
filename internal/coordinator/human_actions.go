@@ -150,6 +150,11 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 			return ActionResult{}, err
 		}
 		if !admitted.admits() {
+			// Looked up again: an equal submission may have been accepted since,
+			// and what it did be the reason of this refusal.
+			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation); err != nil || repeated {
+				return first, err
+			}
 			return ActionResult{Reason: admitted.reason}, nil
 		}
 		err = coordinator.commit(ctx, event, item, admitted)
