@@ -131,10 +131,10 @@ func shownDescription(descriptions []string, live githubapi.Issue) integration.S
 
 // lasting marks a failure of mirroring that no retry can cure as
 // integration.ErrPermanent (permanent), such as a comment on a locked Issue,
-// which GitHub refuses as unprocessable.
+// which GitHub refuses as unprocessable, or on one that was transferred.
 func lasting(err error) error {
 	var apiError *githubapi.APIError
-	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
+	if errors.Is(err, githubapi.ErrOtherIssue) || errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
 		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 	}
 	return permanent(err)

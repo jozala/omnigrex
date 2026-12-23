@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -224,6 +225,18 @@ func TestAnEntryIsPostedOnce(t *testing.T) {
 	}
 	if len(fake.posted) != 1 {
 		t.Errorf("comments = %+v, want one", fake.posted)
+	}
+}
+
+// An Issue that was transferred, whose comments GitHub answers with those of
+// another one, gets no comment, and no retry can cure that.
+func TestNoEntryIsPostedOnATransferredIssue(t *testing.T) {
+	provider, fake := linkedIssue("Hello", "")
+	fake.err = fmt.Errorf("%w: comment 7", githubapi.ErrOtherIssue)
+	entry := said("Ann", "Hello.")
+	entry.Key, entry.WorkItem = "entry-5", linkedWorkItem()
+	if err := provider.PostEntry(t.Context(), entry); !errors.Is(err, integration.ErrPermanent) {
+		t.Errorf("PostEntry() = %v, want a permanent failure", err)
 	}
 }
 

@@ -23,6 +23,11 @@ const (
 
 var ErrInvalidAPIResponse = errors.New("invalid GitHub API response")
 
+// ErrOtherIssue is an ErrInvalidAPIResponse that is about another Issue than
+// the requested one, as for an Issue that was transferred, whose requests GitHub
+// redirects.
+var ErrOtherIssue = fmt.Errorf("%w: it is about another Issue", ErrInvalidAPIResponse)
+
 var (
 	ErrInvalidIssueNumber       = errors.New("GitHub Issue number must be positive")
 	ErrInvalidComment           = errors.New("invalid GitHub comment")
@@ -485,8 +490,11 @@ func (client *APIClient) ListIssueComments(ctx context.Context, installationToke
 			return nil, err
 		}
 		for _, comment := range page {
-			if comment.ID <= 0 || comment.NodeID == "" || strings.TrimSpace(comment.Body) == "" || !validResponseURL(comment.HTMLURL) || comment.CreatedAt.IsZero() || comment.UpdatedAt.IsZero() || !resourcePathMatches(comment.IssueURL, fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issueNumber)) {
-				return nil, fmt.Errorf("%w: Issue comment response is incomplete or does not match request", ErrInvalidAPIResponse)
+			if comment.ID <= 0 || comment.NodeID == "" || strings.TrimSpace(comment.Body) == "" || !validResponseURL(comment.HTMLURL) || comment.CreatedAt.IsZero() || comment.UpdatedAt.IsZero() {
+				return nil, fmt.Errorf("%w: Issue comment response is incomplete", ErrInvalidAPIResponse)
+			}
+			if !resourcePathMatches(comment.IssueURL, fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issueNumber)) {
+				return nil, fmt.Errorf("%w: comment %d belongs to %s", ErrOtherIssue, comment.ID, comment.IssueURL)
 			}
 			if _, exists := seenComments[comment.ID]; exists {
 				return nil, fmt.Errorf("%w: duplicate Issue comment id", ErrInvalidAPIResponse)
