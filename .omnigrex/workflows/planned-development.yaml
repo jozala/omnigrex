@@ -65,7 +65,8 @@ stages:
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: replan
+      - omnigrex_action: replan
+        description: Write a new plan that takes the feedback on this Work Item into account.
     outcomes:
       planned:
         kind: plan_published
@@ -97,7 +98,8 @@ stages:
     inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
-      - github_command: implement
+      - omnigrex_action: implement
+        description: Start the implementation of the plan.
     outcomes:
       published:
         kind: change_proposal_published

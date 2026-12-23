@@ -52,7 +52,7 @@ func TestExhaustedBudgetRouteGivesTheHandlingStageTheReason(t *testing.T) {
 func TestExhaustedBudgetRouteOfAHumanTriggerChangesNothingMoreWhenRetried(t *testing.T) {
 	t.Parallel()
 	const againLabel = "work:again"
-	labeled := strings.Replace(routedBudgetWorkflow, "      - github_command: again\n", "      - github_label: "+againLabel+"\n", 1)
+	labeled := strings.Replace(routedBudgetWorkflow, "      - omnigrex_action: again\n        description: Runs again.\n", "      - github_label: "+againLabel+"\n", 1)
 	if labeled == routedBudgetWorkflow {
 		t.Fatal("the fixture changes nothing")
 	}

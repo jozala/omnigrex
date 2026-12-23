@@ -32,11 +32,11 @@ func TestParseReadsTheTargetOfTriggersAndActions(t *testing.T) {
 	for stage, want := range map[string][]definition.Trigger{
 		"pr_fix": {
 			{Kind: "github_label", Value: "work:fix", Actor: "write", OnChangeProposal: true},
-			{Kind: "github_command", Value: "fix", Actor: "maintain", Reactivates: bothStates, OnChangeProposal: true},
+			{Kind: "omnigrex_action", Value: "fix", Description: "Fix the Change Proposal.", Input: "optional", Reactivates: bothStates},
 		},
 		"issue_fix": {
 			{Kind: "github_label", Value: "work:fix", Actor: "write"},
-			{Kind: "github_command", Value: "fix", Actor: "write"},
+			{Kind: "omnigrex_action", Value: "rework", Description: "Rework the request.", Input: "optional"},
 		},
 		"development": {{Kind: "omnigrex_event", Value: "workflow.started"}},
 	} {
@@ -87,7 +87,7 @@ func TestARestoredSnapshotKeepsTheActionTargets(t *testing.T) {
 func TestASnapshotWithoutTargetsRestoresOnTheIssue(t *testing.T) {
 	before := strings.ReplaceAll(strings.ReplaceAll(v10Targets, "            on: change_proposal\n", ""), "        on: change_proposal\n", "")
 	before = strings.ReplaceAll(strings.ReplaceAll(before, "            on: issue\n", ""), "        on: issue\n", "")
-	before = strings.Replace(before, "      - github_label: work:fix\n      - github_command: fix\n    outcomes:\n      published:\n        kind: change_proposal_published\n        ends_attempt: true\n", "      - github_label: work:redo\n      - github_command: redo\n    outcomes:\n      published:\n        kind: change_proposal_published\n        ends_attempt: true\n", 1)
+	before = strings.Replace(before, issueFixLabel, "      - github_label: work:redo\n"+reworkAction, 1)
 	snapshot := snapshotOf(t, before, v10Commit)
 	stripped := []byte(strings.ReplaceAll(strings.ReplaceAll(string(snapshot.Canonical), `,"on":"issue"`, ""), `"on":"issue",`, ""))
 	if strings.Contains(string(stripped), `"on"`) {

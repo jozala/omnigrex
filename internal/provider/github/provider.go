@@ -1,6 +1,6 @@
 // Package github is the GitHub integration provider of the configurable
 // coordinator (phase-two plan section 3.14, Q29, Q30, Q33): it registers the
-// GitHub kinds of a Workflow Definition, github_label, github_command,
+// GitHub kinds of a Workflow Definition, github_label,
 // github_pull_request_review, and github_push triggers, github_label_add,
 // github_label_remove, and github_comment actions, the github_checks Stage
 // kind, and the github_label indicator, with the rules of the GitHub labels

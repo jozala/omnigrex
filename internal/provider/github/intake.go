@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -89,20 +90,20 @@ func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event w
 // Work Item's Workflow subscribes the trigger command name now, as the core
 // decides it.
 func (intake *Intake) SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error) {
-	return intake.core.Subscribes(ctx, workItemID, TriggerCommand, name)
+	return intake.core.Subscribes(ctx, workItemID, definition.TriggerAction, name)
 }
 
-// WorkflowTriggerCommands implements webhook.TriggerCommands: every
-// trigger command of the Work Item's Workflow with the Stage it runs, as
-// the core lists them (M7-Q61).
+// WorkflowTriggerCommands implements webhook.TriggerCommands: every action of
+// the Work Item's Workflow, which its command runs, with its Stage and its
+// description, as the core lists them (M7-Q61, UI-Q11).
 func (intake *Intake) WorkflowTriggerCommands(ctx context.Context, workItemID string) ([]collaboration.TriggerCommand, error) {
-	subscriptions, err := intake.core.Subscriptions(ctx, workItemID, TriggerCommand)
+	subscriptions, err := intake.core.Subscriptions(ctx, workItemID, definition.TriggerAction)
 	if err != nil {
 		return nil, err
 	}
 	commands := make([]collaboration.TriggerCommand, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
-		commands = append(commands, collaboration.TriggerCommand{Name: subscription.Trigger.Value, Stage: subscription.Stage, OnChangeProposal: subscription.Trigger.OnChangeProposal})
+		commands = append(commands, collaboration.TriggerCommand{Name: subscription.Trigger.Value, Stage: subscription.Stage, Description: subscription.Trigger.Description})
 	}
 	return commands, nil
 }
@@ -168,10 +169,10 @@ func (intake *Intake) presentation(ctx context.Context, event webhook.Normalized
 // Proposal branch, by a GitHub User. One that lacks the identities a
 // trigger needs can never be applied and is a permanent error. The Work
 // Item is the one of the Issue for a label or a command on it; for a label,
-// a command, or a review on a Pull Request, the one whose Omnigrex marker
-// the Pull Request carries, which the core fires only on the Work Item's
-// current Change Proposal (Q16, decision 0021); for a push, the one whose
-// branch it updated.
+// a command, or a review on a Pull Request, the one whose Change Proposal the
+// Pull Request is, or else the one whose Omnigrex marker it carries, which the
+// core fires only on the Work Item's current Change Proposal (Q16, decision
+// 0021); for a push, the one whose branch it updated.
 func (intake *Intake) humanTrigger(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
 	trigger := integration.Trigger{Delivery: event.DeliveryID}
 	var actor webhook.Actor
@@ -195,12 +196,8 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 			proposal = &ChangeProposalReference{Repository: repository, ID: event.PullRequest.ID, Number: event.PullRequest.Number, HeadRef: event.PullRequest.HeadRef}
 		}
 	case event.EventName == "issue_comment" && event.Command != nil:
-		trigger.Kind, trigger.Value, byIssue = TriggerCommand, event.Command.Name, event.PullRequest == nil
-		input, err := commandInput(*event.Command, actor.Login)
-		if err != nil {
-			return integration.Trigger{}, false, err
-		}
-		trigger.Input, trigger.Comment = input, event.Command.Comment
+		trigger.Kind, trigger.Value, byIssue = definition.TriggerAction, event.Command.Name, event.PullRequest == nil
+		trigger.Comment, trigger.Text = event.Command.Comment, event.Command.Text
 		if !byIssue {
 			// A comment names its Pull Request only by its number.
 			proposal = &ChangeProposalReference{Repository: repository, Number: event.PullRequest.Number}
@@ -246,6 +243,11 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 			return integration.Trigger{}, false, err
 		}
 		trigger.ChangeProposal = encoded
+		if proposal.Number > 0 {
+			if trigger.Associated, err = numberedPullRequest(proposal.Number); err != nil {
+				return integration.Trigger{}, false, err
+			}
+		}
 	}
 	return intake.human(ctx, trigger, actor, repository, func(ctx context.Context, credential func() (string, error)) (integration.WorkItemReference, bool, error) {
 		switch {
@@ -253,10 +255,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 			number, found := branchWorkItem(event.Push.Branch)
 			return integration.WorkItemReference{Repository: repository, Number: number}, found, nil
 		case !byIssue:
-			// The core finds the Work Item by the marker, and checks that
-			// the Pull Request is its Change Proposal.
-			marker := event.PullRequest.WorkflowMarkerID
-			return integration.WorkItemReference{ID: marker}, marker != "", nil
+			return integration.WorkItemReference{ID: event.PullRequest.WorkflowMarkerID, Repository: repository}, true, nil
 		}
 		return issueWorkItem(event), true, nil
 	})

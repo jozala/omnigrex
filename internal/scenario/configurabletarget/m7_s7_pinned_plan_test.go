@@ -102,7 +102,8 @@ stages:
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: replan
+      - omnigrex_action: replan
+        description: Runs replan.
     outcomes:
       planned:
         kind: plan_published
@@ -112,7 +113,8 @@ stages:
     path: docs/plans/{source_work_item}/task-{work_item}.md
     message: "Publish the plan of {source_work_item} for {work_item}"
     triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         actions:

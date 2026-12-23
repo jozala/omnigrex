@@ -383,7 +383,7 @@ func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.Sta
 	}
 	admission.SourceSequence = input.SourceSequence
 	admission.Actor, admission.Source, admission.At = input.Actor, input.Source, input.At
-	admission.TriggerCommands = input.TriggerCommands
+	admission.TriggerCommands, admission.Repeatable = input.TriggerCommands, input.Repeatable
 	receipt := state.Accept("A"+id, input.Command, admission)
 	if err := saveCollaborationTx(ctx, tx, input.WorkItemID, *state); err != nil {
 		return collaboration.Receipt{}, err

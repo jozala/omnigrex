@@ -360,12 +360,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err := coordinator.turnInputs(ctx, reads, state, frozen, &turn); err != nil {
 		return err
 	}
-	channel, err := coordinator.config.Provider.CollaborationChannel(ctx, referenceOf(state.item))
-	if err != nil {
-		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
-	}
-	if err := coordinator.config.Repositories.Collaboration.Open(ctx, state.item.ID, channel); err != nil {
-		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
+	if err := coordinator.openCollaboration(ctx, state.item); err != nil {
+		return err
 	}
 	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{
 		WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID, Environment: readEnvironment,

@@ -1,7 +1,7 @@
 package configurabletarget_test
 
-// M7 slice S7: commands on the Issue start checks and merge Stages of the
-// Change Proposal (on: change_proposal): a checks Stage decides after the
+// M7 slice S7: commands start checks and merge Stages of the Change
+// Proposal: a checks Stage decides after the
 // head moves and hands off on a closed Change Proposal, and a merge merges
 // the approved head (M7-Q25, Q66). These sit under S7 because its first
 // review round added them: they guard the path by which an evaluated Stage
@@ -28,8 +28,8 @@ func commandStartedChecks(t *testing.T) string {
 	return v4Replace(t, workflow, `      - omnigrex_event: proposal.published
       - omnigrex_event: fix.published
 `, `      - omnigrex_event: fix.published
-      - github_command: checks
-        on: change_proposal
+      - omnigrex_action: checks
+        description: Runs checks.
 `)
 }
 
@@ -81,7 +81,8 @@ func TestAnIssueCommandStartsAMergeOfTheApprovedHead(t *testing.T) {
 	workflow = strings.Replace(workflow, `    triggers:
       - omnigrex_event: review.approved
 `, `    triggers:
-      - github_command: merge
+      - omnigrex_action: merge
+        description: Runs merge.
 `, 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(workflow))

@@ -26,7 +26,7 @@ package github_test
 // target member on only, issue or change_proposal: a shared property of
 // $defs trigger, as actor is, and a property of the github_comment,
 // github_label_add, and github_label_remove action alternatives. The
-// descriptions of github_label, github_command, and those actions name the
+// descriptions of github_label and those actions name the
 // Change Proposal target.
 //
 // M6 P3 (M6 plan section 3.5, M6-Q17, decision 0095): the schema golden
@@ -53,6 +53,11 @@ package github_test
 // registers the repository_publish Stage kind, and the schema golden gains
 // its Stage alternative only.
 //
+// M8 S4 (M8 plan section 2.4, UI-Q11, decision 0108): the core registers the
+// omnigrex_action trigger in place of the provider's github_command, and the
+// schema golden gains it and the members description and input of $defs
+// trigger.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.
@@ -76,7 +81,7 @@ import (
 func TestGitHubProviderRegistersExactlyTodaysKinds(t *testing.T) {
 	want := definition.Registries{
 		StageKinds:   []string{"agent", "github_checks", "github_merge", "repository_publish"},
-		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
+		Triggers:     []string{"github_label", "github_pull_request_review", "github_push", "omnigrex_action", "omnigrex_event"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_issue_create", "github_issue_description_update", "github_label_add", "github_label_remove", "omnigrex_event"},
 		// V12 (Q31): the GitHub provider's indicator kind, a label on the

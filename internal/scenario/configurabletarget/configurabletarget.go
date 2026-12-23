@@ -228,6 +228,7 @@ type Adapter struct {
 	coordinator *coordinator.Coordinator
 	webhooks    Webhooks
 	processor   *webhook.Processor
+	workItems   repository.WorkItems
 
 	mutex      sync.Mutex
 	operations int
@@ -273,7 +274,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}
+	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems}
 	observed.mutex.Lock()
 	defer observed.mutex.Unlock()
 	observed.adapter = adapter
@@ -417,7 +418,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			if trigger.Review != nil {
 				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
 			}
-		case githubprovider.InputComment:
+		case definition.InputComment:
 			if trigger.Command != nil {
 				admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
 			}

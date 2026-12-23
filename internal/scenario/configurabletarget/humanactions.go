@@ -1,6 +1,14 @@
 package configurabletarget
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
 
 // HumanAction is one action of a person on a Work Item, as the API of
 // milestone M9 will pass it to the core (M8 slice S4; M8 plan section 2.4;
@@ -88,21 +96,73 @@ func HumanActionsOf(observed *Intake) HumanActions {
 	return HumanActions{adapter: observed.adapter}
 }
 
-// Available must return the actions of the Work Item workItem, such as W-1:
-// every action that the Definition which its triggers are matched on now
-// declares, and the built-in ones, by the same rules by which Act admits or
-// refuses them. Until M8 S4 implements the query it returns none.
+// Available returns the actions of the Work Item workItem, such as W-1: every
+// action that the Definition which its triggers are matched on now declares,
+// and the built-in ones, by the same rules by which Act admits or refuses
+// them.
 func (actions HumanActions) Available(ctx context.Context, workItem string) ([]AvailableAction, error) {
-	return nil, nil
+	id, err := actions.find(ctx, workItem)
+	if err != nil {
+		return nil, err
+	}
+	available, err := actions.adapter.coordinator.AvailableActions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	shown := make([]AvailableAction, 0, len(available))
+	for _, action := range available {
+		kind, name := ActionKind(action.Name), ""
+		if action.Declared {
+			kind, name = ActionDeclared, action.Name
+		}
+		shown = append(shown, AvailableAction{
+			Kind: kind, Name: name, Description: action.Description, Input: action.Input,
+			Admissible: action.Admissible, Reason: action.Reason, Key: action.Key,
+		})
+	}
+	return shown, nil
 }
 
-// Act must run action on the Work Item workItem through the core operation
-// of its kind, the one that GitHub's events call too, and return what became
-// of it. A repeated Key changes nothing and returns the first result, whoever
-// repeats it and whatever happened since. A refused action changes nothing
-// and has not acted, so its Key is still free. An error is a failure of
-// Omnigrex, never a refusal. Until M8 S4 implements the operations, Act does
-// nothing and accepts nothing.
+// Act runs action on the Work Item workItem through the core operation of its
+// kind, the one that GitHub's events call too, and returns what became of it.
+// A repeated Key changes nothing and returns the first result, whoever repeats
+// it and whatever happened since. A refused action changes nothing and has not
+// acted, so its Key is still free. An error is a failure of Omnigrex, never a
+// refusal.
 func (actions HumanActions) Act(ctx context.Context, workItem string, action HumanAction) (ActionResult, error) {
-	return ActionResult{}, nil
+	id, err := actions.find(ctx, workItem)
+	if err != nil {
+		return ActionResult{}, err
+	}
+	submission := coordinator.Submission{By: repository.Person{Name: action.By.Name, ExternalID: action.By.ExternalID}, Key: action.Key, Text: action.Text}
+	for stored, kind := range personKinds {
+		if kind == action.By.Kind {
+			submission.By.Kind = stored
+		}
+	}
+	core := actions.adapter.coordinator
+	var result coordinator.ActionResult
+	switch action.Kind {
+	case ActionDeclared:
+		result, err = core.RunAction(ctx, id, action.Name, submission)
+	case ActionResume:
+		result, err = core.ResumeWork(ctx, id, submission)
+	case ActionComment:
+		result, err = core.Comment(ctx, id, submission)
+	default:
+		result, err = core.GiveInput(ctx, id, string(action.Kind), action.Target, submission)
+	}
+	return ActionResult{
+		Accepted: result.Accepted, Reason: result.Reason,
+		By: Person{Kind: personKinds[result.By.Kind], Name: result.By.Name, ExternalID: result.By.ExternalID},
+	}, err
+}
+
+// find returns the ID of the Work Item with the reference workItem.
+func (actions HumanActions) find(ctx context.Context, workItem string) (string, error) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(workItem, "W-"), 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("the Work Item reference %q: %w", workItem, err)
+	}
+	return actions.adapter.workItems.Numbered(ctx, number)
 }

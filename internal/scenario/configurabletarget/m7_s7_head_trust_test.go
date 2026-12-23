@@ -231,7 +231,8 @@ const publishCopy = `  publish_copy:
     path: docs/plans/copy-{work_item}.md
     message: "Copy revision {revision} of the plan for {work_item}"
     triggers:
-      - github_command: copy
+      - omnigrex_action: copy
+        description: Runs copy.
     outcomes:
       published: {}
 `
