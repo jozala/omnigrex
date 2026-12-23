@@ -1033,6 +1033,12 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 	if again := run.item(); again.Revision != revision {
 		t.Errorf("the same texts again made the revision %d of %d, want no change", again.Revision, revision)
 	}
+	tooLong := strings.Repeat("x", MaxDescription+1)
+	run.deliver(run.onIssue("", tooLong, 7200))
+	run.must(run.ReplaceTexts(t.Context(), "work-item-1", ann, "Welcome", tooLong))
+	if texts := run.item().Texts; texts[len(texts)-1].Title != "Welcome" {
+		t.Errorf("a new title beside a long description from the Issue = %.40q, want it taken", texts[len(texts)-1].Title)
+	}
 }
 
 // A Work Item gets one Issue: asking again is refused while the creation is

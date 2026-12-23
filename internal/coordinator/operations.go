@@ -51,12 +51,15 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem strin
 		return refusal("a title has 1 to %d characters on one line", MaxTitle)
 	case !coordinator.config.Provider.ShowsTitle(title):
 		return refusal("nothing of the title is left without Omnigrex's own marks and control characters")
-	case len(description) > MaxDescription || strings.ContainsRune(description, 0):
-		return refusal("a description has at most %d bytes, without NUL characters", MaxDescription)
 	}
 	_, err := coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
-		if latest := item.Texts[len(item.Texts)-1]; latest.Title == title && latest.Description == description {
+		latest := item.Texts[len(item.Texts)-1]
+		if latest.Title == title && latest.Description == description {
 			return errUnchanged
+		}
+		// A description from the Code Host may be longer, and a new title keeps it.
+		if latest.Description != description && (len(description) > MaxDescription || strings.ContainsRune(description, 0)) {
+			return refusal("a description has at most %d bytes, without NUL characters", MaxDescription)
 		}
 		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: person, At: coordinator.config.Now()})
 		requestIssueWrite(item)
