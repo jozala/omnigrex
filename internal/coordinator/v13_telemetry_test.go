@@ -480,6 +480,35 @@ func TestAnEffectThatFailedForGoodIsCountedOnce(t *testing.T) {
 	}
 }
 
+// A Turn submission that submits nothing, because a trigger over the budget
+// handed its Attempt off while it waited for its retry, is no failure: its
+// second try ends both of its operations without an error.
+func TestASubmissionThatSubmitsNothingIsNoFailure(t *testing.T) {
+	h := newTelemetryHarness(t)
+	h.commitWorkflow(strings.Replace(walkingSkeleton, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - github_label: again\n", 1))
+	issue := h.openIssue()
+	h.github.InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/contents/.omnigrex", Status: http.StatusBadGateway, Times: 1})
+	h.label(issue, "omnigrex:workflow:x")
+	h.label(issue, "again")
+	h.settleClock()
+	if handoff := h.handedOff(); handoff.Cause != repository.HandoffLimitExhausted || len(h.turns.submitted()) != 0 {
+		t.Fatalf("Handoff = %+v with %d Turn requests, want LIMIT_EXHAUSTED without one", handoff, len(h.turns.submitted()))
+	}
+	operations := h.telemetry.check(t)
+	if submissions := named(operations, operationSubmitTurn); len(submissions) != 2 || submissions[0].err == nil || submissions[1].err != nil {
+		t.Errorf("coordinator.submit_turn operations = %+v, want a failed one and one that succeeded", submissions)
+	}
+	failed := 0
+	for _, operation := range named(operations, operationProcessEffect) {
+		if operation.err != nil {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Errorf("failed coordinator.process_effect operations = %d, want the first try alone", failed)
+	}
+}
+
 // coordinator-operations-recorded: a Turn submission, the consumption of
 // its result, and every effect run are coordinator operations, each ended
 // exactly once; idle polls start none.

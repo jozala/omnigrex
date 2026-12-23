@@ -112,28 +112,56 @@ type Trigger struct {
 	// Proposal the occurrence concerns, if any, such as the one a review is
 	// on or the branch a push updated.
 	ChangeProposal json.RawMessage
+	// Associated holds the members that a Work Item's association with the
+	// Change Proposal has, as for a Comment, or is nil for an occurrence that
+	// names its Work Item without it, such as a push.
+	Associated json.RawMessage
 	// OnChangeProposal reports that the occurrence of a kind that happens
 	// on the subject or on the Change Proposal (definition.TriggerKind.Target),
 	// or a resume, was made on the Change Proposal of ChangeProposal, such
 	// as a label added to it (Q16): it fires only a trigger with on:
-	// change_proposal, or resumes, and only while that Change Proposal is
+	// change_proposal, runs an action, or resumes, and only while that Change Proposal is
 	// the Work Item's current one, its association or else the one a
 	// resume would adopt (Q20, decision 0021).
 	OnChangeProposal bool
 	// Input is the provider's opaque record of what the occurrence supplies
-	// to the inputs of the Stage it activates (Q17), such as the text that
-	// follows a command's line or the identity of a review, or nil for
-	// none. The core stores it byte for byte with the activation it
+	// to the inputs of the Stage it activates (Q17), such as the identity of
+	// a review, or nil for none; for an action the core makes it from Text
+	// (ActionInput). The core stores it byte for byte with the activation it
 	// requests, keeps it when a resume restarts the activation (Q11), and
 	// hands it back to the provider for the Turn's prompt (TurnWork); it
 	// never interprets it. It carries only what the occurrence itself
 	// carries, so it costs no read.
 	Input json.RawMessage
 	// Actor is the human who caused the occurrence, for the conversation of
-	// the Work Item (UI-Q7), or the zero Person for any other cause, and
-	// Comment the comment that gave a command, or 0.
+	// the Work Item (UI-Q7), or the zero Person for any other cause, Comment
+	// the comment that asked for an action, or 0, and Text what the actor gave
+	// the action.
 	Actor   repository.Person
 	Comment int64
+	Text    string
+}
+
+// MaxActionText bounds, in characters, the text of an action that a Turn's
+// prompt inlines as its comment input (Q17); the entry of the action holds the
+// whole text.
+const MaxActionText = 4000
+
+// ActionInput is what the person who ran an action supplied to the inputs of
+// the Stage it activates: the comment that asked for the action, or 0, who
+// wrote the text, and the text, bounded to MaxActionText characters, with
+// Truncated set when it was cut.
+type ActionInput struct {
+	Comment   int64  `json:"comment"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// TriggerInput is the trigger input (Trigger.Input) of an action, which a
+// provider decodes beside its own.
+type TriggerInput struct {
+	Command *ActionInput `json:"command,omitempty"`
 }
 
 // Comment is a comment that was written, edited, or deleted (UI-Q6), as the
@@ -684,7 +712,8 @@ type Provider interface {
 	DescribeLoss(loss ChangeProposalLoss) (string, error)
 	// CollaborationChannel names the collaboration channel of a Work
 	// Item's subject, on which the core opens the Work Item's
-	// collaboration before its first Turn (decision 0055).
+	// collaboration before its first Turn (decision 0055), and once a person
+	// comments or gives input before that.
 	CollaborationChannel(ctx context.Context, workItem WorkItemReference) (repository.CollaborationChannel, error)
 	// Repository resolves the repository that a Turn of the Work Item
 	// works in: its clone URL, the credential that clones it, which it
@@ -957,7 +986,8 @@ type Core interface {
 	Receive(ctx context.Context, trigger Trigger) error
 	// Ingest records a comment in the conversation of its Work Item and
 	// returns the entry as stored, or false for a comment that concerns no
-	// Work Item or that Omnigrex posted for it (Comment.Origin).
+	// Work Item or that Omnigrex posted for it (Comment.Origin). The Work
+	// Item's collaboration is open then, so a command in the comment finds it.
 	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.
@@ -980,12 +1010,12 @@ type Core interface {
 	Presents(ctx context.Context, trigger Trigger) ([]definition.Indicator, error)
 	// Subscribes reports whether the Work Item's Workflow subscribes a
 	// human trigger of kind with value on the Definition that an occurrence
-	// would be matched on now, such as a trigger command a provider's
+	// would be matched on now, such as an action a provider's
 	// collaboration intake must tell apart from an invalid one.
 	Subscribes(ctx context.Context, workItem, kind, value string) (bool, error)
 	// Subscriptions returns every trigger of kind of the Work Item's
 	// Workflow on its latest Attempt's Definition snapshot, each with the
-	// Stage it activates, such as the trigger commands a provider's
+	// Stage it activates, such as the actions a provider's
 	// collaboration intake lists in its feedback for an invalid command
 	// (M7-Q61). A Work Item that does not exist subscribes none.
 	Subscriptions(ctx context.Context, workItem, kind string) ([]Subscription, error)

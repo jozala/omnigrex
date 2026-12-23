@@ -38,7 +38,7 @@ Its first action, `github_issue_description_update` with `include_agent_output: 
 The outcome neither emits an event nor ends the Attempt, so the Attempt is idle and the Issue shows `omnigrex:plan-ready` until a human comments.
 The Planner can also ask a question on the Issue and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
 
-`/omnigrex implement` and `/omnigrex replan` keep the default actor policy, so only a human with repository write permission or higher can run them; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+`/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/repository-configuration.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them.
 A command waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
 Omnigrex does not enforce when a replan may run, so tell the people who work on your Issues to replan only before `/omnigrex implement`.
 After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
@@ -119,7 +119,8 @@ stages:
     instructions: Implement the plan that get_plan returns, which is the requirement, and open one Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: implement
+      - omnigrex_action: implement
+        description: Start the implementation of the plan.
 ```
 
 The comment is for the people on the Issue.

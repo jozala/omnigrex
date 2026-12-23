@@ -5,7 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Activate Stages only through explicit triggers and `omnigrex_event` signals
 
-[Decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) amends this record: it adds the core trigger `omnigrex_action` and removes `github_command`; until milestone M8 delivers it, the behavior below stays.
+[Decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) amends this record: the core trigger `omnigrex_action` replaces `github_command`.
+It takes neither `on` nor an actor policy: its command counts on the Issue and on the current Change Proposal, and needs write permission.
 
 ## Context
 The legacy code-defined Workflow moved between Stages through a built-in transition graph.

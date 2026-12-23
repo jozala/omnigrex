@@ -11,7 +11,7 @@ import (
 // or act on the Work Item's Issue or on its Change Proposal, its Pull
 // Request (Q16, plan section 3.8).
 const (
-	triggerTarget = "Where a github_label or github_command trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal."
+	triggerTarget = "Where a github_label trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal."
 	actionTarget  = "Where the action acts: issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal; without a Change Proposal the action is skipped."
 )
 

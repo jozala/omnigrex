@@ -27,7 +27,8 @@ stages:
   publish:
     kind: repository_publish
 ` + members + `    triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         actions:

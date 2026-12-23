@@ -58,7 +58,8 @@ var v9RefusedNotes = v9Idle(`  notes:
     instructions: Add release notes to the Change Proposal.
     inputs: [comment]
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
     outcomes:
       published:
         kind: change_proposal_published
@@ -171,7 +172,8 @@ var v9CommandFix = v9Idle(`  fix:
     instructions: Fix what the maintainer asks for.
     inputs: [work_item, comment]
     triggers:
-      - github_command: fix
+      - omnigrex_action: fix
+        description: Runs fix.
         reactivates: true
     outcomes:
       published:

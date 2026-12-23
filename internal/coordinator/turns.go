@@ -104,10 +104,10 @@ type Turn struct {
 	// StepBudget is the Agent Profile's max_steps, or the operator's
 	// fallback when the Profile omits it.
 	StepBudget stepbudget.Limit `json:"step_budget"`
-	// Handoff is the Human Handoff record of the Attempt that omnigrex:run
-	// resumed, for the first Turn of the resumed activation and its retries,
-	// whose prompt reports what Users wrote since (LL5). When the resumed
-	// activation's Participant is a new identity whose fresh Agent Session
+	// Handoff is the Human Handoff record of the Attempt that a resume
+	// resumed, for the first agent Turn since that resume and its retries,
+	// whose prompt reports what humans wrote since (LL5, UI-Q40). When the
+	// Turn's Participant is a new identity whose fresh Agent Session
 	// holds none of the interrupted work (decision 8 of the V5 tests), the
 	// Turn also receives the Change Proposal, whatever its Stage's inputs.
 	Handoff *TurnHandoff `json:"handoff,omitempty"`
@@ -143,13 +143,28 @@ func (turn Turn) sources() []string {
 
 // TurnHandoff is the Human Handoff record of an earlier Attempt: its
 // number, its cause, its detail (Q12), and when the Work Item moved to it
-// (LL5), with whether the resumed Turn runs on a new Agent Session.
+// (LL5), with whether the resumed Turn runs on a new Agent Session. When the
+// Work Item was resumed from an earlier Human Handoff too and no agent ran
+// since, Since is the number of the first such Attempt, and At is of its Human
+// Handoff. Later marks a Turn of a Stage after the resumed one, which ran no
+// agent.
 type TurnHandoff struct {
 	Attempt    int       `json:"attempt"`
 	Cause      string    `json:"cause"`
 	Detail     string    `json:"detail"`
 	At         time.Time `json:"at"`
 	NewSession bool      `json:"new_session,omitempty"`
+	Since      int       `json:"since,omitempty"`
+	Later      bool      `json:"later,omitempty"`
+}
+
+// named names the Human Handoff since which the prompt reports what humans
+// wrote.
+func (handoff TurnHandoff) named() string {
+	if handoff.Since == 0 {
+		return "the Human Handoff"
+	}
+	return fmt.Sprintf("the Human Handoff of Attempt %d", handoff.Since)
 }
 
 // TurnChangeProposal is the Work Item's Change Proposal a Turn works on:
@@ -266,18 +281,19 @@ func (coordinator *Coordinator) profile(ctx context.Context, content definition.
 	return profile, policy, nil
 }
 
-// submit opens the Work Item's collaboration on the channel its provider
-// names for its subject, provisions the
-// Session, and submits the current Turn request of the active activation of
-// a submit_turn effect, with the step budget fallback the effect recorded,
-// the tool grant frozen on the activation, and the answers of the wait the
-// request continues; an activation that is no longer active, or that waits,
-// submits nothing. All are idempotent, and the request derives only from
-// durable state, so a submission retried after a lost response or a restart
-// submits the Turn once, even when a binary upgrade changed the Role Policy
-// in between. A continuation is a new Turn request of the same activation,
-// <activation>.<n>, which no activation identity equals, so it never
-// collides with a resubmission of an earlier request, and it requests the
+// submit opens the Work Item's collaboration on the channel its provider names
+// for its subject, provisions the Session, and submits the current Turn request
+// of the active activation of a submit_turn effect, with the step budget
+// fallback the effect recorded, the tool grant frozen on the activation, and
+// the answers of the wait the request continues; an activation that waits
+// submits nothing, and neither does one that ended, which is
+// errNothingSubmitted unless its agent declared an outcome, in a Turn whose
+// acceptance was not recorded. All are idempotent, and the request derives only
+// from durable state, so a submission retried after a lost response or a
+// restart submits the Turn once, even when a binary upgrade changed the Role
+// Policy in between. A continuation is a new Turn request of the same
+// activation, <activation>.<n>, which no activation identity equals, so it
+// never collides with a resubmission of an earlier request, and it requests the
 // grant frozen at the activation's first submission.
 func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Reads, item repository.WorkItem, effect repository.Effect) error {
 	fallback, err := stepbudget.Parse(effect.Value)
@@ -288,7 +304,13 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err != nil {
 		return err
 	}
-	if _, waiting := state.item.Waiting(state.activation.ID); state.activation.State != repository.ActivationActive || waiting {
+	if state.activation.State != repository.ActivationActive {
+		if state.activation.Outcome == "" {
+			return errNothingSubmitted
+		}
+		return nil
+	}
+	if _, waiting := state.item.Waiting(state.activation.ID); waiting {
 		return nil
 	}
 	participantIndex := slices.IndexFunc(state.item.Participants, func(participant repository.Participant) bool { return participant.ID == state.activation.Participant })
@@ -360,12 +382,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err := coordinator.turnInputs(ctx, reads, state, frozen, &turn); err != nil {
 		return err
 	}
-	channel, err := coordinator.config.Provider.CollaborationChannel(ctx, referenceOf(state.item))
-	if err != nil {
-		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
-	}
-	if err := coordinator.config.Repositories.Collaboration.Open(ctx, state.item.ID, channel); err != nil {
-		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
+	if err := coordinator.openCollaboration(ctx, state.item); err != nil {
+		return err
 	}
 	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{
 		WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID, Environment: readEnvironment,
@@ -658,20 +676,26 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // such as a command's text that a resume cannot give a Stage the Definition
 // changed to require it. The Issue and a literal every activation has, and
 // a resumed activation without an open Change Proposal works on none and
-// opens one (V5 r2 E5). The first Turn of an activation that
-// omnigrex:run resumed from Human Handoff, and its retries, receive the
-// Human Handoff record of the interrupted Attempt (LL5), on a new
-// Participant identity marked as such (decision 8 of the V5 tests).
+// opens one (V5 r2 E5). The first agent Turn since a resume from Human Handoff,
+// and its retries, receive the Human Handoff record of the interrupted Attempt
+// (resumedHandoff), on a new Participant identity marked as such (decision 8 of
+// the V5 tests).
 func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integration.Reads, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	if handoff, newSession, resumed := resumedHandoff(state.item, *state.attempt, *state.activation); resumed && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
+	if resumed, first := resumedHandoff(state.item, *state.attempt, *state.activation); first && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
 		// The resumed agent reads the detail without the deployment's
 		// credentials, as everything outside the store does (LL3).
-		detail := coordinator.redactedHandoffDetail(state.item.Attempts[state.attempt.Number-2])
-		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: detail, At: handoff.At, NewSession: newSession}
+		attempt, since := state.item.Attempts[resumed.attempt-1], state.item.Attempts[resumed.since-1]
+		turn.Handoff = &TurnHandoff{
+			Attempt: attempt.Number, Cause: string(attempt.Handoff.Cause), Detail: coordinator.redactedHandoffDetail(attempt),
+			At: since.Handoff.At, NewSession: resumed.newSession, Later: state.activation.Trigger != triggerResume,
+		}
+		if resumed.since != resumed.attempt {
+			turn.Handoff.Since = resumed.since
+		}
 	}
 	switch {
 	case frozen.head != "" && len(state.item.ChangeProposal) != 0:
@@ -977,7 +1001,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	rendered.workItem = fmt.Sprintf("Work Item %s of %s/%s", repository.WorkItemName(item.Number), item.Repository.Owner, item.Repository.Name)
 	rendered.workItemInput = workItemInput(item, conversation)
 	if turn.Handoff != nil {
-		rendered.resumeContext = resumeContext(conversation, turn.Handoff.At)
+		rendered.resumeContext = resumeContext(conversation, turn.Handoff.At, turn.Handoff.named())
 	}
 	// An infrastructure retry of a request is shown what the request was.
 	before, err := application.coordinator.config.Repositories.Conversation.ShowTexts(ctx, turn.WorkItem, repository.RetriedRequest(application.claimed.Request.ID), len(item.Texts))
@@ -1080,10 +1104,10 @@ func (prompt prompt) Render() (string, error) {
 	return text.String(), nil
 }
 
-// renderHandoff renders the Human Handoff record that the first Turn of an
-// activation that omnigrex:run resumed receives, with what Users wrote
-// since (LL5), and, on a new Participant identity, where to pick up the
-// interrupted work (decision 8 of the V5 tests).
+// renderHandoff renders the Human Handoff record that the first agent Turn
+// since a resume receives, with what humans wrote since (LL5), and, on a new
+// Participant identity, where to pick up the interrupted work (decision 8 of the
+// V5 tests).
 func (prompt prompt) renderHandoff(text *strings.Builder) {
 	turn := prompt.turn
 	if turn.Handoff == nil {
@@ -1093,7 +1117,11 @@ func (prompt prompt) renderHandoff(text *strings.Builder) {
 	// service wrote: it is quoted as reported text, as an event summary is,
 	// so none of it becomes a line or a control sequence of the prompt (V5
 	// r1 D8).
-	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
+	resumes := "This Stage resumes"
+	if turn.Handoff.Later {
+		resumes = "This is the first agent Turn since a human resumed"
+	}
+	fmt.Fprintf(text, "\n%s Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", resumes, turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
 	text.WriteString(prompt.resumeContext)
 	if turn.Handoff.NewSession {
 		text.WriteString("Your Agent Session is new and holds none of that work; read the Work Item and its conversation to pick it up.\n")

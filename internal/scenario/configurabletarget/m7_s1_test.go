@@ -101,7 +101,8 @@ stages:
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: dispatch
+      - omnigrex_action: dispatch
+        description: Runs dispatch.
     outcomes:
       dispatched:
         kind: done

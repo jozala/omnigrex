@@ -291,7 +291,8 @@ Sending `slice.asks` lets the Dispatcher tell the milestone's author that the sl
   atdd:
     # as in the template, except its trigger
     triggers:
-      - github_command: implement
+      - omnigrex_action: implement
+        description: Start the slice as its plan describes it.
 ```
 
 The slice is then idle after its plan until someone with write permission comments `/omnigrex implement` on the slice Issue.
