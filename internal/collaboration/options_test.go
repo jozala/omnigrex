@@ -216,6 +216,51 @@ func TestAgentsSeeAnswersToQuestionsByLabel(t *testing.T) {
 	}
 }
 
+// Omnigrex never takes the recommendation of a question for a person's answer:
+// neither when the person leaves the question open, nor when the answer has only
+// a text (UI-Q9, Q39).
+func TestARecommendationIsNoAnswer(t *testing.T) {
+	for text, answers := range map[string][]QuestionAnswer{
+		"Question \"tone\": chose the option \"Warm\".\nLeft open by this answer: \"language\", \"file\".":     {{QuestionID: "tone", Option: "warm"}},
+		"Question \"language\": wrote \"Neither, use Czech.\".\nLeft open by this answer: \"tone\", \"file\".": {{QuestionID: "language", Text: "Neither, use Czech."}},
+	} {
+		state := asking(t)
+		if receipt := give(&state, "answer-1", answerTo(answers...)); receipt.ResponseID == "" {
+			t.Fatalf("Accept() = %+v, want the answer accepted", receipt)
+		}
+		if got := state.InputText(state.Inputs[0]); got != text || !reflect.DeepEqual(state.Inputs[0].Answers, answers) {
+			t.Errorf("InputText() = %q of the stored answers %+v, want %q of %+v", got, state.Inputs[0].Answers, text, answers)
+		}
+	}
+}
+
+// Two questions are equal only when all that an agent asked is.
+func TestQuestionsThatDifferAreNotEqual(t *testing.T) {
+	ask := func(change func(question *Question)) Question {
+		question := Question{ID: "language", Body: "Which language?", Replaces: "tongue", Options: []Option{{"pl", "Polish"}, {"en", "English"}}, Recommended: "en"}
+		change(&question)
+		return question
+	}
+	asked := ask(func(*Question) {})
+	if !asked.Equal(ask(func(*Question) {})) {
+		t.Error("a question does not equal its copy")
+	}
+	for what, change := range map[string]func(question *Question){
+		"ID":             func(question *Question) { question.ID = "speech" },
+		"body":           func(question *Question) { question.Body = "Which one?" },
+		"replaced one":   func(question *Question) { question.Replaces = "" },
+		"recommendation": func(question *Question) { question.Recommended = "pl" },
+		"option":         func(question *Question) { question.Options[1].Label = "Plain English" },
+		"order": func(question *Question) {
+			question.Options[0], question.Options[1] = question.Options[1], question.Options[0]
+		},
+	} {
+		if asked.Equal(ask(change)) {
+			t.Errorf("a question equals one with another %s", what)
+		}
+	}
+}
+
 // What a person writes to one question, a label, and an ID cannot read as the
 // answer to another question.
 func TestAnAnswerForgesNoOtherAnswer(t *testing.T) {

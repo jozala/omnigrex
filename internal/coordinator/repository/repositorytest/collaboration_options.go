@@ -38,7 +38,7 @@ func (c collaborating) request(t *testing.T, introduction string, questions []co
 	return c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, introduction, questions, preflight)
 }
 
-// record is the whole record of the collection's first input as the
+// record is the whole record of the delivered input at index, as the
 // developer's prepared Turn reads it.
 func (c collaborating) record(t *testing.T, index int) collaboration.Input {
 	t.Helper()
@@ -101,6 +101,12 @@ func runCollaborationOptions(t *testing.T, binding Binding) {
 		wantStored("the returned round")
 		deface(asked)
 		wantStored("the request's questions")
+		repeated, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, strings.TrimPrefix(round.ID, "R"), "", optionQuestions, nil)
+		if err != nil || repeated.ID != round.ID {
+			t.Fatalf("the repeated Request() = %+v, %v, want the round %s", repeated, err, round.ID)
+		}
+		deface(repeated.Questions)
+		wantStored("the round of a repeated request")
 
 		if err := c.repositories.Collaboration.ConfirmPublication(t.Context(), collaborationWorkItem, round.ID, collaboration.Source{Channel: "github_issue_comment", ID: "3000"}); err != nil {
 			t.Fatal(err)
@@ -163,6 +169,42 @@ func runCollaborationOptions(t *testing.T, binding Binding) {
 		for index, want := range []string{text, "As you recommend.", "English after all."} {
 			if shown := c.record(t, index); shown.Body != want || shown.Answers != nil || !slices.Equal(shown.OpenQuestions, open[index]) || shown.RoundID != round.ID || shown.Actor.Name != "alice" {
 				t.Errorf("record %d = %+v, want alice's text %q for %s and the open questions %q", index, shown, want, round.Reference, open[index])
+			}
+		}
+	})
+	t.Run("ARecommendationIsNoAnswer", func(t *testing.T) {
+		// Each answer reads with the questions of its own round.
+		c := collaborate(t, binding, repository.AttemptActive, "development", false)
+		ask := func(questions []collaboration.Question) collaboration.Round {
+			t.Helper()
+			round, err := c.request(t, "", questions, nil)
+			if err != nil {
+				t.Fatalf("Request() error = %v", err)
+			}
+			if err := c.repositories.Collaboration.ConfirmPublication(t.Context(), collaborationWorkItem, round.ID, collaboration.Source{Channel: "github_issue_comment", ID: "3000" + round.Reference}); err != nil {
+				t.Fatal(err)
+			}
+			return round
+		}
+		give := func(round collaboration.Round, answer collaboration.QuestionAnswer) {
+			t.Helper()
+			c.input(t, c.admit(t, collaboration.Command{Kind: "answer", Target: round.Reference, Answers: []collaboration.QuestionAnswer{answer}}))
+		}
+		first := ask(optionQuestions)
+		give(first, collaboration.QuestionAnswer{QuestionID: "file", Text: "welcome.txt"})
+		second := ask(append(slices.Clone(optionQuestions), collaboration.Question{ID: "tone", Body: "Which tone?"}))
+		give(second, collaboration.QuestionAnswer{QuestionID: "language", Text: "Neither, use Czech."})
+		c.prepare(t, c.developer)
+		for index, want := range []struct {
+			round collaboration.Round
+			text  string
+			open  []string
+		}{
+			{first, "Question \"file\": wrote \"welcome.txt\".\nLeft open by this answer: \"language\", \"place\".", []string{"language", "place"}},
+			{second, "Question \"language\": wrote \"Neither, use Czech.\".\nLeft open by this answer: \"file\", \"place\", \"tone\".", []string{"file", "place", "tone"}},
+		} {
+			if shown := c.record(t, index); shown.Body != want.text || !slices.Equal(shown.OpenQuestions, want.open) || shown.Answers != nil || shown.RoundID != want.round.ID {
+				t.Errorf("record %d = %+v, want the answer to %s with the text %q and the open questions %q", index, shown, want.round.Reference, want.text, want.open)
 			}
 		}
 	})
