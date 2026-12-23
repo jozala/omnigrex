@@ -308,6 +308,85 @@ func TestAnIssueClosedDuringAMergeCanBeReopened(t *testing.T) {
 	})
 }
 
+// a-reopening-outlives-the-closed-issue (UI-Q41): Ann closes W-1 and reopens it
+// while GitHub refuses every change of the Issue, which so stays closed. Work
+// that she starts runs to its end all the same: a github_merge Stage does not
+// take the closed Issue for a closing, also once the reopening was given up, and
+// neither does the binding label of bob. The Issue is reopened with the next
+// write that GitHub takes.
+func TestAReopeningThatWaitsKeepsTheWorkGoing(t *testing.T) {
+	t.Parallel()
+	for name, givenUp := range map[string]bool{"a-reopening-outlives-the-closed-issue": false, "a-reopening-that-was-given-up": true} {
+		mirrorScenario(t, name, workflowFile(mergeWorkflow), "", func(t *testing.T, run *mirrorRun) {
+			number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
+			scriptProposal(run.Run)
+			approveWith(run.Run, setMergeability(run.Run, "unknown"))
+			run.bind(run.GitHub(), number, bindingLabelX)
+			run.must(run.core.Close(t.Context(), ann, "W-1"))
+			settle(run.Run)
+			end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodPatch, Path: issuePathOf(number), Status: http.StatusServiceUnavailable})
+			run.must(run.core.Reopen(t.Context(), ann, "W-1"))
+			if givenUp {
+				for range 8 {
+					run.Step()
+					run.AdvanceClock(3 * time.Hour)
+				}
+				if failure, err := run.core.MirroringFailure(t.Context(), "W-1"); err != nil || failure == "" {
+					t.Fatalf("the failure of the reopening = %q, %v, want one", failure, err)
+				}
+			}
+
+			run.Script(baseline.Developer, scriptedagent.PublishChanges("Greets everybody."), scriptedagent.Finish(baseline.OutcomePublished, "Greeted everybody."))
+			approveWith(run.Run, setMergeability(run.Run, "unknown"))
+			result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{
+				Kind: configurabletarget.ActionResume, By: ann, Key: run.keyOf(configurabletarget.ActionResume, ""),
+			})
+			if run.must(err); !result.Accepted {
+				t.Fatalf("the resume was refused: %s", result.Reason)
+			}
+			run.Step()
+			run.AdvanceClock(mergePollInterval)
+			run.Step()
+			if item := run.item(1); item.Closed || run.attemptState() != repository.AttemptActive {
+				t.Fatalf("W-1 is closed: %t with an Attempt that is %s, want the merge to wait for GitHub", item.Closed, run.attemptState())
+			}
+			run.must(run.GitHub().SetMergeability(pullRequest, "clean"))
+			run.AdvanceClock(mergePollInterval)
+			run.Step()
+			settle(run.Run)
+			if item := run.item(1); item.Closed || run.attemptState() != repository.AttemptCompleted || !projectedPull(t, run.Run).Merged {
+				t.Errorf("W-1 is closed: %t with an Attempt that is %s, want the Change Proposal merged and W-1 open", item.Closed, run.attemptState())
+			}
+			end()
+			if givenUp {
+				run.must(run.core.EditTexts(t.Context(), ann, "W-1", "Add a greeting", "Greet everybody."))
+			}
+			run.AdvanceClock(3 * time.Hour)
+			run.Step()
+			settle(run.Run)
+			if state := run.issue(number).State; state != "open" || run.item(1).Closed {
+				t.Errorf("the Issue is %s and W-1 closed: %t, want both open", state, run.item(1).Closed)
+			}
+		})
+	}
+	mirrorScenario(t, "a-binding-after-a-reopening", workflowFile(kindsWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The licence needs a decision."))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		settle(run.Run)
+		run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodPatch, Path: issuePathOf(number), Status: http.StatusServiceUnavailable})
+		run.must(run.core.Reopen(t.Context(), ann, "W-1"))
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The language needs a decision."))
+		run.RemoveLabel(run.bob, number, bindingLabelX)
+		run.AddLabel(run.bob, number, bindingLabelX)
+		run.Step()
+		if attempts := run.item(1).Attempts; len(attempts) != 2 {
+			t.Errorf("Attempts = %d, want a second one by bob's label", len(attempts))
+		}
+	})
+}
+
 // each-handoff-tells-its-own-cause (UI-Q33, Q41): the Developer stops for a
 // human twice while GitHub takes no comment. When it is back, the Issue shows
 // one notice for each Human Handoff, with its own cause.

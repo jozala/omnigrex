@@ -216,7 +216,7 @@ func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string
 		return handled, coordinator.recordWritten(ctx, item, created, true)
 	}
 	write := integration.IssueWrite{WorkItem: referenceOf(item), Titles: titles, Descriptions: descriptions, Takeover: item.Mirror.Description.Revision == 0}
-	if item.Mirror.Closed != item.Closed {
+	if item.Mirror.StateWaits {
 		write.Closed = &item.Closed
 	}
 	written, err := provider.WriteIssue(ctx, write)
@@ -260,10 +260,11 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 				requestProjection(item)
 			}
 		}
+		heard := mirrored.Issue.ID != 0 && item.Mirror.Changes != mirrored.Mirror.Changes
 		if state {
-			item.Mirror.Closed = written.Closed
+			item.Mirror.StateWaits = heard || item.Closed != written.Closed
 		}
-		forward := item.Mirror.Closed != mirrored.Mirror.Closed || len(item.Texts) != len(mirrored.Texts)
+		forward := heard || item.Mirror.StateWaits != mirrored.Mirror.StateWaits || len(item.Texts) != len(mirrored.Texts)
 		for _, field := range issueTexts {
 			shown, held, before := field.shown(&written), field.held(item), *field.held(&mirrored)
 			switch {
@@ -328,7 +329,7 @@ func (coordinator *Coordinator) change(ctx context.Context, id string, apply fun
 // requestIssueWrite requests a write of the Linked Issue if it differs from
 // the Work Item as far as Omnigrex knows, and reports whether it does.
 func requestIssueWrite(item *repository.WorkItem) bool {
-	if !item.Mirrored() || !titleText.waits(*item) && !descriptionText.waits(*item) && item.Mirror.Closed == item.Closed {
+	if !item.Mirrored() || !titleText.waits(*item) && !descriptionText.waits(*item) && !item.Mirror.StateWaits {
 		return false
 	}
 	item.Mirror.Changes++

@@ -71,6 +71,7 @@ func (coordinator *Coordinator) Close(ctx context.Context, workItem string, pers
 			return err
 		}
 		item.Entries = coordinator.humanAction(person, operation, "Closed the Work Item.")
+		item.Mirror.StateWaits = item.Mirrored()
 		requestIssueWrite(item)
 		return nil
 	})
@@ -86,6 +87,7 @@ func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, per
 		}
 		reopen(item)
 		item.Entries = coordinator.humanAction(person, operation, "Reopened the Work Item.")
+		item.Mirror.StateWaits = item.Mirrored()
 		requestIssueWrite(item)
 		return nil
 	})
@@ -154,7 +156,7 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 			return err
 		}
 		item.Issue = existing.Issue
-		item.Mirror.Title, item.Mirror.Description, item.Mirror.Closed = repository.MirroredText{}, repository.MirroredText{}, false
+		item.Mirror.Title, item.Mirror.Description, item.Mirror.StateWaits = repository.MirroredText{}, repository.MirroredText{}, false
 		requestIssueWrite(item)
 		if len(item.Attempts) != 0 {
 			requestProjection(item)

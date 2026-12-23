@@ -554,6 +554,10 @@ type EvaluationRequest struct {
 	// this poll, or nil when the Work Item holds no such plan or the Stage
 	// publishes none.
 	Publication *Publication
+	// Reopened tells that the Work Item was reopened in Omnigrex and its
+	// Linked Issue was not yet, so that it is closed there ends nothing
+	// (Evaluation.SubjectClosed).
+	Reopened bool
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,
 	// or times out at its deadline, which the provider reports naming it.

@@ -46,7 +46,7 @@ FROM (VALUES ('linked', 1), ('linked', 2), ('ended', 1), ('native', 1)) AS entry
 	}
 	rows, err := pool.Query(ctx, `
 SELECT item.id, mirror_changes, concat_ws(' ', mirrored_title, to_char(mirrored_title_at AT TIME ZONE 'UTC', 'HH24:MI')),
-    concat_ws(' ', mirrored_description, to_char(mirrored_description_at AT TIME ZONE 'UTC', 'HH24:MI')), mirrored_closed, mirror_asked_at IS NULL,
+    concat_ws(' ', mirrored_description, to_char(mirrored_description_at AT TIME ZONE 'UTC', 'HH24:MI')), mirror_state_waits, mirror_asked_at IS NULL,
     COALESCE((SELECT string_agg(lane || ' ' || handled, ', ' ORDER BY lane) FROM coordinator_mirroring AS lane WHERE lane.work_item_id = item.id), 'no lanes')
 FROM coordinator_work_items AS item ORDER BY item.id`)
 	if err != nil {
@@ -55,7 +55,7 @@ FROM coordinator_work_items AS item ORDER BY item.id`)
 	defer rows.Close()
 	want := map[string]string{
 		"linked": "0, 3 13:00, 3 13:00, false true CONVERSATION 2, ISSUE 0",
-		"ended":  "0, 1 12:00, 1 12:00, true true CONVERSATION 1, ISSUE 0",
+		"ended":  "0, 1 12:00, 1 12:00, false true CONVERSATION 1, ISSUE 0",
 		"silent": "0, 1 12:00, 1 12:00, false true CONVERSATION 0, ISSUE 0",
 		"native": "0, 0, 0, false true no lanes",
 	}
@@ -63,12 +63,12 @@ FROM coordinator_work_items AS item ORDER BY item.id`)
 	for rows.Next() {
 		var id, title, description, lanes string
 		var changes int
-		var closed, unasked bool
-		if err := rows.Scan(&id, &changes, &title, &description, &closed, &unasked, &lanes); err != nil {
+		var waits, unasked bool
+		if err := rows.Scan(&id, &changes, &title, &description, &waits, &unasked, &lanes); err != nil {
 			t.Fatal(err)
 		}
 		seen++
-		if got := fmt.Sprintf("%d, %s, %s, %t %t %s", changes, title, description, closed, unasked, lanes); got != want[id] {
+		if got := fmt.Sprintf("%d, %s, %s, %t %t %s", changes, title, description, waits, unasked, lanes); got != want[id] {
 			t.Errorf("%s = %q, want %q", id, got, want[id])
 		}
 	}

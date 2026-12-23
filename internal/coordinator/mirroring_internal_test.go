@@ -46,6 +46,8 @@ type mirroringProvider struct {
 	issue  linkedIssue
 	closed bool
 	now    func() time.Time
+	// stated, if set, runs once a write closed or reopened the Issue.
+	stated func()
 	// between runs once a write read the Issue and before it changes it, and
 	// answered after that and before its response.
 	between, answered func()
@@ -122,8 +124,10 @@ func (provider *mirroringProvider) WriteIssue(_ context.Context, write integrati
 			provider.applied++
 		}
 	}
-	if write.Closed != nil && !provider.ignores {
-		provider.closed = *write.Closed
+	if write.Closed != nil && *write.Closed != provider.closed && !provider.ignores {
+		if provider.closed = *write.Closed; provider.stated != nil {
+			provider.stated()
+		}
 	}
 	written := provider.shows(write.Titles, write.Descriptions)
 	for _, text := range []struct{ before, after *integration.ShownText }{{&found.Title, &written.Title}, {&found.Description, &written.Description}} {
@@ -657,7 +661,7 @@ func TestTheIssueIsWrittenAsTheWorkItemIsNow(t *testing.T) {
 		t.Errorf("write = %+v, want the held texts first, the current ones last, and the closing", write)
 	}
 	held := repository.MirroredText{Revision: 3, At: run.now}
-	if mirror := run.item().Mirror; mirror.Title != held || mirror.Description != held || !mirror.Closed {
+	if mirror := run.item().Mirror; mirror.Title != held || mirror.Description != held || mirror.StateWaits || !run.provider.closed {
 		t.Errorf("Mirror = %+v, want the third revision, closed", mirror)
 	}
 	run.wantAlike()
@@ -981,8 +985,8 @@ func TestAWriteThatBringsNothingForwardIsGivenUp(t *testing.T) {
 		run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello again"))
 		run.drain()
 		run.wantAlike()
-		if item := run.item(); len(run.failures()) != 0 || item.Mirror.Closed != item.Closed {
-			t.Errorf("%s: failures = %+v and closed on the Issue %t, want the next change written", name, run.failures(), item.Mirror.Closed)
+		if item := run.item(); len(run.failures()) != 0 || item.Mirror.StateWaits || run.provider.closed != item.Closed {
+			t.Errorf("%s: failures = %+v and closed on the Issue %t, want the next change written", name, run.failures(), run.provider.closed)
 		}
 	}
 }
@@ -1153,14 +1157,14 @@ func TestAWriteOfATextTellsNoState(t *testing.T) {
 	run.provider.closed = true
 	run.replace("Welcome", "Hello", 3600)
 	run.drain()
-	if item := run.item(); !run.provider.closed || item.Mirror.Closed {
-		t.Errorf("the Issue is closed: %t, and known as that: %t, want it closed and not known", run.provider.closed, item.Mirror.Closed)
+	if item := run.item(); !run.provider.closed || item.Closed {
+		t.Errorf("the Issue is closed: %t, and the Work Item: %t, want the Issue alone", run.provider.closed, item.Closed)
 	}
 	if _, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: "closed", Actor: conversationAuthor, Delivery: "delivery-1"}); err != nil {
 		t.Fatal(err)
 	}
 	run.drain()
-	if item := run.item(); !run.provider.closed || !item.Closed || !item.Mirror.Closed {
+	if item := run.item(); !run.provider.closed || !item.Closed || item.Mirror.StateWaits {
 		t.Errorf("the Issue is closed: %t, and the Work Item: %t, want both", run.provider.closed, item.Closed)
 	}
 }
@@ -1171,7 +1175,7 @@ func TestAReopeningDuringAClosingIsWritten(t *testing.T) {
 	run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
 	run.provider.answered = func() { run.must(run.Reopen(t.Context(), run.reference.ID, ann, "reopen-1")) }
 	run.drain()
-	if item := run.item(); run.provider.closed || item.Closed || item.Mirror.Closed {
+	if item := run.item(); run.provider.closed || item.Closed || item.Mirror.StateWaits {
 		t.Errorf("the Issue is closed: %t, and the Work Item: %t, want both open", run.provider.closed, item.Closed)
 	}
 }
@@ -1249,6 +1253,33 @@ func (provider *mirroringProvider) Reads(context.Context, string, integration.Wo
 	return stateReads{open: !provider.closed}, nil
 }
 
+// A reopening on the Issue, or a closing, that Omnigrex hears of before the
+// response to its own opposite write leaves both sides alike: the older response
+// does not decide, and Omnigrex's own act stands (UI-Q41).
+func TestAStateThatOvertakesAResponseLeavesBothSidesAlike(t *testing.T) {
+	for _, closing := range []bool{true, false} {
+		run := mirroringOf(t, true)
+		run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
+		actions := []string{"closed", "reopened"}
+		if !closing {
+			run.drain()
+			run.must(run.Reopen(t.Context(), run.reference.ID, ann, "reopen-1"))
+			slices.Reverse(actions)
+		}
+		run.provider.answered = func() {
+			run.provider.closed = !closing
+			for _, action := range actions {
+				_, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: action, Actor: conversationAuthor, Delivery: action + "-webhook"})
+				run.must(err)
+			}
+		}
+		run.drain()
+		if item := run.item(); item.Closed != closing || run.provider.closed != closing || item.Mirror.StateWaits {
+			t.Errorf("the Work Item is closed: %t, and the Issue: %t, want Omnigrex's act on both: %t", item.Closed, run.provider.closed, closing)
+		}
+	}
+}
+
 // A Work Item that nobody started runs no Workflow, so it subscribes nothing.
 func TestAWorkItemThatNobodyStartedSubscribesNothing(t *testing.T) {
 	run := mirroringOf(t, true)
@@ -1299,8 +1330,8 @@ func TestTheStatesOfBothSidesMeet(t *testing.T) {
 				}
 			}
 			run.drain()
-			if item := run.item(); item.Closed != test.wantClosed || item.Mirror.Closed != test.wantClosed {
-				t.Errorf("closed = %t and on the Issue %t, want %t", item.Closed, item.Mirror.Closed, test.wantClosed)
+			if item := run.item(); item.Closed != test.wantClosed || run.provider.closed != test.wantClosed || item.Mirror.StateWaits {
+				t.Errorf("closed = %t and on the Issue %t, want %t", item.Closed, run.provider.closed, test.wantClosed)
 			}
 			// The Issue is looked at after every closing in Omnigrex, but written
 			// only when it is not closed already.

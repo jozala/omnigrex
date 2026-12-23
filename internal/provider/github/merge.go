@@ -66,7 +66,7 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	if err != nil {
 		return evaluation.wait("the credential of the Developer App", err)
 	}
-	evaluation.closed, err = provider.issueClosed(ctx, credential, subject)
+	evaluation.closed, err = provider.issueClosed(ctx, credential, evaluation.request)
 	if err != nil {
 		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
 	}
@@ -87,8 +87,13 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
 }
 
-// issueClosed reads whether the Issue of subject is closed.
-func (provider *Integration) issueClosed(ctx context.Context, credential string, subject integration.WorkItemReference) (bool, error) {
+// issueClosed reads whether the Issue of the request's Work Item is closed, and
+// not only waits for its reopening (EvaluationRequest.Reopened).
+func (provider *Integration) issueClosed(ctx context.Context, credential string, request integration.EvaluationRequest) (bool, error) {
+	if request.Reopened {
+		return false, nil
+	}
+	subject := request.WorkItem
 	target := subject.Repository
 	issue, err := provider.config.GitHub.GetIssue(ctx, credential, target.Owner, target.Name, int(subject.Issue.Number))
 	if err == nil && issue.ID != subject.Issue.ID {
@@ -199,7 +204,7 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 			return evaluation.waitOr(detail+".", errors.Join(failures...))
 		}
 	}
-	closed, err := provider.issueClosed(ctx, credential, subject)
+	closed, err := provider.issueClosed(ctx, credential, evaluation.request)
 	if err != nil {
 		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
 	}

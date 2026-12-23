@@ -86,7 +86,7 @@ func RunMirroring(t *testing.T, open Open) {
 		item.Issue = issueOf(2)
 		item.Mirror = repository.Mirror{
 			Changes: 1, Title: repository.MirroredText{Revision: 1, At: writtenAt}, Description: repository.MirroredText{Revision: 1, At: writtenAt.Add(time.Second)},
-			Closed: true, Asked: writtenAt.Add(-time.Minute),
+			StateWaits: true, Asked: writtenAt.Add(-time.Minute),
 		}
 		saved := save(t, repositories, item)
 		if id, err := repositories.WorkItems.Linked(t.Context(), issueOf(2).ID); err != nil || id != item.ID {
@@ -181,7 +181,7 @@ func RunMirroring(t *testing.T, open Open) {
 		item.Issue = issueOf(1)
 		item.Mirror = repository.Mirror{
 			Changes: 2, Title: repository.MirroredText{Revision: 1, At: precise}, Description: repository.MirroredText{Revision: 1, At: precise.Add(time.Second)},
-			Closed: true, Asked: precise.Add(time.Minute),
+			StateWaits: true, Asked: precise.Add(time.Minute),
 		}
 		created, err := repositories.WorkItems.Create(t.Context(), item)
 		if err != nil {
@@ -191,7 +191,7 @@ func RunMirroring(t *testing.T, open Open) {
 		if err != nil || got.Mirror != created.Mirror {
 			t.Errorf("Get() = %+v, %v, want what Create() returned, %+v", got.Mirror, err, created.Mirror)
 		}
-		if mirror := got.Mirror; mirror.Changes != 2 || !mirror.Closed || mirror.Title.Revision != 1 || mirror.Description.Revision != 1 ||
+		if mirror := got.Mirror; mirror.Changes != 2 || !mirror.StateWaits || mirror.Title.Revision != 1 || mirror.Description.Revision != 1 ||
 			precise.Sub(mirror.Title.At) >= time.Microsecond || precise.Add(time.Second).Sub(mirror.Description.At) >= time.Microsecond || precise.Add(time.Minute).Sub(mirror.Asked) >= time.Microsecond {
 			t.Errorf("Mirror = %+v, want %+v to the microsecond", mirror, item.Mirror)
 		}

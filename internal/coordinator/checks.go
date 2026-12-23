@@ -34,6 +34,7 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 	request := integration.EvaluationRequest{
 		WorkItem: referenceOf(item), ChangeProposal: item.ChangeProposal, Stage: claimed.Stage,
 		Head: checks.Head, Started: checks.Started, Deadline: checks.Deadline, State: checks.State, Now: coordinator.config.Now,
+		Reopened: item.Reopening(),
 	}
 	var evaluation integration.Evaluation
 	request.Unread = integration.UnreadChecks
@@ -201,7 +202,6 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if _, err := coordinator.close(ctx, &item, false); err != nil {
 				return err
 			}
-			item.Mirror.Closed = true
 		}
 		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {

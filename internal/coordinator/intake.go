@@ -357,7 +357,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 	if err != nil {
 		return err
 	}
-	if !open {
+	if !open && !item.Reopening() {
 		// A closed subject starts no work (Q12), as for every other human
 		// trigger (V7 r3 P2). The refused binding is not consumed, so it
 		// starts work only when it is made again (V7 r4 Q3).
@@ -462,51 +462,52 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 	} else if err != nil {
 		return false, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	reads, err := coordinator.reads(ctx, "", workItem)
-	if err != nil {
-		return true, err
-	}
-	open, err := reads.Open(ctx)
-	if err != nil {
-		return true, err
-	}
-	// A replayed or reordered delivery did not cause the state it applies, so
-	// its actor did not either.
-	if open != (cause.Value == "reopened") {
-		cause.Actor = repository.Person{}
-	}
 	for range staleRetries {
+		// The Work Item is read before its Issue: whatever Omnigrex records of
+		// the Issue in between makes the save stale.
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 		if err != nil {
 			return true, fmt.Errorf("read Work Item %s: %w", id, err)
 		}
+		reads, err := coordinator.reads(ctx, "", workItem)
+		if err != nil {
+			return true, err
+		}
+		open, err := reads.Open(ctx)
+		if err != nil {
+			return true, err
+		}
+		// A replayed or reordered delivery did not cause the state it applies,
+		// so its actor did not either.
+		if open != (cause.Value == "reopened") {
+			cause.Actor = repository.Person{}
+		}
 		next := item.Clone()
 		deferred := false
-		waiting := item.Mirror.Closed != item.Closed
+		waiting := item.Mirror.StateWaits
 		switch {
-		case open != item.Closed:
-			// The two agree, as after a write of Omnigrex's own.
-			if !waiting {
-				return true, nil
-			}
-			next.Mirror.Closed = item.Closed
+		case open != item.Closed && !waiting:
+			// The two agree.
+			return true, nil
+		case waiting:
+			// Omnigrex's own closing or reopening stands until the Issue shows
+			// it. The change has a write look at the Issue again: the response to
+			// one that runs now may be older than this state (recordWritten).
+			next.Mirror.StateWaits = open == item.Closed
+			next.Mirror.Changes++
 			if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); errors.Is(err, repository.ErrStale) {
 				continue
 			} else if err != nil {
 				return true, fmt.Errorf("record the Issue state of Work Item %s: %w", id, err)
 			}
 			return true, nil
-		case waiting:
-			return true, nil
 		case !open:
 			if deferred, err = coordinator.close(ctx, &next, true); err != nil {
 				return true, err
 			}
-			next.Mirror.Closed = next.Closed
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
 		default:
 			reopen(&next)
-			next.Mirror.Closed = false
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Reopened the Linked Issue.")
 		}
 		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)

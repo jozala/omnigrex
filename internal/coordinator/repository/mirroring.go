@@ -15,8 +15,9 @@ type Mirror struct {
 	// Title and Description are what the Issue holds of the two, each apart
 	// from the other.
 	Title, Description MirroredText
-	// Closed tells whether the Issue is closed.
-	Closed bool
+	// StateWaits tells that the Work Item was closed or reopened in Omnigrex,
+	// and that the Issue is not known to have that state since.
+	StateWaits bool
 	// Asked is when somebody asked for a new Issue for the Work Item, or zero.
 	Asked time.Time
 }
@@ -32,6 +33,11 @@ type MirroredText struct {
 // Mirrored reports whether the Work Item has a Linked Issue or gets one, from
 // which on its conversation is mirrored (UI-Q16).
 func (item WorkItem) Mirrored() bool { return item.Issue.ID != 0 || !item.Mirror.Asked.IsZero() }
+
+// Reopening reports whether the Work Item was reopened in Omnigrex and its
+// Linked Issue may still be closed. That Issue counts as open then, also once
+// its reopening was given up.
+func (item WorkItem) Reopening() bool { return item.Mirror.StateWaits && !item.Closed }
 
 // MirrorLane is one of the two lanes in which a Work Item is mirrored to its
 // Linked Issue. They fail and are retried apart from each other.
