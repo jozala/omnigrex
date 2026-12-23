@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 
@@ -15,7 +16,8 @@ import (
 
 // movedGitHub answers every request for acme/widgets, whose ID is 1 and which is
 // called current now, with a redirect of status to target, and serves the Issue
-// #17 of the repository name there, or redirects it to further. It records the
+// that the path names, or #17, of the repository name there, or redirects it to
+// further. It records the
 // writes that reach a target. A broken one answers for the repository without
 // saying which it is.
 type movedGitHub struct {
@@ -40,7 +42,8 @@ func (moved *movedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		_, _ = io.WriteString(writer, repository)
 		return
 	case old:
-		http.Redirect(writer, request, moved.target+rest, moved.status)
+		target, query, _ := strings.Cut(moved.target, "?")
+		http.Redirect(writer, request, strings.TrimSuffix(target+rest+"?"+query, "?"), moved.status)
 		return
 	case moved.further != "" && strings.HasPrefix(request.URL.Path, moved.target+"/"):
 		http.Redirect(writer, request, moved.further, moved.status)
@@ -63,13 +66,15 @@ func (moved *movedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		})
 		return
 	}
+	number := 17
+	_, _ = fmt.Sscanf(path.Base(request.URL.Path), "%d", &number)
 	title, body := "Greet", "Hello"
 	if sent != nil {
 		title, body = fmt.Sprint(sent["title"]), fmt.Sprint(sent["body"])
 	}
 	_ = json.NewEncoder(writer).Encode(map[string]any{
-		"id": 1700, "node_id": "I_1700", "number": 17, "title": title, "body": body, "state": "open",
-		"html_url": "https://github.test/acme/" + moved.name + "/issues/17", "updated_at": "2026-09-03T10:00:00Z",
+		"id": 1700, "node_id": "I_1700", "number": number, "title": title, "body": body, "state": "open",
+		"html_url": fmt.Sprintf("https://github.test/acme/%s/issues/%d", moved.name, number), "updated_at": "2026-09-03T10:00:00Z",
 	})
 }
 
@@ -108,7 +113,7 @@ func TestNoWriteFollowsARedirectElsewhere(t *testing.T) {
 		other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 			t.Errorf("%s %s reached another host", request.Method, request.URL.Path)
 		}))
-		for _, target := range []string{"/repositories/2", "/repos/acme/public", "/repositories/1/issues/99", other.URL + "/repositories/1"} {
+		for _, target := range []string{"/repositories/2", "/repos/acme/public", "/repositories/1/issues/99", "/repositories/1?a=b", other.URL + "/repositories/1"} {
 			moved := &movedGitHub{status: status, target: target, current: "widgets", name: "widgets"}
 			server := httptest.NewServer(moved)
 			client, err := githubapi.NewAPIClient(server.Client(), server.URL)
@@ -192,13 +197,28 @@ func TestAnUnknownNameIsNotAnotherIssue(t *testing.T) {
 // An Issue that was transferred is told as another one, also when it has the
 // number of the old one in its new repository.
 func TestATransferredIssueIsAnotherOne(t *testing.T) {
-	server := httptest.NewServer(&movedGitHub{status: http.StatusMovedPermanently, target: "/repos/acme/public", current: "widgets", name: "public"})
+	for further, name := range map[string]string{"": "public", "/repositories/2/issues/5": "widgets"} {
+		server := httptest.NewServer(&movedGitHub{status: http.StatusMovedPermanently, target: "/repos/acme/public", current: "widgets", name: name, further: further})
+		defer server.Close()
+		client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.GetIssue(t.Context(), "token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrOtherResource) {
+			t.Errorf("GetIssue() after a transfer to %s%s = %v, want ErrOtherResource", name, further, err)
+		}
+	}
+}
+
+// A comment that GitHub says is on another Issue is told as such.
+func TestACommentOnAnotherIssueIsTold(t *testing.T) {
+	server := httptest.NewServer(&movedGitHub{status: http.StatusMovedPermanently, target: "/repositories/1", current: "widgets", name: "public"})
 	defer server.Close()
 	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.GetIssue(t.Context(), "token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrOtherResource) {
-		t.Errorf("GetIssue() = %v, want ErrOtherResource", err)
+	if err := issueWrites(t, client)["a comment"](); !errors.Is(err, githubapi.ErrOtherResource) {
+		t.Errorf("CreateIssueComment() = %v, want ErrOtherResource", err)
 	}
 }

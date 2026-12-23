@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -38,12 +37,7 @@ func (operations Operations) PostMessage(ctx context.Context, person Person, ref
 // EditTexts replaces the title and the description of the Work Item with a
 // revision by person (UI-Q5).
 func (operations Operations) EditTexts(ctx context.Context, person Person, reference, title, description string) error {
-	id, err := operations.find(ctx, reference)
-	if err != nil {
-		return err
-	}
-	result, err := operations.adapter.coordinator.ReplaceTexts(ctx, id, title, description, coordinator.Submission{By: person.stored(), Key: uuid.NewString()})
-	return refusedOr(err, result.Accepted, result.Reason)
+	return operations.once(ctx, reference, HumanAction{Kind: ActionEdit, By: person, Target: title, Text: description})
 }
 
 // Close closes the Work Item, as closing its Linked Issue does, and Reopen

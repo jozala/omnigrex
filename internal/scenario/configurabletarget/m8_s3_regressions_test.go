@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -185,7 +187,8 @@ func (run *mirrorRun) keyOf(kind configurabletarget.ActionKind, name string) str
 
 // human-actions-appear-once (UI-Q10, Q12, Q17, Q33): Ann comments, answers the
 // agent's question, amends her answer, and steers, all under one key, and runs
-// a declared action; Carl resumes the Human Handoff with a note. Each submission
+// a declared action; Carl resumes the Human Handoff with a note; Ann edits the
+// texts and closes W-1, and Carl reopens it. Each submission
 // is repeated by the other of them at once, and again when it is on the Issue,
 // and GitHub loses the response to Ann's first comment. The Issue shows each
 // once, in the order of the conversation, under the name of who acted first.
@@ -229,18 +232,69 @@ func TestHumanActionsAppearOnTheLinkedIssueOnce(t *testing.T) {
 		resume := configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, Text: note, By: carl, Key: run.keyOf(configurabletarget.ActionResume, "")}
 		run.twice(resume)
 		settle(run.Run)
-		for _, action := range append(messages, declared, resume) {
+		operations := []configurabletarget.HumanAction{
+			{Kind: configurabletarget.ActionEdit, Target: "Greet them", Text: "Greet everybody.", By: ann, Key: "key-1"},
+			{Kind: configurabletarget.ActionClose, By: ann, Key: "key-1"},
+			{Kind: configurabletarget.ActionReopen, By: carl, Key: "key-1"},
+		}
+		for _, operation := range operations {
+			run.twice(operation)
+			run.Step()
+			settle(run.Run)
+		}
+		run.must(run.core.EditTexts(t.Context(), carl, "W-1", "Greet them", "Greet nobody."))
+		slices.Reverse(operations) // so nothing undoes a closing that acts again
+		for _, action := range slices.Concat(messages, []configurabletarget.HumanAction{declared, resume}, operations) {
 			run.twice(action)
 		}
+		run.Step()
 		settle(run.Run)
+		if issue, item := run.issue(number), run.item(1); item.Closed || issue.State != "open" || len(item.Texts) != 3 || !strings.HasPrefix(issue.Body, "Greet nobody.") {
+			t.Errorf("W-1 is closed: %t with %d revisions and the Issue is %+v, want both open with Carl's text", item.Closed, len(item.Texts), issue)
+		}
 
 		wantComments(t, run.mirrored(number), holds("Which language?"),
 			saidBy(ann, remark, ""), saidBy(ann, answer, ""), saidBy(ann, amended, ""), saidBy(ann, steer, ""),
-			didBy(ann, "polish with the text:\n"+strings.ToLower(polish)), holds(stopped), didBy(carl, "resumed"), saidBy(carl, note, ""))
+			didBy(ann, "polish with the text:\n"+strings.ToLower(polish)), holds(stopped), didBy(carl, "resumed"), saidBy(carl, note, ""), didBy(ann, "closed"), didBy(carl, "reopened"))
 		if stages := admittedStages(run.Run); len(stages) != 4 {
 			t.Errorf("the Turns ran the Stages %q, want look twice and polish twice", stages)
 		}
 	})
+}
+
+// linking-is-repeated (UI-Q12, Q15): Ann asks for an Issue, or links one, and
+// the click arrives again from Carl, at once and when W-1 has its Issue. It
+// returns that Ann did it, and W-1 keeps the one Issue that she gave it.
+func TestARepeatedLinkingLinksOnce(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []configurabletarget.ActionKind{configurabletarget.ActionCreateIssue, configurabletarget.ActionLinkIssue} {
+		mirrorScenario(t, "linking-is-repeated/"+strings.ReplaceAll(string(kind), " ", "-"), conversationFiles(), "", func(t *testing.T, run *mirrorRun) {
+			linking := configurabletarget.HumanAction{Kind: kind, By: ann, Key: "key-1"}
+			if kind == configurabletarget.ActionLinkIssue {
+				linking.Target = strconv.Itoa(run.openIssueAfter(run.GitHub(), 1, "Greeting?", "We never greet anyone."))
+			}
+			run.storeUnlinked()
+			run.twice(linking)
+			run.Step()
+			settle(run.Run)
+			linked, entries := run.item(1).Issue, len(run.conversation())
+			run.twice(linking)
+			run.Step()
+			settle(run.Run)
+			if item := run.item(1); linked.ID == 0 || item.Issue != linked || len(run.conversation()) != entries {
+				t.Errorf("the repeat changed W-1 from the Issue %+v with %d entries to %+v with %d", linked, entries, item.Issue, len(run.conversation()))
+			}
+			mirrored := 0
+			for _, issue := range run.GitHub().Projection().Issues {
+				if strings.Contains(run.issue(issue.Number).Body, unlinkedDescription) {
+					mirrored++
+				}
+			}
+			if mirrored != 1 {
+				t.Errorf("%d Issues show the description of W-1, want one", mirrored)
+			}
+		})
+	}
 }
 
 // human-actions-before-the-first-turn (UI-Q6, Q33): a comment of bob's opens the

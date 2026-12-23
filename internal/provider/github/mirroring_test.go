@@ -347,6 +347,16 @@ func TestAWriteTellsOfAnUnknownEdit(t *testing.T) {
 	}
 }
 
+// Ann changed the description and changed it back before the write, so the Issue
+// shows the last text already, and nothing is written.
+func TestATextThatCameBackIsNotWritten(t *testing.T) {
+	provider, fake := linkedIssue("Hello", "")
+	written, err := provider.WriteIssue(t.Context(), writeOf(textsOf("Greet"), textsOf("Hello", "Hello all", "Hello")))
+	if err != nil || written.Description.Known != 3 || len(fake.updates) != 0 {
+		t.Errorf("WriteIssue() = %+v, %v with the updates %+v, want the third description without one", written, err, fake.updates)
+	}
+}
+
 // What an Issue shows is known in the form that somebody wrote and in the one
 // without secrets, and only the latter is written (UI-Q43). The time of a text
 // that the write left alone is the one from before it.

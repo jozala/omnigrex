@@ -961,6 +961,15 @@ func TestReadingTheSameTextsAgainAddsNoRevision(t *testing.T) {
 	}
 }
 
+// GitHub returns a description without the newline at its end, which is no edit.
+func TestANewlineAtTheEndIsNoEdit(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.replace("Greet", "Hello all\n", 10)
+	run.drain()
+	run.deliver(run.onIssue("", "Hello all", 20))
+	run.wantRevisions("alice: Greet/Hello", "Ann: Greet/Hello all\n")
+}
+
 // A secret that a person wrote on the Issue is recognized there, so an edit in
 // Omnigrex replaces it with a text without secrets, and then nothing is left to
 // do (UI-Q43).
