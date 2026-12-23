@@ -85,6 +85,7 @@ Its Profile keeps at most 4 slices in flight, slices started and not resolved; O
 Before it starts a slice that depends on a slice that a human closed, it asks the milestone's author on the milestone Issue and waits for the answer.
 
 When a slice asks a question or stops in a Human Handoff, the slice sends `slice.asks` or `slice.stopped`, which wakes the Dispatcher.
+When the milestone itself stops in a Human Handoff, its slices go on with their own work, and their events wake no Dispatcher until you resume the milestone.
 On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, with a link to the slice, its state, the Stage, and a mention of the milestone's author.
 It skips a slice that an earlier relay already covered with the same state and the same `state_since`, the time that `list_work_items` reports for the state, so a slice that asks or stops a second time is relayed again.
 It cannot read the slice Issue, so it quotes a slice's question or stop only when that slice's own event woke it; otherwise you read the details on the slice Issue.
