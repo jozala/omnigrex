@@ -26,17 +26,22 @@ The implementation of mirroring settled what the decision left open:
 Omnigrex always mirrors the notice of a Human Handoff with its cause and what the blocked agent reported, so the shipped Workflows no longer post it with a `github_comment` in `on_handoff`; a Definition may still add a comment that says something else.
 A title, a description, and a state are written as they are now and not as a queue of changes.
 The title and the description are each on their own, by one rule for what a webhook tells and for what Omnigrex finds on the Issue when it writes: a text that was changed on one side only stands, whatever the times say, and when both sides changed it, the last write wins by the times that are known, and GitHub's text wins a tie within one second.
-The text that loses stays as a revision before the one that won, whoever wrote that one, and also when it was replaced before Omnigrex heard of it, so no text that Omnigrex learned of is gone from it.
+The text that loses stays as a revision before the one that won, whoever wrote that one, and also when it was replaced before Omnigrex heard of it, so Omnigrex keeps every text that it learned of.
 A due write always looks at the Issue first, and when a webhook overtakes its response, the next write looks again instead of trusting either.
-A write after which the Issue still lacks what it lacked before, and shows nothing new, is a failed try.
-A text of the Issue is recognized as it was written and without the deployment's secrets, so a secret that a person wrote there gives way to the next edit in Omnigrex, which is written without secrets.
+A closing or a reopening in Omnigrex stands until Omnigrex sees it on the Issue: it undoes an opposite act there meanwhile (accepted, UI-Q42), and the response to a write does not decide when Omnigrex heard of the Issue since.
+An Issue that waits for its reopening counts as open for a `github_merge` Stage and for a binding, also after the reopening was given up.
+A secret that a person wrote on the Issue stays there until the next edit of that text in Omnigrex, which is written without secrets.
 A write follows GitHub's redirect only to the same path of the same repository, so a renamed repository keeps working, and nothing reaches the repository to which an Issue was transferred.
-What Omnigrex adds to an Issue's body follows the description in a block between two hidden markers.
+Every token that Omnigrex uses for a Work Item is limited to the ID of its repository, so nothing reaches another repository that took over the old name of a renamed one either; an entry that is due before Omnigrex learns the new name can be given up and then stays off the Issue.
 The comment of an entry is found again by the entry's kind and operation, and not by its position, which a restored database gives to another entry.
 Closing a Work Item asks GitHub nothing: the Change Proposal that an action needs and the Work Item has not recorded is looked for when it is the action's turn.
 Recording an entry is what posts a message or a question round: the agent's call succeeds then, the comment follows, and a waiting label may show before the comment with the questions.
-A temporary failure is tried eight times, one minute to about an hour apart, and holds back the later entries of its Work Item; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.
-Linking an existing Issue is the one operation that needs GitHub: an Issue that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
+A temporary failure is tried again with growing pauses and holds back the later entries of its Work Item; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.
+Comments, edits, closing, reopening, and asking for a new Issue need nothing from GitHub.
+Linking an existing Issue does: one that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
+So does an action that starts a new Attempt, such as a resume, because it runs the Definition of the default branch, and one whose Stage works on the Change Proposal; while GitHub cannot be read, it fails, changes nothing, and can be repeated under its key.
+Editing, closing, reopening, and asking for or linking an Issue act once under their key, as the actions of [decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) do: a repeated one changes nothing and returns who acted first.
+An edit that changes nothing leaves no trace and keeps its key free.
 A question round that shows a credential of its own Turn is refused, because it is posted when nobody holds that credential any more; a message is recorded without it.
 The following cases take the simple option (accepted, UI-Q42).
 A person who runs an action on a Work Item in a state that an action before a restore of the database already found runs it under the same idempotency key, so the Issue keeps the comment from before the restore, and only the conversation shows the new action and its note.
@@ -48,8 +53,6 @@ A person on GitHub who writes exactly the same text as one that waited in Omnigr
 A losing text that Omnigrex read on the Issue before the webhook that names its author keeps an unknown author.
 GitHub tells when an Issue last changed and not when its text did, so when both sides change the same text within the delay of a webhook and something else touches the Issue meanwhile, the older of the two texts may win; both are revisions.
 When the response to Omnigrex's write of a text is lost, somebody puts the earlier text back on GitHub before the retry, and the webhook of that comes after the retry, Omnigrex's text wins; GitHub keeps the edit in its history.
-When the response to Omnigrex's closing of the Issue is lost and somebody reopens it before the webhook of the closing is handled, the Work Item is closed again, and the same holds for a reopening and a closing.
-Ignoring the state changes that Omnigrex's own Apps caused would cure that, but a merge by a `github_merge` Stage closes the Issue as such an App too, so it waits until the merge closes the Work Item itself.
 
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.
@@ -58,8 +61,8 @@ Several Work Items on one Issue were rejected because commands, status labels, a
 
 ## Consequences
 This supersedes the part of ADR 0001 that makes GitHub the source of truth for Work Items, findings, and handoffs; PostgreSQL stays the execution ledger.
-It amends [decision 0083](0083-own-workflow-states-and-project-them-on-github.md): Omnigrex posts the notice of a Human Handoff itself, which was the task of a hook action.
-It amends decision 0087: the neutral boundary stays, and a Work Item has a Code Host and an optional integration instead of one provider.
+It amends [decision 0083](0083-own-workflow-states-and-project-them-on-github.md): Omnigrex posts the notice of a Human Handoff itself, which was the task of a hook action, and the Change Proposal of an action is resolved when it is the action's turn.
+It amends decision 0087, as decision 0108 does: the neutral boundary stays, and a Work Item has a Code Host and an optional integration instead of one provider.
 Omnigrex's database becomes the only complete record of a Work Item, so its backup matters more than before.
 Activity missed while the integration is off is not caught up.
 

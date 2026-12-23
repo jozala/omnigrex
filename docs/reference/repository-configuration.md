@@ -475,7 +475,7 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 ### Mirroring to the Linked Issue
 
 Omnigrex mirrors a Work Item on its Linked Issue, and the Issue on the Work Item ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
-Mirroring runs beside the Workflow: an entry appears in Omnigrex first and on the Issue a moment later, and no failure of GitHub stops the work or fails an agent's call.
+Mirroring runs beside the Workflow: an entry appears in Omnigrex first and on the Issue a moment later, and a failure to mirror it neither stops the work nor fails the agent's `post_message` or `request_clarification`.
 People act in Omnigrex itself through its UI, which a later release brings; until then only agents and Omnigrex write there.
 
 Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:
@@ -488,8 +488,9 @@ Omnigrex posts these entries of the conversation on the Issue, each once and in 
 It does not post the summary of an outcome, a Stage output, or a plan; a Workflow shows those with a [`github_comment` action](#outcome-guidance-and-published-output).
 It does not repeat on the Issue what GitHub already shows: comments and actions of people there, the comments that agents write with `comment_on_pull_request`, and Reviews.
 A comment shows a person's display name only.
-When the deployment sets [`OMNIGREX_UI_URL`](deployment-configuration.md), a comment for a person and an Issue that Omnigrex creates for a Work Item link to the Work Item; the comments for agents and the notices do not.
+When the deployment sets [`OMNIGREX_UI_URL`](deployment-configuration.md), a comment for a person and an Issue that a person asks Omnigrex to create link to the Work Item; the comments for agents, the notices, and the Issue of a Started Work Item do not.
 Omnigrex leaves the deployment's credentials out of everything it mirrors, and it refuses a question round that shows a credential of its own Turn.
+A credential that a person wrote on the Issue stays there until somebody edits that text.
 
 The title and the description follow each other in both directions, each on its own.
 When one of them was changed on both sides before Omnigrex could mirror it, the last write wins, and the other text stays in the Work Item's history.
@@ -498,10 +499,11 @@ The time of a change on GitHub is the time at which the Issue last changed in an
 A title of which Omnigrex could write nothing to the Issue, such as one with control characters only, is refused in Omnigrex.
 Omnigrex writes its own additions in a block of the Issue's body after the description, between two hidden markers; keep your text outside that block, since an edit inside it changes nothing in Omnigrex.
 Closing or reopening the Issue does the same to the Work Item, and the other way round.
+While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigrex undoes an opposite act on the Issue.
 
-When GitHub fails, Omnigrex tries again up to eight times with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item meanwhile, so their order stays.
+When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item meanwhile, so their order stays.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
-The failure shows on the Work Item with its cause and time until mirroring works again, and the [log](../observability/application.md) records it.
+The failure stays on the Work Item with its cause and time until mirroring works again; until the UI shows it, the operator finds it in the [log](../observability/application.md).
 An entry that was given up stays off the Issue; the conversation in Omnigrex is complete.
 
 ## Workflow triggers

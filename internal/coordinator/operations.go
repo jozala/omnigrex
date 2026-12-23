@@ -13,12 +13,13 @@ import (
 )
 
 // The operations are what people do with a Work Item in Omnigrex itself, beside
-// the Human Actions. Each one takes effect before it returns, whatever state the
-// Code Host is in, and the mirroring brings it to the Linked Issue later
-// (UI-Q41); only LinkIssue reads the Code Host. The key of its Submission makes
-// it act once, as that of a Human Action does (UI-Q12): a repeated one changes
-// nothing and returns who acted first, whatever happened since. A refusal has
-// its reason and changes nothing, and its key is still free.
+// the Human Actions (human_actions.go). Each one takes effect before it returns,
+// and the mirroring brings it to the Linked Issue later (UI-Q41). Of the
+// operations in this file, only LinkIssue reads the Code Host; decision 0106
+// tells what else does. The key of its Submission makes it act once, as that of
+// a Human Action does (UI-Q12): a repeated one changes nothing and returns who
+// acted first, whatever happened since. A refusal has its reason and changes
+// nothing, and its key is still free.
 
 const (
 	// MaxTitle bounds a title that is written in Omnigrex, in characters, and

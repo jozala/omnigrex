@@ -50,7 +50,7 @@ Each mirrored Work Item has two lanes in `coordinator_mirroring`, apart from the
 The kind and the origin of an entry alone decide whether it is posted (`mirrored`), so a new source of entries needs no code for mirroring.
 The title, description, and state are written as they are now and not as a queue of changes; the aggregate holds which revision the Issue has and since when (`repository.Mirror`), by which an edit on the Issue is told from Omnigrex's own write and from an older one.
 A comment and a created Issue carry a marker by which a try after a lost response finds them.
-The operations by which people act in Omnigrex are in `operations.go`: they store the change and its entry, and the lanes do the rest.
+What people do in Omnigrex is in `operations.go` (edit, close, reopen, and create or link an Issue) and in `human_actions.go` (messages, resuming, and the actions of a Workflow): both store the change and its entry, and the lanes bring them to the Issue.
 Its Linked Issue is a row of its own, `work_item_linked_issues`, unique by Work Item and by Issue; a provider names an event's Issue, or the number that a pushed branch carries, and the core finds the Work Item by it.
 A Started Work Item's Linked Issue is recorded with its link, before its Work Item exists, so a human's binding of that Issue creates the same Work Item.
 The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.

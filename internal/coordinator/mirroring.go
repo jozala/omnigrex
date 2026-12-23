@@ -397,8 +397,8 @@ func (field issueText) waits(item repository.WorkItem) bool {
 //     the Issue holds, and since when.
 //
 // An event of the second in which the Issue is known to hold something else may
-// be from before or after it, so what it holds stays unclear, and the next
-// write looks. Before the first write of a linked Issue, which replaces both,
+// be from before or after it. It counts as the later one, so when it is not,
+// the next write puts the older text on the Issue (decision 0107). Before the first write of a linked Issue, which replaces both,
 // edits concern the texts of the Issue and not the Work Item.
 func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts integration.IssueTexts, read bool) bool {
 	if texts.Updated.IsZero() {

@@ -139,7 +139,7 @@ Do not copy an existing ADR into a second record.
 
 - [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10; supersedes 0048.
 
-- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amended by [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md); extended by [0096](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md); Human Handoff notice amended by [0106](0106-own-work-items-in-omnigrex.md).
+- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amended by [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md); extended by [0096](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md); Human Handoff notice and the Change Proposal of an action amended by [0106](0106-own-work-items-in-omnigrex.md).
 
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10; supersedes 0052, 0058, 0059, and 0067.
 
@@ -147,7 +147,7 @@ Do not copy an existing ADR into a second record.
 
 - [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md).
 
-- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
+- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11; amended by [0106](0106-own-work-items-in-omnigrex.md) and [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
 
 - [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
 
