@@ -273,7 +273,11 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}, nil
+	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}
+	observed.mutex.Lock()
+	defer observed.mutex.Unlock()
+	observed.adapter = adapter
+	return adapter, nil
 }
 
 // Collaboration is the human answer intake of a target: the real
@@ -365,7 +369,7 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // references nothing. A Turn resumed on a new Participant identity then
 // receives the Change Proposal and the Human Handoff record; then the
 // answers that a continued Turn's request delivers, by the answering Issue
-// comment.
+// comment, if any.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -434,9 +438,14 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))
 	}
 	for _, answer := range turn.Answers {
+		if answer.Source == "" {
+			return scenario.Admission{}, fmt.Errorf("the answer %s has no source", answer.Reference)
+		}
+		// An answer through the core has a source that is no comment, which
+		// the admission shows as the comment 0 (M8 S4).
 		comment, err := strconv.ParseInt(answer.Source, 10, 64)
 		if err != nil {
-			return scenario.Admission{}, fmt.Errorf("the answer %s has no Issue comment source: %w", answer.Reference, err)
+			comment = 0
 		}
 		admission.Inputs = append(admission.Inputs, scenario.AnswerInput(comment))
 	}
