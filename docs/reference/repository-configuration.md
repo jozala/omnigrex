@@ -416,7 +416,7 @@ inputs:
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
 | `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line, or, for an event that routes an exhausted budget, why the budget refused the activation; for an event from a Started Work Item, also its Issue and Workflow, or why a hook or a closure sent it | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
-| `review` | The triggering review's body by its reviewer and its inline comments, each with its file and line, at most 16000 characters together | A `github_pull_request_review` trigger |
+| `review` | The triggering [Review](#reviews): its author, verdict, judged commit, and text, and its inline comments, each with its file and lines, at most 16000 characters together | A `review` trigger |
 
 A literal, `{literal: <text>}`, renders its text as the Definition writes it, 1 to 4000 characters, and takes `prefix` but not `optional`.
 `prefix`, 1 to 4000 characters, renders on its own line before its input and introduces it.
@@ -424,7 +424,7 @@ A literal, `{literal: <text>}`, renders its text as the Definition writes it, 1 
 A source appears at most once in a Stage's inputs.
 
 Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
-A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_conversation` for an entry of the conversation and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
+A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_conversation` for an entry of the conversation and a command's text, and `list_reviews` for a Review.
 The description has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
 A description is by whoever wrote its current text, and the text that the Issue has at the binding counts as its opener's, whoever edited it before: when that is not the opener, a line says who last wrote it, or that Omnigrex did, through a Workflow action such as a published plan.
 The Role guidance on Omnigrex-authored text then applies, so a Stage whose agent should follow such a description names it as the requirement in its instructions.
@@ -435,7 +435,7 @@ The opener is named with the same kind, so an Issue that `github_issue_create` o
 The built-in Role guidance tells the agent that requirements come from the description, unless Omnigrex wrote it, and from what humans say in the conversation, that what bots, agents, and Omnigrex say is context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
 A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
-Omnigrex reads the Work Item from its own records, and the review with its inline comments from GitHub, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts.
+Omnigrex reads the Work Item, its conversation, and the Review from its own records when the Turn's prompt is rendered, so the prompt shows them as they are recorded when the Turn starts.
 The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.
 A newer queued request of a Stage replaces an older one with its own inputs, and a reactivating trigger gives its new Attempt's Stage the trigger's own inputs.
 
@@ -451,9 +451,9 @@ The conversation holds:
 - answers, amendments, and steering, and what people did, such as starting the Workflow, asking for a Stage, resuming it, or closing the Issue;
 - the messages of agents, their question rounds, and the summary of every outcome;
 - a reference to every Stage output and plan revision;
-- the comments that Omnigrex posts, Human Handoffs, and refusals.
+- the comments that Omnigrex posts, Human Handoffs, and refusals;
+- every [Review](#reviews) of the Work Item's Change Proposal.
 
-Reviews are not in it yet; a Stage reads them with the `review` input or the review tools.
 An edited comment shows its current text, and the text of a deleted comment is gone from the prompt and the tools.
 That also holds for a comment on an earlier Change Proposal, while a new comment there stays out.
 A command in a comment that is older than the Work Item starts nothing.
@@ -463,6 +463,19 @@ The prompt quotes what people, bots, agents, and Omnigrex wrote, and names an ou
 `list_conversation` returns the newest entries whose texts fit 64,000 characters, says how many older ones it left out, and reads those with its `before` argument.
 A Turn after a change of the description is told that it changed, and by whom.
 What Omnigrex adds to an Issue is no part of the description that agents read: its hidden markers, and the `Started from` and `Depends on` lines of a Started Work Item.
+
+### Reviews
+
+A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
+Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
+Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
+
+The record is the evidence of `review_approved` and `review_changes_requested`: the latest Review that the Reviewer submitted in the same activation of its Stage must have that verdict on the Change Proposal's current head.
+An approval that somebody gave on GitHub, also one by hand as the Reviewer App, is no such evidence.
+
+A Review keeps its verdict and its commit.
+When a review is edited on GitHub, the Review shows the new text and is marked edited; when it is dismissed there, nothing changes, so the Reviewer's approval still counts.
+An inline comment stays as it was when Omnigrex recorded the Review, because GitHub sends Omnigrex no event of its later edit or deletion; `list_review_threads` shows the threads as they are on GitHub, with their replies.
 
 `omnigrex:run` restarts the interrupted activation with the inputs that its trigger supplied, such as the command's text, as [Resume and reactivation](#resume-and-reactivation) describes, and a refused Stage with the inputs of the trigger that its budget refused.
 When the restarted activation lacks a required input other than `change_proposal` that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
@@ -478,7 +491,7 @@ A trigger has exactly one kind member and, for a human trigger, the optional mod
 | `omnigrex_event` | An event name | An outcome or `on_start` action emits the event, or the Attempt starts for `workflow.started`; with `from: started`, a Started Work Item sends the event to this Work Item |
 | `github_label` | A label name | An actor adds the label to the Work Item's Issue, or with `on: change_proposal` to its current Change Proposal |
 | `github_command` | A command name | An actor posts a new comment on the Work Item's Issue, or with `on: change_proposal` on its current Change Proposal, whose first nonblank line is exactly the words `/omnigrex <name>`, with any number of spaces between them |
-| `github_pull_request_review` | `approved` or `changes_requested` | An actor submits a native review in that state on the Work Item's Change Proposal |
+| `review` | `approved` or `changes_requested` | A person gives a [Review](#reviews) with that verdict of the Work Item's Change Proposal |
 | `github_push` | `change_proposal` | An actor pushes to the head branch of the Work Item's Change Proposal; the Developer App must subscribe to the [Push event](../operators/github-apps.md) |
 
 ```yaml
@@ -489,7 +502,7 @@ triggers:
     actor: maintain
   - github_label: work:fix
     on: change_proposal
-  - github_pull_request_review: changes_requested
+  - review: changes_requested
   - github_push: change_proposal
     reactivates: [completed]
 ```
@@ -845,7 +858,7 @@ After it added a commit, the Stage waits while GitHub, which updates a pull requ
 When the file on the default branch already holds the plan and no Side Pull Request is open, the Stage opens none and ends with `published`.
 A plan reaches the default branch only through a Pull Request, never through a direct push.
 
-A Side Pull Request is never the Change Proposal: CI gates, `github_pull_request_review` and `github_push` triggers, commands on it with `on: change_proposal`, `github_merge`, and the rule that a merged Change Proposal stops the Work Item ignore it, and a Turn never adopts it.
+A Side Pull Request is never the Change Proposal: CI gates, `review` and `github_push` triggers, commands on it with `on: change_proposal`, `github_merge`, and the rule that a merged Change Proposal stops the Work Item ignore it, and a Turn never adopts it.
 
 Without `merge`, the Stage ends with `published` once a read of the Side Pull Request shows it open at the head the Stage pushed, or already merged at that head; a human merges an open one, and a Side Pull Request that someone merged at another head or closed while the Stage wrote hands off as below.
 With `merge`, the Stage polls every 15 seconds until the required checks of the default branch pass on the head it pushed and GitHub reports the Side Pull Request mergeable, then merges only that head with `method`, deletes the branch, and ends with `published`.

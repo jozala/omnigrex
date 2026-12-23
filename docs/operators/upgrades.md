@@ -38,6 +38,19 @@ In your own copies, also change an instruction that sends an agent to a comment 
 Merge the changed Definitions and Agent Profiles when you deploy the new release, not before, because the earlier release rejects `work_item`.
 This applies to every managed repository, also to one without a publish Stage.
 
+### Review trigger and review tool
+
+The same release keeps the [Reviews](../reference/repository-configuration.md#reviews) of a Change Proposal in the conversation of its Work Item.
+Change these in every managed repository when you deploy it, not before, because the earlier release rejects the new trigger:
+
+1. Rename the trigger `github_pull_request_review` to `review` in the Workflow Definitions; its values `approved` and `changes_requested`, `actor`, and `reactivates` stay.
+   A Definition that still has the former trigger is invalid, with the same effect as a removed placeholder.
+2. Rename the agent tool `list_pull_request_reviews` to `list_reviews` in the Stage instructions, the Agent Profiles, and the repository skills; nothing rejects the former name there.
+   The new tool returns the Reviews as Omnigrex recorded them, with a verdict and the judged commit, and no `head_sha`; `get_pull_request` tells the current head.
+
+The shipped templates use neither, so they need no change for this.
+A review outcome now needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage, so an instruction that has it approve in any other way, such as with the GitHub CLI, no longer works.
+
 ### Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.

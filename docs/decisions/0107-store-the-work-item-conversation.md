@@ -25,7 +25,7 @@ A comment on a pull request belongs to the conversation when that pull request i
 A comment that the conversation already holds stays in it: its edit or deletion on GitHub updates its entry, also when another pull request is the Change Proposal by then.
 Whatever in Omnigrex posts a comment for a Work Item records its entry, and a comment of an Omnigrex App with the Work Item's marker is never ingested.
 The entry of a Workflow action's comment is the action's own text, without the agent output and Human Handoff cause that the comment includes, since other entries reference those.
-What a human does through GitHub becomes an entry when it starts, resumes, closes, or reopens the work or asks for a Stage; a push and a Review do not, the latter until milestone M8 adds Reviews.
+What a human does through GitHub becomes an entry when it starts, resumes, closes, or reopens the work or asks for a Stage; a push does not, and a Review is an entry of its own kind ([decision 0109](0109-own-reviews-in-omnigrex.md)).
 An edit of the title or the description adds a revision of the Work Item's texts and no entry.
 An edit that is delivered after a newer one leaves no revision of its own.
 The author of the current description is whoever wrote the first of the latest stored revisions that hold it, also when an edit of the title came later.

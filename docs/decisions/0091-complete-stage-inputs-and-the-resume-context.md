@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles
 
+[Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: the source `review` belongs to the core, and its trigger is `review`.
+
 ## Context
 Until phase-two slice V9 a Stage's prompt named the Issue only by reference, and no Stage could receive the text of the command or the review that triggered it.
 Q17 of the phase-two plan approved a fixed set of input sources, bounded, and decided on 2026-12-10 that an input may carry a prefix and be optional; Q11 gives a resume the interrupted activation's original inputs and a redirect its trigger's own.

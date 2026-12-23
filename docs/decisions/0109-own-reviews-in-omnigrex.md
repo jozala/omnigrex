@@ -17,6 +17,20 @@ The Reviewer's Review is still posted as a native review, and is recorded once t
 A person's Review from the UI is posted on the pull request as a comment under their name.
 The trigger `review: approved | changes_requested` replaces `github_pull_request_review`.
 
+### What the implementation settled (2026-12-23)
+
+The evidence of a review outcome is the latest Review of the declaring activation on the associated Change Proposal, which must have the verdict on the head that Omnigrex reads then; the review watermark is gone.
+`submit_review` records the Review before it reports success, and recovery records it before it settles a call whose response was lost.
+Every other review on the pull request is recorded when its submission is delivered, whatever its author or state; a review without a verdict is recorded as `commented` and starts nothing, and so does a verdict of a bot or of a person whose repository role is too low.
+Its text and inline comments are those that GitHub returns at that moment, and its verdict and commit those of the event, so a dismissal that comes first loses neither.
+An edit on GitHub changes the text of the Review and marks it edited, and nothing else; a dismissal changes nothing.
+GitHub sends no subscribed event for an edited or deleted inline comment, so a Review keeps its inline comments as they were recorded, and `list_review_threads` shows the threads as they are (accepted, UI-Q42).
+An edit whose event overtakes the one of the submission is ignored, because the submission reads the current text.
+A Review that a person gives in Omnigrex judges the Change Proposal's head at that moment, so the operation fails and records nothing while GitHub cannot tell the head, and the person submits it again.
+Without a Change Proposal it has no commit and starts nothing.
+A verdict of either origin is admitted by the same rules, but only one on GitHub needs a repository role, and only its refusal is reported on the Linked Issue.
+A Work Item takes over the comments that its Issue had, and no reviews: its Change Proposal is opened after it, so a review of a pull request from before that is not recorded.
+
 ## Rationale
 Keeping reviews only on GitHub would leave the UI unable to answer a Workflow that waits for one.
 Posting a UI Review through an App as a native approval was rejected, because it would claim an approval that no GitHub user gave.
