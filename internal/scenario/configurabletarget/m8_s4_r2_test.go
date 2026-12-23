@@ -303,6 +303,21 @@ func TestTheNextAgentAfterAResumeHearsThatItsSessionIsNew(t *testing.T) {
 		run.inState(2, repository.AttemptHumanHandoff)
 		hears(t, run, "This Stage resumes", 2, func() { run.accepted(clicked("resume", jan, run.seen("resume").Key, ""), jan) })
 	})
+	// The same in the Attempt in which another agent worked.
+	actionScenario(t, "later-turn-in-a-new-session/never-submitted-beside-another", workflowFile(commenting), func(t *testing.T, run *actionRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Added the greeting."))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		hits := run.failsOnce(http.MethodPost, "/issues/2/comments", "Polishing starts.")
+		run.passes()
+		run.Step()
+		if waiting := run.submissions(); hits() != 1 || len(waiting) != 2 || waiting[0].State != repository.EffectDone || waiting[1].Tries != 0 {
+			t.Fatalf("after %d failed comments the submissions are %+v, want the Turn of look DONE and that of polish never tried", hits(), waiting)
+		}
+		run.starts("the action over the budget", func() { run.accepted(clicked("polish", jan, run.seen("polish").Key, ""), jan) })
+		run.inState(1, repository.AttemptHumanHandoff)
+		hears(t, run, "This Stage resumes", 1, func() { run.accepted(clicked("resume", jan, run.seen("resume").Key, ""), jan) })
+	})
 }
 
 // note-reaches-one-turn (UI-Q40): the resumed agent asks a question. The Turn

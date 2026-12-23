@@ -1170,9 +1170,9 @@ func triggeringEvent(item repository.WorkItem, activation string) (repository.Ev
 // again before any agent Turn.
 type resumption struct {
 	attempt, since int
-	// newSession reports that the Turn's Participant ran no activation up to
-	// the Attempt since: a new identity whose fresh Agent Session holds none
-	// of the interrupted work (decision 8 of the V5 tests).
+	// newSession reports that the platform accepted no Turn of the Turn's
+	// Participant yet, so its fresh Agent Session holds none of the interrupted
+	// work (decision 8 of the V5 tests).
 	newSession bool
 }
 
@@ -1200,8 +1200,10 @@ func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activa
 	if resumed.attempt == 0 {
 		return resumption{}, false
 	}
-	resumed.newSession = !slices.ContainsFunc(item.Attempts[:resumed.since], func(earlier repository.Attempt) bool {
-		return slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool { return candidate.Participant == activation.Participant })
+	resumed.newSession = !slices.ContainsFunc(item.Attempts, func(earlier repository.Attempt) bool {
+		return slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool {
+			return candidate.Participant == activation.Participant && ranTurn(item, candidate.ID)
+		})
 	})
 	return resumed, true
 }
