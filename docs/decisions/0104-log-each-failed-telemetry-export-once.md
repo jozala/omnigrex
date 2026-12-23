@@ -29,7 +29,7 @@ The SDK's opt-in self-observability reports the marker type as `error.type` wher
 The partial-success type inspection of record 0046 stays, and must still be requalified on SDK upgrades.
 
 ## Amendments
-[Record 0106](0106-drop-the-metric-readers-own-shutdown-cancellation.md) drops the metric reader's own shutdown cancellation at the global handler, which otherwise logged an unknown record when no failure occurred.
+[Record 0113](0113-drop-the-metric-readers-own-shutdown-cancellation.md) drops the metric reader's own shutdown cancellation at the global handler, which otherwise logged an unknown record when no failure occurred.
 
 ## Links
 - Amends the duplicate-record and unchanged-returned-error consequences of [record 0046](0046-classify-telemetry-failures-without-error-prose.md).
