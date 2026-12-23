@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Declare Stage outcomes through `complete_stage` with verified evidence
 
+[Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: it takes review evidence from Omnigrex's own record; until milestone M8 delivers it, the behavior below stays.
+
 ## Context
 The legacy Workflow finished each Stage through Role-specific terminal tools, such as `request_review`, whose meaning the code-defined Workflow fixed.
 A configurable Workflow needs one way for any agent Stage to end with any of its named outcomes, without trusting what the agent claims.

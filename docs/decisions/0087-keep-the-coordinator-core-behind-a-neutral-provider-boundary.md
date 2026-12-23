@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Keep the coordinator core behind a neutral provider boundary
 
+[Decision 0106](0106-own-work-items-in-omnigrex.md) amends this record: it replaces the one provider of a Work Item with a Code Host and an optional GitHub collaboration integration; until milestone M8 delivers it, the behavior below stays.
+
 ## Context
 The configurable coordinator first grew inside `internal/coordinator` with GitHub woven through it: intake, labels, checks, review evidence, Turn preparation, and the agents' MCP scopes.
 Omnigrex should be able to serve another collaboration system later without rewriting Workflow coordination, and the core's tables must not become GitHub-shaped ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).
