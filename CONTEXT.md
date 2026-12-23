@@ -18,6 +18,7 @@ _Avoid_: Issue comments, timeline, activity log, chat
 
 **Question round**:
 One or more questions that an agent asks a human together, with a permanent reference such as R3.
+The tools and older records call it a clarification round.
 A question may offer options, one of them recommended; an answer takes either one text for the whole round, or a chosen option, a text, or both for single questions.
 The recommendation is not an answer, and a question that nobody answered stays open.
 _Avoid_: Form, survey, poll

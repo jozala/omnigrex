@@ -216,8 +216,9 @@ func (coordinator *Coordinator) Comment(ctx context.Context, workItem string, su
 // ActionAmend of the accepted input target, such as A1, or ActionSteer without
 // a target. An answer has the submission's Text for the whole round or its
 // Answers to single questions, and is refused with both, with neither, and
-// when an answer does not fit the round. The accepted input is stored under the submission's key before its
-// entry, so a repeated submission records an entry that a crash left out.
+// when an answer does not fit the round. The accepted input is stored under
+// the submission's key before its entry, so a repeated submission records an
+// entry that a crash left out.
 func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command, target string, submission Submission) (ActionResult, error) {
 	submission, operation, err := submission.checked(command)
 	if err != nil {

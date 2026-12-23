@@ -4,14 +4,14 @@
 
 This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex amend`, and `/omnigrex steer`; [Commands and labels](commands.md) lists them with every other `/omnigrex` command and Omnigrex label.
 
-A Developer, Reviewer, Planner, or Dispatcher Turn can publish a clarification round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+A Developer, Reviewer, Planner, or Dispatcher Turn can publish a question round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
 Only a Stage that defines such an outcome can ask; elsewhere the agent goes on without asking.
 The Stage then waits without a running Turn and continues in a new Turn of the same Agent Session, with the answer delivered, as soon as an answer is accepted.
 If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
-A question may offer options as a list, one of them marked as recommended by the agent.
-The options save you typing and never limit your answer: name one, change it, or write something else.
+A question may offer options as a list, and the agent may mark one of them as recommended.
+The options are suggestions and never limit your answer: name one, change it, or write something else.
 A recommendation is not an answer: a question you leave open stays open, and neither Omnigrex nor the agent takes the recommended option for you.
 A required answer target is never inferred from the round current when the comment is processed.
 Each agent has its own current round: a Reviewer's round never replaces a Developer's, and each stays answerable.
@@ -58,7 +58,7 @@ Correction to my earlier answer: retain the old API for one release.
 
 The original response and author remain in history alongside the amendment and its actor.
 An unambiguous correction may resolve a contradiction without another question round.
-Materially changed questions, options, or recommendations receive a new round identity; unchanged individual questions may retain their identity.
+A question whose text, options, or recommendation changes gets a new identity in the next round; an unchanged question may keep its own.
 
 ## Steer without a pending question
 

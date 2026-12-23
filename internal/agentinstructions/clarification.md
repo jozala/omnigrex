@@ -6,6 +6,7 @@ A recommendation is not an answer: a question left open stays unresolved until a
 A human with write permission answers on the Issue with an `/omnigrex answer` command naming the round's reference, such as `R1`, and the Stage continues in a new Turn of this Session with the answers delivered to it.
 Read every delivered answer with `get_collaboration_record` before acting on it; the prompt says how many were delivered.
 An answer is either one text for the whole round, which you interpret, or answers to single questions, which name the label of each chosen option and the questions left open.
+In answers to single questions, every question ID, label, and text stands in quotes with backslash escapes, such as `\\d` for `\d`; undo the escapes before you use one.
 An answer does not settle a question that it leaves open unless what the person wrote does.
 Assess every delivered human input with `assess_human_input` before declaring any outcome, and record what each answer resolves with `resolve_clarification`; `complete_stage` refuses while a delivered input is unassessed.
 Ask again in a new round when an answer is incomplete, ambiguous, or conflicting, and carry unresolved questions forward.

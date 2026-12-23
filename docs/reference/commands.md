@@ -120,6 +120,7 @@ For an answer to single questions, it lists only the answered ones there and the
 For an amendment, it names the input that is amended and lists no question as answered; when the amended answer was one to single questions, it names those that this answer left open.
 The `body` of a record is the text of the input.
 When a person answered single questions of a round instead of the whole round with one text, it names each answered question with the label of the chosen option and what the person wrote, and then the questions that the answer leaves open, whose IDs the record also holds in `open_questions`.
+In that `body`, every question ID, label, and text stands in quotes with backslash escapes, such as `\\d` for `\d`, so undo the escapes before you use one.
 An amendment of such an answer is a record of its own with free text, and the answer that it amends stays as it was given.
 A `clarification_history` record holds its questions with their `options`, each with `id` and `label`, and the ID of the `recommended` one.
 Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.
