@@ -15,11 +15,11 @@ import (
 // and the log of their coordinator. Its zero value is ready to use, and it
 // is safe for concurrent use.
 type Intake struct {
-	mutex      sync.Mutex
-	operations Operations
-	failures   []PermanentFailure
-	logs       []LogRecord
-	// adapter is the target built over the Intake, for HumanActionsOf.
+	mutex    sync.Mutex
+	failures []PermanentFailure
+	logs     []LogRecord
+	// adapter is the target built over the Intake, for HumanActionsOf
+	// and Operations.
 	adapter *Adapter
 }
 

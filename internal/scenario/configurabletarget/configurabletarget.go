@@ -268,7 +268,6 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	built := composed.Coordinator
-	observed.compose(built, platform.Repositories)
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 		Coordinator: composed.Webhooks, Collaboration: collaborationOf(platform, composed.Webhooks),
 		ClaimOwner:    "scenario-webhook-processor",

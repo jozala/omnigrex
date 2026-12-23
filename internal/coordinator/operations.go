@@ -34,14 +34,6 @@ func refusal(format string, arguments ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrRefused}, arguments...)...)
 }
 
-// PostMessage adds the message text of person to the conversation.
-func (coordinator *Coordinator) PostMessage(ctx context.Context, workItem string, person repository.Person, operation, text string) error {
-	if strings.TrimSpace(text) == "" || strings.ContainsRune(text, 0) {
-		return refusal("a message needs a text, without NUL characters")
-	}
-	return coordinator.Record(ctx, workItem, repository.Entry{Kind: repository.EntryMessage, Author: person, Text: text, Operation: operation})
-}
-
 // ReplaceTexts replaces the title and the description of the Work Item with a
 // revision by person (UI-Q5), unless they are the same already.
 func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem string, person repository.Person, title, description string) error {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
@@ -238,7 +239,10 @@ func (run *mirroringRun) must(err error) {
 // say posts text as a message of Ann's.
 func (run *mirroringRun) say(text string) {
 	run.t.Helper()
-	run.must(run.PostMessage(run.t.Context(), run.reference.ID, ann, "say:"+text, text))
+	result, err := run.Comment(run.t.Context(), run.reference.ID, Submission{By: ann, Key: text, Text: text})
+	if run.must(err); !result.Accepted {
+		run.t.Fatalf("a message was refused: %s", result.Reason)
+	}
 }
 
 // drain mirrors until nothing is due, and returns how many tries it took.
@@ -992,8 +996,6 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 		act    func(run *mirroringRun) error
 		reason string
 	}{
-		"an empty message":     {true, func(run *mirroringRun) error { return run.PostMessage(t.Context(), "work-item-1", ann, "1", " \n") }, "needs a text"},
-		"a message with a NUL": {true, func(run *mirroringRun) error { return run.PostMessage(t.Context(), "work-item-1", ann, "1", "a\x00") }, "needs a text"},
 		"an empty title":       {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, " ", "") }, "a title has 1 to 256"},
 		"a title of two lines": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, "a\nb", "") }, "on one line"},
 		"a title that is long": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, long+"ż", "") }, "a title has 1 to 256"},
@@ -1250,10 +1252,10 @@ func (provider *mirroringProvider) Reads(context.Context, string, integration.Wo
 // A Work Item that nobody started runs no Workflow, so it subscribes nothing.
 func TestAWorkItemThatNobodyStartedSubscribesNothing(t *testing.T) {
 	run := mirroringOf(t, true)
-	if subscribes, err := run.Subscribes(t.Context(), run.reference.ID, "github_command", "polish"); err != nil || subscribes {
+	if subscribes, err := run.Subscribes(t.Context(), run.reference.ID, definition.TriggerAction, "polish"); err != nil || subscribes {
 		t.Errorf("Subscribes() = %t, %v, want no subscription", subscribes, err)
 	}
-	if subscriptions, err := run.Subscriptions(t.Context(), run.reference.ID, "github_command"); err != nil || len(subscriptions) != 0 {
+	if subscriptions, err := run.Subscriptions(t.Context(), run.reference.ID, definition.TriggerAction); err != nil || len(subscriptions) != 0 {
 		t.Errorf("Subscriptions() = %+v, %v, want none", subscriptions, err)
 	}
 }
