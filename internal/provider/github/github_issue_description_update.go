@@ -68,11 +68,11 @@ func describes(edit webhook.IssueEdit) bool {
 // description of request and its description marker (descriptionMarker).
 // A body that already carries that marker was written by an earlier try
 // whose response was lost, so nothing is written again and a human edit
-// made since stays. It returns the title and description that it wrote, or
-// nil when it wrote none or the description says something else by now. A
+// made since stays. It returns the description that it wrote, or nil when
+// it wrote none or the Issue says something else by now. A
 // description that renders empty, such as the agent output of an on_handoff
 // hook whose Human Handoff no declaration caused, leaves the body as it is.
-func (issue issueOf) replaceBody(ctx context.Context, request integration.ActionRequest) (*repository.TextRevision, error) {
+func (issue issueOf) replaceBody(ctx context.Context, request integration.ActionRequest) (*integration.IssueTexts, error) {
 	identity := descriptionMarker(request.WorkItem.ID, request.Key)
 	marker, err := githubapi.RenderMarker(identity)
 	if err != nil {
@@ -116,10 +116,6 @@ func (issue issueOf) replaceBody(ctx context.Context, request integration.Action
 	} else if description(current.Body) != text {
 		return nil, nil
 	}
-	written, err := issue.provider.texts(ctx, current)
-	if err != nil {
-		return nil, err
-	}
-	written.Author, written.At = repository.OmnigrexPerson, written.Updated
-	return &written, nil
+	written := description(stored(current.Body))
+	return &integration.IssueTexts{Description: &written, Author: repository.OmnigrexPerson, Updated: current.UpdatedAt}, nil
 }

@@ -107,12 +107,23 @@ func writtenDescription(description string) string {
 	return strings.TrimSpace(withoutMarkers(description))
 }
 
-// known reports whether the title and the description of live are each one that
-// Omnigrex knows from revisions, so that nobody edited them since.
-func known(revisions []repository.TextRevision, live githubapi.Issue) bool {
-	title, text := writtenTitle(stored(live.Title)), writtenDescription(description(stored(live.Body)))
-	return slices.ContainsFunc(revisions, func(revision repository.TextRevision) bool { return writtenTitle(revision.Title) == title }) &&
-		slices.ContainsFunc(revisions, func(revision repository.TextRevision) bool { return writtenDescription(revision.Description) == text })
+// shown is which of texts, as written writes them, live is, or live itself when
+// it is none of them.
+func shown(texts []string, live string, written func(string) string) integration.ShownText {
+	for index, text := range slices.Backward(texts) {
+		if written(text) == written(live) {
+			return integration.ShownText{Known: index + 1}
+		}
+	}
+	return integration.ShownText{Text: live}
+}
+
+func shownTitle(titles []string, live githubapi.Issue) integration.ShownText {
+	return shown(titles, stored(live.Title), writtenTitle)
+}
+
+func shownDescription(descriptions []string, live githubapi.Issue) integration.ShownText {
+	return shown(descriptions, description(stored(live.Body)), writtenDescription)
 }
 
 // lasting marks a failure of mirroring that no retry can cure as
@@ -128,7 +139,8 @@ func lasting(err error) error {
 
 // WriteIssue implements integration.Provider: it reads the Issue and changes
 // what differs in one request, so a try after one whose response was lost
-// changes nothing.
+// changes nothing. It tells what GitHub answers that the Issue shows then, so an
+// edit between the two requests is told too.
 func (provider *Integration) WriteIssue(ctx context.Context, write integration.IssueWrite) (integration.WrittenIssue, error) {
 	written, err := provider.writeIssue(ctx, write)
 	return written, lasting(err)
@@ -143,32 +155,28 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 	if err != nil {
 		return integration.WrittenIssue{}, err
 	}
+	existing := addedBlock.FindStringSubmatch(live.Body)
+	takeover := write.Takeover && (existing == nil || existing[1] != write.WorkItem.ID)
+	lacks := func(shown integration.ShownText, texts []string) bool {
+		return takeover || shown.Known != 0 && shown.Known != len(texts)
+	}
 	var update githubapi.IssueUpdate
-	if len(write.Texts) != 0 {
-		workItem, latest := write.WorkItem.ID, write.Texts[len(write.Texts)-1]
-		existing := addedBlock.FindStringSubmatch(live.Body)
-		takeover := write.Takeover && (existing == nil || existing[1] != workItem)
-		if !takeover && !known(write.Texts, live) && !live.UpdatedAt.Before(write.Unseen) {
-			edited, err := provider.texts(ctx, live)
-			return integration.WrittenIssue{Issue: write.WorkItem.Issue, Updated: live.UpdatedAt, Edited: &edited}, err
-		}
-		if title := writtenTitle(latest.Title); title != live.Title {
-			update.Title = &title
-		}
-		text := writtenDescription(latest.Description)
-		if takeover || text != strings.TrimSpace(description(live.Body)) {
-			added, markers := addedTo(live.Body)
-			if takeover {
-				if added, err = markedBlock(workItem, collapsedOriginal(description(stored(live.Body)))); err != nil {
-					return integration.WrittenIssue{}, err
-				}
+	if lacks(shownTitle(write.Titles, live), write.Titles) {
+		title := writtenTitle(write.Titles[len(write.Titles)-1])
+		update.Title = &title
+	}
+	if lacks(shownDescription(write.Descriptions, live), write.Descriptions) {
+		added, markers := addedTo(live.Body)
+		if takeover {
+			if added, err = markedBlock(write.WorkItem.ID, collapsedOriginal(description(stored(live.Body)))); err != nil {
+				return integration.WrittenIssue{}, err
 			}
-			body := joinedBody(text, added, markers...)
-			if len(body) > githubapi.MaxPostedBodyLength {
-				return integration.WrittenIssue{}, fmt.Errorf("%w: the description takes %d bytes in the body of the Issue, over GitHub's limit of %d", integration.ErrPermanent, len(body), githubapi.MaxPostedBodyLength)
-			}
-			update.Body = &body
 		}
+		body := joinedBody(writtenDescription(write.Descriptions[len(write.Descriptions)-1]), added, markers...)
+		if len(body) > githubapi.MaxPostedBodyLength {
+			return integration.WrittenIssue{}, fmt.Errorf("%w: the description takes %d bytes in the body of the Issue, over GitHub's limit of %d", integration.ErrPermanent, len(body), githubapi.MaxPostedBodyLength)
+		}
+		update.Body = &body
 	}
 	if closed := live.State == "closed"; write.Closed != nil && closed != *write.Closed {
 		state := "open"
@@ -183,7 +191,10 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 			return integration.WrittenIssue{}, fmt.Errorf("update Issue #%d: %w", issue.number, err)
 		}
 	}
-	return integration.WrittenIssue{Issue: write.WorkItem.Issue, Updated: live.UpdatedAt, Closed: live.State == "closed"}, nil
+	return integration.WrittenIssue{
+		Issue: write.WorkItem.Issue, Title: shownTitle(write.Titles, live), Description: shownDescription(write.Descriptions, live),
+		Updated: live.UpdatedAt, Closed: live.State == "closed",
+	}, nil
 }
 
 // collapsedOriginal quotes the body that an Issue had before it was linked in a
@@ -213,9 +224,7 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 	if err != nil {
 		return integration.WrittenIssue{}, err
 	}
-	var edited *repository.TextRevision
 	if !found {
-		latest := creation.Texts[len(creation.Texts)-1]
 		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem.ID, OperationID: createdOperation})
 		if err != nil {
 			return integration.WrittenIssue{}, err
@@ -225,20 +234,15 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 			return integration.WrittenIssue{}, err
 		}
 		created, err = provider.config.GitHub.CreateIssue(ctx, credential, workItem.Repository.Owner, workItem.Repository.Name, githubapi.CreateIssueRequest{
-			Title: writtenTitle(latest.Title), Body: githubapi.JoinBodyParts(writtenDescription(latest.Description), added), Marker: marker,
+			Title: writtenTitle(creation.Titles[len(creation.Titles)-1]), Body: githubapi.JoinBodyParts(writtenDescription(creation.Descriptions[len(creation.Descriptions)-1]), added), Marker: marker,
 		})
 		if err != nil {
 			return integration.WrittenIssue{}, fmt.Errorf("create the Issue: %w", err)
 		}
-	} else if !known(creation.Texts, created) {
-		texts, err := provider.texts(ctx, created)
-		if err != nil {
-			return integration.WrittenIssue{}, err
-		}
-		edited = &texts
 	}
 	return integration.WrittenIssue{
-		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Updated: created.UpdatedAt, Closed: created.State == "closed", Earlier: found, Edited: edited,
+		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Title: shownTitle(creation.Titles, created), Description: shownDescription(creation.Descriptions, created),
+		Updated: created.UpdatedAt, Closed: created.State == "closed",
 	}, nil
 }
 
@@ -262,7 +266,7 @@ func (provider *Integration) ReadIssue(ctx context.Context, repository repositor
 	}
 	issue := Issue{ID: read.ID, Number: number}
 	comments, err := (&reads{provider: provider, credential: credential, subject: integration.WorkItemReference{Repository: repository, Issue: issue}}).Comments(ctx)
-	return integration.ExistingIssue{Issue: issue, Comments: comments, Updated: read.UpdatedAt}, err
+	return integration.ExistingIssue{Issue: issue, Comments: comments}, err
 }
 
 // PostEntry implements integration.Provider: the Developer App comments on the

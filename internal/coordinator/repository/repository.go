@@ -1197,7 +1197,7 @@ func validateIdentity(stored *WorkItem, next WorkItem) error {
 			return invalid("a revision of a title and description has a title, an author with a known kind and a name, and a time")
 		}
 	}
-	if next.Mirror.Texts < 0 || next.Mirror.Texts > len(next.Texts) || next.Mirror.Changes < 0 {
+	if min(next.Mirror.Title.Revision, next.Mirror.Description.Revision) < 0 || max(next.Mirror.Title.Revision, next.Mirror.Description.Revision) > len(next.Texts) || next.Mirror.Changes < 0 {
 		return invalid("the Linked Issue holds a recorded revision of the title and description, or none")
 	}
 	if stored == nil {

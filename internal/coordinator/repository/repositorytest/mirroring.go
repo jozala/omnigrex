@@ -84,7 +84,10 @@ func RunMirroring(t *testing.T, open Open) {
 			t.Errorf("Save() with the Linked Issue of another Work Item error = %v, want ErrExists", err)
 		}
 		item.Issue = issueOf(2)
-		item.Mirror = repository.Mirror{Changes: 1, Texts: 1, Closed: true, Updated: writtenAt, Asked: writtenAt.Add(-time.Minute)}
+		item.Mirror = repository.Mirror{
+			Changes: 1, Title: repository.MirroredText{Revision: 1, At: writtenAt}, Description: repository.MirroredText{Revision: 1, At: writtenAt.Add(time.Second)},
+			Closed: true, Asked: writtenAt.Add(-time.Minute),
+		}
 		saved := save(t, repositories, item)
 		if id, err := repositories.WorkItems.Linked(t.Context(), issueOf(2).ID); err != nil || id != item.ID {
 			t.Errorf("Linked() = (%q, %v), want %q", id, err, item.ID)
@@ -97,7 +100,8 @@ func RunMirroring(t *testing.T, open Open) {
 			"another Issue":                  func(item *repository.WorkItem) { item.Issue = issueOf(3) },
 			"no Issue":                       func(item *repository.WorkItem) { item.Issue = repository.LinkedIssue{} },
 			"fewer changes":                  func(item *repository.WorkItem) { item.Mirror.Changes-- },
-			"a revision that does not exist": func(item *repository.WorkItem) { item.Mirror.Texts = 2 },
+			"a title that does not exist":    func(item *repository.WorkItem) { item.Mirror.Title.Revision = 2 },
+			"a description before the first": func(item *repository.WorkItem) { item.Mirror.Description.Revision = -1 },
 			"another time of asking":         func(item *repository.WorkItem) { item.Mirror.Asked = writtenAt },
 		} {
 			next := saved.Clone()

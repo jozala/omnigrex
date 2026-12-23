@@ -136,7 +136,9 @@ func (coordinator *Coordinator) find(ctx context.Context, named integration.Work
 func newWorkItem(workItem integration.WorkItemReference, texts repository.TextRevision, workflow string) repository.WorkItem {
 	return repository.WorkItem{
 		ID: workItem.ID, Repository: workItem.Repository, Issue: workItem.Issue, Texts: []repository.TextRevision{texts}, Workflow: workflow,
-		Mirror: repository.Mirror{Texts: 1, Updated: texts.Updated},
+		Mirror: repository.Mirror{
+			Title: repository.MirroredText{Revision: 1, At: texts.Updated}, Description: repository.MirroredText{Revision: 1, At: texts.Updated},
+		},
 	}
 }
 

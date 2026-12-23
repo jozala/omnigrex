@@ -66,38 +66,26 @@ func (coordinator *Coordinator) Record(ctx context.Context, workItem string, ent
 	return nil
 }
 
-// EditTexts implements integration.Core: it appends the title and
-// description of an edit as a revision (UI-Q5, applyIssueTexts). A newer edit
-// that leaves both texts as they are recorded undid one that was not delivered
-// yet, so it appends them again with its time, which that one is older than.
-func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integration.WorkItemReference, texts repository.TextRevision) error {
+// EditTexts implements integration.Core: it applies an edit that an event of
+// the Code Host tells (applyIssueTexts), now when the event tells no time.
+func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integration.WorkItemReference, texts integration.IssueTexts) error {
 	reference, _, found, err := coordinator.find(ctx, workItem)
 	if err != nil || !found {
 		return err
 	}
-	return coordinator.appendTexts(ctx, reference.ID, texts)
+	return coordinator.takeOverTexts(ctx, reference.ID, texts, false)
 }
 
-func (coordinator *Coordinator) appendTexts(ctx context.Context, id string, texts repository.TextRevision) error {
-	if texts.At.IsZero() {
-		texts.At = coordinator.config.Now()
-	}
+// takeOverTexts applies the texts of the Linked Issue to the Work Item id
+// (applyIssueTexts).
+func (coordinator *Coordinator) takeOverTexts(ctx context.Context, id string, texts integration.IssueTexts, read bool) error {
 	_, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
-		if !coordinator.applyIssueTexts(item, texts) {
+		if !coordinator.applyIssueTexts(item, texts, read) {
 			return errUnchanged
 		}
 		return nil
 	})
 	return err
-}
-
-// restates reports whether texts say nothing that latest does not: the same
-// title and description, as of the same time, by the same author or an unknown
-// one. All of Omnigrex's Apps are one author.
-func restates(latest, texts repository.TextRevision) bool {
-	sameAuthor := texts.Author == latest.Author || texts.Author == unknownPerson || texts.Author.Kind == repository.PersonOmnigrex && latest.Author.Kind == repository.PersonOmnigrex
-	return texts.Title == latest.Title && texts.Description == latest.Description &&
-		!texts.Updated.After(latest.Updated) && (sameAuthor || !texts.Updated.Equal(latest.Updated))
 }
 
 // perform runs an action through the provider and records what it published,
@@ -109,7 +97,7 @@ func (coordinator *Coordinator) perform(ctx context.Context, request integration
 		return err
 	}
 	if published.Texts != nil {
-		if err := coordinator.appendTexts(ctx, request.WorkItem.ID, *published.Texts); err != nil {
+		if err := coordinator.takeOverTexts(ctx, request.WorkItem.ID, *published.Texts, true); err != nil {
 			return err
 		}
 	}

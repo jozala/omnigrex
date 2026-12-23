@@ -162,9 +162,9 @@ type Published struct {
 	// of the Change Proposal it is on, or 0 for the subject.
 	Message        string
 	ChangeProposal int64
-	// Texts are the subject's title and description as the action wrote
-	// them, or nil when it wrote none or someone else changed them since.
-	Texts *repository.TextRevision
+	// Texts are what the action wrote of the subject's title and
+	// description, or nil when it wrote none or someone else changed it since.
+	Texts *IssueTexts
 }
 
 // Permission resolves an actor's permission level in today's
@@ -800,49 +800,60 @@ type MirroredEntry struct {
 }
 
 // IssueWrite is what the Linked Issue of WorkItem has to take over
-// (Provider.WriteIssue). Texts are revisions of the title and description, or
-// none when the Issue holds the latest: the last is the one to write, and the
-// others are those that the Issue may hold, as far as the core knows. If it
-// holds something else that is not older than Unseen, somebody edited it since,
-// and nothing is written (WrittenIssue.Edited). With Takeover, the Issue has
-// its own body from before it was linked, which stays quoted after the
+// (Provider.WriteIssue). Titles and Descriptions are the ones that the Issue
+// may hold, as far as the core knows, and the last of each is the one that it
+// has to hold. One that somebody else gave it is told and not overwritten
+// (ShownText). With Takeover, the Issue has its own texts from before it was
+// linked: the title is replaced, and the body stays quoted after the
 // description (UI-Q16), unless an earlier try did that. Closed is whether to
 // close or to open the Issue, or nil for neither.
 type IssueWrite struct {
-	WorkItem WorkItemReference
-	Texts    []repository.TextRevision
-	Unseen   time.Time
-	Takeover bool
-	Closed   *bool
+	WorkItem             WorkItemReference
+	Titles, Descriptions []string
+	Takeover             bool
+	Closed               *bool
 }
 
-// IssueCreation is the Issue to create for WorkItem with the last revision of
-// Texts (Provider.CreateIssue), which was first asked for at Asked. An earlier
-// try may have created it with one of the others.
+// IssueCreation is the Issue to create for WorkItem with the last of Titles
+// and of Descriptions (Provider.CreateIssue), which was first asked for at
+// Asked. An earlier try may have created it with others of them.
 type IssueCreation struct {
-	WorkItem WorkItemReference
-	Texts    []repository.TextRevision
-	Asked    time.Time
+	WorkItem             WorkItemReference
+	Titles, Descriptions []string
+	Asked                time.Time
 }
 
-// WrittenIssue is an Issue after the provider wrote it, or found it written,
-// when it last changed, and whether it is closed. Earlier tells that an earlier
-// try created it, with any of the revisions. Edited is, unless nil, the title and description that
-// somebody gave it since, which the core did not hear of.
+// WrittenIssue is an Issue after the provider wrote it, or found it written:
+// its title and description, when it last changed, and whether it is closed.
 type WrittenIssue struct {
-	Issue   repository.LinkedIssue
-	Updated time.Time
-	Closed  bool
-	Earlier bool
-	Edited  *repository.TextRevision
+	Issue              repository.LinkedIssue
+	Title, Description ShownText
+	Updated            time.Time
+	Closed             bool
+}
+
+// ShownText is the title or the description that an Issue shows: Known is the
+// number, from 1, of the one among those of the write or creation, the last
+// one if several are the same, or 0 for Text, which somebody else gave it.
+type ShownText struct {
+	Known int
+	Text  string
+}
+
+// IssueTexts are the title and the description that the Code Host tells of a
+// Linked Issue, or nil for one that it tells nothing of. Author gave them to
+// it, and Updated is when it last changed, on the Code Host's clock.
+type IssueTexts struct {
+	Title, Description *string
+	Author             repository.Person
+	Updated            time.Time
 }
 
 // ExistingIssue is an Issue that a Work Item can be linked to, with its
-// comments, oldest first, and when it last changed.
+// comments, oldest first.
 type ExistingIssue struct {
 	Issue    repository.LinkedIssue
 	Comments []Comment
-	Updated  time.Time
 }
 
 // WorkItemStart is a Started Work Item that a Dispatcher's Turn starts
@@ -1046,9 +1057,10 @@ type Core interface {
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.
 	Record(ctx context.Context, workItem string, entry repository.Entry) error
-	// EditTexts records an edit of the title and description of a Work
-	// Item's subject (UI-Q5), if the subject has a Work Item.
-	EditTexts(ctx context.Context, workItem WorkItemReference, texts repository.TextRevision) error
+	// EditTexts records an edit of the title, the description, or both of a
+	// Work Item's subject (UI-Q5), if the subject has a Work Item. The texts
+	// that the edit left alone are nil.
+	EditTexts(ctx context.Context, workItem WorkItemReference, texts IssueTexts) error
 	// Concerns is the cheap Work Item gate: whether a human trigger
 	// concerns one of the core's Work Items, which the core decides from
 	// its own records alone. A provider reads nothing more for a trigger

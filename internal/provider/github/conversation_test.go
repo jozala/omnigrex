@@ -18,7 +18,7 @@ type conversationCore struct {
 	integration.Core
 	comments []integration.Comment
 	recorded []repository.Entry
-	edits    []repository.TextRevision
+	edits    []integration.IssueTexts
 	// answer is the stored entry that Ingest reports, or nil for a comment
 	// that concerns no Work Item.
 	answer *repository.Entry
@@ -37,7 +37,7 @@ func (core *conversationCore) Record(_ context.Context, _ string, entry reposito
 	return nil
 }
 
-func (core *conversationCore) EditTexts(_ context.Context, _ integration.WorkItemReference, texts repository.TextRevision) error {
+func (core *conversationCore) EditTexts(_ context.Context, _ integration.WorkItemReference, texts integration.IssueTexts) error {
 	core.edits = append(core.edits, texts)
 	return nil
 }
@@ -191,13 +191,34 @@ func TestAnEditIsByItsEditorWithoutOmnigrexsAdditions(t *testing.T) {
 		}
 		var got []string
 		for _, edit := range core.edits {
-			got = append(got, edit.Description)
-			if (test.editor.Login == bob.Login) != (edit.Author.Name == "bob") || !edit.Updated.Equal(commentTime) {
+			got = append(got, *edit.Description)
+			if (test.editor.Login == bob.Login) != (edit.Author.Name == "bob") || edit.Title != nil || !edit.Updated.Equal(commentTime) {
 				t.Errorf("%s: edit = %+v, want it by %s", name, edit, test.editor.Login)
 			}
 		}
 		if !slices.Equal(got, test.want) {
 			t.Errorf("%s: descriptions = %q, want %q", name, got, test.want)
+		}
+	}
+}
+
+// An edit tells only what it changed, although its event has the whole Issue: a
+// title that Omnigrex did not hear of yet has an event of its own (UI-Q5).
+func TestAnEditTellsOnlyWhatItChanged(t *testing.T) {
+	before := "Before."
+	for name, test := range map[string]struct {
+		title             bool
+		before            *string
+		wantTitle, wantIt bool
+	}{"the title": {true, nil, true, false}, "the description": {false, &before, false, true}, "both": {true, &before, true, true}, "neither": {}} {
+		core := &conversationCore{}
+		if err := conversationIntake(core).IngestEdit(t.Context(), webhook.IssueEdit{
+			Repository: home, Issue: githubapi.Issue{ID: 30, Number: 3, Title: "Greet", Body: "Hello", UpdatedAt: commentTime}, Editor: human("bob"), TitleEdited: test.title, BodyBefore: test.before,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if edit := core.edits[0]; (edit.Title != nil) != test.wantTitle || (edit.Description != nil) != test.wantIt {
+			t.Errorf("an edit of %s = %+v, want that alone", name, edit)
 		}
 	}
 }
@@ -247,10 +268,10 @@ func TestACommentKeepsItsTimeAndNoNUL(t *testing.T) {
 	if entry := core.comments[1].Entry; !entry.Updated.Equal(commentTime) {
 		t.Errorf("entry = %+v, want it last changed when it was written", entry)
 	}
-	if err := conversationIntake(core).IngestEdit(t.Context(), webhook.IssueEdit{Repository: home, Issue: githubapi.Issue{ID: 30, Number: 3, Title: "Gr\x00eet", Body: "Say\x00 hello.", User: human("alice"), UpdatedAt: commentTime}, Editor: human("bob")}); err != nil {
+	if err := conversationIntake(core).IngestEdit(t.Context(), webhook.IssueEdit{Repository: home, Issue: githubapi.Issue{ID: 30, Number: 3, Title: "Gr\x00eet", Body: "Say\x00 hello.", User: human("alice"), UpdatedAt: commentTime}, Editor: human("bob"), TitleEdited: true, BodyBefore: new(string)}); err != nil {
 		t.Fatal(err)
 	}
-	if edit := core.edits[0]; edit.Title != "Greet" || edit.Description != "Say hello." {
+	if edit := core.edits[0]; *edit.Title != "Greet" || *edit.Description != "Say hello." {
 		t.Errorf("edit = %+v, want its texts without their NUL", edit)
 	}
 }

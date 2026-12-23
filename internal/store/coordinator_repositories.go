@@ -180,14 +180,15 @@ WHERE (code_repositories.owner, code_repositories.name) IS DISTINCT FROM (EXCLUD
 INSERT INTO coordinator_work_items (
     id, repository_id, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
     projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant,
-    mirror_changes, mirrored_revision, mirrored_closed, mirrored_at, mirror_asked_at
+    mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirrored_closed, mirror_asked_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 RETURNING number`,
 		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
 		projection.LastError, projection.Failed, created.Closed, created.Dormant,
-		created.Mirror.Changes, created.Mirror.Texts, created.Mirror.Closed, optionalTime(created.Mirror.Updated), optionalTime(created.Mirror.Asked)).Scan(&created.Number); err != nil {
+		created.Mirror.Changes, created.Mirror.Title.Revision, optionalTime(created.Mirror.Title.At), created.Mirror.Description.Revision,
+		optionalTime(created.Mirror.Description.At), created.Mirror.Closed, optionalTime(created.Mirror.Asked)).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
@@ -322,13 +323,14 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
-    closed = $11, dormant = $12, workflow = $13, mirror_changes = $14, mirrored_revision = $15, mirrored_closed = $16,
-    mirrored_at = $17, mirror_asked_at = $18, updated_at = clock_timestamp()
+    closed = $11, dormant = $12, workflow = $13, mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
+    mirrored_description = $17, mirrored_description_at = $18, mirrored_closed = $19, mirror_asked_at = $20, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
 		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
-		saved.Closed, saved.Dormant, saved.Workflow, saved.Mirror.Changes, saved.Mirror.Texts, saved.Mirror.Closed,
-		optionalTime(saved.Mirror.Updated), optionalTime(saved.Mirror.Asked)); err != nil {
+		saved.Closed, saved.Dormant, saved.Workflow, saved.Mirror.Changes,
+		saved.Mirror.Title.Revision, optionalTime(saved.Mirror.Title.At), saved.Mirror.Description.Revision, optionalTime(saved.Mirror.Description.At),
+		saved.Mirror.Closed, optionalTime(saved.Mirror.Asked)); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -369,7 +371,9 @@ func snapshotsStoredTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem)
 // reads back.
 func storedPrecision(item repository.WorkItem) repository.WorkItem {
 	item = item.Clone()
-	item.Mirror.Updated, item.Mirror.Asked = item.Mirror.Updated.Truncate(time.Microsecond), item.Mirror.Asked.Truncate(time.Microsecond)
+	for _, at := range []*time.Time{&item.Mirror.Title.At, &item.Mirror.Description.At, &item.Mirror.Asked} {
+		*at = at.Truncate(time.Microsecond)
+	}
 	item.Projection.NotBefore = item.Projection.NotBefore.Truncate(time.Microsecond)
 	item.Projection.ClaimedUntil = item.Projection.ClaimedUntil.Truncate(time.Microsecond)
 	for index := range item.Texts {
@@ -645,21 +649,21 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (
 	}
 	var item repository.WorkItem
 	var changeProposal []byte
-	var notBefore, claimedUntil, mirroredAt, askedAt *time.Time
+	var notBefore, claimedUntil, titleAt, descriptionAt, askedAt *time.Time
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
 SELECT item.id, item.number, repository.id, repository.owner, repository.name, COALESCE(linked.issue_id, 0), COALESCE(linked.issue_number, 0),
        workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
        projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant,
-       mirror_changes, mirrored_revision, mirrored_closed, mirrored_at, mirror_asked_at
+       mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirrored_closed, mirror_asked_at
 FROM coordinator_work_items AS item
 JOIN code_repositories AS repository ON repository.id = item.repository_id
 LEFT JOIN work_item_linked_issues AS linked ON linked.work_item_id = item.id
 WHERE item.id = $1`+lock, id).
 		Scan(&item.ID, &item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Issue.ID, &item.Issue.Number, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
 			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant,
-			&item.Mirror.Changes, &item.Mirror.Texts, &item.Mirror.Closed, &mirroredAt, &askedAt)
-	item.Mirror.Updated, item.Mirror.Asked = timeOrZero(mirroredAt).UTC(), timeOrZero(askedAt).UTC()
+			&item.Mirror.Changes, &item.Mirror.Title.Revision, &titleAt, &item.Mirror.Description.Revision, &descriptionAt, &item.Mirror.Closed, &askedAt)
+	item.Mirror.Title.At, item.Mirror.Description.At, item.Mirror.Asked = timeOrZero(titleAt).UTC(), timeOrZero(descriptionAt).UTC(), timeOrZero(askedAt).UTC()
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.WorkItem{}, false, nil

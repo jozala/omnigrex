@@ -139,18 +139,23 @@ func (intake *Intake) claimedBy(ctx context.Context, pullRequest githubapi.Issue
 }
 
 // IngestEdit implements webhook.Conversation: the author of the revision is
-// who edited the Issue, now when GitHub tells no time. An edit by Omnigrex is
-// one only when an action of a Workflow described the Issue (replaceBody):
-// what it writes there otherwise is what the Work Item says already.
+// who edited the Issue, and only what the edit changed is told. An edit by
+// Omnigrex is one only when an action of a Workflow described the Issue
+// (replaceBody): what it writes there otherwise is what the Work Item says
+// already.
 func (intake *Intake) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
-	texts, err := intake.provider.texts(ctx, event.Issue)
-	if err != nil || texts.Title == "" {
+	editor, err := intake.provider.person(ctx, event.Editor)
+	if err != nil || editor.Kind == repository.PersonOmnigrex && !describes(event) {
 		return err
 	}
-	if texts.Author, err = intake.provider.person(ctx, event.Editor); err != nil || texts.Author.Kind == repository.PersonOmnigrex && !describes(event) {
-		return err
+	texts := integration.IssueTexts{Author: editor, Updated: event.Issue.UpdatedAt}
+	if title := stored(event.Issue.Title); event.TitleEdited && title != "" {
+		texts.Title = &title
 	}
-	texts.At = event.Issue.UpdatedAt
+	if event.BodyBefore != nil {
+		body := description(stored(event.Issue.Body))
+		texts.Description = &body
+	}
 	return intake.core.EditTexts(ctx, integration.WorkItemReference{Repository: Repository(event.Repository), Issue: Issue{ID: event.Issue.ID, Number: int64(event.Issue.Number)}}, texts)
 }
 

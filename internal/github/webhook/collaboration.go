@@ -75,13 +75,14 @@ type CommentEvent struct {
 	Comment       githubapi.IssueComment
 }
 
-// IssueEdit is an issues.edited event: the Issue as Editor left it, and its
-// body before, or nil when only its title was edited.
+// IssueEdit is an issues.edited event: the Issue as Editor left it, whether its
+// title was edited, and its body before, or nil when that was not edited.
 type IssueEdit struct {
-	Repository Repository
-	Issue      githubapi.Issue
-	Editor     githubapi.User
-	BodyBefore *string
+	Repository  Repository
+	Issue       githubapi.Issue
+	Editor      githubapi.User
+	TitleEdited bool
+	BodyBefore  *string
 }
 
 // ReceiptOperation is the operation of the marker of the comment that
@@ -292,7 +293,8 @@ func (adapter *IssueCollaboration) ingestEdit(ctx context.Context, claim Claim) 
 		Issue   githubapi.Issue `json:"issue"`
 		Sender  githubapi.User  `json:"sender"`
 		Changes struct {
-			Body *struct {
+			Title *struct{} `json:"title"`
+			Body  *struct {
 				From string `json:"from"`
 			} `json:"body"`
 		} `json:"changes"`
@@ -300,7 +302,7 @@ func (adapter *IssueCollaboration) ingestEdit(ctx context.Context, claim Claim) 
 	if json.Unmarshal(claim.Payload, &payload) != nil || payload.Issue.ID != claim.IssueID || int64(payload.Issue.Number) != claim.IssueNumber || payload.Issue.ID <= 0 {
 		return ErrMalformedPayload
 	}
-	edit := IssueEdit{Repository: repositoryOf(claim), Issue: payload.Issue, Editor: payload.Sender}
+	edit := IssueEdit{Repository: repositoryOf(claim), Issue: payload.Issue, Editor: payload.Sender, TitleEdited: payload.Changes.Title != nil}
 	if payload.Changes.Body != nil {
 		edit.BodyBefore = &payload.Changes.Body.From
 	}

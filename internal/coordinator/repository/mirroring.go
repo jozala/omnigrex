@@ -12,16 +12,21 @@ type Mirror struct {
 	// Changes counts the changes made in Omnigrex that the Issue has to take
 	// over; the ISSUE lane of the mirroring handles them.
 	Changes int64
-	// Texts is the number of the revision of the title and description that
-	// the Issue holds, counted from 1, or 0 when it never held one.
-	Texts int
+	// Title and Description are what the Issue holds of the two, each apart
+	// from the other.
+	Title, Description MirroredText
 	// Closed tells whether the Issue is closed.
 	Closed bool
-	// Updated is when the Issue got that title and description, on the Code
-	// Host's clock.
-	Updated time.Time
 	// Asked is when somebody asked for a new Issue for the Work Item, or zero.
 	Asked time.Time
+}
+
+// MirroredText is the title or the description that the Linked Issue holds:
+// that of the revision of number Revision, counted from 1, or 0 when it never
+// held one. The Issue is known to hold it at At, on the Code Host's clock.
+type MirroredText struct {
+	Revision int
+	At       time.Time
 }
 
 // Mirrored reports whether the Work Item has a Linked Issue or gets one, from

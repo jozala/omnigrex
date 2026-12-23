@@ -37,13 +37,21 @@ type mirroringProvider struct {
 	posted  []integration.MirroredEntry
 	writes  []integration.IssueWrite
 	created []integration.IssueCreation
-	// before runs once a write reached the Code Host and before its response.
-	before func()
-	// written is the answer to a write or a creation.
-	written  integration.WrittenIssue
-	existing integration.ExistingIssue
+	// issue is the Linked Issue, and now the time of its writes.
+	issue linkedIssue
+	now   func() time.Time
+	// between runs once a write read the Issue and before it changes it, and
+	// answered after that and before its response.
+	between, answered func()
+	existing          integration.ExistingIssue
 	// open tells whether the Issue is open.
 	open bool
+}
+
+// linkedIssue is what the Linked Issue shows, and when it last changed.
+type linkedIssue struct {
+	title, description string
+	updated            time.Time
 }
 
 func (provider *mirroringProvider) failure(what string) error {
@@ -57,16 +65,27 @@ func (provider *mirroringProvider) PostEntry(_ context.Context, entry integratio
 	if err := provider.failure(entry.Text); err != nil {
 		return err
 	}
-	provider.posted = append(provider.posted, entry)
+	if !slices.ContainsFunc(provider.posted, func(posted integration.MirroredEntry) bool { return posted.Key == entry.Key }) {
+		provider.posted = append(provider.posted, entry)
+	}
 	return nil
 }
 
-func (provider *mirroringProvider) answer() integration.WrittenIssue {
-	if before := provider.before; before != nil {
-		provider.before = nil
-		before()
+// shownOf is which of texts live is.
+func shownOf(texts []string, live string) integration.ShownText {
+	for index, text := range slices.Backward(texts) {
+		if text == live {
+			return integration.ShownText{Known: index + 1}
+		}
 	}
-	return provider.written
+	return integration.ShownText{Text: live}
+}
+
+func (provider *mirroringProvider) shows(titles, descriptions []string) integration.WrittenIssue {
+	return integration.WrittenIssue{
+		Issue: repository.LinkedIssue{ID: 70, Number: 7}, Title: shownOf(titles, provider.issue.title),
+		Description: shownOf(descriptions, provider.issue.description), Updated: provider.issue.updated,
+	}
 }
 
 func (provider *mirroringProvider) WriteIssue(_ context.Context, write integration.IssueWrite) (integration.WrittenIssue, error) {
@@ -74,11 +93,34 @@ func (provider *mirroringProvider) WriteIssue(_ context.Context, write integrati
 	if err := provider.failure("write"); err != nil {
 		return integration.WrittenIssue{}, err
 	}
-	written := provider.answer()
+	found := provider.shows(write.Titles, write.Descriptions)
+	provider.run(&provider.between)
+	lacks := func(shown integration.ShownText, texts []string) bool {
+		return write.Takeover || shown.Known != 0 && shown.Known != len(texts)
+	}
+	for _, text := range []struct {
+		shown integration.ShownText
+		texts []string
+		live  *string
+	}{{found.Title, write.Titles, &provider.issue.title}, {found.Description, write.Descriptions, &provider.issue.description}} {
+		if lacks(text.shown, text.texts) {
+			*text.live, provider.issue.updated = text.texts[len(text.texts)-1], provider.now().Truncate(time.Second)
+		}
+	}
+	written := provider.shows(write.Titles, write.Descriptions)
 	if write.Closed != nil {
 		written.Closed = *write.Closed
 	}
-	return written, nil
+	provider.run(&provider.answered)
+	return written, provider.failure("written")
+}
+
+// run runs a hook once.
+func (provider *mirroringProvider) run(hook *func()) {
+	if run := *hook; run != nil {
+		*hook = nil
+		run()
+	}
 }
 
 func (provider *mirroringProvider) CreateIssue(_ context.Context, creation integration.IssueCreation) (integration.WrittenIssue, error) {
@@ -86,7 +128,10 @@ func (provider *mirroringProvider) CreateIssue(_ context.Context, creation integ
 	if err := provider.failure("create"); err != nil {
 		return integration.WrittenIssue{}, err
 	}
-	return provider.answer(), nil
+	if provider.issue.updated.IsZero() {
+		provider.issue = linkedIssue{creation.Titles[len(creation.Titles)-1], creation.Descriptions[len(creation.Descriptions)-1], provider.now().Truncate(time.Second)}
+	}
+	return provider.shows(creation.Titles, creation.Descriptions), nil
 }
 
 func (provider *mirroringProvider) ReadIssue(context.Context, repository.CodeRepository, int64) (integration.ExistingIssue, error) {
@@ -112,7 +157,8 @@ type mirroringRun struct {
 // false, has no Issue.
 func mirroringOf(t *testing.T, linked bool) *mirroringRun {
 	t.Helper()
-	run := &mirroringRun{t: t, provider: &mirroringProvider{written: integration.WrittenIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}, Updated: conversationStart.Add(time.Hour)}}, now: conversationStart.Add(time.Hour)}
+	run := &mirroringRun{t: t, provider: &mirroringProvider{}, now: conversationStart.Add(time.Hour)}
+	run.provider.now = func() time.Time { return run.now }
 	run.reference = integration.WorkItemReference{ID: "work-item-1", Repository: repository.CodeRepository{ID: 3, Owner: "fake", Name: "home"}}
 	texts := repository.TextRevision{Title: "Greet", Description: "Hello", Author: ann, At: conversationStart}
 	item := repository.WorkItem{ID: run.reference.ID, Repository: run.reference.Repository, Texts: []repository.TextRevision{texts}, Workflow: "x"}
@@ -120,6 +166,7 @@ func mirroringOf(t *testing.T, linked bool) *mirroringRun {
 		run.reference.Issue = repository.LinkedIssue{ID: 70, Number: 7}
 		texts.Author, texts.Updated = conversationAuthor, conversationStart
 		item = newWorkItem(run.reference, texts, "x")
+		run.provider.issue = linkedIssue{texts.Title, texts.Description, conversationStart}
 	}
 	repositories := repositorymemory.New()
 	run.Coordinator = &Coordinator{config: Config{
@@ -167,11 +214,43 @@ func (run *mirroringRun) item() repository.WorkItem {
 	return item
 }
 
-// edit is an edit of the Issue by alice at the second updated of the run.
-func (run *mirroringRun) edit(title, description string, updated int) {
+// onIssue is an edit of the Issue by alice at the second of the run: its title,
+// its description, or both, and "" for one that she leaves alone. It returns
+// what the edit's webhook tells, for deliver.
+func (run *mirroringRun) onIssue(title, description string, second int) integration.IssueTexts {
+	issue := &run.provider.issue
+	issue.updated = conversationStart.Add(time.Duration(second) * time.Second)
+	event := integration.IssueTexts{Author: conversationAuthor, Updated: issue.updated}
+	if title != "" {
+		issue.title, event.Title = title, &title
+	}
+	if description != "" {
+		issue.description, event.Description = description, &description
+	}
+	return event
+}
+
+func (run *mirroringRun) deliver(event integration.IssueTexts) {
 	run.t.Helper()
-	at := conversationStart.Add(time.Duration(updated) * time.Second)
-	run.must(run.EditTexts(run.t.Context(), run.reference, repository.TextRevision{Title: title, Description: description, Author: conversationAuthor, At: at, Updated: at}))
+	run.must(run.EditTexts(run.t.Context(), run.reference, event))
+}
+
+// replace replaces the texts in Omnigrex as Ann at the second of the run.
+func (run *mirroringRun) replace(title, description string, second int) {
+	run.t.Helper()
+	run.now = conversationStart.Add(time.Duration(second) * time.Second)
+	run.must(run.ReplaceTexts(run.t.Context(), run.reference.ID, ann, title, description))
+}
+
+// wantAlike checks that the Issue shows what the Work Item says, and that
+// nothing waits.
+func (run *mirroringRun) wantAlike() {
+	run.t.Helper()
+	item := run.item()
+	latest, issue := item.Texts[len(item.Texts)-1], run.provider.issue
+	if issue.title != latest.Title || issue.description != latest.Description || titleText.waits(item) || descriptionText.waits(item) {
+		run.t.Errorf("the Issue shows %q/%q and the Work Item says %q/%q with %+v, want the same", issue.title, issue.description, latest.Title, latest.Description, item.Mirror)
+	}
 }
 
 func (run *mirroringRun) failures() []repository.MirrorJob {
@@ -365,8 +444,8 @@ func TestNoSecretIsMirrored(t *testing.T) {
 	if len(run.provider.writes) != 1 {
 		t.Fatalf("writes = %+v, want one", run.provider.writes)
 	}
-	if texts := run.provider.writes[0].Texts; texts[1].Title != "Greet [REDACTED]" || texts[1].Description != "Hello [REDACTED]" {
-		t.Errorf("written texts = %+v, want them redacted", texts)
+	if issue := run.provider.issue; issue.title != "Greet [REDACTED]" || issue.description != "Hello [REDACTED]" {
+		t.Errorf("Issue = %+v, want its texts redacted", issue)
 	}
 	round, err := (&Coordinator{config: Config{Redact: run.config.Redact, Repositories: repository.Repositories{Collaboration: oneRound{}}}}).redactedRound(t.Context(), "work-item-1", "R1")
 	if err != nil || round.Introduction != "About [REDACTED]" || round.Questions[0].Body != "Keep [REDACTED]?" {
@@ -388,114 +467,218 @@ func TestTheIssueIsWrittenAsTheWorkItemIsNow(t *testing.T) {
 	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
 	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet them", "Hello all"))
 	run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
-	run.provider.written.Updated = run.now
 	run.drain()
 	if len(run.provider.writes) != 1 {
 		t.Fatalf("writes = %+v, want one", run.provider.writes)
 	}
 	write := run.provider.writes[0]
-	if len(write.Texts) != 3 || write.Texts[0].Description != "Hello" || write.Texts[2].Title != "Greet them" || write.Closed == nil || !*write.Closed || write.Takeover {
-		t.Errorf("write = %+v, want the held revision first, the latest last, and the closing", write)
+	if !slices.Equal(write.Titles, []string{"Greet", "Greet", "Greet them"}) || !slices.Equal(write.Descriptions, []string{"Hello", "Hello all", "Hello all"}) || write.Closed == nil || !*write.Closed || write.Takeover {
+		t.Errorf("write = %+v, want the held texts first, the current ones last, and the closing", write)
 	}
-	if mirror := run.item().Mirror; mirror.Texts != 3 || !mirror.Closed || !mirror.Updated.Equal(run.now) {
+	held := repository.MirroredText{Revision: 3, At: run.now}
+	if mirror := run.item().Mirror; mirror.Title != held || mirror.Description != held || !mirror.Closed {
 		t.Errorf("Mirror = %+v, want the third revision, closed", mirror)
 	}
+	run.wantAlike()
 	run.must(run.Reopen(t.Context(), run.reference.ID, ann, "reopen-1"))
 	run.drain()
-	if last := run.provider.writes[len(run.provider.writes)-1]; len(run.provider.writes) != 2 || len(last.Texts) != 0 || last.Closed == nil || *last.Closed {
+	if last := run.provider.writes[len(run.provider.writes)-1]; len(run.provider.writes) != 2 || len(last.Titles) != 1 || len(last.Descriptions) != 1 || last.Closed == nil || *last.Closed {
 		t.Errorf("writes = %+v, want a second one that only reopens", run.provider.writes)
 	}
 	run.wantPosted("Closed the Work Item.", "Reopened the Work Item.")
 }
 
-// An edit of the Issue and a pending one in Omnigrex: the last write wins, for
-// the title and the description each (UI-Q5).
+// Edits of both sides cross: each of the title and the description is on its
+// own, one that was edited on one side alone stands whatever the times say, the
+// last write wins over the other side's, and the text that lost is a revision
+// (UI-Q5). At the end both sides say the same. The Issue holds alice's
+// "Greet" and "Hello" from the second 0, and seconds from 3600 on are those of
+// the test's clock.
 func TestEditsOfBothSidesMeet(t *testing.T) {
+	const first = "alice: Greet/Hello"
 	for name, test := range map[string]struct {
-		title, description string
-		updated            int
-		revisions          []string
-		// pending tells that the Issue lacks something afterwards.
-		pending bool
+		act  func(run *mirroringRun)
+		want []string
 	}{
-		"an older edit":                   {"Greet", "Hello in Polish", 1, []string{"alice: Greet/Hello", "Ann: Greet/Hello all"}, true},
-		"a later edit":                    {"Greet", "Hello in Polish", 7200, []string{"alice: Greet/Hello", "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}, false},
-		"a later edit of the title":       {"Welcome", "Hello", 7200, []string{"alice: Greet/Hello", "Ann: Greet/Hello all", "alice: Welcome/Hello all"}, true},
-		"a later edit of both":            {"Welcome", "Hello in Polish", 7200, []string{"alice: Greet/Hello", "Ann: Greet/Hello all", "alice: Welcome/Hello in Polish"}, false},
-		"a later webhook without edit":    {"Greet", "Hello", 7200, []string{"alice: Greet/Hello", "Ann: Greet/Hello all"}, true},
-		"a later edit that says the same": {"Greet", "Hello all", 7200, []string{"alice: Greet/Hello", "Ann: Greet/Hello all"}, false},
+		"the title there, then the description here": {func(run *mirroringRun) {
+			event := run.onIssue("Welcome", "", 3590)
+			run.replace("Greet", "Hello all", 3600)
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Welcome/Hello all"}},
+		"the description there, then the title here": {func(run *mirroringRun) {
+			event := run.onIssue("", "Hello in Polish", 3590)
+			run.replace("Welcome", "Hello", 3600)
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Welcome/Hello", "alice: Welcome/Hello in Polish"}},
+		"the title here, then the description there": {func(run *mirroringRun) {
+			run.replace("Welcome", "Hello", 3600)
+			run.deliver(run.onIssue("", "Hello in Polish", 3610))
+			run.drain()
+		}, []string{first, "Ann: Welcome/Hello", "alice: Welcome/Hello in Polish"}},
+		"the description there, which the write of the title finds": {func(run *mirroringRun) {
+			event := run.onIssue("", "Hello in Polish", 3598)
+			run.replace("Welcome", "Hello", 3600)
+			run.drain()
+			run.deliver(event)
+		}, []string{first, "Ann: Welcome/Hello", "unknown: Welcome/Hello in Polish", "alice: Welcome/Hello in Polish"}},
+		"the title there, which the write of the description finds": {func(run *mirroringRun) {
+			event := run.onIssue("Welcome", "", 3598)
+			run.replace("Greet", "Hello all", 3600)
+			run.drain()
+			run.deliver(event)
+		}, []string{first, "Ann: Greet/Hello all", "unknown: Welcome/Hello all", "alice: Welcome/Hello all"}},
+		"the description there while the title is written, in the same second": {func(run *mirroringRun) {
+			run.replace("Welcome", "Hello", 3600)
+			var event integration.IssueTexts
+			run.provider.between = func() { event = run.onIssue("", "Hello in Polish", 3600) }
+			run.drain()
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Welcome/Hello", "unknown: Welcome/Hello in Polish", "alice: Welcome/Hello in Polish"}},
+		"an earlier edit of the same text": {func(run *mirroringRun) {
+			event := run.onIssue("", "Hello in Polish", 3590)
+			run.replace("Greet", "Hello all", 3600)
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish", "Ann: Greet/Hello all"}},
+		"an earlier edit of the same text, which the write finds": {func(run *mirroringRun) {
+			event := run.onIssue("", "Hello in Polish", 3590)
+			run.replace("Greet", "Hello all", 3600)
+			run.drain()
+			run.deliver(event)
+		}, []string{first, "Ann: Greet/Hello all", "unknown: Greet/Hello in Polish", "Ann: Greet/Hello all"}},
+		"a later edit of the same text": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.deliver(run.onIssue("", "Hello in Polish", 3610))
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}},
+		"later edits of both texts": {func(run *mirroringRun) {
+			run.replace("Greet all", "Hello all", 3600)
+			run.deliver(run.onIssue("Welcome", "Hello in Polish", 3610))
+			run.drain()
+		}, []string{first, "Ann: Greet all/Hello all", "alice: Welcome/Hello in Polish"}},
+		"earlier edits of both texts": {func(run *mirroringRun) {
+			event := run.onIssue("Welcome", "Hello in Polish", 3590)
+			run.replace("Greet all", "Hello all", 3600)
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Greet all/Hello all", "alice: Welcome/Hello all", "Ann: Greet all/Hello all", "alice: Greet all/Hello in Polish", "Ann: Greet all/Hello all"}},
+		"the same text on both sides": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.deliver(run.onIssue("", "Hello all", 3610))
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all"}},
+		// The time of the last change of the Issue is all that tells when an edit
+		// was made that no webhook told yet. A label moves it, so the older edit
+		// wins, which is accepted (UI-Q42). Both texts are revisions.
+		"an earlier edit of the same text and then a label": {func(run *mirroringRun) {
+			event := run.onIssue("", "Hello in Polish", 3590)
+			run.replace("Greet", "Hello all", 3600)
+			run.onIssue("", "", 3605)
+			run.drain()
+			run.deliver(event)
+		}, []string{first, "Ann: Greet/Hello all", "unknown: Greet/Hello in Polish", "alice: Greet/Hello in Polish"}},
+		// Omnigrex's write came last on the Issue, and what it replaced there is
+		// known from the webhook alone.
+		"an edit that a write replaced unseen": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.now = run.now.Add(5 * time.Second)
+			var event integration.IssueTexts
+			run.provider.between = func() { event = run.onIssue("", "Hello in Polish", 3604) }
+			run.drain()
+			run.deliver(event)
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish", "Ann: Greet/Hello all"}},
+		// Accepted (UI-Q42): the response to Omnigrex's write is lost, alice puts
+		// the earlier text back, and her webhook comes after the retry.
+		"an undone write whose response was lost": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.provider.fail = func(what string) error {
+				if what == "written" {
+					return errOutage
+				}
+				return nil
+			}
+			run.drain()
+			event := run.onIssue("", "Hello", 3605)
+			run.provider.fail = nil
+			run.now = run.now.Add(time.Hour)
+			run.drain()
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all"}},
+		"an edit whose webhook overtakes the response of a write": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.provider.answered = func() { run.deliver(run.onIssue("", "Hello in Polish", 3601)) }
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}},
+		"an edit in the second of the write, before it": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			var event integration.IssueTexts
+			run.provider.between = func() { event = run.onIssue("", "Hello in Polish", 3600) }
+			run.drain()
+			run.deliver(event)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}},
+		"an edit in the second of the write, after it": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.drain()
+			run.deliver(run.onIssue("", "Hello in Polish", 3600))
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}},
+		"two edits there whose webhooks change places": {func(run *mirroringRun) {
+			before, after := run.onIssue("Welcome", "", 3590), run.onIssue("", "Hello in Polish", 3595)
+			run.deliver(after)
+			run.deliver(before)
+			run.drain()
+		}, []string{first, "alice: Greet/Hello in Polish", "alice: Welcome/Hello in Polish"}},
+		"an undone edit whose webhooks change places while another text waits": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			before, after := run.onIssue("", "Hello in Polish", 3610), run.onIssue("", "Hello", 3611)
+			run.deliver(after)
+			run.deliver(before)
+			run.now = run.now.Add(time.Minute)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all"}},
+		"a text that was changed back before it was written": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.provider.fail = func(what string) error {
+				if what == "written" {
+					return errOutage
+				}
+				return nil
+			}
+			run.drain()
+			run.provider.fail = nil
+			run.replace("Greet", "Hello", 7200)
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "Ann: Greet/Hello"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := mirroringOf(t, true)
-			run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
-			run.edit(test.title, test.description, test.updated)
-			run.wantRevisions(test.revisions...)
-			if item := run.item(); (item.Mirror.Texts < len(item.Texts)) != test.pending {
-				t.Errorf("Mirror = %+v of %d revisions, want a write pending: %t", item.Mirror, len(item.Texts), test.pending)
-			}
+			test.act(run)
+			run.wantRevisions(test.want...)
+			run.wantAlike()
 		})
 	}
 }
 
-// A title that waits to be written survives an edit of the description on the
-// Issue, whose webhook tells the old title too (UI-Q5).
-func TestAPendingTitleSurvivesAnEditOfTheDescription(t *testing.T) {
+// Reading the Issue again, once something else than its texts changed it, adds
+// no revision, and an edit from before that time that comes late does not
+// replace what was read (UI-Q5).
+func TestReadingTheSameTextsAgainAddsNoRevision(t *testing.T) {
 	run := mirroringOf(t, true)
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Welcome", "Hello"))
-	run.edit("Greet", "Hello in Polish", 7200)
-	run.wantRevisions("alice: Greet/Hello", "Ann: Welcome/Hello", "alice: Welcome/Hello in Polish")
-	run.provider.written.Updated = conversationStart.Add(7201 * time.Second)
-	run.drain()
-	if writes := run.provider.writes; len(writes) != 1 || writes[0].Texts[len(writes[0].Texts)-1].Title != "Welcome" {
-		t.Errorf("writes = %+v, want one of the pending title", writes)
-	}
-}
-
-// An edit that was undone on the Issue while a revision waits to be written
-// there does not come back when the two webhooks arrive in the other order.
-func TestAnUndoneEditDoesNotReturn(t *testing.T) {
-	run := mirroringOf(t, true)
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
-	run.edit("Greet", "Hello", 7201)
-	run.edit("Greet", "Hello in Polish", 7200)
-	run.provider.written.Updated = conversationStart.Add(7202 * time.Second)
-	run.drain()
-	run.wantRevisions("alice: Greet/Hello", "Ann: Greet/Hello all")
-	if len(run.provider.writes) == 0 {
-		t.Error("the pending revision was not written")
-	}
-}
-
-// A write finds an edit on the Issue whose webhook is still to come: the edit
-// is applied, and its webhook then names who made it (UI-Q5).
-func TestAnEditFoundByAWriteIsApplied(t *testing.T) {
-	run := mirroringOf(t, true)
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
-	edited := conversationStart.Add(2 * time.Hour)
-	run.provider.written = integration.WrittenIssue{Updated: edited, Edited: &repository.TextRevision{Title: "Greet", Description: "Hello in Polish", Updated: edited}}
-	run.drain()
-	run.wantRevisions("alice: Greet/Hello", "Ann: Greet/Hello all", unknownPerson.Name+": Greet/Hello in Polish")
-	run.edit("Greet", "Hello in Polish", 7200)
-	if author := run.item().Texts[len(run.item().Texts)-1].Author; author.Name != "alice" {
-		t.Errorf("the author of the edit = %+v, want alice, whom its webhook names", author)
-	}
-	if len(run.provider.writes) != 1 {
-		t.Errorf("writes = %+v, want no second one: the Issue holds the edit", run.provider.writes)
-	}
-}
-
-// An edit whose webhook overtakes the response of a write is newer than what
-// was written, so the write does not count as what the Issue holds.
-func TestAnEditBetweenAWriteAndItsResponseIsKept(t *testing.T) {
-	run := mirroringOf(t, true)
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
-	run.provider.written.Updated = conversationStart.Add(2 * time.Hour)
-	run.provider.before = func() { run.edit("Greet", "Hello in Polish", 7201) }
-	run.drain()
-	run.wantRevisions("alice: Greet/Hello", "Ann: Greet/Hello all", "alice: Greet/Hello in Polish")
-	if mirror := run.item().Mirror; mirror.Texts != 3 || !mirror.Updated.Equal(conversationStart.Add(7201*time.Second)) {
-		t.Errorf("Mirror = %+v, want the edit", mirror)
-	}
+	late := run.onIssue("", "Hello in Polish", 1)
+	run.onIssue("Greet", "Hello", 2)
+	run.onIssue("", "", 3)
+	issue := run.provider.issue
+	run.must(run.catchUp(t.Context(), noComments{}, run.reference, true, repository.TextRevision{Title: issue.title, Description: issue.description, Author: conversationAuthor, At: conversationStart, Updated: issue.updated}))
+	run.wantRevisions("alice: Greet/Hello")
+	run.deliver(late)
+	run.wantRevisions("alice: Greet/Hello")
 }
 
 // People's operations are refused with a reason where the Work Item does not
@@ -571,16 +754,17 @@ func TestAnIssueIsCreatedOnce(t *testing.T) {
 	run.now = run.now.Add(time.Hour)
 	run.must(create("create-3"))
 	run.must(run.ReplaceTexts(t.Context(), "work-item-1", ann, "Greet", "Hello all"))
-	run.provider.written = integration.WrittenIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}, Updated: run.now, Earlier: true}
+	run.provider.issue = linkedIssue{"Greet", "Hello", asked}
 	run.drain()
 	if created := run.provider.created; len(created) != 2 || !created[1].Asked.Equal(asked) {
 		t.Errorf("creations = %+v, want two, which both look since %s", created, asked)
 	}
-	if writes := run.provider.writes; len(writes) != 1 || len(writes[0].Texts) != 2 || writes[0].Takeover {
-		t.Errorf("writes = %+v, want one that knows both revisions", writes)
+	if writes := run.provider.writes; len(writes) != 1 || writes[0].Takeover {
+		t.Errorf("writes = %+v, want one of the current description", writes)
 	}
+	run.wantAlike()
 	item := run.item()
-	if item.Issue.Number != 7 || item.Mirror.Texts != 2 || len(run.failures()) != 0 {
+	if item.Issue.Number != 7 || len(run.failures()) != 0 {
 		t.Errorf("Work Item = %+v, want it linked and up to date without a failure", item)
 	}
 	run.wantPosted("Asked for a Linked Issue.")
@@ -594,16 +778,16 @@ func TestAnExistingIssueIsTakenOver(t *testing.T) {
 	run.say("Before the link.")
 	own := integration.Comment{Entry: writtenComment(2, "Mirrored."), Origin: "work-item-1"}
 	run.provider.existing = integration.ExistingIssue{
-		Issue: repository.LinkedIssue{ID: 90, Number: 9}, Comments: []integration.Comment{{Entry: writtenComment(1, "An old comment.")}, own}, Updated: conversationStart,
+		Issue: repository.LinkedIssue{ID: 90, Number: 9}, Comments: []integration.Comment{{Entry: writtenComment(1, "An old comment.")}, own},
 	}
-	run.provider.written.Issue = run.provider.existing.Issue
+	run.provider.issue = linkedIssue{"An old title", "An old text", conversationStart}
 	run.must(run.LinkIssue(t.Context(), "work-item-1", ann, "link-1", 9))
 	// Until Omnigrex wrote its texts there, an edit concerns the old ones.
 	run.reference.Issue = run.provider.existing.Issue
-	run.edit("Old title", "Old text", 7200)
+	run.deliver(run.onIssue("Old title", "Old text", 7200))
 	run.wantRevisions("Ann: Greet/Hello")
 	run.drain()
-	if writes := run.provider.writes; len(writes) != 1 || !writes[0].Takeover || len(writes[0].Texts) != 1 {
+	if writes := run.provider.writes; len(writes) != 1 || !writes[0].Takeover {
 		t.Errorf("writes = %+v, want one that takes the Issue over", writes)
 	}
 	entries, err := run.config.Repositories.Conversation.List(t.Context(), "work-item-1")
@@ -615,9 +799,7 @@ func TestAnExistingIssueIsTakenOver(t *testing.T) {
 	if want := []string{"Before the link.", "An old comment.", "Linked Issue #9."}; !slices.Equal(texts, want) || !entries[1].Backfilled {
 		t.Errorf("entries = %+v, want %q", entries, want)
 	}
-	if item := run.item(); item.Mirror.Texts != 1 {
-		t.Errorf("Mirror = %+v, want the texts written", item.Mirror)
-	}
+	run.wantAlike()
 }
 
 // requestedRounds stands in for the collaboration: it validates a round.

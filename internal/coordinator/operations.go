@@ -157,7 +157,7 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 			return err
 		}
 		item.Issue = existing.Issue
-		item.Mirror.Texts, item.Mirror.Closed, item.Mirror.Updated = 0, false, existing.Updated
+		item.Mirror.Title, item.Mirror.Description, item.Mirror.Closed = repository.MirroredText{}, repository.MirroredText{}, false
 		requestIssueWrite(item)
 		if len(item.Attempts) != 0 {
 			requestProjection(item)
