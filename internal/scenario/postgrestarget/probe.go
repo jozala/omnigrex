@@ -45,6 +45,7 @@ type Probe struct {
 	cancelLinkRead           bool
 	holdCompletion           bool
 	saveFault                SaveFault
+	collaboration            func(repository.Collaboration) repository.Collaboration
 
 	claims     []store.TurnExecution
 	recoveries []RecoveredMutation
@@ -185,6 +186,24 @@ func (probe *Probe) failedSave(ctx context.Context, items repository.WorkItems, 
 		return err
 	}
 	return fault(stored, next)
+}
+
+// WrapCollaboration makes the coordinator use the collaboration that wrap
+// returns for its own. It takes effect on a target that is built after it.
+func (probe *Probe) WrapCollaboration(wrap func(repository.Collaboration) repository.Collaboration) {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.collaboration = wrap
+}
+
+// wrapped is the collaboration that the coordinator uses for its own.
+func (probe *Probe) wrapped(own repository.Collaboration) repository.Collaboration {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	if probe.collaboration == nil {
+		return own
+	}
+	return probe.collaboration(own)
 }
 
 // Executions is the production binding of the target's coordinator to the

@@ -207,26 +207,23 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		return ActionResult{}, err
 	}
 	if !accepted {
-		if _, active := item.ActiveAttempt(); !active {
-			return ActionResult{Reason: inactiveInput}, nil
-		}
-		// A person may steer the first Turn before its submission opens the
-		// collaboration.
-		if err := coordinator.openCollaboration(ctx, item); err != nil {
-			return ActionResult{}, err
-		}
-		receipt, err := coordinator.config.Repositories.Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{
+		refusal, err := coordinator.admitInput(ctx, item, collaboration.HumanInput{
 			WorkItemID: workItem, Command: collaboration.Command{Kind: command, Target: target, Body: submission.Text},
 			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: coordinator.config.Now(), Repeatable: true,
 		})
 		if err != nil {
-			return ActionResult{}, fmt.Errorf("give human input to Work Item %s: %w", workItem, err)
+			return ActionResult{}, err
 		}
-		if receipt.ResponseID == "" {
-			return ActionResult{Reason: inputRefusal(receipt)}, nil
+		// Read again also after a refusal: an equal submission may have been
+		// accepted since, and its Turn have ended the Attempt.
+		if input, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil {
+			return ActionResult{}, err
 		}
-		if input, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil || !accepted {
-			return ActionResult{}, errors.Join(err, fmt.Errorf("read the human input %s of Work Item %s", receipt.ResponseID, workItem))
+		if !accepted && refusal == "" {
+			return ActionResult{}, fmt.Errorf("read the accepted human input of Work Item %s", workItem)
+		}
+		if !accepted {
+			return ActionResult{Reason: refusal}, nil
 		}
 	}
 	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: input.Actor.Name, ExternalID: input.Actor.ID}
@@ -234,6 +231,26 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		return ActionResult{}, err
 	}
 	return ActionResult{Accepted: true, By: by}, nil
+}
+
+// admitInput admits input to item, and returns why it was refused, or "".
+func (coordinator *Coordinator) admitInput(ctx context.Context, item repository.WorkItem, input collaboration.HumanInput) (string, error) {
+	if _, active := item.ActiveAttempt(); !active {
+		return inactiveInput, nil
+	}
+	// A person may steer the first Turn before its submission opens the
+	// collaboration.
+	if err := coordinator.openCollaboration(ctx, item); err != nil {
+		return "", err
+	}
+	receipt, err := coordinator.config.Repositories.Collaboration.AdmitHumanInput(ctx, input)
+	if err != nil {
+		return "", fmt.Errorf("give human input to Work Item %s: %w", item.ID, err)
+	}
+	if receipt.ResponseID == "" {
+		return inputRefusal(receipt), nil
+	}
+	return "", nil
 }
 
 // The reasons for which a Work Item takes no human input without a receipt
