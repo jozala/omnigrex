@@ -67,9 +67,13 @@ func TestAnInlineReviewServesItsCommentsAndRequestsAreRecorded(t *testing.T) {
 		var bodies []string
 		for _, comment := range comments {
 			bodies = append(bodies, comment.Body)
-			if comment.Path != "greeting.txt" || comment.Line == nil || *comment.Line != 1 || comment.User.Login != "wendy" ||
+			if comment.Path != "greeting.txt" || comment.User.Login != "wendy" ||
 				comment.PullRequestReviewID == nil || *comment.PullRequestReviewID != reviews[0].ID || comment.CommitID != reviews[0].CommitID {
-				t.Errorf("%s inline comment = %+v, want wendy's comment on greeting.txt line 1 of the review", what, comment)
+				t.Errorf("%s inline comment = %+v, want wendy's comment on greeting.txt of the review", what, comment)
+			}
+			// As on GitHub, the list of one review tells no lines and sides.
+			if located := what != "the review's"; (comment.Line != nil && *comment.Line == 1 && comment.OriginalLine != nil && comment.Side == "RIGHT") != located || !located && (comment.Line != nil || comment.OriginalLine != nil || comment.Side != "") {
+				t.Errorf("%s inline comment = %+v, want its line and side: %t", what, comment, located)
 			}
 		}
 		if want := []string{"Say hello in English here.", "And end it with a newline."}; !slices.Equal(bodies, want) {

@@ -200,6 +200,29 @@ func TestACoreReviewJudgesNoReplacedChangeProposal(t *testing.T) {
 	}
 }
 
+// A Review with an inline comment on impossible lines is refused as invalid,
+// and nothing of it is recorded.
+func TestACoreReviewOfImpossibleLinesIsInvalid(t *testing.T) {
+	coordinator, conversation, reference := conversing(t)
+	coordinator.config.Provider = &reviewedProvider{reviewed: reviewedReads{proposal: integration.ChangeProposal{State: integration.ChangeProposalReplaced}}}
+	items := coordinator.config.Repositories.WorkItems
+	item, err := items.Get(t.Context(), reference.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.ChangeProposal = proposalReference
+	if _, err := items.Save(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "carol", ExternalID: "7"}
+	_, err = coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewCommented, []repository.InlineComment{
+		{Path: "a.go", StartLine: 5, Line: 3, Side: repository.ReviewSideRight, Text: "Here."},
+	})
+	if entries, listErr := conversation.List(t.Context(), reference.ID); !errors.Is(err, repository.ErrInvalid) || listErr != nil || len(entries) != 0 {
+		t.Errorf("SubmitReview() = %v with the entries %+v (%v), want ErrInvalid and none", err, entries, listErr)
+	}
+}
+
 // The review input names who gave the Review, its verdict, and the commit it
 // judged, and each inline comment with its file and its lines (Q17, UI-Q25).
 func TestTheReviewInputNamesWhereItsCommentsAre(t *testing.T) {
@@ -209,6 +232,7 @@ func TestTheReviewInputNamesWhereItsCommentsAre(t *testing.T) {
 			{Path: "a.go", StartLine: 3, Line: 5, Side: repository.ReviewSideRight, Text: "Range."},
 			{Path: "b\n.go", StartLine: 4, Line: 4, Side: repository.ReviewSideLeft, Text: "Line."},
 			{Path: "c.go", Side: repository.ReviewSideRight, Text: "File."},
+			{Path: "d.go", StartLine: 9, StartSide: repository.ReviewSideLeft, Line: 3, Side: repository.ReviewSideRight, Text: "Sides."},
 		}},
 	}
 	trigger, err := json.Marshal(integration.TriggerInput{Review: entry.Operation})
@@ -220,6 +244,7 @@ func TestTheReviewInputNamesWhereItsCommentsAre(t *testing.T) {
   - Inline comment on "a.go" lines 3-5: "Range."
   - Inline comment on "b\n.go" line 4 before the change: "Line."
   - Inline comment on "c.go": "File."
+  - Inline comment on "d.go" from line 9 before the change to line 3 after the change: "Sides."
 `
 	if err != nil || got != want {
 		t.Errorf("reviewInput() = %s, %v\nwant %s", got, err, want)

@@ -488,7 +488,13 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		}
 		comments := make([]any, 0, len(submitted.comments))
 		for _, comment := range submitted.comments {
-			comments = append(comments, server.reviewCommentPayload(target, submitted, comment))
+			// GitHub tells the lines and sides only in the list of all inline
+			// comments of the Pull Request.
+			payload := server.reviewCommentPayload(target, submitted, comment)
+			for _, omitted := range []string{"line", "original_line", "start_line", "original_start_line", "side", "start_side", "subject_type"} {
+				delete(payload, omitted)
+			}
+			comments = append(comments, payload)
 		}
 		return ok(comments)
 	case len(rest) == 1 && rest[0] == "comments" && call.method == http.MethodGet:

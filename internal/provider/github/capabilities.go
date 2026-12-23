@@ -305,7 +305,8 @@ func (ports turnPorts) RecordNativeReview(ctx context.Context, operation string,
 	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
 }
 
-// submittedReview records what the agent judged with review.
+// submittedReview records what the agent judged with review. GitHub takes the
+// range of an agent's inline comment on one side alone.
 func submittedReview(review githubapi.ReviewRequest) repository.Review {
 	recorded := repository.Review{Verdict: definition.ReviewApproved, Commit: review.CommitID}
 	if review.Event == githubapi.ReviewRequestChanges {

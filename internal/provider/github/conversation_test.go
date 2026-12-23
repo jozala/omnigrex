@@ -273,14 +273,16 @@ func TestASubmittedReviewIsIngestedAsItWasJudged(t *testing.T) {
 	now := event
 	now.State, now.CommitID = "DISMISSED", "c2"
 	inline := []githubapi.ReviewComment{
-		{Path: "moved.go", Side: "RIGHT", Line: &nine, OriginalLine: &five, OriginalStartLine: &three, Body: "Range."},
+		{Path: "moved.go", Side: "RIGHT", Line: &nine, OriginalLine: &five, OriginalStartLine: &three, StartSide: "RIGHT", Body: "Range."},
 		{Path: "outdated.go", Side: "LEFT", OriginalLine: &five, Body: "Line."},
-		{Path: "file.go", Body: "File."},
+		{Path: "replaced.go", Side: "RIGHT", StartSide: "LEFT", Line: &three, OriginalLine: &three, StartLine: &nine, OriginalStartLine: &nine, Body: "Replaced."},
+		{Path: "file.go", Side: "RIGHT", SubjectType: "file", Body: "File."},
 	}
 	const readReview, readInline = "token: review 81 of acme/app#9", "token: comments of review 81 of acme/app#9"
 	recorded := &repository.Review{Verdict: "changes_requested", Commit: "c1", Comments: []repository.InlineComment{
 		{Path: "moved.go", StartLine: 3, Line: 5, Side: "RIGHT", Text: "Range."},
 		{Path: "outdated.go", StartLine: 5, Line: 5, Side: "LEFT", Text: "Line."},
+		{Path: "replaced.go", StartSide: "LEFT", StartLine: 9, Line: 3, Side: "RIGHT", Text: "Replaced."},
 		{Path: "file.go", Side: "RIGHT", Text: "File."},
 	}}
 	for name, test := range map[string]struct {

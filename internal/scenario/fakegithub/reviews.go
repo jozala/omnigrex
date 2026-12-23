@@ -1,6 +1,7 @@
 package fakegithub
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,10 +22,11 @@ func inlineComments(comments []ReviewComment) ([]*reviewComment, error) {
 		if strings.TrimSpace(comment.Path) == "" || comment.Line <= 0 || strings.TrimSpace(comment.Body) == "" {
 			return nil, fmt.Errorf("fakegithub: an inline review comment needs a path, a line, and a body: %+v", comment)
 		}
-		if comment.StartLine < 0 || comment.StartLine >= comment.Line || side != "LEFT" && side != "RIGHT" {
+		startSide := cmp.Or(comment.StartSide, side)
+		if comment.StartLine < 0 || comment.StartLine >= comment.Line && startSide == side || side != "LEFT" && side != "RIGHT" || startSide != "LEFT" && startSide != "RIGHT" {
 			return nil, fmt.Errorf("fakegithub: an inline review comment needs a start line before its line and a side of the diff: %+v", comment)
 		}
-		inline = append(inline, &reviewComment{path: comment.Path, startLine: comment.StartLine, line: comment.Line, side: side, body: comment.Body})
+		inline = append(inline, &reviewComment{path: comment.Path, startLine: comment.StartLine, startSide: startSide, line: comment.Line, side: side, body: comment.Body})
 	}
 	return inline, nil
 }
@@ -83,7 +85,7 @@ func (server *Server) DismissReview(user User, number int, id int64, message str
 	}
 	dismissed.state = "DISMISSED"
 	server.emit("pull_request_review", "dismissed", actor, map[string]any{
-		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, dismissed),
+		"pull_request": server.pullRequestSimplePayload(target), "review": server.reviewPayload(target, dismissed),
 	})
 	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews/dismissals", number)), nil)
 	return nil
@@ -109,7 +111,7 @@ func (server *Server) EditReview(user User, number int, id int64, body string) e
 	previous := edited.body
 	edited.body = body
 	server.emit("pull_request_review", "edited", actor, map[string]any{
-		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, edited),
+		"pull_request": server.pullRequestSimplePayload(target), "review": server.reviewPayload(target, edited),
 		"changes": map[string]any{"body": map[string]any{"from": previous}},
 	})
 	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews", number)), nil)

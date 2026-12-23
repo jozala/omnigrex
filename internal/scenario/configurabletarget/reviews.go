@@ -70,7 +70,9 @@ func Reviews(ctx context.Context, repositories repository.Repositories, referenc
 func reviewOf(entry repository.Entry) Review {
 	review := Review{ConversationEntry: conversationEntry(entry), Verdict: verdicts[entry.Review.Verdict], Commit: entry.Review.Commit}
 	for _, comment := range entry.Review.Comments {
-		review.Comments = append(review.Comments, InlineComment(comment))
+		review.Comments = append(review.Comments, InlineComment{
+			Path: comment.Path, StartLine: comment.StartLine, Line: comment.Line, Side: comment.Side, Text: comment.Text,
+		})
 	}
 	return review
 }
@@ -122,7 +124,9 @@ func (observed *Intake) SubmitReview(ctx context.Context, reference string, subm
 	}
 	var comments []repository.InlineComment
 	for _, comment := range submission.Comments {
-		comments = append(comments, repository.InlineComment(comment))
+		comments = append(comments, repository.InlineComment{
+			Path: comment.Path, StartLine: comment.StartLine, Line: comment.Line, Side: comment.Side, Text: comment.Text,
+		})
 	}
 	entry, err := adapter.coordinator.SubmitReview(ctx, id, coordinator.Submission{By: by, Key: submission.Key, Text: submission.Text}, verdict, comments)
 	if err != nil {

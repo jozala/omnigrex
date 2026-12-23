@@ -194,7 +194,7 @@ func (server *Server) pullRequestPayload(target *item) map[string]any {
 }
 
 // pullRequestSimplePayload is GitHub's pull-request-simple shape, which the
-// list endpoint returns: a merged Pull Request is told by merged_at, and
+// list endpoint returns and the review events carry: a merged Pull Request is told by merged_at, and
 // the shape has no merged field.
 func (server *Server) pullRequestSimplePayload(target *item) map[string]any {
 	branch := func(ref, sha string) map[string]any {
@@ -241,7 +241,8 @@ func (server *Server) reviewObject(target *item, submitted *review) map[string]a
 }
 
 // reviewCommentPayload is GitHub's pull request review comment of an inline
-// comment of a review at the reviewed commit.
+// comment of a review at the reviewed commit, as the list of all inline
+// comments of the Pull Request has it.
 func (server *Server) reviewCommentPayload(target *item, submitted *review, posted *reviewComment) map[string]any {
 	payload := map[string]any{
 		"id": posted.id, "node_id": fmt.Sprintf("PRRC_%d", posted.id), "pull_request_review_id": submitted.id,
@@ -252,7 +253,7 @@ func (server *Server) reviewCommentPayload(target *item, submitted *review, post
 		"pull_request_url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)),
 	}
 	if posted.startLine != 0 {
-		payload["start_line"], payload["original_start_line"], payload["start_side"] = posted.startLine, posted.startLine, posted.side
+		payload["start_line"], payload["original_start_line"], payload["start_side"] = posted.startLine, posted.startLine, posted.startSide
 	}
 	return payload
 }

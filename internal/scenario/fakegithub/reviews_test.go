@@ -39,6 +39,7 @@ func TestReviewsCarryInlineCommentsAndAreDismissed(t *testing.T) {
 	for name, comment := range map[string]fakegithub.ReviewComment{
 		"a range that ends before it starts": {Path: "greeting.txt", StartLine: 2, Line: 1, Body: "Which lines?"},
 		"no side of the diff":                {Path: "greeting.txt", Line: 1, Side: "MIDDLE", Body: "Which side?"},
+		"no side for its start":              {Path: "greeting.txt", StartLine: 1, StartSide: "MIDDLE", Line: 2, Body: "Which side?"},
 	} {
 		if err := fixture.fake.BotReview(developerApp, number, "COMMENT", "Remarks.", comment); err == nil {
 			t.Errorf("BotReview() with %s succeeded", name)

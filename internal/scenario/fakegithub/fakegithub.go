@@ -253,6 +253,8 @@ type ReviewComment struct {
 	Line      int    `json:"line"`
 	Side      string `json:"side"`
 	Body      string `json:"body"`
+	// StartSide is the side of StartLine, by default Side.
+	StartSide string `json:"start_side"`
 }
 
 // reviewComment is one recorded inline review comment.
@@ -260,6 +262,7 @@ type reviewComment struct {
 	id        int64
 	path      string
 	startLine int
+	startSide string
 	line      int
 	side      string
 	body      string
@@ -1232,7 +1235,7 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	}
 	target.pull.reviews = append(target.pull.reviews, submitted)
 	server.emit("pull_request_review", "submitted", author, map[string]any{
-		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, submitted),
+		"pull_request": server.pullRequestSimplePayload(target), "review": server.reviewPayload(target, submitted),
 	})
 	return submitted, nil
 }

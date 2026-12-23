@@ -118,7 +118,7 @@ var listConversation = mcp.ToolDefinition{
 var listReviews = mcp.ToolDefinition{
 	Name: mcp.ToolListReviews,
 	Description: "Read the Reviews of the current Work Item, oldest first, by anyone: agents, humans on GitHub or in Omnigrex, and bots. " +
-		"Each has its author, text, verdict (approved, changes_requested, or commented), the commit it judged, and its inline comments with file, lines, and side (LEFT is the file before the change). " +
+		"Each has its author, text, verdict (approved, changes_requested, or commented), the commit it judged, and its inline comments with file, lines, and side (LEFT is the file before the change; start_side is the side of start_line when it is the other one). " +
 		"A verdict stays as it was given: a Review that was dismissed on GitHub since is not marked. " +
 		"One call returns the newest Reviews that fit; when older ones are left out, the answer says how many, and before with the first returned position reads them. " +
 		"Read the state of the inline threads on GitHub with list_review_threads.",

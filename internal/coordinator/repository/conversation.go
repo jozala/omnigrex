@@ -66,8 +66,11 @@ type Review struct {
 // InlineComment is a comment of a Review on the lines StartLine to Line of the
 // file at Path, on Side of the diff: ReviewSideLeft or ReviewSideRight. A
 // comment on one line has it in both, and one on the whole file has 0.
+// StartSide is the side of StartLine when that is not Side, as in a range from
+// a removed to an added line, and "" otherwise.
 type InlineComment struct {
 	Path      string `json:"path"`
+	StartSide string `json:"start_side,omitempty"`
 	StartLine int    `json:"start_line,omitempty"`
 	Line      int    `json:"line,omitempty"`
 	Side      string `json:"side"`
@@ -232,10 +235,26 @@ func ValidateEntry(entry Entry) error {
 }
 
 func validReview(review Review) bool {
-	return slices.Contains(verdicts, review.Verdict) && !strings.ContainsRune(review.Commit, 0) && !slices.ContainsFunc(review.Comments, func(comment InlineComment) bool {
-		return comment.Path == "" || strings.ContainsRune(comment.Path+comment.Text, 0) || comment.StartLine < 0 || comment.Line < 0 ||
-			comment.Side != ReviewSideLeft && comment.Side != ReviewSideRight
-	})
+	return slices.Contains(verdicts, review.Verdict) && !strings.ContainsRune(review.Commit, 0) &&
+		!slices.ContainsFunc(review.Comments, func(comment InlineComment) bool { return !validInlineComment(comment) })
+}
+
+func validInlineComment(comment InlineComment) bool {
+	if comment.Path == "" || strings.TrimSpace(comment.Text) == "" || strings.ContainsRune(comment.Path+comment.Text, 0) {
+		return false
+	}
+	side := func(side string) bool { return side == ReviewSideLeft || side == ReviewSideRight }
+	switch {
+	case !side(comment.Side):
+		return false
+	case comment.Line == 0:
+		return comment.StartLine == 0 && comment.StartSide == ""
+	case comment.StartSide == "":
+		return 0 < comment.StartLine && comment.StartLine <= comment.Line
+	default:
+		// The lines of the two sides are numbered apart.
+		return side(comment.StartSide) && comment.StartSide != comment.Side && comment.StartLine > 0 && comment.Line > 0
+	}
 }
 
 // EntriesOf are the entries that storing next adds to the conversation of

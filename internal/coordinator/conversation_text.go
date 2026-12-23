@@ -141,12 +141,18 @@ func verdictText(review repository.Review) string {
 	return verdict + " at commit " + review.Commit
 }
 
+// sideWords tell which side of the diff a line is on.
+var sideWords = map[string]string{repository.ReviewSideLeft: "before", repository.ReviewSideRight: "after"}
+
 // linesText names the lines of the file that comment is on, or nothing for a
 // comment on the whole file.
 func linesText(comment repository.InlineComment) string {
 	text := ""
 	switch {
 	case comment.Line == 0:
+	case comment.StartSide != "":
+		return fmt.Sprintf(" from line %d %s the change to line %d %s the change",
+			comment.StartLine, sideWords[comment.StartSide], comment.Line, sideWords[comment.Side])
 	case comment.StartLine == comment.Line:
 		text = fmt.Sprintf(" line %d", comment.Line)
 	default:

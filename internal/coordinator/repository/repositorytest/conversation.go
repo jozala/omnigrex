@@ -39,6 +39,7 @@ func reviewEntry(operation, text string) repository.Entry {
 		At: writtenAt, Text: text, Operation: operation, URL: "https://example.test/review", ChangeProposal: 12,
 		Review: &repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "abc123", Comments: []repository.InlineComment{
 			{Path: "docs/\"greeting\".md", StartLine: 12, Line: 17, Side: repository.ReviewSideRight, Text: "One <b>sentence</b>.\nPlease."},
+			{Path: "greeting.md", StartLine: 20, StartSide: repository.ReviewSideLeft, Line: 3, Side: repository.ReviewSideRight, Text: "Why this change?"},
 			{Path: "former.md", Side: repository.ReviewSideLeft, Text: "Keep this file."},
 		}},
 	}
@@ -240,13 +241,25 @@ func RunConversation(t *testing.T, open Open) {
 		repositories := open(t)
 		item := create(t, repositories, "work-item-1")
 		for name, change := range map[string]func(*repository.Entry){
-			"a Review that judged nothing":         func(entry *repository.Entry) { entry.Review = nil },
-			"a message with a verdict":             func(entry *repository.Entry) { entry.Kind = repository.EntryMessage },
-			"an unknown verdict":                   func(entry *repository.Entry) { entry.Review.Verdict = "dismissed" },
-			"no operation":                         func(entry *repository.Entry) { entry.Operation = "" },
-			"a Review that is a comment":           func(entry *repository.Entry) { entry.CommentID, entry.Updated = 7, writtenAt },
-			"an inline comment on no file":         func(entry *repository.Entry) { entry.Review.Comments[0].Path = "" },
-			"an inline comment on no side":         func(entry *repository.Entry) { entry.Review.Comments[0].Side = "" },
+			"a Review that judged nothing":     func(entry *repository.Entry) { entry.Review = nil },
+			"a message with a verdict":         func(entry *repository.Entry) { entry.Kind = repository.EntryMessage },
+			"an unknown verdict":               func(entry *repository.Entry) { entry.Review.Verdict = "dismissed" },
+			"no operation":                     func(entry *repository.Entry) { entry.Operation = "" },
+			"a Review that is a comment":       func(entry *repository.Entry) { entry.CommentID, entry.Updated = 7, writtenAt },
+			"an inline comment on no file":     func(entry *repository.Entry) { entry.Review.Comments[0].Path = "" },
+			"an inline comment on no side":     func(entry *repository.Entry) { entry.Review.Comments[0].Side = "" },
+			"an inline comment without a text": func(entry *repository.Entry) { entry.Review.Comments[0].Text = " \n" },
+			"a line without its start":         func(entry *repository.Entry) { entry.Review.Comments[0].StartLine = 0 },
+			"a start without its line":         func(entry *repository.Entry) { entry.Review.Comments[0].Line = 0 },
+			"a start after its line":           func(entry *repository.Entry) { entry.Review.Comments[0].StartLine = 18 },
+			"a negative line":                  func(entry *repository.Entry) { entry.Review.Comments[1].StartLine = -1 },
+			"a range from no side":             func(entry *repository.Entry) { entry.Review.Comments[1].StartSide = "MIDDLE" },
+			"a start on another side for a file": func(entry *repository.Entry) {
+				entry.Review.Comments[2].StartSide = repository.ReviewSideRight
+			},
+			"a start side that says nothing": func(entry *repository.Entry) {
+				entry.Review.Comments[1].StartSide = repository.ReviewSideRight
+			},
 			"a NUL character in an inline comment": func(entry *repository.Entry) { entry.Review.Comments[0].Text = "a\x00b" },
 		} {
 			entry := reviewEntry("review-1", "Hello")

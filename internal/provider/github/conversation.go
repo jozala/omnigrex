@@ -208,15 +208,23 @@ func (intake *Intake) IngestReview(ctx context.Context, event webhook.ReviewEven
 }
 
 // inlineComment records comment on the lines of the commit that its review
-// judged, or on the whole file for one that names no line.
+// judged, which the original lines are, also once the comment is outdated; or
+// on the whole file for one that names no line.
 func inlineComment(comment githubapi.ReviewComment) repository.InlineComment {
-	line, start := cmp.Or(comment.OriginalLine, comment.Line), cmp.Or(comment.OriginalStartLine, comment.StartLine)
 	recorded := repository.InlineComment{Path: stored(comment.Path), Side: cmp.Or(comment.Side, repository.ReviewSideRight), Text: stored(comment.Body)}
-	if line != nil {
-		recorded.StartLine, recorded.Line = *line, *line
+	line, start := comment.OriginalLine, comment.OriginalStartLine
+	if line == nil {
+		line, start = comment.Line, comment.StartLine
 	}
+	if line == nil {
+		return recorded
+	}
+	recorded.StartLine, recorded.Line = *line, *line
 	if start != nil {
 		recorded.StartLine = *start
+		if comment.StartSide != recorded.Side {
+			recorded.StartSide = comment.StartSide
+		}
 	}
 	return recorded
 }
