@@ -155,6 +155,7 @@ func Run(t *testing.T, binding Binding) {
 	t.Run("WorkItems", func(t *testing.T) { RunWorkItems(t, binding) })
 	t.Run("Collaboration", func(t *testing.T) { RunCollaboration(t, binding) })
 	t.Run("StartedWorkItems", func(t *testing.T) { RunStartedWorkItems(t, binding.Open) })
+	t.Run("Conversation", func(t *testing.T) { RunConversation(t, binding.Open) })
 }
 
 // ControlledExecution is the Execution of a binding that validates the fence
@@ -514,6 +515,7 @@ func runWorkItemInvariants(t *testing.T, binding Binding) {
 		{"RepositoryIsImmutable", nil, func(item *repository.WorkItem) { item.Repository.ID++ }},
 		{"LinkedIssueIsImmutable", nil, func(item *repository.WorkItem) { item.Issue = issueOf(2) }},
 		{"TextsAreImmutable", nil, func(item *repository.WorkItem) { item.Texts[0].Title = "Another title" }},
+		{"AnInvalidConversationEntry", nil, func(item *repository.WorkItem) { item.Entries = []repository.Entry{{Kind: repository.EntryMessage}} }},
 		// Attempts are numbered 1, 2, ... and never removed or renumbered.
 		{"AttemptsStartAtOne", nil, func(item *repository.WorkItem) {
 			item.Attempts = []repository.Attempt{attempt(2, testDefinition.Hash, repository.AttemptActive)}
@@ -811,7 +813,7 @@ func wantWorkItem(t *testing.T, what string, got, want repository.WorkItem) {
 		t.Errorf("%s: (Number, Repository, Issue) = (%d, %+v, %+v), want (%d, %+v, %+v)", what, got.Number, got.Repository, got.Issue, want.Number, want.Repository, want.Issue)
 	}
 	if !slices.EqualFunc(got.Texts, want.Texts, func(left, right repository.TextRevision) bool {
-		return left.At.Equal(right.At) && left.Title == right.Title && left.Description == right.Description && left.Author == right.Author
+		return left.At.Equal(right.At) && left.Updated.Equal(right.Updated) && left.Title == right.Title && left.Description == right.Description && left.Author == right.Author
 	}) {
 		t.Errorf("%s: Texts = %+v, want %+v", what, got.Texts, want.Texts)
 	}

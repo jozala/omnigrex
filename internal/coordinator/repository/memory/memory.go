@@ -20,8 +20,8 @@ import (
 
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
-	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, effects: map[string][]uint64{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}}
+	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, conversations: map[string][]repository.Entry{}, shown: map[string]repository.ShownTexts{}, effects: map[string][]uint64{}}
+	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}}
 }
 
 type store struct {
@@ -32,6 +32,10 @@ type store struct {
 	linked map[int64]string
 	// collaborations are the Work Items' collaborations by Work Item.
 	collaborations map[string]*workItemCollaboration
+	// conversations are the entries of the Work Items, and shown the texts
+	// their Turns were shown, by Work Item.
+	conversations map[string][]repository.Entry
+	shown         map[string]repository.ShownTexts
 	// started are the links of Started Work Items, in reservation order.
 	started []repository.StartedWorkItem
 	// recorded orders every effect ever stored across the Work Items:
@@ -129,7 +133,9 @@ func (items workItems) Create(_ context.Context, item repository.WorkItem) (repo
 		}
 		items.store.linked[item.Issue.ID] = item.ID
 	}
+	items.store.converse(item.ID, repository.EntriesOf(nil, item, time.Now()))
 	created := item.Clone()
+	created.Entries = nil
 	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
 	for id, stored := range items.store.workItems {
@@ -209,7 +215,9 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 			return repository.WorkItem{}, err
 		}
 	}
+	items.store.converse(item.ID, repository.EntriesOf(&stored, item, time.Now()))
 	saved := item.Clone()
+	saved.Entries = nil
 	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	items.store.workItems[saved.ID] = saved
 	items.store.record(saved)

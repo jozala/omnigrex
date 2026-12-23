@@ -47,7 +47,8 @@ var (
 
 // Repositories are the coordinator's persistence ports. They share one
 // store: an Attempt may only name a Definition snapshot that Snapshots holds,
-// WorkItems finds the waits that an answer in Collaboration ended, and
+// WorkItems finds the waits that an answer in Collaboration ended and appends
+// to Conversation what a change of a Work Item records there, and
 // StartedWorkItems links the Work Items that a Dispatcher started to their
 // Source Work Items (M7-Q22).
 type Repositories struct {
@@ -55,6 +56,7 @@ type Repositories struct {
 	WorkItems        WorkItems
 	Collaboration    Collaboration
 	StartedWorkItems StartedWorkItems
+	Conversation     Conversation
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -135,6 +137,10 @@ type WorkItem struct {
 	Waits          []Wait
 	Effects        []Effect
 	Projection     Projection
+	// Entries are the entries that the next Create or Save appends to the
+	// Work Item's conversation in the same write, beside the ones its change
+	// gives (EntriesOf). A stored Work Item never carries any.
+	Entries []Entry
 }
 
 // AttemptState is the lifecycle state of an Attempt.
@@ -1070,6 +1076,7 @@ func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 // Clone returns a deep copy of item.
 func (item WorkItem) Clone() WorkItem {
 	item.Texts = slices.Clone(item.Texts)
+	item.Entries = slices.Clone(item.Entries)
 	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
 	item.Events = slices.Clone(item.Events)
 	for index := range item.Events {
@@ -1119,6 +1126,11 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if err := validateIdentity(stored, next); err != nil {
 		return err
 	}
+	for _, entry := range next.Entries {
+		if err := ValidateEntry(entry); err != nil {
+			return err
+		}
+	}
 	// A binding ends with its Workflow when the Issue closes (Q9, Q12): only
 	// a dormant Work Item is bound again, to any Workflow, in the write that
 	// starts its next Attempt.
@@ -1159,7 +1171,8 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 }
 
 // validateIdentity checks what a Work Item is, which never changes once it
-// is stored: its number, repository, Linked Issue, and texts.
+// is stored: its number, repository, Linked Issue, and the revisions of its
+// texts, to which an edit only appends (UI-Q5).
 func validateIdentity(stored *WorkItem, next WorkItem) error {
 	if next.Repository.ID <= 0 || next.Repository.Owner == "" || next.Repository.Name == "" {
 		return invalid("a Work Item belongs to one repository, with its ID, owner, and name")
@@ -1182,8 +1195,8 @@ func validateIdentity(stored *WorkItem, next WorkItem) error {
 		return nil
 	}
 	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || next.Issue != stored.Issue ||
-		!slices.EqualFunc(next.Texts, stored.Texts, sameText) {
-		return invalid("the number, repository, Linked Issue, and texts of a Work Item never change")
+		len(next.Texts) < len(stored.Texts) || !slices.EqualFunc(next.Texts[:len(stored.Texts)], stored.Texts, sameText) {
+		return invalid("the number, repository, Linked Issue, and recorded texts of a Work Item never change")
 	}
 	return nil
 }
