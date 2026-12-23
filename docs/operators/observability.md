@@ -185,6 +185,8 @@ Such failures retain their known signal and `stage=export`, but `error_kind=unkn
 Malformed successful responses also remain unknown unless a typed underlying cause survives.
 Each failed export is logged once, at the exporter boundary; the SDK's repeat of the same error through its global handler, or from the metric provider's shutdown flush, adds no second record.
 Other SDK collection callbacks may fail before export without retaining signal/stage context; their global record explicitly remains unknown, never an assumed delivery failure.
+A periodic metric collection that starts as provider shutdown stops the reader adds no record; the shutdown flush that follows still reports a real failure.
+An export or durable-state observation already running when shutdown begins can still log `error_kind=cancelled` at its own stage even when the shutdown flush succeeds.
 Partial-success extraction is pinned to the exact SDK types and safely degrades to unknown if their shape changes.
 
 A `stage=shutdown` record is a failure of provider shutdown itself, not of the export a shutdown flush attempted.

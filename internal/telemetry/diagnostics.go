@@ -143,40 +143,58 @@ func reportExportFailure(err error, signal string) error {
 	return reportedError{err}
 }
 
-// reportedWalkBudget bounds the nodes allReported visits, so a cyclic wrap
+// reportedWalkBudget bounds the nodes everyFailure visits, so a cyclic wrap
 // ends. The SDK joins one error per failed export batch; a tree beyond the
-// budget counts as not reported and is logged again rather than dropped.
+// budget counts as not matching and is logged rather than dropped.
 const reportedWalkBudget = 1024
 
 // alreadyReported reports whether every failure in err was logged at the
 // exporter boundary. A broken error implementation counts as not reported.
-func alreadyReported(err error) (reported bool) {
+func alreadyReported(err error) bool {
+	return everyFailure(err, isReported)
+}
+
+func isReported(err error) bool {
+	_, reported := err.(reportedError)
+	return reported
+}
+
+// isCancellation never calls err's methods. context.Canceled has a comparable
+// dynamic type, so the comparison cannot panic, even for a nil err.
+func isCancellation(err error) bool {
+	return err == context.Canceled
+}
+
+// everyFailure reports whether match holds for every failure in err, without
+// calling Error, Is, or As. A broken error implementation counts as not matching.
+func everyFailure(err error, match func(error) bool) (matched bool) {
 	defer func() {
 		if recover() != nil {
-			reported = false
+			matched = false
 		}
 	}()
 	budget := reportedWalkBudget
-	return allReported(err, &budget)
+	return everyFailureWithin(err, match, &budget)
 }
 
-func allReported(err error, budget *int) bool {
+func everyFailureWithin(err error, match func(error) bool, budget *int) bool {
 	if *budget--; *budget < 0 {
 		return false
 	}
-	switch e := err.(type) {
-	case reportedError:
+	if match(err) {
 		return true
+	}
+	switch e := err.(type) {
 	case interface{ Unwrap() error }:
 		inner := e.Unwrap()
-		return inner != nil && allReported(inner, budget)
+		return inner != nil && everyFailureWithin(inner, match, budget)
 	case interface{ Unwrap() []error }:
 		found := false
 		for _, child := range e.Unwrap() {
 			if child == nil {
 				continue
 			}
-			if !allReported(child, budget) {
+			if !everyFailureWithin(child, match, budget) {
 				return false
 			}
 			found = true
@@ -184,6 +202,20 @@ func allReported(err error, budget *int) bool {
 		return found
 	}
 	return false
+}
+
+// handleGlobalTelemetryError is the OpenTelemetry global error handler.
+// The metric reader's shutdown cancels its own periodic loop, and a periodic
+// collection that starts as shutdown stops the reader then reports a bare
+// context.Canceled here. That is not a telemetry failure: the shutdown flush
+// that follows reports any real one with its stage. An export or durable-state
+// observation already running when shutdown begins is still logged at its own
+// boundary as cancelled, and shutdown returns its error to its caller.
+func handleGlobalTelemetryError(err error) {
+	if everyFailure(err, func(e error) bool { return isReported(e) || isCancellation(e) }) {
+		return
+	}
+	logTelemetryFailure(err, "unknown", "unknown")
 }
 
 func logTelemetryFailure(err error, signal, stage string) {
