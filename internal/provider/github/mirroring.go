@@ -85,7 +85,7 @@ func joinedBody(text, added string, markers ...string) string {
 	if excess <= 0 || end < start {
 		return body
 	}
-	quote := strings.TrimSuffix(added[start:end], collapsedCut)
+	quote := added[start:end]
 	quote = strings.ToValidUTF8(quote[:max(0, len(quote)-excess-len(collapsedCut))], "")
 	return join(added[:start] + quote + collapsedCut + added[end:])
 }

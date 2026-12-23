@@ -157,6 +157,17 @@ func RunMirroring(t *testing.T, open Open) {
 		if err := repositories.Mirroring.Save(t.Context(), first, claimed); !errors.Is(err, repository.ErrStale) {
 			t.Errorf("a second claim error = %v, want ErrStale", err)
 		}
+		for name, change := range map[string]func(*repository.MirrorJob){
+			"another position": func(lane *repository.MirrorJob) { lane.Handled++ },
+			"another try":      func(lane *repository.MirrorJob) { lane.Tries++ },
+			"another claim":    func(lane *repository.MirrorJob) { lane.ClaimedUntil = now },
+		} {
+			stale := claimed
+			change(&stale)
+			if err := repositories.Mirroring.Save(t.Context(), stale, first); !errors.Is(err, repository.ErrStale) {
+				t.Errorf("Save() over %s error = %v, want ErrStale", name, err)
+			}
+		}
 		wantLanesDue(t, "beside a claim", repositories, now, "work-item-2 CONVERSATION")
 		wantLanesDue(t, "after the claim", repositories, claimed.ClaimedUntil, "work-item-1 CONVERSATION", "work-item-2 CONVERSATION")
 		failed := claimed

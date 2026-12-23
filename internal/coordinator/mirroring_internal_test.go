@@ -434,6 +434,20 @@ func TestEditsOfBothSidesMeet(t *testing.T) {
 	}
 }
 
+// A title that waits to be written survives an edit of the description on the
+// Issue, whose webhook tells the old title too (UI-Q5).
+func TestAPendingTitleSurvivesAnEditOfTheDescription(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Welcome", "Hello"))
+	run.edit("Greet", "Hello in Polish", 7200)
+	run.wantRevisions("alice: Greet/Hello", "Ann: Welcome/Hello", "alice: Welcome/Hello in Polish")
+	run.provider.written.Updated = conversationStart.Add(7201 * time.Second)
+	run.drain()
+	if writes := run.provider.writes; len(writes) != 1 || writes[0].Texts[len(writes[0].Texts)-1].Title != "Welcome" {
+		t.Errorf("writes = %+v, want one of the pending title", writes)
+	}
+}
+
 // An edit that was undone on the Issue while a revision waits to be written
 // there does not come back when the two webhooks arrive in the other order.
 func TestAnUndoneEditDoesNotReturn(t *testing.T) {
