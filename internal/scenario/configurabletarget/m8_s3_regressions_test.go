@@ -105,21 +105,24 @@ func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 	})
 }
 
-// a-merge-closes-both-sides (UI-Q41): the merge of a github_merge Stage closes
-// the Issue, which its poll reads. Bob reopens the Issue, and the Work Item is
-// reopened with it, so Omnigrex knew that the Issue was closed.
-func TestAnIssueThatAMergeClosedCanBeReopened(t *testing.T) {
+// a-poll-takes-the-closure-in (UI-Q41): bob closes the Issue while a
+// github_merge Stage waits for GitHub, so the next poll of that Stage, and not
+// the webhook, ends W-1. Bob reopens the Issue, and W-1 is reopened with it, so
+// Omnigrex knew that the Issue was closed.
+func TestAnIssueClosedDuringAMergeCanBeReopened(t *testing.T) {
 	t.Parallel()
-	mirrorScenario(t, "a-merge-closes-both-sides", workflowFile(mergeWorkflow), "", func(t *testing.T, run *mirrorRun) {
+	mirrorScenario(t, "a-poll-takes-the-closure-in", workflowFile(mergeWorkflow), "", func(t *testing.T, run *mirrorRun) {
 		number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
 		scriptProposal(run.Run)
-		run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "The greeting matches the Issue."))
+		approveWith(run.Run, setMergeability(run.Run, "unknown"))
 		run.bind(run.GitHub(), number, bindingLabelX)
+		run.Step()
+		run.must(run.GitHub().CloseIssue(run.bob, number))
 		settle(run.Run)
-		if state := run.issue(number).State; state != "closed" || !run.item(1).Closed {
-			t.Fatalf("after the merge the Issue is %s and W-1 closed: %t, want both closed", state, run.item(1).Closed)
+		if !run.item(1).Closed || run.attemptState() != repository.AttemptCancelled {
+			t.Fatalf("W-1 is closed: %t with an Attempt that is %s, want the poll to end it", run.item(1).Closed, run.attemptState())
 		}
-		run.ReopenIssue(run.bob, number)
+		run.must(run.GitHub().ReopenIssue(run.bob, number))
 		run.Step()
 		settle(run.Run)
 		if state := run.issue(number).State; state != "open" || run.item(1).Closed {

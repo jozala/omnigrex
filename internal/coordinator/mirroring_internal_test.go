@@ -1033,6 +1033,17 @@ func (provider *mirroringProvider) Reads(context.Context, string, integration.Wo
 	return stateReads{open: provider.open}, nil
 }
 
+// A Work Item that nobody started runs no Workflow, so it subscribes nothing.
+func TestAWorkItemThatNobodyStartedSubscribesNothing(t *testing.T) {
+	run := mirroringOf(t, true)
+	if subscribes, err := run.Subscribes(t.Context(), run.reference.ID, "github_command", "polish"); err != nil || subscribes {
+		t.Errorf("Subscribes() = %t, %v, want no subscription", subscribes, err)
+	}
+	if subscriptions, err := run.Subscriptions(t.Context(), run.reference.ID, "github_command"); err != nil || len(subscriptions) != 0 {
+		t.Errorf("Subscriptions() = %+v, %v, want none", subscriptions, err)
+	}
+}
+
 // Closing and reopening one side does it to the other. The webhook of
 // Omnigrex's own write is no human action, and neither is one that tells a
 // state which a waiting write is about to change (UI-Q41).
