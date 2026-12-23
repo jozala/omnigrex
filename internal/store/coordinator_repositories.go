@@ -435,9 +435,9 @@ func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem
 	}
 	for index, text := range next.Texts[knownTexts:] {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at, source_updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			next.ID, knownTexts+index, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At, optionalTime(text.Updated)); err != nil {
+INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at, source_updated_at, operation)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			next.ID, knownTexts+index, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At, optionalTime(text.Updated), text.Operation); err != nil {
 			return fmt.Errorf("store the title and description of Work Item %s: %w", next.ID, err)
 		}
 	}
@@ -677,14 +677,14 @@ WHERE item.id = $1`+lock, id).
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
 	rows, err := tx.Query(ctx, `
-SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
+SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at, operation FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the title and description of Work Item %s: %w", id, err)
 	}
 	item.Texts, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.TextRevision, error) {
 		var text repository.TextRevision
 		var updated *time.Time
-		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At, &updated)
+		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At, &updated, &text.Operation)
 		text.At, text.Updated = text.At.UTC(), timeOrZero(updated).UTC()
 		return text, err
 	})

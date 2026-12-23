@@ -111,6 +111,21 @@ func RunMirroring(t *testing.T, open Open) {
 			}
 		}
 	})
+	t.Run("ARevisionKeepsItsSubmission", func(t *testing.T) {
+		repositories := open(t)
+		item := createWithIssue(t, repositories, "work-item-1", 1)
+		edit := repository.TextRevision{Title: "Greet all", Author: repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Ann", ExternalID: "ann"}, At: writtenAt, Operation: "edit:key-1"}
+		item.Texts = append(item.Texts, edit)
+		saved := save(t, repositories, item)
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil || !slices.Equal(got.Texts, item.Texts) {
+			t.Errorf("Get() = %+v, %v, want %+v", got.Texts, err, item.Texts)
+		}
+		saved.Texts[1].Operation = "edit:key-2"
+		if _, err := repositories.WorkItems.Save(t.Context(), saved); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Save() with another submission of a revision error = %v, want ErrInvalid", err)
+		}
+	})
 	t.Run("MirroringStartsAfterTheEntriesOfTheLink", func(t *testing.T) {
 		repositories := open(t)
 		item := createUnlinked(t, repositories, "work-item-1")

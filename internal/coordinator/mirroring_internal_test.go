@@ -177,6 +177,7 @@ type mirroringRun struct {
 	// altered, if set, runs after alter.
 	altered   func()
 	reference integration.WorkItemReference
+	submitted int
 }
 
 // mirroringOf mirrors W-1, which is linked to the Issue #7 or, for linked
@@ -249,6 +250,23 @@ func (run *mirroringRun) say(text string) {
 	}
 }
 
+// byAnn is a submission of Ann's under key.
+func byAnn(key string) Submission { return Submission{By: ann, Key: key} }
+
+// anew is a submission of Ann's under a key that no other one has.
+func (run *mirroringRun) anew() Submission {
+	run.submitted++
+	return byAnn(fmt.Sprintf("submission-%d", run.submitted))
+}
+
+// did checks that what somebody did in Omnigrex was accepted.
+func (run *mirroringRun) did(result ActionResult, err error) {
+	run.t.Helper()
+	if run.must(err); !result.Accepted {
+		run.t.Fatalf("an operation was refused: %s", result.Reason)
+	}
+}
+
 // drain mirrors until nothing is due, and returns how many tries it took.
 func (run *mirroringRun) drain() int {
 	run.t.Helper()
@@ -295,7 +313,7 @@ func (run *mirroringRun) deliver(event integration.IssueTexts) {
 func (run *mirroringRun) replace(title, description string, second int) {
 	run.t.Helper()
 	run.now = conversationStart.Add(time.Duration(second) * time.Second)
-	run.must(run.ReplaceTexts(run.t.Context(), run.reference.ID, ann, title, description))
+	run.did(run.ReplaceTexts(run.t.Context(), run.reference.ID, title, description, run.anew()))
 }
 
 // wantAlike checks that the Issue shows what the Work Item says, and that
@@ -614,7 +632,7 @@ func TestWhatIsMirrored(t *testing.T) {
 func TestNoSecretIsMirrored(t *testing.T) {
 	run := mirroringOf(t, true)
 	run.say("Use " + mirroredSecret + ".")
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet "+mirroredSecret, "Hello "+mirroredSecret))
+	run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet "+mirroredSecret, "Hello "+mirroredSecret, run.anew()))
 	run.drain()
 	run.wantPosted("Use [REDACTED].")
 	if len(run.provider.writes) != 1 {
@@ -649,9 +667,9 @@ func plainTexts(texts ...string) []integration.IssueText {
 // and a write tells what the Issue may hold (UI-Q5).
 func TestTheIssueIsWrittenAsTheWorkItemIsNow(t *testing.T) {
 	run := mirroringOf(t, true)
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
-	run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet them", "Hello all"))
-	run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
+	run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello all", run.anew()))
+	run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet them", "Hello all", run.anew()))
+	run.did(run.Close(t.Context(), run.reference.ID, byAnn("close-1")))
 	run.drain()
 	if len(run.provider.writes) != 1 {
 		t.Fatalf("writes = %+v, want one", run.provider.writes)
@@ -665,7 +683,7 @@ func TestTheIssueIsWrittenAsTheWorkItemIsNow(t *testing.T) {
 		t.Errorf("Mirror = %+v, want the third revision, closed", mirror)
 	}
 	run.wantAlike()
-	run.must(run.Reopen(t.Context(), run.reference.ID, ann, "reopen-1"))
+	run.did(run.Reopen(t.Context(), run.reference.ID, byAnn("reopen-1")))
 	run.drain()
 	if last := run.provider.writes[len(run.provider.writes)-1]; len(run.provider.writes) != 2 || len(last.Titles) != 1 || len(last.Descriptions) != 1 || last.Closed == nil || *last.Closed {
 		t.Errorf("writes = %+v, want a second one that only reopens", run.provider.writes)
@@ -843,7 +861,7 @@ func TestEditsOfBothSidesMeet(t *testing.T) {
 		}, []string{first, "Ann: Greet all/Hello", "Ann: Greet all/Hello all", "alice: Welcome/Hello all"}},
 		"an edit there in the second of one here": {func(run *mirroringRun) {
 			run.now = conversationStart.Add(3600*time.Second + 700*time.Millisecond)
-			run.must(run.ReplaceTexts(run.t.Context(), run.reference.ID, ann, "Greet", "Hello all"))
+			run.did(run.ReplaceTexts(run.t.Context(), run.reference.ID, "Greet", "Hello all", run.anew()))
 			run.deliver(run.onIssue("", "Hello in Polish", 3600))
 			run.drain()
 		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}},
@@ -962,7 +980,7 @@ func TestASecretOnTheIssueIsReplaced(t *testing.T) {
 func TestAWriteThatBringsNothingForwardIsGivenUp(t *testing.T) {
 	for name, change := range map[string]func(run *mirroringRun){
 		"a text":  func(run *mirroringRun) { run.replace("Greet", "Hello all", 3600) },
-		"a state": func(run *mirroringRun) { run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1")) },
+		"a state": func(run *mirroringRun) { run.did(run.Close(t.Context(), run.reference.ID, byAnn("close-1"))) },
 	} {
 		run := mirroringOf(t, true)
 		run.provider.ignores = true
@@ -982,7 +1000,7 @@ func TestAWriteThatBringsNothingForwardIsGivenUp(t *testing.T) {
 			t.Errorf("%s: %d writes and the failures %+v, want %d and the last one given up", name, len(run.provider.writes), failures, maxEffectTries)
 		}
 		run.provider.ignores = false
-		run.must(run.ReplaceTexts(t.Context(), run.reference.ID, ann, "Greet", "Hello again"))
+		run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello again", run.anew()))
 		run.drain()
 		run.wantAlike()
 		if item := run.item(); len(run.failures()) != 0 || item.Mirror.StateWaits || run.provider.closed != item.Closed {
@@ -997,34 +1015,48 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 	long := strings.Repeat("ż", MaxTitle)
 	for name, test := range map[string]struct {
 		linked bool
-		act    func(run *mirroringRun) error
+		act    func(run *mirroringRun) (ActionResult, error)
 		reason string
 	}{
-		"an empty title":       {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, " ", "") }, "a title has 1 to 256"},
-		"a title of two lines": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, "a\nb", "") }, "on one line"},
-		"a title that is long": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, long+"ż", "") }, "a title has 1 to 256"},
-		"a title of own marks": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, ownMark, "") }, "nothing of the title is left"},
-		"a link of a closed one": {false, func(run *mirroringRun) error {
+		"an empty title": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.ReplaceTexts(t.Context(), "work-item-1", " ", "", byAnn("1"))
+		}, "a title has 1 to 256"},
+		"a title of two lines": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.ReplaceTexts(t.Context(), "work-item-1", "a\nb", "", byAnn("1"))
+		}, "on one line"},
+		"a title that is long": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.ReplaceTexts(t.Context(), "work-item-1", long+"ż", "", byAnn("1"))
+		}, "a title has 1 to 256"},
+		"a title of own marks": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.ReplaceTexts(t.Context(), "work-item-1", ownMark, "", byAnn("1"))
+		}, "nothing of the title is left"},
+		"a link of a closed one": {false, func(run *mirroringRun) (ActionResult, error) {
 			run.alter(func(item *repository.WorkItem) { item.Closed = true })
-			return run.LinkIssue(t.Context(), "work-item-1", ann, "1", 9)
+			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
 		}, "W-1 is closed; reopen it first"},
-		"a description too long": {true, func(run *mirroringRun) error {
-			return run.ReplaceTexts(t.Context(), "work-item-1", ann, long, strings.Repeat("ż", MaxDescription/2+1))
+		"a description too long": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.ReplaceTexts(t.Context(), "work-item-1", long, strings.Repeat("ż", MaxDescription/2+1), byAnn("1"))
 		}, "at most 60000 bytes"},
-		"reopening an open one":   {true, func(run *mirroringRun) error { return run.Reopen(t.Context(), "work-item-1", ann, "1") }, "W-1 is not closed"},
-		"an Issue beside another": {true, func(run *mirroringRun) error { return run.CreateIssue(t.Context(), "work-item-1", ann, "1") }, "W-1 is linked to Issue #7 already"},
-		"a link beside another":   {true, func(run *mirroringRun) error { return run.LinkIssue(t.Context(), "work-item-1", ann, "1", 9) }, "W-1 is linked to Issue #7 already"},
-		"a link that is not read": {false, func(run *mirroringRun) error {
+		"reopening an open one": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.Reopen(t.Context(), "work-item-1", byAnn("1"))
+		}, "W-1 is not closed"},
+		"an Issue beside another": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.CreateIssue(t.Context(), "work-item-1", byAnn("1"))
+		}, "W-1 is linked to Issue #7 already"},
+		"a link beside another": {true, func(run *mirroringRun) (ActionResult, error) {
+			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
+		}, "W-1 is linked to Issue #7 already"},
+		"a link that is not read": {false, func(run *mirroringRun) (ActionResult, error) {
 			run.provider.fail = func(string) error { return errOutage }
-			return run.LinkIssue(t.Context(), "work-item-1", ann, "1", 9)
+			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
 		}, errOutage.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := mirroringOf(t, test.linked)
 			before := run.item()
 			run.altered = func() { before = run.item() }
-			if err := test.act(run); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), test.reason) {
-				t.Errorf("error = %v, want a refusal because %q", err, test.reason)
+			if result, err := test.act(run); err != nil || result.Accepted || !strings.Contains(result.Reason, test.reason) {
+				t.Errorf("result = %+v, %v, want a refusal because %q", result, err, test.reason)
 			}
 			entries, err := run.config.Repositories.Conversation.List(t.Context(), "work-item-1")
 			if after := run.item(); err != nil || len(entries) != 0 || after.Revision != before.Revision {
@@ -1033,17 +1065,71 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 		})
 	}
 	run := mirroringOf(t, true)
-	run.must(run.ReplaceTexts(t.Context(), "work-item-1", ann, long, strings.Repeat("x", MaxDescription)))
+	run.did(run.ReplaceTexts(t.Context(), "work-item-1", long, strings.Repeat("x", MaxDescription), run.anew()))
 	revision := run.item().Revision
-	run.must(run.ReplaceTexts(t.Context(), "work-item-1", ann, long, strings.Repeat("x", MaxDescription)))
+	run.did(run.ReplaceTexts(t.Context(), "work-item-1", long, strings.Repeat("x", MaxDescription), run.anew()))
 	if again := run.item(); again.Revision != revision {
 		t.Errorf("the same texts again made the revision %d of %d, want no change", again.Revision, revision)
 	}
 	tooLong := strings.Repeat("x", MaxDescription+1)
 	run.deliver(run.onIssue("", tooLong, 7200))
-	run.must(run.ReplaceTexts(t.Context(), "work-item-1", ann, "Welcome", tooLong))
+	run.did(run.ReplaceTexts(t.Context(), "work-item-1", "Welcome", tooLong, run.anew()))
 	if texts := run.item().Texts; texts[len(texts)-1].Title != "Welcome" {
 		t.Errorf("a new title beside a long description from the Issue = %.40q, want it taken", texts[len(texts)-1].Title)
+	}
+}
+
+// A repeated submission of an operation changes nothing and returns who acted
+// first, also late, when somebody undid what it did or wrote something newer
+// (UI-Q12).
+func TestARepeatedOperationActsOnce(t *testing.T) {
+	carl := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Carl", ExternalID: "carl@corp.example"}
+	for name, test := range map[string]struct {
+		linked bool
+		act    func(run *mirroringRun, submission Submission) (ActionResult, error)
+		// since is what happens before the repetition, if anything.
+		since func(run *mirroringRun)
+	}{
+		"a closing": {true, func(run *mirroringRun, submission Submission) (ActionResult, error) {
+			return run.Close(t.Context(), run.reference.ID, submission)
+		}, func(run *mirroringRun) { run.did(run.Reopen(t.Context(), run.reference.ID, run.anew())) }},
+		"a reopening": {true, func(run *mirroringRun, submission Submission) (ActionResult, error) {
+			if submission.By == ann {
+				run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+			}
+			return run.Reopen(t.Context(), run.reference.ID, submission)
+		}, func(run *mirroringRun) { run.did(run.Close(t.Context(), run.reference.ID, run.anew())) }},
+		"an edit": {true, func(run *mirroringRun, submission Submission) (ActionResult, error) {
+			return run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello from "+submission.By.Name, submission)
+		}, func(run *mirroringRun) {
+			run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello all", run.anew()))
+			run.deliver(run.onIssue("Welcome", "", 7200))
+		}},
+		"a new Issue": {false, func(run *mirroringRun, submission Submission) (ActionResult, error) {
+			return run.CreateIssue(t.Context(), run.reference.ID, submission)
+		}, nil},
+		"a link": {false, func(run *mirroringRun, submission Submission) (ActionResult, error) {
+			run.provider.existing.Issue = repository.LinkedIssue{ID: 70, Number: 7}
+			return run.LinkIssue(t.Context(), run.reference.ID, 7, submission)
+		}, nil},
+	} {
+		run := mirroringOf(t, test.linked)
+		run.did(test.act(run, Submission{By: ann, Key: "key-1"}))
+		if test.since != nil {
+			test.since(run)
+		}
+		before := run.item()
+		result, err := test.act(run, Submission{By: carl, Key: "key-1"})
+		if err != nil || result != (ActionResult{Accepted: true, By: ann}) {
+			t.Errorf("%s repeated = %+v, %v, want what Ann did", name, result, err)
+		}
+		if after := run.item(); after.Revision != before.Revision {
+			t.Errorf("%s repeated changed %+v to %+v, want no change", name, before, after)
+		}
+	}
+	run := mirroringOf(t, true)
+	if _, err := run.Close(t.Context(), run.reference.ID, Submission{By: ann}); !errors.Is(err, repository.ErrInvalid) {
+		t.Errorf("a closing without a key = %v, want ErrInvalid", err)
 	}
 }
 
@@ -1053,15 +1139,15 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 func TestAnIssueIsCreatedOnce(t *testing.T) {
 	run := mirroringOf(t, false)
 	run.say("Before the Issue.")
-	create := func(operation string) error { return run.CreateIssue(t.Context(), "work-item-1", ann, operation) }
-	run.must(create("create-1"))
+	create := func(key string) (ActionResult, error) { return run.CreateIssue(t.Context(), "work-item-1", byAnn(key)) }
+	run.did(create("create-1"))
 	asked := run.now
-	for name, act := range map[string]func() error{
-		"creating": func() error { return create("create-2") },
-		"linking":  func() error { return run.LinkIssue(t.Context(), "work-item-1", ann, "link-1", 9) },
+	for name, act := range map[string]func() (ActionResult, error){
+		"creating": func() (ActionResult, error) { return create("create-2") },
+		"linking":  func() (ActionResult, error) { return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("link-1")) },
 	} {
-		if err := act(); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "is being created already") {
-			t.Errorf("%s while the Issue is created = %v, want a refusal", name, err)
+		if result, err := act(); err != nil || result.Accepted || !strings.Contains(result.Reason, "is being created already") {
+			t.Errorf("%s while the Issue is created = %+v, %v, want a refusal", name, result, err)
 		}
 	}
 	run.provider.fail = func(string) error { return errGone }
@@ -1072,8 +1158,8 @@ func TestAnIssueIsCreatedOnce(t *testing.T) {
 
 	run.provider.fail = nil
 	run.now = run.now.Add(time.Hour)
-	run.must(create("create-3"))
-	run.must(run.ReplaceTexts(t.Context(), "work-item-1", ann, "Greet", "Hello all"))
+	run.did(create("create-3"))
+	run.did(run.ReplaceTexts(t.Context(), "work-item-1", "Greet", "Hello all", run.anew()))
 	run.provider.issue = linkedIssue{"Greet", "Hello", asked}
 	run.drain()
 	if created := run.provider.created; len(created) != 2 || !created[1].Asked.Equal(asked) {
@@ -1099,7 +1185,7 @@ func TestAnIssueThatBelongsToAnotherWorkItemIsGivenUp(t *testing.T) {
 	if _, err := run.config.Repositories.WorkItems.Create(t.Context(), taken); err != nil {
 		t.Fatal(err)
 	}
-	run.must(run.CreateIssue(t.Context(), run.reference.ID, ann, "create-1"))
+	run.did(run.CreateIssue(t.Context(), run.reference.ID, byAnn("create-1")))
 	if tries := run.drain(); tries != 1 {
 		t.Errorf("tries = %d, want one", tries)
 	}
@@ -1111,12 +1197,14 @@ func TestAnIssueThatBelongsToAnotherWorkItemIsGivenUp(t *testing.T) {
 // The Issue of a Work Item that somebody started shows its state (Q19), so
 // linking one, or creating it, requests the projection.
 func TestANewLinkedIssueGetsTheProjection(t *testing.T) {
-	for name, link := range map[string]func(run *mirroringRun) error{
-		"linked": func(run *mirroringRun) error {
+	for name, link := range map[string]func(run *mirroringRun) (ActionResult, error){
+		"linked": func(run *mirroringRun) (ActionResult, error) {
 			run.provider.existing = integration.ExistingIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}}
-			return run.LinkIssue(t.Context(), run.reference.ID, ann, "link-1", 7)
+			return run.LinkIssue(t.Context(), run.reference.ID, 7, byAnn("link-1"))
 		},
-		"created": func(run *mirroringRun) error { return run.CreateIssue(t.Context(), run.reference.ID, ann, "create-1") },
+		"created": func(run *mirroringRun) (ActionResult, error) {
+			return run.CreateIssue(t.Context(), run.reference.ID, byAnn("create-1"))
+		},
 	} {
 		for started, want := range map[bool]int{true: 1, false: 0} {
 			run := mirroringOf(t, false)
@@ -1124,7 +1212,7 @@ func TestANewLinkedIssueGetsTheProjection(t *testing.T) {
 				run.start()
 			}
 			before := run.item().Projection.Requested
-			run.must(link(run))
+			run.did(link(run))
 			run.drain()
 			if got := int(run.item().Projection.Requested - before); got != want {
 				t.Errorf("%s, started %t: requested projections = %d, want %d", name, started, got, want)
@@ -1138,7 +1226,7 @@ func TestANewLinkedIssueGetsTheProjection(t *testing.T) {
 // held first, does not replace it (UI-Q5).
 func TestAnEditOfANewIssueStands(t *testing.T) {
 	run := mirroringOf(t, false)
-	run.must(run.CreateIssue(t.Context(), run.reference.ID, ann, "create-1"))
+	run.did(run.CreateIssue(t.Context(), run.reference.ID, byAnn("create-1")))
 	run.provider.issue = linkedIssue{"Greet", "Hello", run.now}
 	run.onIssue("", "Hello in Polish", 3605)
 	run.drain()
@@ -1172,8 +1260,8 @@ func TestAWriteOfATextTellsNoState(t *testing.T) {
 // Ann reopens the Work Item before the response to the closing of the Issue.
 func TestAReopeningDuringAClosingIsWritten(t *testing.T) {
 	run := mirroringOf(t, true)
-	run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
-	run.provider.answered = func() { run.must(run.Reopen(t.Context(), run.reference.ID, ann, "reopen-1")) }
+	run.did(run.Close(t.Context(), run.reference.ID, byAnn("close-1")))
+	run.provider.answered = func() { run.did(run.Reopen(t.Context(), run.reference.ID, byAnn("reopen-1"))) }
 	run.drain()
 	if item := run.item(); run.provider.closed || item.Closed || item.Mirror.StateWaits {
 		t.Errorf("the Issue is closed: %t, and the Work Item: %t, want both open", run.provider.closed, item.Closed)
@@ -1191,7 +1279,7 @@ func TestAnExistingIssueIsTakenOver(t *testing.T) {
 		Issue: repository.LinkedIssue{ID: 90, Number: 9}, Comments: []integration.Comment{{Entry: writtenComment(1, "An old comment.")}, own},
 	}
 	run.provider.issue = linkedIssue{"An old title", "An old text", conversationStart}
-	run.must(run.LinkIssue(t.Context(), "work-item-1", ann, "link-1", 9))
+	run.did(run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("link-1")))
 	// Until Omnigrex wrote its texts there, an edit concerns the old ones.
 	run.reference.Issue = run.provider.existing.Issue
 	run.deliver(run.onIssue("Old title", "Old text", 7200))
@@ -1259,11 +1347,11 @@ func (provider *mirroringProvider) Reads(context.Context, string, integration.Wo
 func TestAStateThatOvertakesAResponseLeavesBothSidesAlike(t *testing.T) {
 	for _, closing := range []bool{true, false} {
 		run := mirroringOf(t, true)
-		run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
+		run.did(run.Close(t.Context(), run.reference.ID, byAnn("close-1")))
 		actions := []string{"closed", "reopened"}
 		if !closing {
 			run.drain()
-			run.must(run.Reopen(t.Context(), run.reference.ID, ann, "reopen-1"))
+			run.did(run.Reopen(t.Context(), run.reference.ID, byAnn("reopen-1")))
 			slices.Reverse(actions)
 		}
 		run.provider.answered = func() {
@@ -1318,7 +1406,7 @@ func TestTheStatesOfBothSidesMeet(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			run := mirroringOf(t, true)
 			if test.inOmnigrex {
-				run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
+				run.did(run.Close(t.Context(), run.reference.ID, byAnn("close-1")))
 			}
 			if test.written {
 				run.drain()

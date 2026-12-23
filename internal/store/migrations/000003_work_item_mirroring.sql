@@ -12,6 +12,9 @@ ALTER TABLE public.coordinator_work_items
     ADD COLUMN mirror_state_waits boolean DEFAULT false NOT NULL,
     ADD COLUMN mirror_asked_at timestamp with time zone;
 
+-- The submission that wrote a revision in Omnigrex, so that a repeated one writes none (UI-Q12), or '' for another one.
+ALTER TABLE public.work_item_revisions ADD COLUMN operation text DEFAULT ''::text NOT NULL;
+
 -- The two lanes in which a Work Item is mirrored to its Linked Issue (UI-Q41): its conversation up to the entry at
 -- position handled, and its title, description, and state up to the change number handled. failure is why the last thing
 -- that was not mirrored was given up, until mirroring works again. The lanes start when a Work Item is first linked.

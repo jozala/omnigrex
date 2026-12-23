@@ -458,7 +458,7 @@ func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts
 
 // with is revision with text as its title or description, which by wrote.
 func (field issueText) with(revision, by repository.TextRevision, text string) repository.TextRevision {
-	revision.Author, revision.At, revision.Updated = by.Author, by.At, by.Updated
+	revision.Author, revision.At, revision.Updated, revision.Operation = by.Author, by.At, by.Updated, by.Operation
 	*field.of(&revision) = text
 	return revision
 }

@@ -387,6 +387,32 @@ func TestAReopeningThatWaitsKeepsTheWorkGoing(t *testing.T) {
 	})
 }
 
+// a-late-repeat-closes-nothing (UI-Q12): Ann closes W-1, Carl reopens it and
+// resumes the work, and Ann's click arrives again. It returns that Ann closed
+// W-1, which stays open with Carl's Attempt, and the conversation holds each act
+// once.
+func TestALateRepeatOfAClosingChangesNothing(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "a-late-repeat-closes-nothing", workflowFile(kindsWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		waits := []scriptedagent.Intent{scriptedagent.Ask("language", baseline.Question), scriptedagent.Finish("waiting", "Asked for the language.")}
+		run.Script(baseline.Developer, waits...)
+		run.bind(run.GitHub(), number, bindingLabelX)
+		closing := configurabletarget.HumanAction{Kind: configurabletarget.ActionClose, By: ann, Key: "close-1"}
+		run.twice(closing)
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionReopen, By: carl, Key: "reopen-1"})
+		run.Script(baseline.Developer, waits...)
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: carl, Key: run.keyOf(configurabletarget.ActionResume, "")})
+		run.twice(closing)
+		run.Step()
+		settle(run.Run)
+		if item := run.item(1); item.Closed || run.attemptState() != repository.AttemptActive || run.issue(number).State != "open" {
+			t.Errorf("W-1 is closed: %t with an Attempt that is %s, want Carl's work to go on", item.Closed, run.attemptState())
+		}
+		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), didBy(carl, "reopened"), didBy(carl, "resumed"), holds(baseline.Question))
+	})
+}
+
 // each-handoff-tells-its-own-cause (UI-Q33, Q41): the Developer stops for a
 // human twice while GitHub takes no comment. When it is back, the Issue shows
 // one notice for each Human Handoff, with its own cause.

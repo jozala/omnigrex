@@ -127,7 +127,7 @@ func (model *mirroringModel) editHere() {
 	latest := item.Texts[len(item.Texts)-1]
 	texts := [2]string{latest.Title, latest.Description}
 	texts[field] = text
-	model.must(model.ReplaceTexts(model.t.Context(), model.reference.ID, ann, texts[0], texts[1]))
+	model.did(model.ReplaceTexts(model.t.Context(), model.reference.ID, texts[0], texts[1], model.anew()))
 }
 
 // changeThere closes or reopens the Issue as alice.
@@ -156,7 +156,7 @@ func (model *mirroringModel) changeHere() {
 		change = model.Reopen
 	}
 	model.note("in Omnigrex: closed %t", !closed)
-	model.must(change(model.t.Context(), model.reference.ID, ann, fmt.Sprintf("change-%d", model.closures.here)))
+	model.did(change(model.t.Context(), model.reference.ID, model.anew()))
 }
 
 // hear delivers one of the webhooks that wait, or one again that came already.

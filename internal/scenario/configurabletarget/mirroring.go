@@ -3,9 +3,11 @@ package configurabletarget
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/google/uuid"
 
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -30,11 +32,7 @@ func (person Person) stored() repository.Person {
 // PostMessage adds the message text of person to the conversation, as the
 // Human Action of a comment. Every call is a submission of its own.
 func (operations Operations) PostMessage(ctx context.Context, person Person, reference, text string) error {
-	result, err := operations.Act(ctx, reference, HumanAction{Kind: ActionComment, By: person, Key: uuid.NewString(), Text: text})
-	if err == nil && !result.Accepted {
-		err = errors.New(result.Reason)
-	}
-	return err
+	return operations.once(ctx, reference, HumanAction{Kind: ActionComment, By: person, Text: text})
 }
 
 // EditTexts replaces the title and the description of the Work Item with a
@@ -44,46 +42,46 @@ func (operations Operations) EditTexts(ctx context.Context, person Person, refer
 	if err != nil {
 		return err
 	}
-	return operations.adapter.coordinator.ReplaceTexts(ctx, id, person.stored(), title, description)
+	result, err := operations.adapter.coordinator.ReplaceTexts(ctx, id, title, description, coordinator.Submission{By: person.stored(), Key: uuid.NewString()})
+	return refusedOr(err, result.Accepted, result.Reason)
 }
 
 // Close closes the Work Item, as closing its Linked Issue does, and Reopen
 // reopens it, as reopening the Issue does. Each is a human action of person's.
 func (operations Operations) Close(ctx context.Context, person Person, reference string) error {
-	id, err := operations.find(ctx, reference)
-	if err != nil {
-		return err
-	}
-	return operations.adapter.coordinator.Close(ctx, id, person.stored(), uuid.NewString())
+	return operations.once(ctx, reference, HumanAction{Kind: ActionClose, By: person})
 }
 
 // Reopen reopens the Work Item: see Close.
 func (operations Operations) Reopen(ctx context.Context, person Person, reference string) error {
-	id, err := operations.find(ctx, reference)
-	if err != nil {
-		return err
-	}
-	return operations.adapter.coordinator.Reopen(ctx, id, person.stored(), uuid.NewString())
+	return operations.once(ctx, reference, HumanAction{Kind: ActionReopen, By: person})
 }
 
 // CreateIssue asks for a new Issue in the repository of the Work Item, which
 // has no Linked Issue, and links it (UI-Q15, Q16).
 func (operations Operations) CreateIssue(ctx context.Context, person Person, reference string) error {
-	id, err := operations.find(ctx, reference)
-	if err != nil {
-		return err
-	}
-	return operations.adapter.coordinator.CreateIssue(ctx, id, person.stored(), uuid.NewString())
+	return operations.once(ctx, reference, HumanAction{Kind: ActionCreateIssue, By: person})
 }
 
 // LinkIssue links the Work Item, which has no Linked Issue, to the existing
 // Issue number of its repository, which belongs to no Work Item (UI-Q15, Q16).
 func (operations Operations) LinkIssue(ctx context.Context, person Person, reference string, number int) error {
-	id, err := operations.find(ctx, reference)
-	if err != nil {
-		return err
+	return operations.once(ctx, reference, HumanAction{Kind: ActionLinkIssue, By: person, Target: strconv.Itoa(number)})
+}
+
+// once submits action under a key of its own.
+func (operations Operations) once(ctx context.Context, reference string, action HumanAction) error {
+	action.Key = uuid.NewString()
+	result, err := operations.Act(ctx, reference, action)
+	return refusedOr(err, result.Accepted, result.Reason)
+}
+
+// refusedOr is err, or the reason of a submission that was not accepted.
+func refusedOr(err error, accepted bool, reason string) error {
+	if err == nil && !accepted {
+		return errors.New(reason)
 	}
-	return operations.adapter.coordinator.LinkIssue(ctx, id, person.stored(), uuid.NewString(), int64(number))
+	return err
 }
 
 // MirroringFailure is what the Work Item shows of a lasting failure of its
