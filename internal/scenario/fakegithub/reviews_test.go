@@ -39,6 +39,7 @@ func TestReviewsCarryInlineCommentsAndAreDismissed(t *testing.T) {
 	for name, comment := range map[string]fakegithub.ReviewComment{
 		"a range that ends before it starts": {Path: "greeting.txt", StartLine: 2, Line: 1, Body: "Which lines?"},
 		"no side of the diff":                {Path: "greeting.txt", Line: 1, Side: "MIDDLE", Body: "Which side?"},
+		"a line of a whole file":             {Path: "greeting.txt", SubjectType: "file", Line: 2, Body: "Which one?"},
 		"no side for its start":              {Path: "greeting.txt", StartLine: 1, StartSide: "MIDDLE", Line: 2, Body: "Which side?"},
 	} {
 		if err := fixture.fake.BotReview(developerApp, number, "COMMENT", "Remarks.", comment); err == nil {
@@ -57,6 +58,16 @@ func TestReviewsCarryInlineCommentsAndAreDismissed(t *testing.T) {
 		t.Errorf("inline comments = %+v, want the one on lines 1 to 2", comments)
 	}
 
+	// GitHub reports line 1 for a comment on a whole file, and its subject.
+	fixture.must(fixture.fake.BotReview(developerApp, number, "COMMENT", "Remarks.", fakegithub.ReviewComment{Path: "greeting.txt", SubjectType: "file", Body: "Is this file needed?"}))
+	reviews, err := fixture.client.ListPullRequestReviews(t.Context(), fixture.token, owner, repository, number)
+	fixture.must(err)
+	comments, err = fixture.client.ListPullRequestReviewComments(t.Context(), fixture.token, owner, repository, number, reviews[len(reviews)-1].ID)
+	fixture.must(err)
+	if len(comments) != 1 || comments[0].SubjectType != "file" || comments[0].Line == nil || *comments[0].Line != 1 || comments[0].OriginalLine == nil || *comments[0].OriginalLine != 1 || comments[0].Side != "RIGHT" || comments[0].StartLine != nil {
+		t.Errorf("comments = %+v, want the one on the file, reported on line 1", comments)
+	}
+
 	fixture.must(fixture.fake.EditReview(writer, number, submitted.ID, "Please use two lines."))
 	if edited, err := fixture.client.GetPullRequestReview(t.Context(), fixture.token, owner, repository, number, submitted.ID); err != nil || edited.Body != "Please use two lines." || edited.State != "CHANGES_REQUESTED" {
 		t.Errorf("the edited review = %+v, %v, want its new text and its verdict", edited, err)
@@ -67,9 +78,9 @@ func TestReviewsCarryInlineCommentsAndAreDismissed(t *testing.T) {
 	fixture.must(fixture.fake.EditReview(writer, number, submitted.ID, "Please use one line."))
 
 	fixture.must(fixture.fake.DismissReview(writer, number, submitted.ID, "Settled."))
-	reviews, err := fixture.client.ListPullRequestReviews(t.Context(), fixture.token, owner, repository, number)
+	reviews, err = fixture.client.ListPullRequestReviews(t.Context(), fixture.token, owner, repository, number)
 	fixture.must(err)
-	if len(reviews) != 1 || reviews[0].State != "DISMISSED" || reviews[0].Body != "Please use one line." {
+	if len(reviews) != 2 || reviews[0].State != "DISMISSED" || reviews[0].Body != "Please use one line." {
 		t.Errorf("reviews = %+v, want the one review dismissed with its text", reviews)
 	}
 	deliveries := fixture.fake.Deliveries()

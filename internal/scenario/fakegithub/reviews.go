@@ -19,6 +19,13 @@ func inlineComments(comments []ReviewComment) ([]*reviewComment, error) {
 		if side == "" {
 			side = "RIGHT"
 		}
+		file := comment.SubjectType == "file"
+		if file && comment.Line == 0 && comment.StartLine == 0 {
+			// GitHub reports the first line of the new file for it.
+			comment.Line, side = 1, "RIGHT"
+		} else if file || comment.SubjectType != "" && comment.SubjectType != "line" {
+			return nil, fmt.Errorf("fakegithub: an inline review comment is on a line, or on a file without a line: %+v", comment)
+		}
 		if strings.TrimSpace(comment.Path) == "" || comment.Line <= 0 || strings.TrimSpace(comment.Body) == "" {
 			return nil, fmt.Errorf("fakegithub: an inline review comment needs a path, a line, and a body: %+v", comment)
 		}
@@ -26,7 +33,7 @@ func inlineComments(comments []ReviewComment) ([]*reviewComment, error) {
 		if comment.StartLine < 0 || comment.StartLine >= comment.Line && startSide == side || side != "LEFT" && side != "RIGHT" || startSide != "LEFT" && startSide != "RIGHT" {
 			return nil, fmt.Errorf("fakegithub: an inline review comment needs a start line before its line and a side of the diff: %+v", comment)
 		}
-		inline = append(inline, &reviewComment{path: comment.Path, startLine: comment.StartLine, startSide: startSide, line: comment.Line, side: side, body: comment.Body})
+		inline = append(inline, &reviewComment{path: comment.Path, startLine: comment.StartLine, startSide: startSide, line: comment.Line, file: file, side: side, body: comment.Body})
 	}
 	return inline, nil
 }

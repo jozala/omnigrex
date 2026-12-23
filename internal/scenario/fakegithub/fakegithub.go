@@ -255,6 +255,9 @@ type ReviewComment struct {
 	Body      string `json:"body"`
 	// StartSide is the side of StartLine, by default Side.
 	StartSide string `json:"start_side"`
+	// SubjectType is "file" for a comment on the whole file, which names no
+	// line, and by default "line".
+	SubjectType string `json:"subject_type"`
 }
 
 // reviewComment is one recorded inline review comment.
@@ -264,6 +267,7 @@ type reviewComment struct {
 	startLine int
 	startSide string
 	line      int
+	file      bool
 	side      string
 	body      string
 	createdAt time.Time

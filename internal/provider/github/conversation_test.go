@@ -265,7 +265,7 @@ func (fake *reviewedGitHub) ListPullRequestReviewComments(_ context.Context, cre
 // with its text as it is now, and with its inline comments on the lines of the
 // commit that it judged (UI-Q6, Q25, Q53). An edit reads the text alone.
 func TestASubmittedReviewIsIngestedAsItWasJudged(t *testing.T) {
-	three, five, nine := 3, 5, 9
+	one, three, five, nine := 1, 3, 5, 9
 	pull := githubapi.Issue{ID: 70, Number: 9, Body: agentMarker, User: developer}
 	event := githubapi.Review{
 		ID: 81, State: "changes_requested", Body: "Too formal.", CommitID: "c1", User: human("alice"), HTMLURL: "https://github.com/acme/app/pull/9#pullrequestreview-81", SubmittedAt: commentTime,
@@ -273,10 +273,10 @@ func TestASubmittedReviewIsIngestedAsItWasJudged(t *testing.T) {
 	now := event
 	now.State, now.CommitID = "DISMISSED", "c2"
 	inline := []githubapi.ReviewComment{
-		{Path: "moved.go", Side: "RIGHT", Line: &nine, OriginalLine: &five, OriginalStartLine: &three, StartSide: "RIGHT", Body: "Range."},
+		{Path: "moved.go", Side: "RIGHT", SubjectType: "line", Line: &nine, OriginalLine: &five, OriginalStartLine: &three, StartSide: "RIGHT", Body: "Range."},
 		{Path: "outdated.go", Side: "LEFT", OriginalLine: &five, Body: "Line."},
 		{Path: "replaced.go", Side: "RIGHT", StartSide: "LEFT", Line: &three, OriginalLine: &three, StartLine: &nine, OriginalStartLine: &nine, Body: "Replaced."},
-		{Path: "file.go", Side: "RIGHT", SubjectType: "file", Body: "File."},
+		{Path: "file.go", Side: "RIGHT", Line: &one, OriginalLine: &one, SubjectType: "file", Body: "File."},
 	}
 	const readReview, readInline = "token: review 81 of acme/app#9", "token: comments of review 81 of acme/app#9"
 	recorded := &repository.Review{Verdict: "changes_requested", Commit: "c1", Comments: []repository.InlineComment{

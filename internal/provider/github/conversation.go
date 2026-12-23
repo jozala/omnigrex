@@ -209,14 +209,14 @@ func (intake *Intake) IngestReview(ctx context.Context, event webhook.ReviewEven
 
 // inlineComment records comment on the lines of the commit that its review
 // judged, which the original lines are, also once the comment is outdated; or
-// on the whole file for one that names no line.
+// on the whole file, for which GitHub reports line 1 too.
 func inlineComment(comment githubapi.ReviewComment) repository.InlineComment {
 	recorded := repository.InlineComment{Path: stored(comment.Path), Side: cmp.Or(comment.Side, repository.ReviewSideRight), Text: stored(comment.Body)}
 	line, start := comment.OriginalLine, comment.OriginalStartLine
 	if line == nil {
 		line, start = comment.Line, comment.StartLine
 	}
-	if line == nil {
+	if line == nil || comment.SubjectType == "file" {
 		return recorded
 	}
 	recorded.StartLine, recorded.Line = *line, *line

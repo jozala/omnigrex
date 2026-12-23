@@ -252,6 +252,9 @@ func (server *Server) reviewCommentPayload(target *item, submitted *review, post
 		"html_url":         server.htmlURL(fmt.Sprintf("/pull/%d#discussion_r%d", target.number, posted.id)),
 		"pull_request_url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)),
 	}
+	if posted.file {
+		payload["subject_type"] = "file"
+	}
 	if posted.startLine != 0 {
 		payload["start_line"], payload["original_start_line"], payload["start_side"] = posted.startLine, posted.startLine, posted.startSide
 	}

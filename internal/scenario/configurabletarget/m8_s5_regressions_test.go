@@ -18,6 +18,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -67,6 +68,34 @@ func TestAnEditedReviewKeepsWhatItJudged(t *testing.T) {
 		run.wantReviews(rewritten(submitted, third),
 			rewritten(ingested(late, configurabletarget.PersonGitHubUser, configurabletarget.VerdictApproved), second))
 		run.wantStages("bob's approval", "respond", "celebrate")
+	})
+}
+
+// A comment on a whole file is recorded on no line, although GitHub reports
+// line 1 for it, and one on a range keeps the side that the range starts on,
+// also when that line has the higher number.
+func TestAReviewKeepsWhereItsCommentsAre(t *testing.T) {
+	t.Parallel()
+	reviewScenario(t, "review-comment-places", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		run.SubmitInlineReview(run.alice, reviewedPull, "COMMENT", "Two remarks.",
+			fakegithub.ReviewComment{Path: "docs/greeting.md", SubjectType: "file", Body: "Is this file needed?"},
+			fakegithub.ReviewComment{Path: "docs/greeting.md", StartSide: "LEFT", StartLine: 633, Side: "RIGHT", Line: 630, Body: "Why this change?"})
+		run.settled()
+		id, err := run.repositories().WorkItems.Numbered(t.Context(), 1)
+		run.must(err)
+		entries, err := run.repositories().Conversation.List(t.Context(), id)
+		run.must(err)
+		entries = slices.DeleteFunc(entries, func(entry repository.Entry) bool {
+			return entry.Kind != repository.EntryReview || entry.Activation != ""
+		})
+		want := []repository.InlineComment{
+			{Path: "docs/greeting.md", Side: repository.ReviewSideRight, Text: "Is this file needed?"},
+			{Path: "docs/greeting.md", StartSide: repository.ReviewSideLeft, StartLine: 633, Line: 630, Side: repository.ReviewSideRight, Text: "Why this change?"},
+		}
+		if len(entries) != 1 || !slices.Equal(entries[0].Review.Comments, want) {
+			t.Errorf("alice's Reviews = %+v, want one with the comments %+v", entries, want)
+		}
 	})
 }
 
