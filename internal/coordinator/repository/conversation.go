@@ -120,17 +120,8 @@ func (shown ShownTexts) Show(request string, revision int) ShownTexts {
 	return shown
 }
 
-// SameEntry reports whether next is about the thing that stored records: the
-// same comment, or the same operation in an entry of the same kind.
-func SameEntry(stored, next Entry) bool {
-	if next.CommentID != 0 {
-		return stored.CommentID == next.CommentID
-	}
-	return stored.Kind == next.Kind && stored.Operation == next.Operation
-}
-
-// MergeEntry is the stored entry after next, which is about the same thing
-// (SameEntry), whatever order and however often the deliveries arrive in: an
+// MergeEntry is the stored entry after next, which is about the same comment
+// or operation, whatever order and however often the deliveries arrive in: an
 // entry that no comment gave stays; a kind other than a message tells what
 // Omnigrex accepted the comment as; a deleted comment stays deleted; and a
 // comment takes the text of an edit, or of a newer read, unless a newer one

@@ -20,7 +20,7 @@ func (shared *store) converse(workItem string, entries []repository.Entry) {
 // mutex.
 func (shared *store) recordEntry(workItem string, entry repository.Entry) repository.Entry {
 	stored := shared.conversations[workItem]
-	index := slices.IndexFunc(stored, func(candidate repository.Entry) bool { return repository.SameEntry(candidate, entry) })
+	index := slices.IndexFunc(stored, func(candidate repository.Entry) bool { return sameEntry(candidate, entry) })
 	if index >= 0 {
 		stored[index] = repository.MergeEntry(stored[index], entry)
 		return stored[index]
@@ -61,4 +61,13 @@ func (conversations conversations) ShowTexts(_ context.Context, workItem, reques
 	shown := conversations.store.shown[workItem].Show(request, revision)
 	conversations.store.shown[workItem] = shown
 	return shown.Before, nil
+}
+
+// sameEntry reports whether next is about the thing that stored records: the
+// same comment, or the same operation in an entry of the same kind.
+func sameEntry(stored, next repository.Entry) bool {
+	if next.CommentID != 0 {
+		return stored.CommentID == next.CommentID
+	}
+	return stored.Kind == next.Kind && stored.Operation == next.Operation
 }
