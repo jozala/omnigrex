@@ -48,6 +48,7 @@ Deriving buttons from `github_label` triggers would keep GitHub's terms in the U
 
 ## Consequences
 This amends [decision 0079](0079-activate-stages-only-through-explicit-triggers.md) with a new explicit trigger, and Stages still start only through triggers.
+It replaces the `github_command` that decisions [0021](0021-activate-from-current-change-proposal.md) and [0091](0091-complete-stage-inputs-and-the-resume-context.md) name.
 It extends the rule of decision 0087 that `omnigrex_event` is the only core trigger.
 Whoever passes the authentication proxy can act without a role on GitHub.
 
