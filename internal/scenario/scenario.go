@@ -288,6 +288,8 @@ type Run struct {
 	agent   *scriptedagent.Agent
 	target  Target
 	workers []Worker
+	// added counts the repositories that AddRepository added.
+	added int
 
 	// busy marks the workers inside ProcessNext, so StepOthers never
 	// re-enters one.
@@ -342,6 +344,22 @@ func Play(t testing.TB, s Scenario, target TargetFactory) *Run {
 
 // GitHub is the Run's fake GitHub.
 func (run *Run) GitHub() *fakegithub.Server { return run.github }
+
+// AddRepository adds the repository Owner/name with files to the Apps'
+// installations and returns its fake GitHub (fakegithub.AddRepository). The
+// users added so far are its collaborators. The Run's own actions and
+// Effects stay those of Owner/Repository, so a scenario acts on the added
+// repository, and observes it, through the returned Server; Step delivers
+// its webhooks too.
+func (run *Run) AddRepository(name string, files map[string]string) *fakegithub.Server {
+	run.t.Helper()
+	run.added++
+	added, err := run.github.AddRepository(name, repositoryID+int64(run.added), files)
+	if err != nil {
+		run.t.Fatalf("scenario: add repository: %v", err)
+	}
+	return added
+}
 
 // User adds a human collaborator.
 func (run *Run) User(login string, permission fakegithub.Permission) fakegithub.User {

@@ -178,6 +178,9 @@ func (server *Server) appOfJWT(credential string) *installation {
 }
 
 func (server *Server) appOfToken(credential string) *installation {
+	if server.first != nil {
+		return server.installationOf(credential)
+	}
 	minted := server.tokens[credential]
 	if minted == nil || !server.now().Before(minted.expiresAt) {
 		return nil

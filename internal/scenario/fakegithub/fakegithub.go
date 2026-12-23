@@ -1,8 +1,8 @@
 // Package fakegithub is the stateful in-memory GitHub of the phase-two
 // scenario driver. It is test support and never imported by production code.
 //
-// One Server models one repository with its default branch and other
-// branches, commits whose contents are served at exact SHAs, Issues and Pull
+// One Server models one repository, to which AddRepository adds others of the
+// same owner and Apps, with its default branch and other branches, commits whose contents are served at exact SHAs, Issues and Pull
 // Requests sharing one number sequence, labels, comments, reviews, check runs,
 // collaborator permissions, and the installations of GitHub Apps. The real
 // github.APIClient reaches it through URL; installation tokens act as the
@@ -363,6 +363,13 @@ type Server struct {
 	receiver      http.Handler
 	faults        []*injectedFault
 	hooks         []callHook
+
+	// added are the Servers of the further repositories that AddRepository
+	// added to this one, and first is the Server that this one was added
+	// to as its ordinal-th, nil for the first repository.
+	added   []*Server
+	first   *Server
+	ordinal int
 }
 
 // New validates config, records the initial default-branch commit, and starts
@@ -405,12 +412,17 @@ func New(config Config) (*Server, error) {
 	}
 	server.branches[server.defaultBranch] = server.recordCommit("", config.Files)
 	server.recordActivity(nil, server.defaultBranch, zeroSHA, server.branches[server.defaultBranch], "branch_creation")
-	server.http = httptest.NewServer(http.HandlerFunc(server.serveAPI))
+	server.http = httptest.NewServer(http.HandlerFunc(server.serveAll))
 	return server, nil
 }
 
 // Close stops the HTTP API.
-func (server *Server) Close() { server.http.Close() }
+func (server *Server) Close() {
+	for _, added := range server.addedRepositories() {
+		added.Close()
+	}
+	server.http.Close()
+}
 
 // URL is the base URL of the HTTP API for github.NewAPIClient.
 func (server *Server) URL() string { return server.http.URL }
@@ -474,6 +486,9 @@ func (server *Server) addAccount(login, kind string, permission Permission) *acc
 // newID allocates the next identity of kind. Callers hold the mutex or
 // construct.
 func (server *Server) newID(kind sequence) int64 {
+	if server.first != nil {
+		return server.sharedID(kind)
+	}
 	server.sequences[kind]++
 	return sequenceBase[kind] + server.sequences[kind]
 }
@@ -695,6 +710,24 @@ func (server *Server) BotComment(slug string, number int, body string) error {
 	server.createComment(bot, target, body)
 	server.logMutation(bot, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/comments", number)), map[string]string{"class": string(classify(body))})
 	return nil
+}
+
+// BotIssue opens an Issue as the bot of the App slug, as the App's own REST
+// call would, and returns its number.
+func (server *Server) BotIssue(slug, title, body string) (int, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	index := slices.IndexFunc(server.installations, func(installed *installation) bool { return installed.app.Slug == slug })
+	if index < 0 {
+		return 0, fmt.Errorf("fakegithub: unknown App %q", slug)
+	}
+	if strings.TrimSpace(title) == "" {
+		return 0, errors.New("fakegithub: Issue title is required")
+	}
+	bot := server.installations[index].bot
+	created := server.createIssue(bot, title, body)
+	server.logMutation(bot, http.MethodPost, server.repositoryPath("/issues"), nil)
+	return created.number, nil
 }
 
 // SubmitReview submits a review of Pull Request number's current head as user.
@@ -1003,6 +1036,9 @@ func (server *Server) UseCommentClock(now func() time.Time) {
 // and the committer date of every commit back by d, as a target that moves its persisted times back to
 // advance its clock moves them.
 func (server *Server) ShiftCommentTimes(d time.Duration) {
+	for _, added := range server.addedRepositories() {
+		added.ShiftCommentTimes(d)
+	}
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	for _, recorded := range server.activities {

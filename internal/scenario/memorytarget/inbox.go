@@ -82,9 +82,9 @@ func (apps appCredentials) ReviewerCredential(ctx context.Context, repository mc
 	return apps.repositoryToken(ctx, repository, scenario.ReviewerApp)
 }
 
-// repositoryToken mints a token only for the scenario repository.
+// repositoryToken mints a token only for a repository of the fake GitHub.
 func (apps appCredentials) repositoryToken(ctx context.Context, repository mcpgithub.RepositoryScope, slug string) (string, error) {
-	if repository.Owner != scenario.Owner || repository.Name != scenario.Repository {
+	if !apps.github.HasRepository(repository.Owner, repository.Name) {
 		return "", fmt.Errorf("memorytarget: no installation on repository %s/%s", repository.Owner, repository.Name)
 	}
 	return apps.token(ctx, slug)
