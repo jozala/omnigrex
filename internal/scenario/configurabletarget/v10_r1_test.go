@@ -166,7 +166,7 @@ func TestATriggerOnAClosedChangeProposalIsRefusedAsAReviewIs(t *testing.T) {
 				if got := len(run.Effects().Admissions); got != admitted {
 					t.Errorf("admissions grew from %d to %d, want no Turn", admitted, got)
 				}
-				wantRefusals(t, "the "+tc.noun+" on the closed Change Proposal", developerComments(t, run, refusedAttempt), []string{refusal(
+				wantRefusals(t, "the "+tc.noun+" on the closed Change Proposal", developerComments(t, run, refusedAttempt), []string{refusal(item.ID,
 					"its Change Proposal, Pull Request #2, was closed without being merged, so the "+tc.noun+" starts no Stage on it. Reopen the Pull Request to work on it again.",
 					"attempt-refused-closed-1-2-"+tc.noun)})
 				if posted := developerCommentsOn(t, run, pullRequest, refusedAttempt); len(posted) != 0 {

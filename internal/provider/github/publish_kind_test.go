@@ -93,6 +93,8 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 		"a blank message":           "    document: plan\n    path: x.md\n    message: \" \"\n",
 		"an unknown path field":     "    document: plan\n    path: docs/{milestone}.md\n    message: m\n",
 		"an unknown message field":  "    document: plan\n    path: x.md\n    message: \"Plan {title}\"\n",
+		"the former path field":     "    document: plan\n    path: docs/{issue}.md\n    message: m\n",
+		"the former message field":  "    document: plan\n    path: x.md\n    message: \"Plan for {source_issue}\"\n",
 		"an absolute path":          "    document: plan\n    path: /docs/x.md\n    message: m\n",
 		"a parent segment":          "    document: plan\n    path: docs/../../x.md\n    message: m\n",
 		"a .git path":               "    document: plan\n    path: .git/hooks/pre-commit\n    message: m\n",

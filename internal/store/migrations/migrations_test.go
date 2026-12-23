@@ -86,6 +86,31 @@ func TestOnlyTheEmbeddedBaselineStartsAnAcceptedHistory(t *testing.T) {
 	}
 }
 
+// A forward migration that changed after it was applied is refused, and it is
+// no earlier baseline, whose remedy is a fresh installation.
+func TestAChangedForwardMigrationIsAMismatch(t *testing.T) {
+	expected := []migration{
+		{version: 1, name: "baseline", checksum: sha256.Sum256([]byte("baseline"))},
+		{version: 2, name: "forward", checksum: sha256.Sum256([]byte("forward"))},
+	}
+	changed := sha256.Sum256([]byte("changed"))
+	applied := recordedMigration{version: 1, name: "baseline", checksum: expected[0].checksum[:]}
+	for name, recorded := range map[string]recordedMigration{
+		"checksum": {version: 2, name: "forward", checksum: changed[:]},
+		"name":     {version: 2, name: "renamed", checksum: expected[1].checksum[:]},
+		"version":  {version: 3, name: "forward", checksum: expected[1].checksum[:]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, allowPending := range []bool{true, false} {
+				err := compareHistory([]recordedMigration{applied, recorded}, expected, true, allowPending)
+				if err == nil || errors.Is(err, ErrLegacyMigrationHistory) {
+					t.Fatalf("compareHistory(allowPending=%v) error = %v, want a history mismatch that is not legacy", allowPending, err)
+				}
+			}
+		})
+	}
+}
+
 // An existing schema with an empty recorded history is an earlier database;
 // an empty database is a fresh install with every migration pending.
 func TestExistingSchemaWithEmptyHistoryIsLegacy(t *testing.T) {

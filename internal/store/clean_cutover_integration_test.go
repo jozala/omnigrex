@@ -29,7 +29,7 @@ import (
 
 // Phase-two plan sections 1, 3.10, 3.13, 6.4 (F1b), and 6.5: after F1b the
 // legacy coordinator is gone, so webhook intake itself creates no Workflow
-// state, and a database with legacy migration history is refused at startup
+// state, and a database with the migration history of an earlier baseline is refused at startup
 // with the fresh-install cutover error.
 
 // unbound-issue-labeled-no-effects: through the real webhook Handler, the

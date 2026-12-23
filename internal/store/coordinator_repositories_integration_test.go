@@ -32,10 +32,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/repository/repositorytest"
@@ -118,6 +120,32 @@ func TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction(t *testin
 	}
 	if saved.Revision != before.Revision+1 || saved.Attempts[0].Activations[0].OutcomeOperation != "operation-1" {
 		t.Fatalf("SaveFenced() with a live execution = %+v, want the declaration at revision %d", saved, before.Revision+1)
+	}
+}
+
+// A stored revision of a Work Item's title and description, and its Linked
+// Issue, never change and are never deleted, whatever writes to the tables
+// (UI-Q5, Q15).
+func TestPostgresWorkItemRevisionsAndLinkedIssuesNeverChange(t *testing.T) {
+	database, pool := openCleanStore(t, conformanceRoute)
+	item := coordinatorWorkItem(t, database.CoordinatorRepositories())
+	for _, statement := range []string{
+		`UPDATE work_item_revisions SET title = 'Another title' WHERE work_item_id = $1`,
+		`DELETE FROM work_item_revisions WHERE work_item_id = $1`,
+		`UPDATE work_item_linked_issues SET issue_number = issue_number + 1 WHERE work_item_id = $1`,
+		`DELETE FROM work_item_linked_issues WHERE work_item_id = $1`,
+	} {
+		var refused *pgconn.PgError
+		if _, err := pool.Exec(t.Context(), statement, item.ID); !errors.As(err, &refused) || refused.Code != "P0001" {
+			t.Errorf("%s: error = %v, want the table's trigger to refuse it", statement, err)
+		}
+	}
+	got, err := database.CoordinatorRepositories().WorkItems.Get(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Issue != item.Issue || !reflect.DeepEqual(got.Texts, item.Texts) {
+		t.Errorf("Work Item = %+v with %+v, want the unchanged %+v with %+v", got.Issue, got.Texts, item.Issue, item.Texts)
 	}
 }
 
