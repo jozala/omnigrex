@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -39,5 +40,20 @@ func TestTheDescriptionIsByWhoWroteIt(t *testing.T) {
 				t.Errorf("describedBy() = %+v, want revision %d, %+v", got, test.want, test.revisions[test.want])
 			}
 		})
+	}
+}
+
+// The notice of a changed description names who wrote it, and not who only
+// renamed the Work Item since (UI-Q5).
+func TestTheDescriptionNoticeNamesWhoWroteIt(t *testing.T) {
+	alice := repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "1"}
+	bob := repository.Person{Kind: repository.PersonGitHubUser, Name: "bob", ExternalID: "2"}
+	texts := []repository.TextRevision{
+		{Title: "Greet", Description: "Hello", Author: alice},
+		{Title: "Greet", Description: "Plan", Author: repository.OmnigrexPerson},
+		{Title: "Say hello", Description: "Plan", Author: bob},
+	}
+	if notice := descriptionNotice(texts, 1); !strings.Contains(notice, "last by Omnigrex;") {
+		t.Errorf("descriptionNotice() = %q, want the change by Omnigrex", notice)
 	}
 }

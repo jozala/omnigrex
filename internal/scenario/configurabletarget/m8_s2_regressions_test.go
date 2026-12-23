@@ -678,6 +678,11 @@ func TestRefusedStartsAreEntries(t *testing.T) {
 				t.Errorf("the refusal that %q is posted %d times and recorded %d times, want once each", start, posted, recorded)
 			}
 		}
+
+		run.CommitDefaultBranch(run.alice, workflowFile(kindsWorkflow))
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "Again."))
+		run.again(number, legacyStartLabel)
+		wantInOrder(t, "the prompt", profilePrompts(run.Run, baseline.Developer)[1], `Omnigrex refused: "Omnigrex did not start`, `Omnigrex refused: "Omnigrex did not bind`)
 	})
 }
 
@@ -787,6 +792,9 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 	for name, test := range map[string]struct {
 		play func(t *testing.T, repositories repository.Repositories) *scenario.Run
 		want int
+		// own is what the entry holds of a comment that includes, after its
+		// own text, what another entry holds; nil for the whole comment.
+		own func(comment string) string
 	}{
 		"comments of actions": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			run, maintainer, issue, _ := readableRun(t, observed(repositories), publishingFiles())
@@ -797,7 +805,10 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			run.AddLabel(maintainer, issue, againLabel)
 			through(t, run)
 			return run
-		}, 2},
+		}, 2, func(comment string) string {
+			own, _, _ := strings.Cut(comment, "\n\n")
+			return own
+		}},
 		"refusals": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			run, maintainer, issue, _ := readableRun(t, observed(repositories), workflowFile(kindsWorkflow))
 			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The licence needs a decision."))
@@ -809,7 +820,7 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			run.AddLabel(maintainer, issue, strings.TrimSuffix(bindingLabelX, "x")+"y")
 			through(t, run)
 			return run
-		}, 2},
+		}, 2, nil},
 		"links and reports of Started Work Items": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			var intake *configurabletarget.Intake
 			run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), s2Files())
@@ -817,20 +828,20 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			run.CloseIssue(maintainer, source)
 			through(t, run)
 			return run
-		}, 2},
+		}, 2, nil},
 		"a link to a Side Pull Request": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			run, maintainer, _ := s7Run(t, observed(repositories), s7Milestone(""), milestonePlanOne)
 			run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
 			run.Comment(maintainer, workItem, "/omnigrex publish")
 			through(t, run)
 			return run
-		}, 1},
+		}, 1, nil},
 		"a link to a created Issue": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			run, maintainer, issue, _ := m6Run(t, observed(repositories), newIssueWorkflow())
 			run.Script(planner, scriptedagent.FinishWithOutput("planned", planSummary, plan))
 			bind(run, maintainer, issue)
 			return run
-		}, 1},
+		}, 1, nil},
 	} {
 		for record, fail := range map[string]*failingRecord{
 			"recorded at once": nil, "the record fails": {}, "the response of the record is lost": {stores: true},
@@ -851,15 +862,11 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 					t.Errorf("Omnigrex's comments = %q, want %d", comments, test.want)
 				}
 				for _, comment := range comments {
-					// An action's comment may include what another entry holds.
-					text, _, _ := strings.Cut(published(comment), "\n\n")
-					count := 0
-					for _, entry := range entries {
-						if strings.HasPrefix(entry.Text, text) {
-							count++
-						}
+					text := published(comment)
+					if test.own != nil {
+						text = test.own(text)
 					}
-					if count != 1 {
+					if count := countEntries(entries, text); count != 1 {
 						t.Errorf("entries of %q = %d, want one in %+v", text, count, entries)
 					}
 				}
@@ -923,12 +930,19 @@ func TestCommentsOnAnEarlierChangeProposalStillChange(t *testing.T) {
 		run.must(run.GitHub().ClosePullRequest(run.bob, first))
 		run.Step()
 		run.AdvanceClock(time.Minute)
-		run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Second try", "Again."), scriptedagent.Finish(baseline.OutcomeBlocked, "Again."))
+		run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Second try", "Again."), scriptedagent.Finish(baseline.OutcomePublished, "Again."))
 		run.AddLabel(run.alice, number, legacyStartLabel)
 		run.Step()
 		settle(run.Run)
-		if pulls := run.pullRequestsOf(run.GitHub(), scenario.Repository); len(pulls) != 2 {
-			t.Fatalf("pull requests = %+v, want the earlier and the current one", pulls)
+		pulls := run.pullRequestsOf(run.GitHub(), scenario.Repository)
+		id, err := run.repositories().WorkItems.Numbered(t.Context(), 1)
+		run.must(err)
+		item, err := run.repositories().WorkItems.Get(t.Context(), id)
+		run.must(err)
+		var associated struct{ Number int }
+		run.must(json.Unmarshal(item.ChangeProposal, &associated))
+		if len(pulls) != 2 || associated.Number == 0 || associated.Number == first {
+			t.Fatalf("the Change Proposal is #%d and the pull requests are %+v, want two, and the one that is not #%d", associated.Number, pulls, first)
 		}
 
 		late := run.commented(run.bob, first, "Too late.")
@@ -1003,4 +1017,42 @@ func TestTheNextTurnReadsAPlanBeforeItsEvent(t *testing.T) {
 				reported(published(issueBody(t, run))), "Omnigrex, not necessarily the Work Item's opener, last wrote this description")
 		})
 	}
+}
+
+// A github_comment on the Change Proposal is an entry that says so, in the
+// next prompt too (UI-Q7).
+func TestAWorkflowCommentOnTheProposalSaysSo(t *testing.T) {
+	t.Parallel()
+	const commenting = `version: 1
+stages:
+  development:
+    profile: developer
+    instructions: Implement the Work Item and open one Change Proposal.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - github_comment: {text: The greeting is ready.}
+            on: change_proposal
+  look:
+    profile: developer
+    instructions: Look.
+    inputs: [work_item]
+    triggers:
+      - github_label: work:again
+    outcomes:
+      done:
+        kind: done
+`
+	conversationScenario(t, "a-workflow-comment-on-the-proposal-says-so", workflowFile(commenting), func(t *testing.T, run *conversationRun) {
+		number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
+		run.develop(run.GitHub(), number, "Add the greeting")
+		settle(run.Run)
+		run.Script(baseline.Developer, scriptedagent.Finish("done", "Looked."))
+		run.again(number, againLabel)
+		wantInOrder(t, "the prompt", profilePrompts(run.Run, baseline.Developer)[1], `Omnigrex wrote on Change Proposal #2: "The greeting is ready."`)
+	})
 }

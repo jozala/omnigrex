@@ -94,7 +94,7 @@ func TestTheIntegrityReviewerReadsTheATDDCommit(t *testing.T) {
 		settle(run.Run)
 
 		prompt := onlyPrompt(t, profilePrompts(run.Run, integrityReviewer), 0, "integrity Reviewer")
-		wantInOrder(t, "the prompt", prompt, "atdd (agent) declared a Stage output; list_conversation reads it.")
+		wantInOrder(t, "the prompt", prompt, "planner (agent) declared the plan revision P1; get_plan reads it.", "atdd (agent) declared a Stage output; list_conversation reads it.")
 		if stage, _ := run.sliceDefinition.Stage("integrity_review"); !strings.Contains(stage.Instructions(), found+" names; list_conversation returns it.") {
 			t.Errorf("the instructions do not send the Reviewer to the %s:\n%s", found, stage.Instructions())
 		}

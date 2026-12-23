@@ -128,6 +128,7 @@ func RunConversation(t *testing.T, open Open) {
 		{"Edited", []repository.Entry{created, first, last, first, created}, "Last", true, false},
 		{"EditedBeforeItsCreation", []repository.Entry{last, first, created}, "Last", true, false},
 		{"EditedWithinOneSecond", []repository.Entry{created, edited(commentEntry(7, "Quick", 0)), created}, "Quick", true, false},
+		{"ReadAgainAfterAnEdit", []repository.Entry{created, commentEntry(7, "Read again", 1), created}, "Read again", true, false},
 		{"Deleted", []repository.Entry{created, last, gone, last, created}, "", true, true},
 		{"DeletedBeforeItsCreation", []repository.Entry{gone, created, last}, "", false, true},
 	} {
