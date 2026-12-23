@@ -7,12 +7,13 @@ ALTER TABLE public.work_item_conversation
     ADD CONSTRAINT work_item_conversation_review_check CHECK (((kind = 'REVIEW'::text) = (review IS NOT NULL)) AND ((kind <> 'REVIEW'::text) OR (comment_id = 0)));
 
 -- An update changes only the entry of a comment, and the text of a Review that was given on the Code Host, whose link
--- it has (UI-Q6, Q46).
+-- it has (UI-Q6, Q46). What identifies such a Review, and whose evidence it is, stays.
 CREATE OR REPLACE FUNCTION public.guard_work_item_conversation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
     IF TG_OP = 'DELETE' OR OLD.comment_id = 0 AND (OLD.kind <> 'REVIEW' OR OLD.url = '') OR OLD.deleted AND NEW.text <> '' OR
+        OLD.kind = 'REVIEW' AND (NEW.activation_id, NEW.change_proposal, NEW.operation, NEW.url) IS DISTINCT FROM (OLD.activation_id, OLD.change_proposal, OLD.operation, OLD.url) OR
         (NEW.work_item_id, NEW."position", NEW.comment_id, NEW.author_kind, NEW.author_name, NEW.author_external_id, NEW.written_at, NEW.review) IS DISTINCT FROM
         (OLD.work_item_id, OLD."position", OLD.comment_id, OLD.author_kind, OLD.author_name, OLD.author_external_id, OLD.written_at, OLD.review) THEN
         RAISE EXCEPTION 'the entries of a conversation are kept, and only the entry of a comment or of a review on the Code Host changes with it';
