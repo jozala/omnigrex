@@ -225,26 +225,6 @@ func (collaborations collaborations) ConfirmPublication(_ context.Context, workI
 	return collaborations.change(workItem, func(stored *workItemCollaboration) error { return stored.state.Publish(round, source) })
 }
 
-func (collaborations collaborations) SaveArtifact(ctx context.Context, fence execution.AuthorityFence, workItem, id string, artifact collaboration.RenderedPublication) error {
-	return collaborations.fenced(ctx, fence, workItem, func(stored *workItemCollaboration, key execution.Key) error {
-		for index := range stored.state.Rounds {
-			round := &stored.state.Rounds[index]
-			if round.ID != id || round.TurnID != key.AgentTurnID || round.ParticipantID != key.AssignmentID || round.PublicationFailed {
-				continue
-			}
-			if artifact.Body == "" || artifact.Marker == "" {
-				return collaboration.ErrInvalid
-			}
-			if round.Artifact != nil && *round.Artifact != artifact {
-				return fmt.Errorf("round %s already saved another artifact: %w", id, repository.ErrInvalid)
-			}
-			round.Artifact = &artifact
-			return nil
-		}
-		return collaboration.ErrInvalid
-	})
-}
-
 func (collaborations collaborations) Resolve(ctx context.Context, fence execution.AuthorityFence, workItem, operation, round string, resolutions []collaboration.Resolution) error {
 	if operation == "" || len(resolutions) == 0 {
 		return collaboration.ErrInvalid

@@ -1001,7 +1001,6 @@ type TurnPorts interface {
 	clarification.ResolutionPorts
 	clarification.AssessmentPorts
 	clarification.RecordPorts
-	clarification.ArtifactPorts
 	// AdmitReview fences a native review of the Turn by the core's rule
 	// (decision 0076).
 	AdmitReview(ctx context.Context) error

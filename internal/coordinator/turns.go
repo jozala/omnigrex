@@ -1400,10 +1400,6 @@ func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, work
 	return ports.coordinator.confirmQuestions(ctx, ports.turn, workflowID, roundID, source)
 }
 
-func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-	return ports.coordinator.config.Repositories.Collaboration.SaveArtifact(ctx, ports.fence, ports.turn.WorkItem, id, artifact)
-}
-
 func (ports turnPorts) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {
 	return ports.coordinator.config.Repositories.Collaboration.Resolve(ctx, ports.fence, ports.turn.WorkItem, operationID, roundID, resolutions)
 }

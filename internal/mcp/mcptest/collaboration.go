@@ -63,8 +63,3 @@ func (f *ClarificationLedger) GetCollaborationRecord(_ context.Context, _, _, _,
 	}
 	return collaboration.RecordPage{Content: "second record, second chunk", Index: index, Total: 2}, nil
 }
-
-func (f *ClarificationLedger) SaveCollaborationArtifact(_ context.Context, id string, artifact collaboration.RenderedPublication) error {
-	f.Round.Artifact = &artifact
-	return nil
-}
