@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -873,11 +872,11 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// What Omnigrex mirrors is an entry before it is a comment, which
-				// names the entry: here the one notice of a Human Handoff.
-				for _, position := range mirroredEntries(t, comments) {
-					if position > len(entries) || entries[position-1].Kind != "Human Handoff notice" {
-						t.Errorf("a mirrored comment names the entry %d of %+v, want the Human Handoff notice", position, entries)
+				// What Omnigrex mirrors is an entry before it is a comment: here the
+				// one notice of a Human Handoff.
+				for _, comment := range comments {
+					if mirroredComment.MatchString(comment) && !strings.Contains(comment, "needs a human") {
+						t.Errorf("the mirrored comment %q is no notice of a Human Handoff", comment)
 					}
 				}
 				if notices := len(mirroredEntries(t, comments)); notices != countKind(entries, "Human Handoff notice") {
@@ -910,24 +909,23 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 }
 
 // mirroredComment matches the marker of a mirrored entry, which holds the
-// entry's position.
-var mirroredComment = regexp.MustCompile(`operation=entry-(\d+) -->`)
+// entry's key.
+var mirroredComment = regexp.MustCompile(`operation=entry-([0-9a-f]+) -->`)
 
-// mirroredEntries are the positions of the entries that comments mirror, each
-// of which may be mirrored once.
-func mirroredEntries(t *testing.T, comments []string) []int {
+// mirroredEntries are the keys of the entries that comments mirror, each of
+// which may be mirrored once.
+func mirroredEntries(t *testing.T, comments []string) []string {
 	t.Helper()
-	var positions []int
+	var keys []string
 	for _, comment := range comments {
 		if match := mirroredComment.FindStringSubmatch(comment); match != nil {
-			position, err := strconv.Atoi(match[1])
-			if err != nil || slices.Contains(positions, position) {
+			if slices.Contains(keys, match[1]) {
 				t.Errorf("the entry %s is mirrored more than once in %q", match[1], comments)
 			}
-			positions = append(positions, position)
+			keys = append(keys, match[1])
 		}
 	}
-	return positions
+	return keys
 }
 
 func countKind(entries []configurabletarget.ConversationEntry, kind configurabletarget.EntryKind) int {

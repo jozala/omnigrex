@@ -344,6 +344,29 @@ func TestAnEntryIsRetriedGivenUpAndPassed(t *testing.T) {
 	}
 }
 
+// A database that was restored from a backup gives the positions, and names such
+// as that of the first Human Handoff, to other entries. The Issue still has the
+// comments of the earlier ones, and the new ones are posted beside them.
+func TestAnEntryAfterARestoreIsPosted(t *testing.T) {
+	lost := mirroringOf(t, true)
+	record := func(run *mirroringRun, text string) {
+		run.must(run.Record(t.Context(), run.reference.ID, repository.Entry{Kind: repository.EntryMessage, Author: ann, At: run.now, Text: text, Operation: "message-1"}))
+	}
+	record(lost, "Before the restore.")
+	lost.drain()
+	restored := mirroringOf(t, true)
+	restored.provider.posted, restored.now = lost.provider.posted, lost.now.Add(time.Hour)
+	record(restored, "After the restore.")
+	restored.drain()
+	restored.wantPosted("Before the restore.", "After the restore.")
+
+	// The comment of the same entry is found, whoever reads it.
+	entries, err := restored.config.Repositories.Conversation.List(t.Context(), restored.reference.ID)
+	if err != nil || len(entries) != 1 || entryKey(entries[0]) != restored.provider.posted[1].Key {
+		t.Errorf("entries = %+v, %v, want the one posted under the key %s", entries, err, restored.provider.posted[1].Key)
+	}
+}
+
 // What the Code Host refuses for good is given up at its first try, so it does
 // not hold back what comes after it.
 func TestADefiniteRefusalGivesUpAtOnce(t *testing.T) {

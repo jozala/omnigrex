@@ -2,6 +2,8 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -131,7 +133,7 @@ func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane rep
 // secrets.
 func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item repository.WorkItem, entry said) (integration.MirroredEntry, error) {
 	posted := integration.MirroredEntry{
-		Key: fmt.Sprintf("entry-%d", entry.Position), WorkItem: referenceOf(item), Kind: entry.Kind, Author: entry.Author,
+		Key: entryKey(entry.Entry), WorkItem: referenceOf(item), Kind: entry.Kind, Author: entry.Author,
 		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text),
 	}
 	var err error
@@ -145,6 +147,14 @@ func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item reposito
 		})
 	}
 	return posted, err
+}
+
+// entryKey is the key under which entry is posted once. It is made of what
+// identifies the entry itself and not of its position, which a database that
+// was restored from a backup gives to another entry.
+func entryKey(entry repository.Entry) string {
+	identity := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%d", entry.Kind, entry.Operation, entry.At.UnixMicro()))
+	return "entry-" + hex.EncodeToString(identity[:16])
 }
 
 // roleOf is the display name of the Role that runs activation, or "".
