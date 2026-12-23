@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -84,14 +85,19 @@ func (coordinator *Coordinator) ResumeWork(ctx context.Context, workItem string,
 
 // checked is the submission of the action with a text that every store can
 // hold, and the operation that its entry has. A submission without a key or a
-// person that every store can hold is ErrInvalid, a failure of its caller.
+// person that every store can hold is ErrInvalid, a failure of its caller, and
+// so is a person with a line break or another control character, which would
+// write a line of its own into a prompt.
 func (submission Submission) checked(action string) (Submission, string, error) {
 	person := submission.By
 	storable := func(text string) bool {
 		return text != "" && utf8.ValidString(text) && !strings.ContainsRune(text, 0)
 	}
-	if !storable(submission.Key) || len(submission.Key) > MaxSubmissionKey || person.Kind != repository.PersonOmnigrexUser || !storable(person.Name) || !storable(person.ExternalID) {
-		return Submission{}, "", fmt.Errorf("a Human Action needs an idempotency key of at most %d bytes and the Omnigrex user who acts, in valid text: %w", MaxSubmissionKey, repository.ErrInvalid)
+	oneLine := func(text string) bool {
+		return storable(text) && !strings.ContainsFunc(text, func(char rune) bool { return unicode.In(char, unicode.Cc, unicode.Zl, unicode.Zp) })
+	}
+	if !storable(submission.Key) || len(submission.Key) > MaxSubmissionKey || person.Kind != repository.PersonOmnigrexUser || !oneLine(person.Name) || !oneLine(person.ExternalID) {
+		return Submission{}, "", fmt.Errorf("a Human Action needs an idempotency key of at most %d bytes and the Omnigrex user who acts, in valid text, the person without control characters: %w", MaxSubmissionKey, repository.ErrInvalid)
 	}
 	submission.Text = strings.ReplaceAll(strings.ToValidUTF8(submission.Text, "\uFFFD"), "\x00", "")
 	if strings.TrimSpace(submission.Text) == "" {

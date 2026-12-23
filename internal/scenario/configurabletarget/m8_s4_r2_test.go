@@ -140,3 +140,42 @@ func TestATurnWhoseAcceptanceWasLostStillGotTheResumeNote(t *testing.T) {
 		})
 	}
 }
+
+// action-text-in-the-resume-context (UI-Q40, 0108): what a person wrote for an
+// action in Omnigrex is a text that a human wrote since the Human Handoff, as
+// the command comment on GitHub is. An action without a text is not. The newest
+// text is cut when it is too long, and an older one is left out.
+func TestTheResumeContextHasTheTextOfAnAction(t *testing.T) {
+	t.Parallel()
+	const short, wish = "The checks were down.", "Shorten it."
+	long := strings.Repeat("x", 17000)
+	for name, tc := range map[string]struct {
+		note, text, said string
+	}{
+		"with-a-text": {short, wish, `  - Jan Lis (human) acted: "Asked for the action polish with the text:\nShorten it."` + "\n"},
+		"after-long":  {long, wish, `  - Jan Lis (human) acted: "Asked for the action polish with the text:\nShorten it."` + "\n  1 older entries were truncated from this list to keep it within 16000 characters; read them with "},
+		"too-long":    {short, long, "  The text of the first entry here was truncated to its first 16000 characters; read it whole with "},
+		"none":        {short, "", ""},
+	} {
+		actionScenario(t, "action-text-in-the-resume-context/"+name, workflowFile(gatedWorkflow), func(t *testing.T, run *actionRun) {
+			run.begin(scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Added the greeting."))
+			run.timesOut(1)
+			run.accepted(clicked("resume", ala, run.seen("resume").Key, tc.note), ala)
+			run.Step()
+			run.timesOut(2)
+			run.looks()
+			run.looks()
+			run.starts("polish", func() { run.accepted(clicked("polish", jan, run.seen("polish").Key, tc.text), jan) }, "polish", "proofread")
+			prompt := onlyPrompt(t, profilePrompts(run.Run, baseline.Developer), 1, "Developer")
+			if tc.said == "" {
+				wantAbsent(t, "an action without a text", prompt, "Asked for the action", "Resumed the work")
+			}
+			if !strings.Contains(prompt, tc.said) {
+				t.Errorf("the prompt lacks %q:\n%s", tc.said, prompt)
+			}
+			if tc.text != long && tc.note != long {
+				wantSaid(t, prompt, tc.note, ala.Name)
+			}
+		})
+	}
+}

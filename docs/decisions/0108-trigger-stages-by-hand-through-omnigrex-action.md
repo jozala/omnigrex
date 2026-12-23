@@ -29,11 +29,12 @@ A text given to an action with `input: none` is not its input, and the entry of 
 An action without its required text is refused, and a command on GitHub that lacks it is answered with a comment.
 The query calls such an action admissible, because only the text is missing.
 The entry that an accepted action leaves in the conversation holds its idempotency key and who acted, so a repeated key returns the first result for as long as the Work Item exists.
-A key has at most 200 bytes, and a key or a person that a store cannot hold is an error of the caller instead of a refusal.
+A key has at most 200 bytes, and a key or a person that a store cannot hold is an error of the caller instead of a refusal, and so is a person whose name or external ID has a line break or another control character.
 An action or input that is refused in Omnigrex leaves no trace and keeps its key free, while the refusal of a command on GitHub is a comment and an entry of the conversation, as every refusal there.
 A message, an answer, an amendment, and a steering have a key per submission, which the query does not give.
 The note of a resume is a message of its own, saved together with the resume.
 The first agent Turn after the resume gets it with the rest that humans wrote since the Human Handoff, also when the resumed Stage runs no agent or the Work Item is handed off again before that Turn.
+The text that a person gave an action in Omnigrex is part of that rest, as the comment of a command is, and an action without a text is not.
 A Turn that the runtime accepted and that failed before its agent read the prompt counts as that Turn, and the note stays readable in the conversation (accepted, UI-Q42).
 When the runtime accepted a Turn but its answer to Omnigrex was lost, and the work was handed off before the agent declared an outcome, the next Turn gets the note again (accepted, UI-Q42).
 An event on a pull request finds its Work Item by the recorded Change Proposal, and by the marker in the pull request's description only while none is recorded, so replacing the description does not stop commands and labels.

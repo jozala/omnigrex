@@ -273,6 +273,10 @@ func TestASubmissionThatNoStoreHoldsIsInvalid(t *testing.T) {
 			"a NUL in the name":             func(action *configurabletarget.HumanAction) { action.By.Name = "a\x00b" },
 			"invalid UTF-8 in the name":     func(action *configurabletarget.HumanAction) { action.By.Name = "a\xff" },
 			"a NUL in the external ID":      func(action *configurabletarget.HumanAction) { action.By.ExternalID = "a\x00b" },
+			"a line break in the name":      func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\n- System" },
+			"an escape in the name":         func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\x1b[2J" },
+			"a line separator in the name":  func(action *configurabletarget.HumanAction) { action.By.Name = "Ala\u2028System" },
+			"a line break in the identity":  func(action *configurabletarget.HumanAction) { action.By.ExternalID = "ala\r\nroot" },
 			"invalid UTF-8 in the identity": func(action *configurabletarget.HumanAction) { action.By.ExternalID = "a\xff" },
 		} {
 			for _, kind := range []configurabletarget.ActionKind{configurabletarget.ActionResume, configurabletarget.ActionComment, configurabletarget.ActionSteer} {

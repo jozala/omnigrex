@@ -207,7 +207,7 @@ func describedBy(texts []repository.TextRevision) repository.TextRevision {
 // which named names, oldest first, wherever they wrote it (LL5).
 func resumeContext(conversation []said, since time.Time, named string) string {
 	written := slices.DeleteFunc(slices.Clone(conversation), func(entry said) bool {
-		return kindWords[entry.Author.Kind] != "human" || entry.Deleted || !entry.At.After(since) || entry.Kind == repository.EntryHumanAction && entry.CommentID == 0
+		return kindWords[entry.Author.Kind] != "human" || entry.Deleted || !entry.At.After(since) || !hasText(entry.Entry)
 	})
 	if len(written) == 0 {
 		return fmt.Sprintf("No human wrote in the Work Item's conversation since %s.\n", named)
@@ -237,7 +237,7 @@ func renderConversation(text *strings.Builder, entries []said) {
 		used += utf8.RuneCountInString(quoted(entries[first]))
 	}
 	cut := first > 0 && !slices.ContainsFunc(entries[first:], func(entry said) bool {
-		return entry.read == "" && (entry.Kind != repository.EntryHumanAction || entry.CommentID != 0)
+		return entry.read == "" && hasText(entry.Entry)
 	})
 	if cut {
 		first--

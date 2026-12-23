@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -158,12 +159,23 @@ func (coordinator *Coordinator) humanAction(actor repository.Person, delivery, t
 	return []repository.Entry{{Kind: repository.EntryHumanAction, Author: actor, At: coordinator.config.Now(), Text: text, Operation: delivery}}
 }
 
-// startAction is the entry of the human event that starts stage, or none for
-// a review or a push, which are no entries of a conversation. The comment of
-// a command becomes the entry of its action, and the entry of an action that a
-// person ran in Omnigrex, which may wait in the queue, holds the text it was given, also when the action
-// takes none. The note of a resume is a message of its own, which the resumed
-// agent reads as any other (UI-Q40).
+// withText stands between the action and the text that a person gave it, in the
+// entry of an action that ran in Omnigrex.
+const withText = " with the text:\n"
+
+// hasText reports whether entry has a text that its author wrote, and not only
+// tells what a human did: the comment of a command does, and in Omnigrex an
+// action that was given one.
+func hasText(entry repository.Entry) bool {
+	return entry.Kind != repository.EntryHumanAction || entry.CommentID != 0 || strings.Contains(entry.Text, withText)
+}
+
+// startAction is the entry of the human event that starts stage, or none for a
+// review or a push, which are no entries of a conversation. The comment of a
+// command becomes the entry of its action, and the entry of an action that a
+// person ran in Omnigrex, which may wait in the queue, holds the text it was
+// given, also when the action takes none. The note of a resume is a message of
+// its own, which the resumed agent reads as any other (UI-Q40).
 func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem, stage string) ([]repository.Entry, error) {
 	switch {
 	case event.kind == triggerBinding:
@@ -179,7 +191,7 @@ func (coordinator *Coordinator) startAction(ctx context.Context, event humanEven
 	case event.kind == definition.TriggerAction && event.comment == 0:
 		text := fmt.Sprintf("Asked for the action %s.", event.value)
 		if event.text != "" {
-			text = fmt.Sprintf("Asked for the action %s with the text:\n%s", event.value, event.text)
+			text = "Asked for the action " + event.value + withText + event.text
 		}
 		return coordinator.humanAction(event.actor, event.delivery, text), nil
 	case event.comment == 0:
