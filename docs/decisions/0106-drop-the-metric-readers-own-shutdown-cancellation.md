@@ -7,7 +7,7 @@ decision-makers: [Mariusz]
 
 ## Context
 `PeriodicReader.Shutdown` cancels the reader's periodic loop before it runs the final flush itself.
-A pending tick can still start a collection after that cancellation; the collection then returns a bare `context.Canceled` before touching any aggregation, and the loop passes it to the OpenTelemetry global error handler.
+A collection that a pending tick starts after that cancellation, or one that has not yet checked its context, then returns a bare `context.Canceled` before touching any aggregation, and the loop passes it to the OpenTelemetry global error handler.
 That error never crosses the exporter boundary, so under [record 0104](0104-log-each-failed-telemetry-export-once.md) it was logged as `signal=unknown, stage=unknown, error_kind=cancelled`.
 It read as a telemetry failure although nothing failed, and it made `TestPeriodicExportFailureIsLoggedOncePerExport` fail two main-push CI runs on 2026-12-22.
 
@@ -25,7 +25,7 @@ Dropping cancellations at the boundaries too was rejected because they cannot te
 
 ## Consequences
 A periodic collection that starts as shutdown stops the reader logs nothing.
-A shutdown during a running export or durable-state observation can still log one `cancelled` record at that boundary although the shutdown flush succeeds.
+A shutdown during a running export or durable-state observation can still log `cancelled` at that boundary, plus a second record for the export that follows an observation, although the shutdown flush succeeds.
 A deadline, a mixed error with any other unreported failure, or an error whose implementation panics is still logged with unknown signal and stage.
 Any later source of `context.Canceled` at the global handler, from the SDK, instrumentation, or Omnigrex code, is dropped too, so review the handler's callers on SDK upgrades.
 
