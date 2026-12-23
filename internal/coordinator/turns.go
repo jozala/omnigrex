@@ -1120,7 +1120,8 @@ func (prompt prompt) renderChangeProposal(text *strings.Builder) {
 
 // renderDelivered renders the human input delivered to the Turn (decision
 // 0062): where to read it, that every input needs an assessment before any
-// outcome, and each inlined input with the round and questions it answers.
+// outcome, and each inlined input with the round and questions it answers and
+// those it leaves open.
 func (prompt prompt) renderDelivered(text *strings.Builder) {
 	if prompt.delivered.count == 0 {
 		return
@@ -1134,11 +1135,16 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 			round := prompt.delivered.rounds[index]
 			questions := make([]string, 0, len(round.Questions))
 			for _, question := range round.Questions {
-				questions = append(questions, question.ID)
+				if !slices.Contains(input.OpenQuestions, question.ID) {
+					questions = append(questions, question.ID)
+				}
 			}
 			fmt.Fprintf(text, " answers round %s (id %s, questions %s)", round.Reference, round.ID, strings.Join(questions, ", "))
 		}
 		text.WriteString(".\n")
+		if len(input.OpenQuestions) != 0 {
+			fmt.Fprintf(text, "  It leaves open the questions %s: this answer does not settle them unless what the person wrote does.\n", strings.Join(input.OpenQuestions, ", "))
+		}
 	}
 }
 

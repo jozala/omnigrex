@@ -129,21 +129,18 @@ func (r Round) refuses(c Command) string {
 // the label of the chosen option and what was written, and after them the
 // questions that the answer leaves open.
 func (s *State) InputText(input Input) string {
-	index := slices.IndexFunc(s.Rounds, func(round Round) bool { return round.ID == input.RoundID })
-	if len(input.Answers) == 0 || index < 0 {
-		return input.Body
-	}
-	return s.Rounds[index].answersText(input.Answers)
+	return s.shown(input).Body
 }
 
-// answersText quotes every ID, label, and text, so none of them reads as the
-// answer to another question.
-func (r Round) answersText(answers []QuestionAnswer) string {
-	var lines, open []string
+// answersText is the text of answers to single questions of r, and the IDs of
+// the questions that they leave open. It quotes every ID, label, and text, so
+// none of them reads as the answer to another question.
+func (r Round) answersText(answers []QuestionAnswer) (text string, open []string) {
+	var lines []string
 	for _, question := range r.Questions {
 		index := slices.IndexFunc(answers, func(answer QuestionAnswer) bool { return answer.QuestionID == question.ID })
 		if index < 0 {
-			open = append(open, strconv.Quote(question.ID))
+			open = append(open, question.ID)
 			continue
 		}
 		var given []string
@@ -156,15 +153,23 @@ func (r Round) answersText(answers []QuestionAnswer) string {
 		lines = append(lines, fmt.Sprintf("Question %q: %s.", question.ID, strings.Join(given, " and ")))
 	}
 	if len(open) != 0 {
-		lines = append(lines, "Left open by this answer: "+strings.Join(open, ", ")+".")
+		quoted := make([]string, len(open))
+		for index, id := range open {
+			quoted[index] = strconv.Quote(id)
+		}
+		lines = append(lines, "Left open by this answer: "+strings.Join(quoted, ", ")+".")
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), open
 }
 
 // shown is input as its record shows it to agents: Body holds its InputText,
-// so every input reads alike.
+// so every input reads alike, and OpenQuestions what its Answers leave open.
 func (s *State) shown(input Input) Input {
-	input.Body, input.Answers = s.InputText(input), nil
+	index := slices.IndexFunc(s.Rounds, func(round Round) bool { return round.ID == input.RoundID })
+	if len(input.Answers) != 0 && index >= 0 {
+		input.Body, input.OpenQuestions = s.Rounds[index].answersText(input.Answers)
+		input.Answers = nil
+	}
 	return input
 }
 

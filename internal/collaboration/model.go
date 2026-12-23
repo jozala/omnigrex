@@ -131,11 +131,14 @@ type Input struct {
 	Body      string `json:"body"`
 	// Answers are the answers to single questions of the round, in place of
 	// Body. InputText is the text that agents see for either.
-	Answers       []QuestionAnswer `json:"answers,omitempty"`
-	Actor         Actor            `json:"actor"`
-	Source        Source           `json:"source"`
-	AcceptedAt    time.Time        `json:"accepted_at"`
-	ParticipantID string           `json:"participant_id"`
+	Answers []QuestionAnswer `json:"answers,omitempty"`
+	// OpenQuestions are the IDs of the round's questions that Answers leave
+	// open. Only the record that agents see has them, in place of Answers.
+	OpenQuestions []string  `json:"open_questions,omitempty"`
+	Actor         Actor     `json:"actor"`
+	Source        Source    `json:"source"`
+	AcceptedAt    time.Time `json:"accepted_at"`
+	ParticipantID string    `json:"participant_id"`
 	// DeliveredTo identifies the frozen Turn assignment. DeliveryPending distinguishes
 	// assignment from successful delivery when contents are omitted from the envelope.
 	DeliveredTo     string `json:"delivered_to,omitempty"`

@@ -46,6 +46,8 @@ The bounds of options are in the prose of the tool's schema and not in its const
 The options and the recommendation belong to the content of a question identity like the body, because an answer may agree with the recommendation; another recommendation needs another question ID.
 An accepted answer holds either one text for the round or the answers to single questions, with each chosen option by its ID.
 Omnigrex renders the latter for agents when they read it, with every label and text quoted, in the order of the round, and names the questions left open; it never answers one, also not with the recommendation.
+The Turn's prompt names the answered questions and the open ones too, and says that the answer does not settle an open one unless what the person wrote does.
+Omnigrex still accepts such an answer as evidence for a question that it left open, because a resolution is the agent's own recorded interpretation with an explanation, as for one text, and a note on one question may settle another.
 An answer to a single question without an option and a text is refused instead of taken as open, so an incomplete submission never passes for a decision to leave a question open.
 An amendment is free text whatever it amends: agents see the unchanged answer with its options and the amendment as an input of its own.
 On GitHub, a question's body stays Markdown, and its options are a list of their own under the line "Options:", because GitHub would add them to a list at the end of the body otherwise.

@@ -159,9 +159,10 @@ func runCollaborationOptions(t *testing.T, binding Binding) {
 		c.prepare(t, c.developer)
 		text := `Question "language": chose the option "Polish" and wrote "` + strings.Repeat(`Keep \"ż\".\n`, collaboration.RecordChunkRunes/8) + `".` +
 			"\n" + `Question "file": wrote "welcome.txt".` + "\n" + `Left open by this answer: "place".`
+		open := [][]string{{"place"}, nil, nil}
 		for index, want := range []string{text, "As you recommend.", "English after all."} {
-			if shown := c.record(t, index); shown.Body != want || shown.Answers != nil || shown.RoundID != round.ID || shown.Actor.Name != "alice" {
-				t.Errorf("record %d = %+v, want alice's text %q for %s", index, shown, want, round.Reference)
+			if shown := c.record(t, index); shown.Body != want || shown.Answers != nil || !slices.Equal(shown.OpenQuestions, open[index]) || shown.RoundID != round.ID || shown.Actor.Name != "alice" {
+				t.Errorf("record %d = %+v, want alice's text %q for %s and the open questions %q", index, shown, want, round.Reference, open[index])
 			}
 		}
 	})

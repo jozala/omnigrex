@@ -191,6 +191,7 @@ func TestAgentsSeeAnswersToQuestionsByLabel(t *testing.T) {
 		t.Errorf("stored answer = %+v, want its options by their IDs", stored)
 	}
 	state.Prepare("developer", "turn-2")
+	open := [][]string{{"tone"}, nil}
 	want := []string{
 		"Question \"language\": chose the option \"Polish\" and wrote \"With diacritics.\".\nQuestion \"file\": wrote \"greeting.txt\".\nLeft open by this answer: \"tone\".",
 		"English after all.",
@@ -198,8 +199,8 @@ func TestAgentsSeeAnswersToQuestionsByLabel(t *testing.T) {
 	records := state.Records("developer", "turn-2", "human_input")
 	for index, text := range want {
 		var shown Input
-		if err := json.Unmarshal(records[index], &shown); err != nil || shown.Body != text || shown.Answers != nil || shown.RoundID != "round-1" {
-			t.Errorf("record %d = %s, want the body %q", index, records[index], text)
+		if err := json.Unmarshal(records[index], &shown); err != nil || shown.Body != text || shown.Answers != nil || shown.RoundID != "round-1" || !reflect.DeepEqual(shown.OpenQuestions, open[index]) {
+			t.Errorf("record %d = %s, want the body %q and the open questions %q", index, records[index], text, open[index])
 		}
 		if got := state.InputText(state.Inputs[index]); got != text {
 			t.Errorf("InputText() = %q, want %q", got, text)
