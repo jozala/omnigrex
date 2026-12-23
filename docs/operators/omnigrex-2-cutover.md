@@ -4,7 +4,7 @@
 
 Omnigrex 2.0 replaces the legacy code-defined Workflow with Workflows that each repository defines under `.omnigrex/workflows/`.
 There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database, as [decision 0084](../decisions/0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) records.
-Startup refuses a database that holds the legacy migration history, with the error `database holds the legacy coordinator migration history`, and never converts or deletes it.
+Startup refuses a database that holds the migration history of an earlier schema baseline, with an error that starts with `database holds the migration history of an earlier baseline`, and never converts or deletes it.
 Follow this procedure once per legacy installation.
 
 ## Before you start
@@ -71,7 +71,7 @@ The new installation has no record of legacy Workflows.
 Labels, commands, reviews, and pushes on a legacy Issue or Pull Request start nothing, and the legacy labels stay until a person removes them.
 Users now start work by adding the binding label `omnigrex:workflow:<name>`; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
 To continue unfinished legacy work, close its legacy Pull Request without merging it, because the new Work Item never adopts it, then add the binding label to the Issue.
-The new Work Item works on the head of the existing branch `omnigrex/issue-<number>` and opens a new Pull Request from it.
+The new Work Item starts on a new branch `omnigrex/w-<n>` from the default branch, opens a new Pull Request from it, and does not use the legacy branch; to keep commits of the legacy branch, name it in the Issue.
 For further work on a legacy change that was already merged, open a new Issue instead of binding the old one.
 
 ## Roll back

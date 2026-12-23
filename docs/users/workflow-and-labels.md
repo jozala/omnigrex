@@ -43,7 +43,7 @@ See the [CI gate reference](../reference/repository-configuration.md#ci-gate-git
 
 ## Side Pull Requests
 
-A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/issue-<number>/<stage>`, and a comment on the Issue links it.
+A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/w-<n>/<stage>`, and a comment on the Issue links it.
 A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, [Commands and labels](commands.md#write-a-command) says what `/omnigrex` commands on it do, `omnigrex:run` on it resumes nothing, and merging it closes no Issue and does not stop the Work Item.
 When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
 
@@ -63,7 +63,7 @@ To switch to another Workflow, add that Workflow's binding label: Omnigrex remov
 The new Workflow's `started_by` must admit a human binding, unless it is the Workflow that a Dispatcher started the Work Item into, and a Started Work Item keeps its link to its Source Work Item; see [Started Work Items](../reference/repository-configuration.md#started-work-items).
 `omnigrex:run` also starts work again: it resumes an Attempt that was in Human Handoff where it stopped, and restarts a cancelled one with the Stage of `workflow.started`.
 A label, command, review, or push that the Workflow marks with `reactivates`, whatever states it names, starts its own Stage.
-The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/issue-<number>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
+The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/w-<n>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
 If that pull request was merged, nothing starts, and a comment asks for a new Issue.
 While the Turn that the closure stopped is still finishing, nothing starts either, and a comment asks you to try again once it has finished: the binding label stays on the Issue, so remove it and add it again.
 While the Issue is closed, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.

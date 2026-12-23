@@ -15,6 +15,7 @@ Use the same backend, logical namespace, protected images, and selected Compose 
 The Omnigrex 2.0 configurable-coordinator cutover replaces every earlier PostgreSQL migration with one clean schema baseline.
 There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database.
 Startup and migration refuse a database that holds the legacy migration history, without converting or deleting it.
+The same holds for the release that gives Work Items their own identity: its schema is a new clean baseline, so it refuses the database of every earlier release and needs a fresh installation on an empty one.
 The earlier publication-association and execution-platform upgrade preconditions applied only to databases on that legacy history.
 Follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md), and never point this release at a legacy installation's database.
 

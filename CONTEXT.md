@@ -6,8 +6,19 @@ This language separates durable work coordination from the runtime-specific mech
 ## Work
 
 **Work Item**:
-A unit of software-development work supervised by a human and represented by a durable collaboration artifact.
+A unit of software-development work, supervised by a human and owned by Omnigrex, optionally mirrored on a Linked Issue.
+It belongs to exactly one repository, holds its title and description as revisions, each with its author and time, and is referred to as `W-<n>`, such as `W-12`, from one sequence of the installation.
+The number says nothing about Issue numbers, and the sequence may have gaps.
 _Avoid_: Task, ticket
+
+**Linked Issue**:
+The Issue on the Code Host that mirrors a Work Item.
+An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.
+_Avoid_: Source Issue
+
+**Code Host**:
+The service that holds the repositories, their Issues, and their pull requests, such as GitHub.
+_Avoid_: Forge, tracker, Git provider
 
 **Workflow**:
 The complete coordination process associated with one Work Item, following the Workflow Definition that its binding label `omnigrex:workflow:<name>` names.

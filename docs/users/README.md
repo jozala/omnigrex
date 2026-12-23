@@ -19,7 +19,8 @@ If the repository is not ready, ask its owner to follow [Connect a repository](.
 
 ## What you supervise
 
-An Issue represents a **Work Item**.
+Omnigrex keeps a **Work Item** of its own for each Issue you bind to a Workflow, and calls that Issue its **Linked Issue**.
+A Work Item has a reference such as `W-12`, which its branch and its Pull Requests carry; the number is not the Issue's.
 Omnigrex coordinates its **Workflow** through Developer and Reviewer agents and publishes a **Change Proposal** as a Pull Request.
 A Workflow that plans first also runs a Planner agent.
 The agents have separate persistent Agent Sessions and separate GitHub App identities for development and native reviews.
