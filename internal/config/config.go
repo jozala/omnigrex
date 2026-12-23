@@ -94,30 +94,33 @@ type Config struct {
 	RuntimeProfileCompatibilityResultsFile string
 	GitHubAPIURL                           string
 	GitRemoteBaseURL                       string
-	GitHubDeveloperAppID                   int64
-	GitHubReviewerAppID                    int64
-	GitHubDeveloperPrivateKeyFile          string
-	GitHubReviewerPrivateKeyFile           string
-	GitHubWebhookSecretFile                string
-	ProviderCredentialsFile                string
-	OpenAIAuthMode                         string
-	ProviderAuthRoot                       string
-	WebhookLeaseDuration                   time.Duration
-	WebhookPollInterval                    time.Duration
-	AgentTurnPreparationLeaseDuration      time.Duration
-	AgentTurnPreparationHeartbeatInterval  time.Duration
-	AgentTurnPreparationPollInterval       time.Duration
-	AgentTurnPreparationRetryDelay         time.Duration
-	AgentTurnExecutionLeaseDuration        time.Duration
-	AgentTurnExecutionHeartbeatInterval    time.Duration
-	AgentTurnExecutionPollInterval         time.Duration
-	AgentTurnExecutionTurnTimeout          time.Duration
-	AgentTurnExecutionCleanupTimeout       time.Duration
-	WorkflowEffectLeaseDuration            time.Duration
-	WorkflowEffectHeartbeatInterval        time.Duration
-	WorkflowEffectPollInterval             time.Duration
-	WorkflowEffectRetryDelay               time.Duration
-	AgentTurnConcurrencyLimit              int
+	// UIURL is the address at which people open the Omnigrex UI, which what is
+	// mirrored to GitHub links to, or "" for no link (UI-Q43).
+	UIURL                                 string
+	GitHubDeveloperAppID                  int64
+	GitHubReviewerAppID                   int64
+	GitHubDeveloperPrivateKeyFile         string
+	GitHubReviewerPrivateKeyFile          string
+	GitHubWebhookSecretFile               string
+	ProviderCredentialsFile               string
+	OpenAIAuthMode                        string
+	ProviderAuthRoot                      string
+	WebhookLeaseDuration                  time.Duration
+	WebhookPollInterval                   time.Duration
+	AgentTurnPreparationLeaseDuration     time.Duration
+	AgentTurnPreparationHeartbeatInterval time.Duration
+	AgentTurnPreparationPollInterval      time.Duration
+	AgentTurnPreparationRetryDelay        time.Duration
+	AgentTurnExecutionLeaseDuration       time.Duration
+	AgentTurnExecutionHeartbeatInterval   time.Duration
+	AgentTurnExecutionPollInterval        time.Duration
+	AgentTurnExecutionTurnTimeout         time.Duration
+	AgentTurnExecutionCleanupTimeout      time.Duration
+	WorkflowEffectLeaseDuration           time.Duration
+	WorkflowEffectHeartbeatInterval       time.Duration
+	WorkflowEffectPollInterval            time.Duration
+	WorkflowEffectRetryDelay              time.Duration
+	AgentTurnConcurrencyLimit             int
 	// InfrastructureRetryLimit is how many times the coordinator retries a
 	// Turn that failed for an infrastructure cause before it hands the Work
 	// Item to a human (Q11); 0 retries nothing.
@@ -191,6 +194,7 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		RuntimeProfileCompatibilityResultsFile: getenv("OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE"),
 		GitHubAPIURL:                           valueOrDefault(getenv("OMNIGREX_GITHUB_API_URL"), defaultGitHubAPIURL),
 		GitRemoteBaseURL:                       valueOrDefault(getenv("OMNIGREX_GIT_REMOTE_BASE_URL"), defaultGitRemoteBaseURL),
+		UIURL:                                  getenv("OMNIGREX_UI_URL"),
 		GitHubDeveloperPrivateKeyFile:          getenv("OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE"),
 		GitHubReviewerPrivateKeyFile:           getenv("OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE"),
 		GitHubWebhookSecretFile:                getenv("OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE"),
@@ -336,6 +340,14 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 	githubAPIURL, err := url.Parse(config.GitHubAPIURL)
 	if err != nil || githubAPIURL.Scheme != "https" || githubAPIURL.Host == "" || githubAPIURL.RawQuery != "" || githubAPIURL.Fragment != "" {
 		problems = append(problems, fmt.Errorf("OMNIGREX_GITHUB_API_URL must be an HTTPS URL without query or fragment"))
+	}
+	if config.UIURL != "" {
+		// Mirrored comments hold the address in a Markdown link.
+		uiURL, err := url.Parse(config.UIURL)
+		if err != nil || (uiURL.Scheme != "http" && uiURL.Scheme != "https") || uiURL.Host == "" || uiURL.User != nil ||
+			strings.ContainsAny(config.UIURL, "?#()<>[] ") {
+			problems = append(problems, fmt.Errorf("OMNIGREX_UI_URL must be an HTTP or HTTPS URL without credentials, query, or fragment"))
+		}
 	}
 	gitRemoteBaseURL, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
 	if err != nil {

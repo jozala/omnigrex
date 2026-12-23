@@ -99,6 +99,9 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if got.GitRemoteBaseURL != "https://github.com" {
 		t.Errorf("GitRemoteBaseURL = %q, want %q", got.GitRemoteBaseURL, "https://github.com")
 	}
+	if got.UIURL != "" {
+		t.Errorf("UIURL = %q, want none", got.UIURL)
+	}
 	if got.GitHubDeveloperAppID != 101 || got.GitHubReviewerAppID != 202 {
 		t.Errorf("GitHub App IDs = (%d, %d), want (101, 202)", got.GitHubDeveloperAppID, got.GitHubReviewerAppID)
 	}
@@ -152,6 +155,7 @@ func TestLoadUsesEnvironment(t *testing.T) {
 		"OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE": "/results/runtime-profile-compatibility.json",
 		"OMNIGREX_GITHUB_API_URL":                             "https://github.example/api/v3",
 		"OMNIGREX_GIT_REMOTE_BASE_URL":                        "https://github.example/source",
+		"OMNIGREX_UI_URL":                                     "http://omnigrex.example:8443/ui",
 		"OMNIGREX_GITHUB_DEVELOPER_APP_ID":                    "303",
 		"OMNIGREX_GITHUB_REVIEWER_APP_ID":                     "404",
 		"OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE":          "/secrets/custom-developer.pem",
@@ -216,6 +220,9 @@ func TestLoadUsesEnvironment(t *testing.T) {
 	if got.GitHubAPIURL != values["OMNIGREX_GITHUB_API_URL"] || got.GitHubDeveloperAppID != 303 || got.GitHubReviewerAppID != 404 {
 		t.Errorf("GitHub API/App config = (%q, %d, %d)", got.GitHubAPIURL, got.GitHubDeveloperAppID, got.GitHubReviewerAppID)
 	}
+	if got.UIURL != values["OMNIGREX_UI_URL"] {
+		t.Errorf("UIURL = %q, want %q", got.UIURL, values["OMNIGREX_UI_URL"])
+	}
 	if got.GitRemoteBaseURL != values["OMNIGREX_GIT_REMOTE_BASE_URL"] {
 		t.Errorf("GitRemoteBaseURL = %q, want %q", got.GitRemoteBaseURL, values["OMNIGREX_GIT_REMOTE_BASE_URL"])
 	}
@@ -277,6 +284,11 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "compatibility results file", key: "OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE", value: "relative.json"},
 		{name: "GitHub API URL", key: "OMNIGREX_GITHUB_API_URL", value: "://invalid"},
 		{name: "insecure GitHub API URL", key: "OMNIGREX_GITHUB_API_URL", value: "http://github.example"},
+		{name: "UI address without a scheme", key: "OMNIGREX_UI_URL", value: "omnigrex.example"},
+		{name: "UI address of another scheme", key: "OMNIGREX_UI_URL", value: "ftp://omnigrex.example"},
+		{name: "credentialed UI address", key: "OMNIGREX_UI_URL", value: "https://credential-sentinel@omnigrex.example"},
+		{name: "UI address with a query", key: "OMNIGREX_UI_URL", value: "https://omnigrex.example/?credential-sentinel"},
+		{name: "UI address that ends a Markdown link", key: "OMNIGREX_UI_URL", value: "https://omnigrex.example/a)b"},
 		{name: "insecure Git remote base URL", key: "OMNIGREX_GIT_REMOTE_BASE_URL", value: "http://github.example"},
 		{name: "credentialed Git remote base URL", key: "OMNIGREX_GIT_REMOTE_BASE_URL", value: "https://credential-sentinel@github.example"},
 		{name: "unclean Git remote base path", key: "OMNIGREX_GIT_REMOTE_BASE_URL", value: "https://github.example/source/../repos"},
