@@ -401,28 +401,39 @@ var unknownPerson = repository.Person{Kind: repository.PersonGitHubUser, Name: "
 
 // catchUp records the comments of the subject of workItem, and texts, its
 // title and description now if it is open, as far as the conversation and the
-// revisions do not hold them. Nothing tells who edited the texts, until the
-// edit's own event does (EditTexts). A comment recorded here is not marked as
-// backfilled: its own event, when it still comes, may give a command.
+// revisions do not hold them, and a comment that the binding read and that is
+// gone by now as deleted. Nothing here tells who edited the texts. The edit's
+// own event does (EditTexts), unless it came before the Work Item existed, or
+// something else changed the subject after the edit: then the author stays
+// unknown, which is accepted (UI-Q42). A comment recorded here is not marked
+// as backfilled: its own event, when it still comes, may give a command.
 func (coordinator *Coordinator) catchUp(ctx context.Context, reads integration.Reads, workItem integration.WorkItemReference, open bool, texts repository.TextRevision) error {
 	comments, err := reads.Comments(ctx)
 	if err != nil {
 		return err
 	}
+	read := map[int64]bool{}
 	for _, comment := range comments {
+		read[comment.Entry.CommentID] = true
 		comment.WorkItem = workItem
 		if _, _, err := coordinator.Ingest(ctx, comment); err != nil {
 			return err
 		}
 	}
-	if !open {
-		return nil
-	}
-	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem.ID)
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem.ID)
 	if err != nil {
-		return fmt.Errorf("read Work Item %s: %w", workItem.ID, err)
+		return err
 	}
-	if latest := item.Texts[len(item.Texts)-1]; latest.Title == texts.Title && latest.Description == texts.Description {
+	for _, entry := range entries {
+		if !entry.Backfilled || entry.Deleted || read[entry.CommentID] {
+			continue
+		}
+		entry.Deleted, entry.Text = true, ""
+		if _, err := coordinator.config.Repositories.Conversation.Record(ctx, workItem.ID, entry); err != nil {
+			return err
+		}
+	}
+	if !open {
 		return nil
 	}
 	texts.Author, texts.At = unknownPerson, texts.Updated

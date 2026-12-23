@@ -186,15 +186,21 @@ func workItemInput(item repository.WorkItem, conversation []said) string {
 	return text.String()
 }
 
-// describedBy is the revision that wrote the current description: the latest
-// one that changed more than the title. One that changed neither restored the
-// description after an edit that no revision holds (Coordinator.EditTexts).
+// describedBy is the revision that wrote the current description: the first
+// one since which it is the same, whatever happened to the title. One by
+// unknownPerson gives way to the next one that names somebody.
 func describedBy(texts []repository.TextRevision) repository.TextRevision {
-	index := len(texts) - 1
-	for index > 0 && texts[index-1].Description == texts[index].Description && texts[index-1].Title != texts[index].Title {
-		index--
+	latest := texts[len(texts)-1]
+	wrote := latest
+	for _, revision := range slices.Backward(texts) {
+		if revision.Description != latest.Description {
+			break
+		}
+		if revision.Author != unknownPerson || wrote.Author == unknownPerson {
+			wrote = revision
+		}
 	}
-	return texts[index]
+	return wrote
 }
 
 // resumeContext renders what humans wrote since the Human Handoff at since,

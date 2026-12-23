@@ -62,7 +62,7 @@ func (coordinator *Coordinator) Record(ctx context.Context, workItem string, ent
 // description of an edit as a revision (UI-Q5). The last write wins: an edit
 // that is older than the latest revision appends nothing. A newer edit that
 // leaves both texts as they are recorded undid one that was not delivered
-// yet, so it appends them again, by its author and with its time.
+// yet, so it appends them again with its time, which that one is older than.
 func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integration.WorkItemReference, texts repository.TextRevision) error {
 	reference, _, found, err := coordinator.find(ctx, workItem)
 	if err != nil || !found {
@@ -96,9 +96,10 @@ func (coordinator *Coordinator) appendTexts(ctx context.Context, id string, text
 }
 
 // restates reports whether texts say nothing that latest does not: the same
-// title and description, as of the same time, by the same author.
+// title and description, as of the same time, by the same author or an unknown
+// one. All of Omnigrex's Apps are one author.
 func restates(latest, texts repository.TextRevision) bool {
-	sameAuthor := texts.Author == latest.Author || texts.Author.Kind == repository.PersonOmnigrex && latest.Author.Kind == repository.PersonOmnigrex
+	sameAuthor := texts.Author == latest.Author || texts.Author == unknownPerson || texts.Author.Kind == repository.PersonOmnigrex && latest.Author.Kind == repository.PersonOmnigrex
 	return texts.Title == latest.Title && texts.Description == latest.Description &&
 		!texts.Updated.After(latest.Updated) && (sameAuthor || !texts.Updated.Equal(latest.Updated))
 }

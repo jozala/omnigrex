@@ -209,6 +209,8 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	}
 	// The comments are read last, so that the least can change before the
 	// Work Item exists and takes the comment events itself.
+	// The one webhook Processor handles the events of what changes from here on
+	// after this one, so they find the Work Item, and nothing is read again.
 	comments, err := reads.Comments(ctx)
 	if err != nil {
 		return err

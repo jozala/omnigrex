@@ -6,6 +6,7 @@ package configurabletarget_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -64,48 +65,241 @@ func TestAStartedWorkItemMissesNothingOfItsBinding(t *testing.T) {
 		edited  = "Write the greeting file in Polish."
 		polish  = "/omnigrex polish\nMake it shine."
 	)
+	run := startSlice(t, nil, func(run *startedRun, ctx context.Context) error {
+		run.Comment(run.bob, run.started, comment)
+		run.EditIssueBody(run.bob, run.started, edited)
+		if err := run.StepOthers(ctx); err != nil {
+			return err
+		}
+		run.Comment(run.bob, run.started, polish)
+		return nil
+	})
+
+	entries := run.conversation()
+	for _, text := range []string{comment, polish} {
+		if count := countEntries(entries, text); count != 1 {
+			t.Errorf("entries of %q = %d, want one: %+v", text, count, entries)
+		}
+	}
+	descriptions := run.descriptions()
+	if last := descriptions[len(descriptions)-1]; last.Text != edited || last.Author.Kind != configurabletarget.PersonGitHubUser {
+		t.Errorf("the current description = %+v, want %q by a human", last, edited)
+	}
+	if stages := admittedStages(run.Run); !slices.Contains(stages, "polish") {
+		t.Errorf("admitted Stages = %q, want polish, which the command asked for after the binding", stages)
+	}
+}
+
+// startedRun is a Run whose Dispatcher started the slice of the Issue started.
+type startedRun struct {
+	*scenario.Run
+	t            *testing.T
+	bob          fakegithub.User
+	started      int
+	repositories repository.Repositories
+}
+
+// startSlice has a Dispatcher Turn start the slice of polishedSlice: before
+// runs, if any, just before the binding reads the comments of the slice's
+// Issue, and during once it read the whole Issue and before the Work Item is
+// stored.
+func startSlice(t *testing.T, before func(run *startedRun), during func(run *startedRun, ctx context.Context) error) *startedRun {
+	t.Helper()
 	repositories := repositorymemory.New()
 	files := s2Files()
 	files[".omnigrex/workflows/slice.yaml"] = polishedSlice
 	items := &beforeCreate{WorkItems: repositories.WorkItems, nth: 2}
 	repositories.WorkItems = items
 	var intake *configurabletarget.Intake
-	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), files)
-	bob := run.User("bob", fakegithub.Write)
-	started := source + 1
+	m7, maintainer, source := m7Run(t, observingMemory(repositories, &intake), files)
+	run := &startedRun{Run: m7, t: t, bob: m7.User("bob", fakegithub.Write), started: source + 1, repositories: repositories}
+	if before != nil {
+		run.GitHub().BeforeCall(http.MethodGet, fmt.Sprintf("%s/%d/comments", issuesPath, run.started), func() { before(run) })
+	}
 	items.run = func(ctx context.Context) error {
-		run.Comment(bob, started, comment)
-		run.EditIssueBody(bob, started, edited)
-		if err := run.StepOthers(ctx); err != nil {
-			return err
+		if during == nil {
+			return nil
 		}
-		run.Comment(bob, started, polish)
-		return nil
+		return during(run, ctx)
 	}
 	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
 	run.Script(baseline.Developer, scriptedagent.Finish("idle", "Implemented the slice."))
 	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Polished the slice."))
-	startMilestone(t, run, maintainer, source)
+	startMilestone(t, m7, maintainer, source)
+	return run
+}
 
-	entries, err := configurabletarget.Conversation(t.Context(), repositories, "W-2")
+func (run *startedRun) conversation() []configurabletarget.ConversationEntry {
+	run.t.Helper()
+	entries, err := configurabletarget.Conversation(run.t.Context(), run.repositories, "W-2")
+	if err != nil {
+		run.t.Fatal(err)
+	}
+	return entries
+}
+
+func (run *startedRun) descriptions() []configurabletarget.Revision {
+	run.t.Helper()
+	stored, err := configurabletarget.NativeWorkItems(run.t.Context(), run.repositories)
+	if err != nil {
+		run.t.Fatal(err)
+	}
+	return stored[1].Descriptions
+}
+
+// polishPrompt is the prompt of the Turn that the command polish starts now.
+func (run *startedRun) polishPrompt() string {
+	run.t.Helper()
+	run.Comment(run.bob, run.started, "/omnigrex polish\nMake it shine.")
+	run.Step()
+	settle(run.Run)
+	return onlyPrompt(run.t, profilePrompts(run.Run, baseline.Developer), 1, "Developer")
+}
+
+// started-item-renamed-while-bound (UI-Q5): bob only renames the Issue while
+// Omnigrex binds it, and the event comes before or after the Work Item exists.
+// The description stays Omnigrex's.
+func TestAStartedWorkItemRenamedWhileBoundKeepsItsAuthor(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]bool{"event before": true, "event after": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := startSlice(t, nil, func(run *startedRun, ctx context.Context) error {
+				if err := run.GitHub().EditIssueTitle(run.bob, run.started, "Say hello"); err != nil || !before {
+					return err
+				}
+				return run.StepOthers(ctx)
+			})
+			prompt := run.polishPrompt()
+			wantInOrder(t, "the prompt", prompt, `"Say hello", opened by omnigrex-developer[bot] (Omnigrex)`)
+			wantAbsent(t, "the prompt", prompt, "wrote this description")
+		})
+	}
+}
+
+// Reading the Issue again after the binding adds no revision when nobody
+// changed it (UI-Q5).
+func TestAnUntouchedStartedWorkItemHasOneRevision(t *testing.T) {
+	t.Parallel()
+	run := startSlice(t, nil, nil)
+	id, err := run.repositories.WorkItems.Numbered(t.Context(), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{comment, polish} {
-		if count := countEntries(entries, text); count != 1 {
-			t.Errorf("entries of %q = %d, want one: %+v", text, count, entries)
+	if item, err := run.repositories.WorkItems.Get(t.Context(), id); err != nil || len(item.Texts) != 1 {
+		t.Errorf("revisions = %+v, %v, want the one of the binding", item.Texts, err)
+	}
+}
+
+// started-item-edited-while-bound (UI-Q5): bob replaces the description while
+// Omnigrex binds the Issue. His event comes after and tells that it was him.
+func TestAnEditWhileAStartedWorkItemIsBoundGetsItsAuthor(t *testing.T) {
+	t.Parallel()
+	run := startSlice(t, nil, func(run *startedRun, _ context.Context) error {
+		run.EditIssueBody(run.bob, run.started, "Bob's text.")
+		return nil
+	})
+	wantInOrder(t, "the prompt", run.polishPrompt(), `with the description "Bob's text."`, "bob (human), not the Work Item's opener, last wrote this description")
+}
+
+// started-item-comment-deleted-while-bound (UI-Q6, Q16): the binding of a
+// Started Work Item reads bob's comments, and he deletes one before the Work
+// Item exists, whose event concerns no Work Item. Its text is gone, and the
+// other comment stays.
+func TestACommentDeletedWhileAStartedWorkItemIsBoundIsGone(t *testing.T) {
+	t.Parallel()
+	const kept, withdrawn = "Mention the licence.", "The password is hunter2."
+	run := startSlice(t, func(run *startedRun) {
+		run.Comment(run.bob, run.started, kept)
+		run.Comment(run.bob, run.started, withdrawn)
+	}, func(run *startedRun, ctx context.Context) error {
+		comments, err := sliceComments(ctx, run)
+		if err != nil {
+			return err
+		}
+		if err := run.GitHub().DeleteComment(run.bob, comments[withdrawn]); err != nil {
+			return err
+		}
+		return run.StepOthers(ctx)
+	})
+	var read []string
+	deleted := 0
+	for _, entry := range run.conversation() {
+		if entry.CommentID != 0 {
+			read = append(read, entry.Text)
+		}
+		if entry.Deleted {
+			deleted++
 		}
 	}
-	stored, err := configurabletarget.NativeWorkItems(t.Context(), repositories)
-	if err != nil {
-		t.Fatal(err)
+	if !slices.Equal(read, []string{kept, ""}) || deleted != 1 {
+		t.Errorf("the comments of the conversation = %q with %d deleted, want %q and a deleted one", read, deleted, kept)
 	}
-	descriptions := stored[1].Descriptions
-	if last := descriptions[len(descriptions)-1]; last.Text != edited || last.Author.Kind != configurabletarget.PersonGitHubUser {
-		t.Errorf("the current description = %+v, want %q by a human", last, edited)
+	wantAbsent(t, "the next prompt", run.polishPrompt(), withdrawn)
+}
+
+// sliceComments are the IDs of the comments on the slice's Issue
+// by their text.
+func sliceComments(ctx context.Context, run *startedRun) (map[string]int64, error) {
+	client, token := developerClient(run.t, run.Run)
+	comments, err := client.ListIssueComments(ctx, token, scenario.Owner, scenario.Repository, run.started)
+	ids := map[string]int64{}
+	for _, comment := range comments {
+		ids[comment.Body] = comment.ID
 	}
-	if stages := admittedStages(run); !slices.Contains(stages, "polish") {
-		t.Errorf("admitted Stages = %q, want polish, which the command asked for after the binding", stages)
+	return ids, err
+}
+
+// started-item-text-restored-while-bound (UI-Q5): bob replaces the
+// description while Omnigrex binds the Issue, and alice restores it. The
+// event of bob's edit comes again long after: the restored text stays.
+func TestATextRestoredWhileAStartedWorkItemIsBoundStaysCurrent(t *testing.T) {
+	t.Parallel()
+	original := ""
+	run := startSlice(t, nil, func(run *startedRun, ctx context.Context) error {
+		client, token := developerClient(run.t, run.Run)
+		issue, err := client.GetIssue(ctx, token, scenario.Owner, scenario.Repository, run.started)
+		if err != nil {
+			return err
+		}
+		original = issue.Body
+		run.AdvanceClock(time.Second)
+		run.EditIssueBody(run.bob, run.started, "Bob's text.")
+		run.AdvanceClock(time.Second)
+		run.EditIssueBody(run.bob, run.started, original)
+		return run.StepOthers(ctx)
+	})
+	deliveries := run.GitHub().Deliveries()
+	late := slices.IndexFunc(deliveries, func(delivery fakegithub.Delivery) bool {
+		return delivery.Event == "issues" && delivery.Action == "edited" && strings.Contains(string(delivery.Payload), "Bob's text.")
+	})
+	if late < 0 {
+		t.Fatal("the fake emitted no event of bob's edit")
+	}
+	again := deliveries[late]
+	again.ID = "d0000000-0000-4000-8000-00000000ffff"
+	if status := run.Deliver(again); status != http.StatusAccepted {
+		t.Fatalf("the delivery of bob's edit was answered with %d", status)
+	}
+	run.Step()
+	descriptions := run.descriptions()
+	if last := descriptions[len(descriptions)-1]; last.Text == "Bob's text." || !strings.Contains(original, last.Text) {
+		t.Errorf("the current description = %+v, want the restored one", last)
+	}
+}
+
+// started-item-backfilled-command (UI-Q16): bob writes a command on the Issue
+// of a Started Work Item before Omnigrex bound it, and its event comes after.
+// The command starts nothing.
+func TestACommandFromBeforeTheBindingOfAStartedWorkItemDoesNothing(t *testing.T) {
+	t.Parallel()
+	const polish = "/omnigrex polish\nMake it shine."
+	run := startSlice(t, func(run *startedRun) { run.Comment(run.bob, run.started, polish) }, nil)
+	if count := countEntries(run.conversation(), polish); count != 1 {
+		t.Errorf("entries of the command = %d, want one", count)
+	}
+	if stages := admittedStages(run.Run); slices.Contains(stages, "polish") {
+		t.Errorf("admitted Stages = %q, want no polish", stages)
 	}
 }
 
@@ -300,13 +494,14 @@ func TestARenamedWorkItemKeepsTheAuthorOfItsDescription(t *testing.T) {
 		run.look()
 		run.bind(run.GitHub(), number, bindingLabelX)
 		settle(run.Run)
+		run.AdvanceClock(time.Hour)
 		run.must(run.GitHub().EditIssueTitle(run.bob, number, "Add a Polish greeting"))
 		run.Step()
 		run.look(scriptedagent.Read(getWorkItem, nil))
 		run.again(number, againLabel)
 
 		wantToolShows(t, getWorkItem, run.succeeded(baseline.Developer, getWorkItem, 0), []string{"Add a Polish greeting"}, []string{"bob"})
-		wantToolShows(t, getWorkItem, run.succeeded(baseline.Developer, getWorkItem, 0), []string{baseline.Maintainer}, nil)
+		wantToolShows(t, getWorkItem, run.succeeded(baseline.Developer, getWorkItem, 0), []string{baseline.Maintainer, `"written_at":"2026-01-05T09:00:00Z"`}, nil)
 		if prompt := profilePrompts(run.Run, baseline.Developer)[1]; changeNotice.MatchString(prompt) {
 			t.Errorf("the prompt says that the description changed after an edit of the title alone:\n%s", prompt)
 		}
@@ -424,7 +619,7 @@ stages:
 		run.again(number, legacyStartLabel)
 
 		shown := run.succeeded(baseline.Developer, listConversation, 0)
-		wantToolShows(t, listConversation, shown, []string{"Summary with", "Rotate it.", "Detail with"}, []string{scenario.ProviderAPIKey})
+		wantToolShows(t, listConversation, shown, []string{"Summary with", "Rotate it.", "Attempt 1, BLOCKED: Stage report declared blocked: Detail with "}, []string{scenario.ProviderAPIKey})
 	})
 }
 
@@ -485,8 +680,12 @@ func TestTheNewestCommentOverTheBoundIsCut(t *testing.T) {
 		prompt := onlyPrompt(t, profilePrompts(run.Run, baseline.Developer), 0, "Developer")
 		wantInOrder(t, "the conversation", prompt, "LONG-START", "Started the Workflow x.")
 		wantAbsent(t, "the conversation", prompt, "LONG-END", "An older one.")
-		wantAtMost(t, "the conversation", prompt, filler, 16000)
-		wantTruncation(t, "the conversation", prompt, listConversation)
+		// The entry of the binding takes its text's 23 characters of the bound,
+		// and LONG-START and its space 11 of the comment's.
+		if got := strings.Count(prompt, filler); got != 16000-23-11 {
+			t.Errorf("the prompt holds %d characters of the comment's middle, want %d", got, 16000-23-11)
+		}
+		wantInOrder(t, "the note of the cut", prompt, "was truncated to its first 15977 characters; read it whole with list_conversation.")
 	})
 }
 
@@ -603,4 +802,41 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// a-rename-before-the-retry (UI-Q5): Omnigrex writes a plan into the
+// description, GitHub loses the response, and bob renames the Issue before
+// Omnigrex tries again. The next prompt says that Omnigrex wrote the plan.
+func TestARenameBeforeTheRetryKeepsThePlanOmnigrexs(t *testing.T) {
+	t.Parallel()
+	files := workflowFile(describingWorkflow + `  look:
+    profile: developer
+    instructions: Look.
+    inputs: [work_item]
+    triggers:
+      - github_label: work:again
+    outcomes:
+      done:
+        kind: done
+`)
+	files[".omnigrex/team/planner.md"] = plannerProfile
+	conversationScenario(t, "a-rename-before-the-retry", files, func(t *testing.T, run *conversationRun) {
+		number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
+		lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPatch, Path: issuePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", "Planned it.", "# Plan\n\nWrite the greeting."))
+		run.must(run.GitHub().AddLabel(run.bob, number, bindingLabelX))
+		run.Step()
+		run.GitHub().BeforeCall(http.MethodGet, issuePath, func() { run.must(run.GitHub().EditIssueTitle(run.bob, number, "Say hello")) })
+		settle(run.Run)
+		run.Script(baseline.Developer, scriptedagent.Finish("done", "Looked."))
+		run.AddLabel(run.bob, number, againLabel)
+		run.Step()
+		settle(run.Run)
+
+		if lost() != 1 {
+			t.Fatalf("lost responses = %d, want one", lost())
+		}
+		wantInOrder(t, "the prompt", onlyPrompt(t, profilePrompts(run.Run, baseline.Developer), 0, "Developer"),
+			`"Say hello"`, "Omnigrex, not necessarily the Work Item's opener, last wrote this description")
+	})
 }

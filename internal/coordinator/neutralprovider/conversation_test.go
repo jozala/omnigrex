@@ -123,8 +123,8 @@ func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 }
 
 // An edit that restores the current text, and that is delivered before the
-// edit it undid, keeps that one from becoming current, and the description is
-// by who restored it (UI-Q5). Its redelivery adds nothing.
+// edit it undid, keeps that one from becoming current (UI-Q5). Its redelivery
+// adds nothing.
 func TestAnEditThatRestoresTheTextStaysCurrent(t *testing.T) {
 	core, repositories, id := bound(t)
 	carol := repository.Person{Kind: repository.PersonGitHubUser, Name: "carol", ExternalID: "6"}
@@ -200,5 +200,27 @@ func TestALateClosingReopensInNobodysName(t *testing.T) {
 	}
 	if item, err := repositories.WorkItems.Get(t.Context(), id); err != nil || item.Closed {
 		t.Errorf("the Work Item is closed: %t, %v, want it reopened", item.Closed, err)
+	}
+}
+
+// What Omnigrex wrote is recorded once, although the event of the edit names
+// one of its Apps, and an equal text of the same time by somebody else tells
+// who wrote it (UI-Q5).
+func TestAnEditIsRecordedOncePerAuthor(t *testing.T) {
+	core, repositories, id := bound(t)
+	edit := func(author repository.Person) repository.TextRevision {
+		return repository.TextRevision{Title: "Greet", Description: "The plan.", Author: author, At: start.Add(time.Minute), Updated: start.Add(time.Minute)}
+	}
+	app := repository.Person{Kind: repository.PersonOmnigrex, Name: "fake-app", ExternalID: "9"}
+	for _, step := range []struct {
+		author repository.Person
+		want   int
+	}{{repository.OmnigrexPerson, 2}, {app, 2}, {visitor, 3}, {visitor, 3}} {
+		if err := core.EditTexts(t.Context(), subject, edit(step.author)); err != nil {
+			t.Fatal(err)
+		}
+		if item, err := repositories.WorkItems.Get(t.Context(), id); err != nil || len(item.Texts) != step.want {
+			t.Errorf("revisions after the edit by %s = %d, %v, want %d", step.author.Name, len(item.Texts), err, step.want)
+		}
 	}
 }
