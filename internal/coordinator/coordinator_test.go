@@ -469,6 +469,10 @@ func (credentials appCredentials) ReviewerCredential(ctx context.Context, _ mcpg
 	return credentials.token(ctx, scenario.ReviewerApp)
 }
 
+func (appCredentials) ReviewerLogin(context.Context) (string, error) {
+	return scenario.ReviewerApp + "[bot]", nil
+}
+
 type fakeTurns struct {
 	mutex    sync.Mutex
 	requests []turnexecution.TurnRequest

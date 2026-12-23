@@ -321,6 +321,9 @@ func (api *GitHub) SubmitReview(_ context.Context, credential, _, _ string, numb
 }
 
 // Credentials returns fixed Role credentials or an injected error.
+// ReviewerLogin is the bot login of the Reviewer App.
+const ReviewerLogin = "reviewer-app[bot]"
+
 type Credentials struct {
 	Developer, Reviewer           string
 	DeveloperCalls, ReviewerCalls int
@@ -341,6 +344,12 @@ func (credentials *Credentials) ReviewerCredential(context.Context, mcpgithub.Re
 		return "", credentials.Err
 	}
 	return credentials.Reviewer, nil
+}
+
+// ReviewerLogin returns ReviewerLogin, the login of the Reviewer App in the
+// fixtures.
+func (credentials *Credentials) ReviewerLogin(context.Context) (string, error) {
+	return ReviewerLogin, credentials.Err
 }
 
 // Publisher records branch publications and returns queued results.

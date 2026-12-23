@@ -21,9 +21,11 @@ The trigger `review: approved | changes_requested` replaces `github_pull_request
 
 The evidence of a review outcome is the latest Review of the declaring activation on the associated Change Proposal, which must have the verdict on the head that Omnigrex reads then; the review watermark is gone.
 `submit_review` records the Review before it reports success, and recovery records it before it settles a call whose response was lost.
+Recovery accepts only a review of the Reviewer App with the exact marker, text, and commit, and takes the verdict from the call when the review was dismissed since, by a person or by branch protection after a push.
 Every other review on the pull request is recorded when its submission is delivered, whatever its author or state; a review without a verdict is recorded as `commented` and starts nothing, and so does a verdict of a bot or of a person whose repository role is too low.
 Its text and inline comments are those that GitHub returns at that moment, and its verdict and commit those of the event, so a dismissal that comes first loses neither.
 An edit on GitHub changes the text of the Review and marks it edited, and nothing else; a dismissal changes nothing.
+An inline comment is recorded on the lines and sides of the commit that its review judged, also when a push moved or outdated it since; a range may start on the other side of the diff.
 GitHub sends no subscribed event for an edited or deleted inline comment, so a Review keeps its inline comments as they were recorded, and `list_review_threads` shows the threads as they are (accepted, UI-Q42).
 An edit whose event overtakes the one of the submission is ignored, because the submission reads the current text.
 A Review that a person gives in Omnigrex judges the Change Proposal's head at that moment, so the operation fails and records nothing while GitHub cannot tell the head, and the person submits it again.

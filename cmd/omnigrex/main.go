@@ -272,13 +272,10 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure Participant workspaces: %w", err)
 	}
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub:    githubServices.api,
-		Snapshots: workspaces,
-		Installer: backend.Snapshots,
-		Credentials: roleRepositoryCredentials{
-			developer: developerRepositoryCredentials,
-			reviewer:  reviewerRepositoryCredentials,
-		},
+		GitHub:           githubServices.api,
+		Snapshots:        workspaces,
+		Installer:        backend.Snapshots,
+		Credentials:      githubServices.roleCredentials(developerRepositoryCredentials, reviewerRepositoryCredentials),
 		Publisher:        workspaces,
 		Publications:     workspaces,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
@@ -605,6 +602,8 @@ func combinedReadiness(timeout time.Duration, checks ...func(context.Context) er
 type roleRepositoryCredentials struct {
 	developer *githubapi.RepositoryInstallationCredentialProvider
 	reviewer  *githubapi.RepositoryInstallationCredentialProvider
+	// reviewerLogin resolves the Reviewer App's bot login.
+	reviewerLogin func(context.Context) (string, error)
 }
 
 func (credentials roleRepositoryCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
@@ -613,6 +612,10 @@ func (credentials roleRepositoryCredentials) DeveloperCredential(ctx context.Con
 
 func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
 	return credentials.reviewer.RepositoryCredential(ctx, repository.Owner, repository.Name)
+}
+
+func (credentials roleRepositoryCredentials) ReviewerLogin(ctx context.Context) (string, error) {
+	return credentials.reviewerLogin(ctx)
 }
 
 type configuredGitHub struct {
@@ -706,6 +709,12 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 		developer: &appLogin{api: api, signer: developerSigner}, reviewer: &appLogin{api: api, signer: reviewerSigner},
 		inbox: inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
 	}, nil
+}
+
+// roleCredentials are the credentials of the GitHub tools with the login of
+// the App that submits the reviews.
+func (github *configuredGitHub) roleCredentials(developer, reviewer *githubapi.RepositoryInstallationCredentialProvider) roleRepositoryCredentials {
+	return roleRepositoryCredentials{developer: developer, reviewer: reviewer, reviewerLogin: github.reviewer.resolve}
 }
 
 // withAppLogins returns config with the bot logins of the Omnigrex Apps

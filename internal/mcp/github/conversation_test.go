@@ -141,11 +141,10 @@ func TestRecoveryRecordsTheReviewBeforeItSettlesTheCall(t *testing.T) {
 	line, review := 12, int64(801)
 	reconciliation := mcptest.ReconciliationContext()
 	reconciliation.Role = role.Reviewer
-	reconciliation.ReviewerActorID = 91
 	reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{
 		Reviews: []githubapi.Review{{
 			ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + signature + "\n\n" + marker,
-			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"}, HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
+			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: mcptest.ReviewerLogin}, HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 		}},
 		Threads: []githubapi.ReviewThread{{ID: "PRRT_1", Path: "review.go", Comments: []githubapi.ReviewComment{{
 			ID: 9001, NodeID: "PRRC_9001", PullRequestReviewID: &review, Body: "Added\n\n" + signature, Path: "review.go", Line: &line, Side: "RIGHT",

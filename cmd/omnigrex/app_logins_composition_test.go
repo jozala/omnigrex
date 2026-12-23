@@ -140,6 +140,9 @@ func TestTheCoordinatorTakesEachAppsOwnLogin(t *testing.T) {
 	if login, err := composed.DeveloperLogin(ctx); err != nil || login != "acme-developer[bot]" {
 		t.Errorf("DeveloperLogin() = %q, %v, want the Developer App's bot login", login, err)
 	}
+	if login, err := services.roleCredentials(nil, nil).ReviewerLogin(ctx); err != nil || login != "acme-reviewer[bot]" {
+		t.Errorf("ReviewerLogin() = %q, %v, want the Reviewer App's bot login", login, err)
+	}
 	logins, err := composed.Apps(ctx)
 	if err != nil || !slices.Equal(slices.Sorted(slices.Values(logins)), []string{"acme-developer[bot]", "acme-reviewer[bot]"}) {
 		t.Errorf("Apps() = %q, %v, want the bot logins of both Apps", logins, err)

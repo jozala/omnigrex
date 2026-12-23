@@ -25,14 +25,13 @@ const (
 // recovery binding reads. OwnerID is the opaque owner correlation that
 // operation markers carry.
 type RecoveredTurn struct {
-	OwnerID         string
-	Role            role.ID
-	Repository      mcpgithub.RepositoryScope
-	WorkItem        string
-	Issue           mcpgithub.IssueScope
-	ChangeProposal  *RecoveredChangeProposal
-	ReviewerActorID int64
-	Turn            RecoveredTurnPin
+	OwnerID        string
+	Role           role.ID
+	Repository     mcpgithub.RepositoryScope
+	WorkItem       string
+	Issue          mcpgithub.IssueScope
+	ChangeProposal *RecoveredChangeProposal
+	Turn           RecoveredTurnPin
 }
 
 // RecoveredChangeProposal is the current Change Proposal of a recovered Turn.
@@ -124,7 +123,7 @@ func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub
 func (reconciler *Reconciler) Reconcile(ctx context.Context, turn RecoveredTurn, record mcpgithub.PublicationRecord) (mcp.MutationReconciliation, error) {
 	recovered := mcpgithub.Recovery{
 		WorkflowID: turn.OwnerID, Role: turn.Role, Repository: turn.Repository, WorkItem: turn.WorkItem, Issue: turn.Issue,
-		TurnChangeProposalID: turn.Turn.ChangeProposalID, ExpectedHeadSHA: turn.Turn.ExpectedHeadSHA, ReviewerActorID: turn.ReviewerActorID,
+		TurnChangeProposalID: turn.Turn.ChangeProposalID, ExpectedHeadSHA: turn.Turn.ExpectedHeadSHA,
 	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		recovered.ChangeProposal = &mcpgithub.RecoveredChangeProposal{

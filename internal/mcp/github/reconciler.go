@@ -286,6 +286,10 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, ports mcp.TurnP
 	if err != nil {
 		return mcp.MutationReconciliation{}, err
 	}
+	reviewer, err := reconciler.credentials.ReviewerLogin(ctx)
+	if err != nil {
+		return mcp.MutationReconciliation{}, dependencyError("resolve the Reviewer App")
+	}
 	reviews, err := reconciler.github.ListPullRequestReviews(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, int(reconciliation.ChangeProposal.PullRequestNumber))
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list Pull Request reviews")
@@ -300,11 +304,14 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, ports mcp.TurnP
 			conflict = true
 			continue
 		}
-		if review.CommitID != mutation.ExpectedSHA || review.State != expectedState || review.User.ID <= 0 ||
-			reconciliation.ReviewerActorID != 0 && review.User.ID != reconciliation.ReviewerActorID {
+		// GitHub no longer tells the verdict of a dismissed review, which the
+		// reservation does (UI-Q53).
+		if review.CommitID != mutation.ExpectedSHA || review.State != expectedState && review.State != "DISMISSED" ||
+			review.User.ID <= 0 || !strings.EqualFold(review.User.Login, reviewer) {
 			conflict = true
 			continue
 		}
+		review.State = expectedState
 		matches = append(matches, review)
 	}
 	if len(matches) == 1 && !conflict {
@@ -389,18 +396,14 @@ func inlineCommentMatches(got githubapi.ReviewComment, want reservedReviewCommen
 	if got.Body != expectedBody || got.Path != want.Path || got.Side != string(want.Side) {
 		return false
 	}
-	// GitHub nulls the current line once a thread is outdated while retaining
-	// the durable original location, so fall back to it when appropriate.
-	line := got.Line
+	// A push moves the current lines, or outdates the thread, which has none
+	// then. The original ones are those that the review named.
+	line, start := got.OriginalLine, got.OriginalStartLine
 	if line == nil {
-		line = got.OriginalLine
+		line, start = got.Line, got.StartLine
 	}
 	if line == nil || *line != want.Line {
 		return false
-	}
-	start := got.StartLine
-	if start == nil {
-		start = got.OriginalStartLine
 	}
 	if want.StartLine == 0 {
 		return want.StartSide == "" && start == nil && got.StartSide == ""

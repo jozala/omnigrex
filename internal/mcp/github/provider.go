@@ -63,6 +63,8 @@ type GitHubAPI interface {
 type RepositoryCredentials interface {
 	DeveloperCredential(context.Context, RepositoryScope) (string, error)
 	ReviewerCredential(context.Context, RepositoryScope) (string, error)
+	// ReviewerLogin returns the bot login of the App that submits the reviews.
+	ReviewerLogin(context.Context) (string, error)
 }
 
 // WorkspacePublisher is implemented by workspace.Lifecycle.

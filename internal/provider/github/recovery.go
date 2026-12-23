@@ -50,9 +50,6 @@ func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.Mutati
 		// Turn worked on. A Change Proposal whose refs were never read heads
 		// the Work Item's branch, as the core's Change Proposal
 		// reads find it, and has no base to reconcile an open_pr against.
-		// The Reviewer App's actor ID is not known here: the review's
-		// operation marker, which names the Work Item, the Participant, and
-		// the operation, binds it to the Turn.
 		id := strconv.FormatInt(proposal.ID, 10)
 		head := proposal.HeadRef
 		if head == "" {

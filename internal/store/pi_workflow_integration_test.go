@@ -1063,6 +1063,10 @@ func (piGateRoleCredentials) ReviewerCredential(context.Context, mcpgithub.Repos
 	return "reviewer-token", nil
 }
 
+func (piGateRoleCredentials) ReviewerLogin(context.Context) (string, error) {
+	return "omnigrex-reviewer[bot]", nil
+}
+
 // piGateStoreConfig registers the configurable coordinator's result route,
 // the only one, as cmd/omnigrex does.
 func piGateStoreConfig() store.Config {
