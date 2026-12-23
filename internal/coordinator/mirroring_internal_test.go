@@ -42,6 +42,8 @@ type mirroringProvider struct {
 	// written is the answer to a write or a creation.
 	written  integration.WrittenIssue
 	existing integration.ExistingIssue
+	// open tells whether the Issue is open.
+	open bool
 }
 
 func (provider *mirroringProvider) failure(what string) error {
@@ -295,6 +297,7 @@ func TestADefiniteRefusalGivesUpAtOnce(t *testing.T) {
 func TestAClaimedLaneIsLeftToItsWorker(t *testing.T) {
 	run := mirroringOf(t, true)
 	run.say("Once.")
+	run.say("Once.") // The same request again, as after a lost response.
 	concurrent := 0
 	run.provider.fail = func(string) error {
 		run.provider.fail = nil
@@ -643,5 +646,77 @@ func TestACredentialOfTheTurnIsNeverMirrored(t *testing.T) {
 		if _, err := ports.RequestClarification(t.Context(), "round-1", []collaboration.Question{{ID: "Q1", Body: text}}, accept); errors.Is(err, collaboration.ErrInvalid) != refused {
 			t.Errorf("a round that asks %q = %v, want it refused: %t", text, err, refused)
 		}
+	}
+}
+
+// stateReads are the reads of an Issue that is open or closed.
+type stateReads struct {
+	integration.Reads
+	open bool
+}
+
+func (reads stateReads) Open(context.Context) (bool, error) { return reads.open, nil }
+
+func (provider *mirroringProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
+	return stateReads{open: provider.open}, nil
+}
+
+// Closing and reopening one side does it to the other. The webhook of
+// Omnigrex's own write is no human action, and neither is one that tells a
+// state which a waiting write is about to change (UI-Q41).
+func TestTheStatesOfBothSidesMeet(t *testing.T) {
+	const closed, reopened = "closed", "reopened"
+	for name, test := range map[string]struct {
+		// inOmnigrex closes the Work Item there first, and written tells that
+		// the Issue took it over.
+		inOmnigrex, written bool
+		// webhooks are what alice did on the Issue, which is open now or not.
+		webhooks []string
+		open     bool
+		// wantClosed and wantWrites tell where both sides end.
+		wantClosed bool
+		wantWrites int
+		entries    []string
+	}{
+		"closed on the Issue":                 {webhooks: []string{closed}, wantClosed: true, entries: []string{"alice: Closed the Linked Issue."}},
+		"closed on the Issue, told twice":     {webhooks: []string{closed, closed}, wantClosed: true, entries: []string{"alice: Closed the Linked Issue."}},
+		"Omnigrex's own write":                {inOmnigrex: true, written: true, webhooks: []string{closed}, wantClosed: true, wantWrites: 1, entries: []string{"Ann: Closed the Work Item."}},
+		"closed on both sides at once":        {inOmnigrex: true, webhooks: []string{closed}, wantClosed: true, entries: []string{"Ann: Closed the Work Item."}},
+		"a late reopening under a write":      {inOmnigrex: true, webhooks: []string{reopened}, open: true, wantClosed: true, wantWrites: 1, entries: []string{"Ann: Closed the Work Item."}},
+		"reopened on the Issue after a write": {inOmnigrex: true, written: true, webhooks: []string{reopened}, open: true, wantWrites: 1, entries: []string{"Ann: Closed the Work Item.", "alice: Reopened the Linked Issue."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := mirroringOf(t, true)
+			if test.inOmnigrex {
+				run.must(run.Close(t.Context(), run.reference.ID, ann, "close-1"))
+			}
+			if test.written {
+				run.drain()
+			}
+			run.provider.open = test.open
+			for index, action := range test.webhooks {
+				if _, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: action, Actor: conversationAuthor, Delivery: fmt.Sprintf("delivery-%d", index)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run.drain()
+			if item := run.item(); item.Closed != test.wantClosed || item.Mirror.Closed != test.wantClosed {
+				t.Errorf("closed = %t and on the Issue %t, want %t", item.Closed, item.Mirror.Closed, test.wantClosed)
+			}
+			// The ISSUE lane is due after every closing in Omnigrex, but writes
+			// only what the Issue lacks.
+			if writes := run.provider.writes; len(writes) != test.wantWrites {
+				t.Errorf("writes = %+v, want %d", writes, test.wantWrites)
+			}
+			entries, err := run.config.Repositories.Conversation.List(t.Context(), run.reference.ID)
+			run.must(err)
+			var got []string
+			for _, entry := range entries {
+				got = append(got, entry.Author.Name+": "+entry.Text)
+			}
+			if !slices.Equal(got, test.entries) {
+				t.Errorf("entries = %q, want %q", got, test.entries)
+			}
+		})
 	}
 }
