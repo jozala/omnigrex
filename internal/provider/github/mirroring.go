@@ -140,10 +140,27 @@ func since(before, after integration.ShownText) integration.ShownText {
 	return after
 }
 
+// explained is err with the status that GitHub answered, or why it answered
+// none, which the client's own text leaves out. A person reads it.
+func explained(err error) error {
+	switch detail := githubapi.SafeFailureDiagnostics(err); {
+	case detail.HTTPStatus >= http.StatusMultipleChoices:
+		return fmt.Errorf("%w: GitHub answered %d %s", err, detail.HTTPStatus, http.StatusText(detail.HTTPStatus))
+	case detail.Reason == "transport_failed" || detail.Reason == "deadline_exceeded":
+		return fmt.Errorf("%w: GitHub gave no answer", err)
+	}
+	return err
+}
+
 // lasting marks a failure of mirroring that no retry can cure as
 // integration.ErrPermanent (permanent), such as a comment on a locked Issue,
-// which GitHub refuses as unprocessable, or on one that was transferred.
+// which GitHub refuses as unprocessable, or on one that was transferred, and
+// explains it.
 func lasting(err error) error {
+	if err == nil {
+		return nil
+	}
+	err = explained(err)
 	var apiError *githubapi.APIError
 	switch {
 	case errors.Is(err, githubapi.ErrOtherResource):
@@ -266,6 +283,11 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 
 // ReadIssue implements integration.Provider.
 func (provider *Integration) ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (integration.ExistingIssue, error) {
+	existing, err := provider.readIssue(ctx, repository, number)
+	return existing, explained(err)
+}
+
+func (provider *Integration) readIssue(ctx context.Context, repository repository.CodeRepository, number int64) (integration.ExistingIssue, error) {
 	if number <= 0 {
 		return integration.ExistingIssue{}, errors.New("an Issue has a positive number")
 	}
@@ -275,10 +297,10 @@ func (provider *Integration) ReadIssue(ctx context.Context, repository repositor
 	}
 	read, err := provider.config.GitHub.GetIssue(ctx, credential, repository.Owner, repository.Name, int(number))
 	switch {
+	case errors.Is(err, githubapi.ErrPullRequest):
+		return integration.ExistingIssue{}, fmt.Errorf("#%d is a Pull Request", number)
 	case err != nil:
 		return integration.ExistingIssue{}, fmt.Errorf("read Issue #%d: %w", number, err)
-	case read.PullRequest != nil:
-		return integration.ExistingIssue{}, fmt.Errorf("#%d is a Pull Request", number)
 	case read.State != "open":
 		return integration.ExistingIssue{}, fmt.Errorf("the Issue #%d is closed", number)
 	}

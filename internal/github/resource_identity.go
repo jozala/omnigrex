@@ -91,10 +91,10 @@ func (client *APIClient) isIssue(ctx context.Context, credential, owner, reposit
 	}
 	if resourcePathMatches(address, issue) {
 		current, err := client.currentRepository(ctx, credential, "/repos"+name)
-		if err != nil && !errors.Is(err, ErrInvalidAPIResponse) {
+		if err != nil {
 			return err
 		}
-		if err == nil && resourcePathMatches(address, "/"+url.PathEscape(current.Owner)+"/"+url.PathEscape(current.Name)+issue) {
+		if resourcePathMatches(address, "/"+url.PathEscape(current.Owner)+"/"+url.PathEscape(current.Name)+issue) {
 			return nil
 		}
 	}

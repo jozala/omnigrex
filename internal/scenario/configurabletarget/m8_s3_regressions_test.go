@@ -7,6 +7,7 @@ package configurabletarget_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -410,6 +411,39 @@ func TestALateRepeatOfAClosingChangesNothing(t *testing.T) {
 			t.Errorf("W-1 is closed: %t with an Attempt that is %s, want Carl's work to go on", item.Closed, run.attemptState())
 		}
 		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), didBy(carl, "reopened"), didBy(carl, "resumed"), holds(baseline.Question))
+	})
+}
+
+// a-resume-waits-for-github (decision 0106): Ann resumes the work while GitHub's
+// reads fail. Her click fails and changes nothing, and under the same key it
+// starts the Attempt once GitHub answers.
+func TestAResumeIsRepeatedOnceGitHubAnswers(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "a-resume-waits-for-github", workflowFile(kindsWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		waits := []scriptedagent.Intent{scriptedagent.Ask("language", baseline.Question), scriptedagent.Finish("waiting", "Asked for the language.")}
+		run.Script(baseline.Developer, waits...)
+		run.bind(run.GitHub(), number, bindingLabelX)
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionClose, By: ann, Key: "close-1"})
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionReopen, By: ann, Key: "reopen-1"})
+		settle(run.Run)
+		resume := configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: ann, Key: run.keyOf(configurabletarget.ActionResume, "")}
+		before, entries := run.item(1), len(run.conversation())
+		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: strings.TrimSuffix(issuesPath, "issues") + "commits/main", Status: http.StatusServiceUnavailable})
+		if result, err := run.core.Act(t.Context(), "W-1", resume); err == nil {
+			t.Errorf("a resume while GitHub's reads fail = %+v, want a failure", result)
+		}
+		if after := run.item(1); !reflect.DeepEqual(after, before) || len(run.conversation()) != entries {
+			t.Errorf("the failed resume changed W-1 to %+v, want %+v", after, before)
+		}
+		end()
+		run.Script(baseline.Developer, waits...)
+		run.twice(resume)
+		settle(run.Run)
+		if attempts := run.item(1).Attempts; len(attempts) != 2 || run.attemptState() != repository.AttemptActive {
+			t.Errorf("Attempts = %d, the last %s, want a second one that is active", len(attempts), run.attemptState())
+		}
+		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), didBy(ann, "reopened"), didBy(ann, "resumed"), holds(baseline.Question))
 	})
 }
 

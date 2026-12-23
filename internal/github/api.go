@@ -28,6 +28,10 @@ var ErrInvalidAPIResponse = errors.New("invalid GitHub API response")
 // GitHub redirects to its new repository.
 var ErrOtherResource = fmt.Errorf("%w: it is about something else than the request", ErrInvalidAPIResponse)
 
+// ErrPullRequest is an ErrOtherResource for the number of a Pull Request, which
+// GitHub answers as an Issue too.
+var ErrPullRequest = fmt.Errorf("%w: a Pull Request", ErrOtherResource)
+
 var (
 	ErrInvalidIssueNumber       = errors.New("GitHub Issue number must be positive")
 	ErrInvalidComment           = errors.New("invalid GitHub comment")
@@ -471,6 +475,9 @@ func (client *APIClient) GetIssue(ctx context.Context, installationToken, owner,
 	}
 	if err := validateIssueResponse(issue, issueNumber); err != nil {
 		return Issue{}, responseFailure(metadata, "issue_validation", "", err)
+	}
+	if issue.PullRequest != nil {
+		return Issue{}, responseFailure(metadata, "issue_validation", "identity_mismatch", ErrPullRequest)
 	}
 	if err := client.isIssue(ctx, installationToken, owner, repository, issueNumber, issue.HTMLURL); errors.Is(err, ErrOtherResource) {
 		return Issue{}, responseFailure(metadata, "issue_validation", "", otherIssue("issue.html_url"))
@@ -1769,6 +1776,11 @@ func (client *APIClient) doJSONWithMetadata(ctx context.Context, method, path, c
 			return metadata, err
 		}
 		response, err = client.httpClient.Do(request)
+		if err == nil && redirects(response) {
+			// The Issue left the repository, which was renamed besides.
+			_ = response.Body.Close()
+			return metadata, fmt.Errorf("%w: a write to %s was redirected again", ErrOtherResource, path)
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {

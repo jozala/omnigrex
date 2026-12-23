@@ -3,6 +3,8 @@ package github
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,69 @@ func TestNothingReachesTheRepositoryThatTookTheNameOver(t *testing.T) {
 	for what, err := range mirror("widgets") {
 		if err != nil {
 			t.Errorf("%s under the new name = %v, want it done", what, err)
+		}
+	}
+}
+
+// A person reads why an Issue cannot be linked and why an entry did not reach
+// it, with the status that GitHub answered and nothing of what it said.
+func TestAFailureTellsWhatGitHubAnswered(t *testing.T) {
+	provider, widgets := clientGitHub(t)
+	alice := widgets.AddUser("alice", fakegithub.Write)
+	if _, err := widgets.CreateIssue(alice, "Greet", "Hello"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := widgets.PushBranch(alice, "greeting", map[string]string{"greeting.txt": "Hello\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := widgets.OpenPullRequest(alice, "greeting", "main", "Greet", "Hello"); err != nil {
+		t.Fatal(err)
+	}
+	workItem := linkedWorkItem()
+	workItem.Repository = Repository{ID: clientRepository, Owner: "acme", Name: "widgets"}
+	read := func(number int64) func() error {
+		return func() error {
+			existing, err := provider.ReadIssue(t.Context(), workItem.Repository, number)
+			if number == 1 && err == nil {
+				workItem.Issue = existing.Issue
+			}
+			return err
+		}
+	}
+	post := func() error {
+		entry := said("Ann", "Greet in Polish.")
+		entry.Key, entry.WorkItem = "entry-5", workItem
+		return provider.PostEntry(t.Context(), entry)
+	}
+	if err := read(1)(); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name      string
+		fault     *fakegithub.Fault
+		try       func() error
+		want      string
+		permanent bool
+	}{
+		{name: "a Pull Request", try: read(2), want: "#2 is a Pull Request"},
+		{name: "a missing Issue", try: read(3), want: "read Issue #3: GitHub operation failed: GitHub answered 404 Not Found"},
+		{name: "an outage", fault: &fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/issues/1", Status: http.StatusServiceUnavailable},
+			try: read(1), want: "GitHub answered 503 Service Unavailable"},
+		{name: "a locked Issue", fault: &fakegithub.Fault{Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/comments", Status: http.StatusForbidden},
+			try: post, want: "GitHub answered 403 Forbidden", permanent: true},
+		{name: "a refused token", try: func() error {
+			_, err := provider.ReadIssue(t.Context(), Repository{ID: clientRepository + 1, Owner: "acme", Name: "widgets"}, 1)
+			return err
+		}, want: "GitHub answered 422 Unprocessable Entity"},
+	} {
+		end := func() {}
+		if test.fault != nil {
+			end = widgets.InjectOutage(*test.fault)
+		}
+		err := test.try()
+		end()
+		if err == nil || !strings.Contains(err.Error(), test.want) || errors.Is(err, integration.ErrPermanent) != test.permanent {
+			t.Errorf("%s: %v, want %q, permanent: %t", test.name, err, test.want, test.permanent)
 		}
 	}
 }

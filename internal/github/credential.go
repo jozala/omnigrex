@@ -143,13 +143,20 @@ func (provider *RepositoryInstallationCredentialProvider) VerifyRepositoryInstal
 }
 
 type secretSafeError struct {
-	message  string
-	metadata SafeErrorMetadata
+	message     string
+	metadata    SafeErrorMetadata
+	diagnostics FailureDiagnostics
 }
 
 func (err secretSafeError) Error() string { return err.message }
 func (err secretSafeError) SafeErrorMetadata() SafeErrorMetadata {
 	return err.metadata
+}
+
+// Unwrap returns the diagnostics of the failure alone, whose fields are
+// allowlisted (SafeFailureDiagnostics).
+func (err secretSafeError) Unwrap() error {
+	return &diagnosticError{detail: err.diagnostics, response: true}
 }
 
 func redactSecret(err error, secret string) error {
@@ -158,7 +165,7 @@ func redactSecret(err error, secret string) error {
 	}
 	message := err.Error()
 	message = strings.ReplaceAll(message, secret, "[REDACTED]")
-	return secretSafeError{message: message, metadata: ExtractSafeErrorMetadata(err)}
+	return secretSafeError{message: message, metadata: ExtractSafeErrorMetadata(err), diagnostics: SafeFailureDiagnostics(err)}
 }
 
 type credentialSafeTokenRequester struct {

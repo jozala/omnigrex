@@ -178,7 +178,11 @@ func TestIssueDiagnosticsAndValidationOrder(t *testing.T) {
 			if test.field != "html_url" {
 				issue["html_url"] = "private-content-sentinel"
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.URL.Path == "/repos/acme/widgets" {
+					_, _ = io.WriteString(w, `{"id":1,"name":"widgets","full_name":"acme/widgets","owner":{"login":"acme"}}`)
+					return
+				}
 				w.Header().Set("X-GitHub-Request-Id", diagnosticRequestID)
 				w.WriteHeader(http.StatusCreated)
 				_ = json.NewEncoder(w).Encode(issue)

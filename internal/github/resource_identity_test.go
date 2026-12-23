@@ -15,10 +15,14 @@ import (
 
 // movedGitHub answers every request for acme/widgets, whose ID is 1 and which is
 // called current now, with a redirect of status to target, and serves the Issue
-// #17 of the repository name there. It records the writes that reach a target.
+// #17 of the repository name there, or redirects it to further. It records the
+// writes that reach a target. A broken one answers for the repository without
+// saying which it is.
 type movedGitHub struct {
 	status                int
 	target, current, name string
+	further               string
+	broken                bool
 	written               []string
 }
 
@@ -29,11 +33,17 @@ func (moved *movedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Re
 	case old && rest == "":
 		http.Redirect(writer, request, "/repositories/1", http.StatusMovedPermanently)
 		return
+	case request.URL.Path == "/repositories/1" && moved.broken:
+		_, _ = io.WriteString(writer, "{}")
+		return
 	case request.URL.Path == "/repositories/1":
 		_, _ = io.WriteString(writer, repository)
 		return
 	case old:
 		http.Redirect(writer, request, moved.target+rest, moved.status)
+		return
+	case moved.further != "" && strings.HasPrefix(request.URL.Path, moved.target+"/"):
+		http.Redirect(writer, request, moved.further, moved.status)
 		return
 	}
 	var sent map[string]any
@@ -140,6 +150,42 @@ func TestARenamedRepositoryIsWrittenAndRead(t *testing.T) {
 			}
 			server.Close()
 		}
+	}
+}
+
+// The repository was renamed, and the Issue left it: the redirect to the new name
+// is followed, and the one from there is not, so no retry can help.
+func TestNoWriteFollowsASecondRedirect(t *testing.T) {
+	for _, status := range redirectStatuses {
+		moved := &movedGitHub{status: status, target: "/repositories/1", current: "gadgets", further: "/repositories/2/issues/5"}
+		server := httptest.NewServer(moved)
+		client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, write := range issueWrites(t, client) {
+			if err := write(); !errors.Is(err, githubapi.ErrOtherResource) {
+				t.Errorf("%s after two redirects %d = %v, want ErrOtherResource", name, status, err)
+			}
+		}
+		if len(moved.written) != 0 {
+			t.Errorf("writes after two redirects %d = %q, want none", status, moved.written)
+		}
+		server.Close()
+	}
+}
+
+// While GitHub does not say what the repository is called now, nothing tells
+// that the Issue is another one, and a later read may succeed.
+func TestAnUnknownNameIsNotAnotherIssue(t *testing.T) {
+	server := httptest.NewServer(&movedGitHub{status: http.StatusMovedPermanently, target: "/repos/acme/gadgets", current: "gadgets", name: "gadgets", broken: true})
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GetIssue(t.Context(), "token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrInvalidAPIResponse) || errors.Is(err, githubapi.ErrOtherResource) {
+		t.Errorf("GetIssue() = %v, want ErrInvalidAPIResponse alone", err)
 	}
 }
 
