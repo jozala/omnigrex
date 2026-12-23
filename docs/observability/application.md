@@ -136,6 +136,7 @@ The mirroring of Work Items to their Linked Issues runs beside the effects, and 
 A row with `tries` above 0 waits for its retry at `not_before`; a failed try is not logged.
 When Omnigrex gives an entry or a write up, after eight tries or at once when GitHub refuses it for good, it logs an error `the mirroring of a Work Item to its Linked Issue gave something up; the Workflow goes on` with `work_item`, `lane`, `number`, `tries`, and `error`, and keeps the cause and the time in `failure` and `failed_at` until the lane works again.
 Nothing needs a repair: later entries are tried in any case, and what was given up stays off the Issue.
+When a question round was given up, people do not see its questions: the conversation holds only the round's ID, and the questions are in the `rounds` of `state` in the Work Item's row of `work_item_collaboration`.
 A resume or reactivation logs `a Work Item started a new Attempt` with `work_item`, `attempt`, `stage`, and `activation`.
 A reactivating review or push whose revision is no longer the Change Proposal head logs `a reactivation by a stale revision started no Attempt` with `work_item`, `stage`, `revision`, and `head`.
 When the labels an earlier Attempt projected cannot be read, a warning `the labels an earlier Attempt projected were not read; the projection leaves them alone` names `attempt` and `error`, and the latest Attempt is projected regardless.

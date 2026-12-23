@@ -7,7 +7,7 @@ This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex am
 A Developer, Reviewer, Planner, or Dispatcher Turn can publish a clarification round on the Work Item, which Omnigrex shows on its Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.
 The Issue may show `omnigrex:waiting-for-input` a moment before the comment with the questions appears.
 When GitHub fails for a while, the comment follows later; when GitHub refuses it for good, such as on a locked Issue, or fails for more than about two hours, it never appears, while the Work Item keeps the questions and waits.
-If the label stays without a comment, unlock the Issue if it is locked, and ask the operator to look for the [mirroring failure](../observability/application.md) in the log and to read the questions in the Work Item's conversation; you can then answer the round by its identifier as usual.
+If the label stays without a comment, unlock the Issue if it is locked, and ask the operator to look for the [mirroring failure](../observability/application.md) in the log and to read the questions where that page says; you can then answer the round by its identifier as usual.
 Only a Stage that defines such an outcome can ask; elsewhere the agent goes on without asking.
 The Stage then waits without a running Turn and continues in a new Turn of the same Agent Session, with the answer delivered, as soon as an answer is accepted.
 If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.

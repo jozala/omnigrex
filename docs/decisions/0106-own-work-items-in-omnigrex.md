@@ -26,8 +26,11 @@ The implementation of mirroring settled what the decision left open:
 Omnigrex always mirrors the notice of a Human Handoff with its cause and what the blocked agent reported, so the shipped Workflows no longer post it with a `github_comment` in `on_handoff`; a Definition may still add a comment that says something else.
 A title, a description, and a state are written as they are now and not as a queue of changes.
 The title and the description are each on their own, by one rule for what a webhook tells and for what Omnigrex finds on the Issue when it writes: a text that was changed on one side only stands, whatever the times say, and when both sides changed it, the last write wins by the times that are known, and GitHub's text wins a tie within one second.
-The text that loses stays as a revision before the one that won, also when Omnigrex's write replaced it unseen, so no text that Omnigrex learned of is gone from it.
-An older edit on GitHub that a newer one there replaced before Omnigrex heard of it leaves no revision, as [decision 0107](0107-store-the-work-item-conversation.md) accepted.
+The text that loses stays as a revision before the one that won, whoever wrote that one, and also when it was replaced before Omnigrex heard of it, so no text that Omnigrex learned of is gone from it.
+A due write always looks at the Issue first, and when a webhook overtakes its response, the next write looks again instead of trusting either.
+A write after which the Issue still lacks what it lacked before, and shows nothing new, is a failed try.
+A text of the Issue is recognized as it was written and without the deployment's secrets, so a secret that a person wrote there gives way to the next edit in Omnigrex, which is written without secrets.
+A write follows GitHub's redirect only to the same path of the same repository, so a renamed repository keeps working, and nothing reaches the repository to which an Issue was transferred.
 What Omnigrex adds to an Issue's body follows the description in a block between two hidden markers.
 The comment of an entry is found again by the entry's kind and operation, and not by its position, which a restored database gives to another entry.
 Closing a Work Item asks GitHub nothing: the Change Proposal that an action needs and the Work Item has not recorded is looked for when it is the action's turn.
@@ -40,6 +43,8 @@ An entry or a write that was given up is not caught up, though the next write of
 A comment that somebody writes or edits between the read of an existing Issue and its linking, or on a created Issue before Omnigrex recorded it, does not enter the conversation.
 A message that recovery records after a crash loses only the deployment's credentials, and not those of its ended Turn.
 A quoted original body that leaves no room under GitHub's limit is cut with a note.
+A person on GitHub who writes exactly the same text as one that waited in Omnigrex and was replaced there since is taken for Omnigrex's own write of it, so no revision names that person.
+A losing text that Omnigrex read on the Issue before the webhook that names its author keeps an unknown author.
 GitHub tells when an Issue last changed and not when its text did, so when both sides change the same text within the delay of a webhook and something else touches the Issue meanwhile, the older of the two texts may win; both are revisions.
 When the response to Omnigrex's write of a text is lost, somebody puts the earlier text back on GitHub before the retry, and the webhook of that comes after the retry, Omnigrex's text wins; GitHub keeps the edit in its history.
 When the response to Omnigrex's closing of the Issue is lost and somebody reopens it before the webhook of the closing is handled, the Work Item is closed again, and the same holds for a reopening and a closing.
@@ -52,6 +57,7 @@ Several Work Items on one Issue were rejected because commands, status labels, a
 
 ## Consequences
 This supersedes the part of ADR 0001 that makes GitHub the source of truth for Work Items, findings, and handoffs; PostgreSQL stays the execution ledger.
+It amends [decision 0083](0083-own-workflow-states-and-project-them-on-github.md): Omnigrex posts the notice of a Human Handoff itself, which was the task of a hook action.
 It amends decision 0087: the neutral boundary stays, and a Work Item has a Code Host and an optional integration instead of one provider.
 Omnigrex's database becomes the only complete record of a Work Item, so its backup matters more than before.
 Activity missed while the integration is off is not caught up.

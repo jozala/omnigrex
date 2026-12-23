@@ -28,7 +28,7 @@ The entry of a Workflow action's comment is the action's own text, without the a
 What a human does through GitHub becomes an entry when it starts, resumes, closes, or reopens the work or asks for a Stage; a push and a Review do not, the latter until milestone M8 adds Reviews.
 An edit of the title or the description adds a revision of the Work Item's texts and no entry.
 A text that says the same as the current one adds no revision, whenever and wherever it was read, and only moves the time since which the Issue is known to hold it; the one exception is the first event that names the author of a text whose author is unknown.
-An edit on GitHub that is delivered after a newer one there leaves no revision of its own.
+An edit on GitHub that is delivered after a newer one there becomes a revision before the current one, as [decision 0106](0106-own-work-items-in-omnigrex.md) has it for every text that loses.
 The author of the current description is whoever wrote the first of the latest stored revisions that hold it, also when an edit of the title came later; an unknown author gives way to the next named one, even one who only renamed the Issue.
 When an edit in between was not stored, an exact restoration of the earlier text therefore keeps that text's first author (accepted, UI-Q42).
 GitHub's times have whole seconds, so two edits within one second whose events arrive in reverse order leave the older text current until the next edit (accepted, UI-Q42).
