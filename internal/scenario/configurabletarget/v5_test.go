@@ -30,7 +30,7 @@ package configurabletarget_test
 //   - github_command fires on a new Issue comment whose first line is
 //     "/omnigrex <name>"; it gets no receipt comment (a receipt is the
 //     clarification adapter's, D8).
-//   - github_pull_request_review and github_push fire on the Work Item's
+//   - review and github_push fire on the Work Item's
 //     Change Proposal only, and their request carries the reviewed commit or
 //     the pushed head as its revision, which is the change_proposal input.
 //   - The queue (Q15): at most one activation is active; a request while one
@@ -149,7 +149,7 @@ stages:
     instructions: Address the changes a maintainer requested.
     inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published

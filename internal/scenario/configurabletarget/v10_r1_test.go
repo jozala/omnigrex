@@ -7,7 +7,7 @@ package configurabletarget_test
 //     Pull Request, whatever the Work Item's Change Proposal is when its
 //     queued request is consumed (correctness, scenario B).
 //   - A github_label or github_command trigger on a Change Proposal that was
-//     closed without being merged is refused as a github_pull_request_review
+//     closed without being merged is refused as a review
 //     on it is: as abandoned, with the same report, naming the trigger, and
 //     no Attempt starts (correctness, scenario A). Its label is consumed from
 //     the Pull Request, as every refused trigger label is.

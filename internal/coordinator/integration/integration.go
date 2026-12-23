@@ -120,13 +120,13 @@ type Trigger struct {
 	// the Work Item's current one, its association or else the one a
 	// resume would adopt (Q20, decision 0021).
 	OnChangeProposal bool
-	// Input is the provider's opaque record of what the occurrence supplies
-	// to the inputs of the Stage it activates (Q17), such as the text that
-	// follows a command's line or the identity of a review, or nil for
-	// none. The core stores it byte for byte with the activation it
-	// requests, keeps it when a resume restarts the activation (Q11), and
-	// hands it back to the provider for the Turn's prompt (TurnWork); it
-	// never interprets it. It carries only what the occurrence itself
+	// Input is the record of what the occurrence supplies to the inputs of
+	// the Stage it activates (Q17), or nil for none: a TriggerInput for a
+	// Review, which the core reads, and otherwise the provider's opaque
+	// record, such as the text that follows a command's line. The core
+	// stores it byte for byte with the activation it requests, keeps it
+	// when a resume restarts the activation (Q11), and hands it back to the
+	// provider for the Turn's prompt (TurnWork). It carries only what the occurrence itself
 	// carries, so it costs no read.
 	Input json.RawMessage
 	// Actor is the human who caused the occurrence, for the conversation of
@@ -151,6 +151,13 @@ type Comment struct {
 	// for, or "" for a comment that Omnigrex did not post for one. Whatever
 	// posts such a comment records what it says, so it is never ingested.
 	Origin string
+}
+
+// TriggerInput is the trigger input (Trigger.Input) of a review trigger, which
+// the core reads itself: Review is the operation of the entry that records the
+// Review (repository.Entry.Operation).
+type TriggerInput struct {
+	Review string `json:"review,omitempty"`
 }
 
 // Published is what an action published in Omnigrex's own words, for the
@@ -454,12 +461,6 @@ type Reads interface {
 	// BranchHead reads the head of the Work Item's branch, or "" when the
 	// branch does not exist (V5 r2 E5).
 	BranchHead(ctx context.Context) (string, error)
-	// EvidenceState captures the provider's evidence state of an
-	// activation whose first Turn request is first submitted on the Change
-	// Proposal of reference (Q5), such as the watermark of its reviews then,
-	// which the core records with the activation's Turn grant
-	// (repository.Activation.EvidenceState).
-	EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error)
 }
 
 // ChangeProposalState is what became of a Change Proposal.
@@ -669,10 +670,6 @@ type Provider interface {
 	// Evaluate evaluates an activation of a Stage the provider evaluates
 	// (plan section 3.14): it decides an outcome or not yet.
 	Evaluate(ctx context.Context, request EvaluationRequest) Evaluation
-	// ObserveReview observes the review evidence of a declaration on the
-	// Work Item's associated Change Proposal (Q5), from the evidence state
-	// its activation recorded (Reads.EvidenceState).
-	ObserveReview(ctx context.Context, workItem WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error)
 	// SameChangeProposal reports whether two of the provider's Change
 	// Proposal references name the same Change Proposal, whatever else
 	// they record, such as a recorded association and the Change Proposal
@@ -697,13 +694,8 @@ type Provider interface {
 	RepositoryCredential(ctx context.Context, workItem WorkItemReference) (string, error)
 	// TurnContent renders the provider's content of a Turn's prompt from
 	// what the Turn works on (plan section 3.14, input sources), when the
-	// prompt is rendered: it reads what the Turn's inputs and resume
-	// context inline, such as the Issue with its comments, and nothing for
-	// a Turn that takes none of them. It reads with reads, the Reads that
-	// the Turn's launch opened, so the prompt costs no credential of its
-	// own, or opens its own when reads is nil, for a prompt rendered
-	// without a launch.
-	TurnContent(ctx context.Context, reads Reads, work TurnWork) (TurnContent, error)
+	// prompt is rendered.
+	TurnContent(work TurnWork) (TurnContent, error)
 	// SuppliedInputs returns the provider's input sources that a trigger
 	// input, the provider's record of what a trigger supplied to a Stage's
 	// inputs (Trigger.Input), supplies, such as the text of a command; none
@@ -909,13 +901,17 @@ type TurnPorts interface {
 	AdmitReview(ctx context.Context) error
 }
 
-// ConversationPorts record what the Turn's agent said, once its comment was
-// posted, in the Work Item's conversation.
+// ConversationPorts record what the Turn's agent said, once its comment or its
+// native review was posted, in the Work Item's conversation.
 type ConversationPorts interface {
 	// RecordMessage records the message that the comment of operation
 	// carries, once: on the Change Proposal of the number changeProposal, or
 	// on the Work Item's subject for 0.
 	RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error
+	// RecordReview records the Review of the Change Proposal of the number
+	// changeProposal that the agent submitted by operation, with the text and
+	// the inline comments as the agent wrote them, once (UI-Q25).
+	RecordReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error
 }
 
 // TurnRecovery is what the mutation recovery of a recovered Turn is built
@@ -959,6 +955,12 @@ type Core interface {
 	// returns the entry as stored, or false for a comment that concerns no
 	// Work Item or that Omnigrex posted for it (Comment.Origin).
 	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
+	// IngestReview records a Review that was given on the Code Host (UI-Q25),
+	// or the edited text of one that is recorded, like a comment. read adds
+	// what the event does not tell to the entry: the text as it is now, and,
+	// unless the entry is Edited, what the Review judged. The core calls it
+	// only for a Review that it records.
+	IngestReview(ctx context.Context, review Comment, read func(ctx context.Context, entry *repository.Entry) error) error
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.
 	Record(ctx context.Context, workItem string, entry repository.Entry) error

@@ -493,7 +493,7 @@ const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
     instructions: Address the changes a maintainer requested.
     inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -743,10 +743,10 @@ func TestAnUnknownCommandGetsTheCollaborationFeedback(t *testing.T) {
 
 // v5Reactivating is v5Triggers whose human_fix also reactivates.
 var v5Reactivating = strings.Replace(v5Triggers,
-	"      - github_pull_request_review: changes_requested\n",
-	"      - github_pull_request_review: changes_requested\n        reactivates: true\n", 1)
+	"      - review: changes_requested\n",
+	"      - review: changes_requested\n        reactivates: true\n", 1)
 
-// D12: github_push and github_pull_request_review match only the Work Item's
+// D12: github_push and review match only the Work Item's
 // associated Change Proposal. In Human Handoff before any Change Proposal
 // was associated, a maintainer's push to omnigrex/w-1 reactivates
 // nothing, though review reactivates on a push; nor does a changes request

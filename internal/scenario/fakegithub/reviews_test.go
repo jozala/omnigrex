@@ -56,6 +56,15 @@ func TestReviewsCarryInlineCommentsAndAreDismissed(t *testing.T) {
 		t.Errorf("inline comments = %+v, want the one on lines 1 to 2", comments)
 	}
 
+	fixture.must(fixture.fake.EditReview(writer, number, submitted.ID, "Please use two lines."))
+	if edited, err := fixture.client.GetPullRequestReview(t.Context(), fixture.token, owner, repository, number, submitted.ID); err != nil || edited.Body != "Please use two lines." || edited.State != "CHANGES_REQUESTED" {
+		t.Errorf("the edited review = %+v, %v, want its new text and its verdict", edited, err)
+	}
+	if deliveries := fixture.fake.Deliveries(); deliveries[len(deliveries)-1].Event != "pull_request_review" || deliveries[len(deliveries)-1].Action != "edited" {
+		t.Errorf("last delivery = %+v, want pull_request_review.edited", deliveries[len(deliveries)-1])
+	}
+	fixture.must(fixture.fake.EditReview(writer, number, submitted.ID, "Please use one line."))
+
 	fixture.must(fixture.fake.DismissReview(writer, number, submitted.ID, "Settled."))
 	reviews, err := fixture.client.ListPullRequestReviews(t.Context(), fixture.token, owner, repository, number)
 	fixture.must(err)

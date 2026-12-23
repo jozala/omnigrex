@@ -472,3 +472,7 @@ func (ports probeTurnPorts) RecordProposedPublicationTip(_ context.Context, _ st
 }
 
 func (probeTurnPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+func (probeTurnPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
+}

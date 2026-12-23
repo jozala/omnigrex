@@ -48,15 +48,6 @@ package github_test
 //	// DecodeChecksState decodes an evaluation's state; no state is the
 //	// zero ChecksState.
 //	func DecodeChecksState(state json.RawMessage) (ChecksState, error)
-//
-//	// ReviewWatermark is the provider's evidence state of an activation
-//	// (repository.Activation.EvidenceState): the Pull Request ID of the
-//	// Change Proposal the watermark was captured from, and the greatest
-//	// native review ID of it then.
-//	type ReviewWatermark struct{ ChangeProposal, Review int64 }
-//	// DecodeReviewWatermark decodes an activation's evidence state; no
-//	// state is the zero ReviewWatermark.
-//	func DecodeReviewWatermark(state json.RawMessage) (ReviewWatermark, error)
 
 import (
 	"encoding/json"
@@ -73,13 +64,13 @@ var moved = []string{
 	"DiscoverRequiredCI", "ObserveCI", "VerifyCITarget",
 	// The Issue state.
 	"GetIssue",
-	// The Change Proposal and branch reads, and the review evidence.
+	// The Change Proposal, branch, and review reads.
 	"ListPullRequests", "GetPullRequest", "ListPullRequestReviews", "ResolveBranchHead",
 	// The Definitions' and Agent Profiles' content.
 	"ResolveDefaultBranchCommit", "ListRepositoryDirectoryFiles", "FetchRepositoryFile",
-	// The credentials and logins of the delivery, the Reviewer, and the
-	// Developer App's comments and Pull Requests.
-	"DeliveryCredential", "ReviewerCredential", "ReviewerLogin", "DeveloperLogin",
+	// The credentials of the delivery, and the login of the Developer App's
+	// comments and Pull Requests.
+	"DeliveryCredential", "DeveloperLogin",
 }
 
 // F2e-3b deletes Interim: the core reads every Work Item read, the
@@ -169,16 +160,9 @@ func TestNoProviderStateDecodesToTheZeroState(t *testing.T) {
 		if err != nil || checks.RequiredFrozen || len(checks.Required) != 0 || checks.BaseSHA != "" || checks.TestMerge != "" {
 			t.Errorf("DecodeChecksState(%q) = %+v, %v, want the zero state", none, checks, err)
 		}
-		watermark, err := githubprovider.DecodeReviewWatermark(none)
-		if err != nil || watermark != (githubprovider.ReviewWatermark{}) {
-			t.Errorf("DecodeReviewWatermark(%q) = %+v, %v, want the zero watermark", none, watermark, err)
-		}
 	}
 	if _, err := githubprovider.DecodeChecksState(json.RawMessage(`{"required":`)); err == nil {
 		t.Error("DecodeChecksState() of a broken state error = nil")
-	}
-	if _, err := githubprovider.DecodeReviewWatermark(json.RawMessage(`{"review":`)); err == nil {
-		t.Error("DecodeReviewWatermark() of a broken state error = nil")
 	}
 	_ = githubprovider.RequiredCheck{Context: "ci", Source: "classic", SourceType: "", AppID: 7, RulesetID: 0}
 }

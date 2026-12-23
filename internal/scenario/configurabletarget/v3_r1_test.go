@@ -20,11 +20,8 @@ package configurabletarget_test
 //     after an earlier effect that failed for good, a failing hook action
 //     does not stop the next one, and the failure stays recorded (Q14).
 //   - T6 (C3): review evidence comes from the review activation itself,
-//     also when an on_start event without a revision triggered it: the
-//     watermark is captured from the Work Item's associated Change Proposal
-//     whenever there is one, so an approval from before the activation is
-//     no evidence; a review activation with no watermark captured declares
-//     no review outcome.
+//     also when an on_start event without a revision triggered it, so an
+//     approval from before the activation is no evidence.
 //   - T7 (C-N2): the projection manages the COMPLETED and Human Handoff
 //     labels in every state of the latest Attempt: an ACTIVE Attempt has
 //     neither, with or without Stage status labels, and the two never
@@ -471,7 +468,7 @@ func composedRunWithPolicies(t *testing.T, composed *composition, catalog role.P
 // before any evidence is read. The coordinator's own evidence rule must not
 // depend on that gateway rule, so the scenario runs on the memory target
 // with a Reviewer policy that does not require a Change Proposal, where only
-// the activation's review watermark decides.
+// the recorded Reviews of the activation decide (UI-Q25).
 func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 	t.Parallel()
 	composed := &composition{}

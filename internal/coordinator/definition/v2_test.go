@@ -46,21 +46,20 @@ package definition_test
 //	}
 //	// ReviewEvidence is what the coordinator observed for a review
 //	// declaration: whether the Work Item has an associated Change Proposal
-//	// (Q20), whether it is open, its current head, and the native reviews
-//	// submitted on it with Reviewer authority (by the Reviewer App), in
-//	// submission order. A human's review is never among them.
+//	// (Q20), whether it is open, its current head, and the recorded Reviews
+//	// of it by the declaring activation, in their order (UI-Q25).
 //	type ReviewEvidence struct {
 //		Associated, Open bool
 //		Head             string
-//		Reviews          []NativeReview
+//		Reviews          []Review
 //	}
-//	// NativeReview is one native review: its GitHub state, such as APPROVED
-//	// or CHANGES_REQUESTED, and the commit it reviewed.
-//	type NativeReview struct{ State, Commit string }
+//	// Review is one recorded Review: its verdict, such as ReviewApproved,
+//	// and the commit it judged.
+//	type Review struct{ Verdict, Commit string }
 //
 // The review_approved contract (Q5): the Work Item's associated, open Change
-// Proposal, whose latest native review by Reviewer authority approves its
-// current head. The verified head is the Declaration's Head. Only a Reviewer
+// Proposal, whose latest Review by the declaring activation approves its
+// current head (UI-Q25). The verified head is the Declaration's Head. Only a Reviewer
 // may declare it (Q18), checked before any evidence is read.
 
 import (
@@ -211,16 +210,16 @@ func reviewStage(t *testing.T) definition.Stage {
 }
 
 func approval(head string) definition.ReviewEvidence {
-	return definition.ReviewEvidence{Associated: true, Open: true, Head: head, Reviews: []definition.NativeReview{{State: "APPROVED", Commit: head}}}
+	return definition.ReviewEvidence{Associated: true, Open: true, Head: head, Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: head}}}
 }
 
-// review_approved needs the Reviewer's native approval of the current head
+// review_approved needs the Reviewer's approval of the current head
 // (Q5); the verified head is recorded with the declaration.
 func TestDeclareApprovedWithTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
 	for name, review := range map[string]definition.ReviewEvidence{
 		"one approval": approval(publishedHead),
-		"an approval after a change request of an earlier head": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{
-			{State: "CHANGES_REQUESTED", Commit: otherHead}, {State: "APPROVED", Commit: publishedHead},
+		"an approval after a change request of an earlier head": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{
+			{Verdict: definition.ReviewChangesRequested, Commit: otherHead}, {Verdict: definition.ReviewApproved, Commit: publishedHead},
 		}},
 	} {
 		source := &evidence{review: review}
@@ -237,22 +236,22 @@ func TestDeclareApprovedWithTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
 	}
 }
 
-// Without the Reviewer's native approval of the current head, review_approved
+// Without the Reviewer's approval of the current head, review_approved
 // is refused (Q5): no review, another verdict, an approval of a stale head,
 // an approval that a later change request of the same head replaced, or no
 // open Change Proposal.
 func TestDeclareRefusesApprovedWithoutTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
 	for name, review := range map[string]definition.ReviewEvidence{
-		"no associated Change Proposal": {Reviews: []definition.NativeReview{{State: "APPROVED", Commit: publishedHead}}},
-		"closed Change Proposal":        {Associated: true, Head: publishedHead, Reviews: []definition.NativeReview{{State: "APPROVED", Commit: publishedHead}}},
-		"no native review":              {Associated: true, Open: true, Head: publishedHead},
-		"changes requested":             {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{{State: "CHANGES_REQUESTED", Commit: publishedHead}}},
-		"commented":                     {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{{State: "COMMENTED", Commit: publishedHead}}},
-		"approval of a stale head":      {Associated: true, Open: true, Head: otherHead, Reviews: []definition.NativeReview{{State: "APPROVED", Commit: publishedHead}}},
-		"approval replaced by a change request": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{
-			{State: "APPROVED", Commit: publishedHead}, {State: "CHANGES_REQUESTED", Commit: publishedHead},
+		"no associated Change Proposal": {Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: publishedHead}}},
+		"closed Change Proposal":        {Associated: true, Head: publishedHead, Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: publishedHead}}},
+		"no review":                     {Associated: true, Open: true, Head: publishedHead},
+		"changes requested":             {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{{Verdict: definition.ReviewChangesRequested, Commit: publishedHead}}},
+		"commented":                     {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{{Verdict: definition.ReviewCommented, Commit: publishedHead}}},
+		"approval of a stale head":      {Associated: true, Open: true, Head: otherHead, Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: publishedHead}}},
+		"approval replaced by a change request": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{
+			{Verdict: definition.ReviewApproved, Commit: publishedHead}, {Verdict: definition.ReviewChangesRequested, Commit: publishedHead},
 		}},
-		"unobserved head": {Associated: true, Open: true, Reviews: []definition.NativeReview{{State: "APPROVED"}}},
+		"unobserved head": {Associated: true, Open: true, Reviews: []definition.Review{{Verdict: definition.ReviewApproved}}},
 	} {
 		_, err := reviewStage(t).Declare(t.Context(), role.Reviewer, "approved", &evidence{review: review})
 		if !errors.Is(err, definition.ErrOutcomeEvidence) {

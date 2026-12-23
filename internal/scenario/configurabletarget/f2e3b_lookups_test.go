@@ -56,8 +56,10 @@ func TestTurnPreparationCostsTheBaseLookups(t *testing.T) {
 		t.Fatalf("Turns = %d, want development's and review's", turns)
 	}
 
-	// Measured at 33591d5: one default-branch resolution per Turn.
-	want := map[string]int{"default branch acme/widgets": 2, "developer credential acme/widgets": 14}
+	// Measured at 33591d5: one default-branch resolution per Turn. The
+	// Change Proposal of a review outcome is read with the Developer App's
+	// credential since its evidence is the record (UI-Q25).
+	want := map[string]int{"default branch acme/widgets": 2, "developer credential acme/widgets": 15}
 	if got := counted.snapshot(); !maps.Equal(got, want) {
 		t.Errorf("Turn preparation lookups of the review chain = %v, want exactly the base's %v", got, want)
 	}

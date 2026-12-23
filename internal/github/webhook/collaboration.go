@@ -58,6 +58,9 @@ type Conversation interface {
 	// and reports whether a command in it may act: one that was written
 	// before its Work Item existed, or that was deleted since, never does.
 	IngestComment(ctx context.Context, comment CommentEvent) (acts bool, err error)
+	// IngestReview records a review of a Pull Request that was submitted, or
+	// whose text was edited (UI-Q25).
+	IngestReview(ctx context.Context, review ReviewEvent) error
 	// IngestEdit records an edit of the title or the body of an Issue.
 	IngestEdit(ctx context.Context, edit IssueEdit) error
 	// RecordInput records that comment gave the human input of receipt, or
@@ -73,6 +76,15 @@ type CommentEvent struct {
 	Issue         githubapi.Issue
 	OnPullRequest bool
 	Comment       githubapi.IssueComment
+}
+
+// ReviewEvent is a pull_request_review event: the review as Action left it, on
+// the Pull Request that PullRequest is.
+type ReviewEvent struct {
+	Repository  Repository
+	Action      string
+	PullRequest githubapi.Issue
+	Review      githubapi.Review
 }
 
 // IssueEdit is an issues.edited event: the Issue as Editor left it.
@@ -102,14 +114,19 @@ type IssueCollaboration struct {
 	API         CollaborationAPI
 	Credentials CollaborationCredentials
 	Triggers    TriggerCommands
-	// Conversation, if set, gets every comment and every edit of an Issue
-	// before a command in it is considered.
+	// Conversation, if set, gets every comment, every review, and every edit of
+	// an Issue before a command or a verdict in it is considered.
 	Conversation Conversation
 }
 
 func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, claim Claim) (bool, error) {
 	if claim.EventName == "issues" && claim.Action == "edited" {
 		return true, adapter.ingestEdit(ctx, claim)
+	}
+	if claim.EventName == "pull_request_review" {
+		// The verdict of a submitted review passes on to Normalize, since it
+		// may be a trigger.
+		return false, adapter.ingestReview(ctx, claim)
 	}
 	if claim.EventName != "issue_comment" {
 		return false, nil
@@ -279,6 +296,23 @@ func (adapter *IssueCollaboration) ingestComment(ctx context.Context, claim Clai
 		return false, err
 	}
 	return adapter.Conversation.IngestComment(ctx, comment)
+}
+
+// ingestReview records the review of a pull_request_review event. A dismissal
+// changes nothing of what the reviewer judged (UI-Q53).
+func (adapter *IssueCollaboration) ingestReview(ctx context.Context, claim Claim) error {
+	if adapter.Conversation == nil || claim.Action != "submitted" && claim.Action != "edited" {
+		return nil
+	}
+	var payload struct {
+		PullRequest githubapi.Issue  `json:"pull_request"`
+		Review      githubapi.Review `json:"review"`
+	}
+	if json.Unmarshal(claim.Payload, &payload) != nil || payload.PullRequest.Number <= 0 || payload.Review.ID <= 0 ||
+		payload.Review.State == "" || payload.Review.CommitID == "" || payload.Review.HTMLURL == "" || payload.Review.SubmittedAt.IsZero() {
+		return ErrMalformedPayload
+	}
+	return adapter.Conversation.IngestReview(ctx, ReviewEvent{Repository: repositoryOf(claim), Action: claim.Action, PullRequest: payload.PullRequest, Review: payload.Review})
 }
 
 // ingestEdit records the edit of an issues.edited event.

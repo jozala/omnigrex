@@ -164,7 +164,7 @@ func RunActivationQueue(t *testing.T, open Open) {
 func queuedActivations(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
 	fix := activation("activation-fix", "activation-fix", repository.ActivationPending)
-	fix.Stage, fix.Trigger, fix.Revision = "review_fix", "github_pull_request_review:changes_requested", queuedRevision
+	fix.Stage, fix.Trigger, fix.Revision = "review_fix", "review:changes_requested", queuedRevision
 	notes := activation("activation-notes", "activation-notes", repository.ActivationPending)
 	notes.Stage, notes.Trigger = "notes", "github_command:release-notes"
 	notes.Occurrence, notes.OnChangeProposal = "delivery-notes", true

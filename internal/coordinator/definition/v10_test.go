@@ -167,8 +167,8 @@ func TestATargetIsTakenOnlyByLabelAndCommandKinds(t *testing.T) {
 	}{
 		"an event trigger": {strings.Replace(v10Targets, "      - omnigrex_event: workflow.started\n",
 			"      - omnigrex_event: workflow.started\n        on: change_proposal\n", 1), []string{"on", "omnigrex_event"}},
-		"a review trigger": {withV10(prFixLabel, prFixLabel+"      - github_pull_request_review: changes_requested\n        on: change_proposal\n"),
-			[]string{"on", "github_pull_request_review"}},
+		"a review trigger": {withV10(prFixLabel, prFixLabel+"      - review: changes_requested\n        on: change_proposal\n"),
+			[]string{"on", "review"}},
 		"a push trigger": {withV10(prFixLabel, prFixLabel+"      - github_push: change_proposal\n        on: issue\n"),
 			[]string{"on", "github_push"}},
 		"an event action": {withV10("          - omnigrex_event: proposal.published\n",

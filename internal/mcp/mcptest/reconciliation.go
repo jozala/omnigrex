@@ -74,8 +74,8 @@ type Reconciler struct {
 	gateway  *mcp.Gateway
 	policies role.PolicyCatalog
 	ledger   clarification.RecoveryLedger
-	// Conversation takes the messages of the comments it finds, or nil to
-	// keep none.
+	// Conversation takes the messages of the comments and the reviews it
+	// finds, or nil to keep none.
 	Conversation mcpgithub.ConversationPorts
 }
 
@@ -189,6 +189,13 @@ func (ports recoveryPorts) RecordMessage(ctx context.Context, operation, text st
 		return nil
 	}
 	return ports.conversation.RecordMessage(ctx, operation, text, pullRequest)
+}
+
+func (ports recoveryPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	if ports.conversation == nil {
+		return nil
+	}
+	return ports.conversation.RecordNativeReview(ctx, operation, review, pullRequest)
 }
 
 func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger { return ports.ledger }

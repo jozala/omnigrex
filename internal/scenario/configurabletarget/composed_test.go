@@ -221,6 +221,10 @@ func (webhooks composedWebhooks) IngestComment(ctx context.Context, event webhoo
 	return webhooks.composition.webhooks().IngestComment(ctx, event)
 }
 
+func (webhooks composedWebhooks) IngestReview(ctx context.Context, event webhook.ReviewEvent) error {
+	return webhooks.composition.webhooks().IngestReview(ctx, event)
+}
+
 func (webhooks composedWebhooks) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
 	return webhooks.composition.webhooks().IngestEdit(ctx, event)
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -206,12 +207,13 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 			proposal = &ChangeProposalReference{Repository: repository, Number: event.PullRequest.Number}
 		}
 	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
-		if event.Review.State != ReviewStateApproved && event.Review.State != ReviewStateChangesRequested {
+		if event.Review.State != definition.ReviewApproved && event.Review.State != definition.ReviewChangesRequested {
 			return integration.Trigger{}, false, nil
 		}
-		trigger.Kind, trigger.Value, trigger.Revision = TriggerReview, event.Review.State, event.Review.CommitID
+		trigger.Kind, trigger.Value, trigger.Revision = definition.TriggerReview, event.Review.State, event.Review.CommitID
 		proposal = &ChangeProposalReference{Repository: repository, ID: event.PullRequest.ID, Number: event.PullRequest.Number, HeadRef: event.PullRequest.HeadRef}
-		input, err := reviewInput(*event.Review, event.PullRequest.Number)
+		// The review was recorded when its delivery was ingested (IngestReview).
+		input, err := json.Marshal(integration.TriggerInput{Review: reviewOperation(event.Review.ID)})
 		if err != nil {
 			return integration.Trigger{}, false, err
 		}
@@ -237,7 +239,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	if proposal != nil {
 		// A label, a command, or the resume label made on a Pull Request
 		// is made on the Change Proposal it may be.
-		trigger.OnChangeProposal = trigger.Kind != TriggerReview && trigger.Kind != TriggerPush
+		trigger.OnChangeProposal = trigger.Kind != definition.TriggerReview && trigger.Kind != TriggerPush
 		if trigger.OnChangeProposal && proposal.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the human event of delivery %s lacks its Pull Request identity", event.DeliveryID))
 		}

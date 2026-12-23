@@ -20,7 +20,7 @@ package definition_test
 //   - The sources are issue, change_proposal, and event, as before; comment,
 //     the text after the /omnigrex <name> line of the triggering command,
 //     which only github_command supplies; and review, the triggering review
-//     with its inline comments, which only github_pull_request_review
+//     with its inline comments, which only review
 //     supplies. literal is the core's input of a value written in the
 //     Definition, which every activation has.
 //   - The options of a source are prefix, text of 1 to 4000 characters that
@@ -93,7 +93,7 @@ stages:
     instructions: Address the changes a maintainer requested.
     inputs: [work_item, change_proposal, review]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -115,7 +115,7 @@ const (
 	notesInputs    = "    instructions: Write release notes for the Change Proposal.\n    inputs: [work_item, comment]\n"
 	notesTriggers  = "      - github_command: notes\n"
 	fixInputs      = "    instructions: Address the changes a maintainer requested.\n    inputs: [work_item, change_proposal, review]\n"
-	fixTriggers    = "      - github_pull_request_review: changes_requested\n"
+	fixTriggers    = "      - review: changes_requested\n"
 	reviewInputs   = "    instructions: Review the Change Proposal.\n    inputs: [work_item, change_proposal, event]\n"
 	developInputs  = "    instructions: Implement the Issue and open one Change Proposal.\n    inputs: [work_item]\n"
 	developTrigger = "      - omnigrex_event: workflow.started\n"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -48,13 +49,34 @@ type InlineComment struct {
 // Reviews reads the recorded Reviews of the Work Item reference, such as W-1,
 // in the order of their positions in the conversation. It is the one query of
 // recorded Reviews of the M8 S5 acceptance scenarios (m8_s5_test.go), over the
-// repositories of either binding.
-//
-// It is a stub until slice S5 records Reviews: it must return every entry of
-// the kind EntryReview, which Conversation must then return too, at the same
-// position.
-func Reviews(context.Context, repository.Repositories, string) ([]Review, error) {
-	return nil, nil
+// repositories of either binding. Conversation returns them too, at the same
+// positions.
+func Reviews(ctx context.Context, repositories repository.Repositories, reference string) ([]Review, error) {
+	stored, err := storedConversation(ctx, repositories, reference)
+	if err != nil {
+		return nil, err
+	}
+	var reviews []Review
+	for _, entry := range stored {
+		if entry.Kind == repository.EntryReview {
+			reviews = append(reviews, reviewOf(entry))
+		}
+	}
+	return reviews, nil
+}
+
+// reviewOf is the Review that entry records.
+func reviewOf(entry repository.Entry) Review {
+	review := Review{ConversationEntry: conversationEntry(entry), Verdict: verdicts[entry.Review.Verdict], Commit: entry.Review.Commit}
+	for _, comment := range entry.Review.Comments {
+		review.Comments = append(review.Comments, InlineComment(comment))
+	}
+	return review
+}
+
+// verdicts are the verdicts of the acceptance scenarios by the stored one.
+var verdicts = map[string]Verdict{
+	definition.ReviewApproved: VerdictApproved, definition.ReviewChangesRequested: VerdictChangesRequested, definition.ReviewCommented: VerdictNone,
 }
 
 // ReviewSubmission is what a person submits as a Review in Omnigrex (UI-Q26):

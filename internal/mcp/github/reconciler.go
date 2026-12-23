@@ -63,7 +63,7 @@ func (reconciler *Provider) reconcileMutation(ctx context.Context, invocation mc
 	case mcp.ToolCommentOnPullRequest:
 		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker, true)
 	case mcp.ToolSubmitReview:
-		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
+		return reconciler.reconcileReview(ctx, invocation.Ports, reconciliation, mutation)
 	default:
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
@@ -247,10 +247,14 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.Turn
 	return unresolvedReconciliation(), nil
 }
 
-func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation reconciliationScope, mutation recoveredMutation, marker string) (mcp.MutationReconciliation, error) {
+func (reconciler *Provider) reconcileReview(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation) (mcp.MutationReconciliation, error) {
 	if reconciliation.ChangeProposal == nil || mutation.ExternalService != "github" ||
 		!exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, reconciliation.ChangeProposal.PullRequestID) ||
 		!exactTurnExpectedHead(reconciliation, mutation) {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
+	}
+	conversation, ok := ports.(ConversationPorts)
+	if !ok {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	var request struct {
@@ -316,6 +320,13 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 		result, err := encodeReviewResult(matches[0])
 		if err != nil {
 			return unresolvedReconciliation(), nil
+		}
+		written := githubapi.ReviewRequest{Body: request.Body, CommitID: matches[0].CommitID, Event: request.Event}
+		for _, comment := range request.Comments {
+			written.Comments = append(written.Comments, githubapi.ReviewCommentRequest(comment))
+		}
+		if err := conversation.RecordNativeReview(ctx, mutation.ID, written, reconciliation.ChangeProposal.PullRequestNumber); err != nil {
+			return mcp.MutationReconciliation{}, dependencyError("record the review")
 		}
 		return foundReconciliation(result), nil
 	}

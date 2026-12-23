@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/workitem"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -296,6 +298,25 @@ func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, boo
 		return mcpgithub.PublicationRecord{MutationReservation: reservation}, found
 	}
 	return mcpgithub.PublicationRecord{}, false
+}
+
+// RecordNativeReview records a review that the Turn's agent submitted.
+func (ports turnPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
+
+// submittedReview records what the agent judged with review.
+func submittedReview(review githubapi.ReviewRequest) repository.Review {
+	recorded := repository.Review{Verdict: definition.ReviewApproved, Commit: review.CommitID}
+	if review.Event == githubapi.ReviewRequestChanges {
+		recorded.Verdict = definition.ReviewChangesRequested
+	}
+	for _, comment := range review.Comments {
+		recorded.Comments = append(recorded.Comments, repository.InlineComment{
+			Path: comment.Path, StartLine: cmp.Or(comment.StartLine, comment.Line), Line: comment.Line, Side: string(comment.Side), Text: comment.Body,
+		})
+	}
+	return recorded
 }
 
 // RecordProposedPublicationTip records the proposed Git tip of a

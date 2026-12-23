@@ -253,15 +253,6 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 			return nil, mcp.ErrToolPrecondition
 		}
 		result = pullRequest
-	case mcp.ToolListPullRequestReviews:
-		if err := provider.verifyReadPullRequest(ctx, credential, scope); err != nil {
-			return nil, err
-		}
-		reviews, callErr := provider.github.ListPullRequestReviews(ctx, credential, owner, repository, pullRequestNumber)
-		if callErr != nil {
-			return nil, newGitHubReadError(callErr)
-		}
-		result = map[string]any{"head_sha": scope.HeadSHA, "reviews": reviews}
 	case mcp.ToolListReviewThreads:
 		if err := provider.verifyReadPullRequest(ctx, credential, scope); err != nil {
 			return nil, err
@@ -482,11 +473,13 @@ func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation m
 	return provider.createIssueComment(ctx, invocation, credential, true)
 }
 
-// ConversationPorts record the message of a posted comment in the
-// conversation of the Turn's Work Item, once per operation: on the Pull
-// Request of the number pullRequest, or on the Work Item itself for 0.
+// ConversationPorts record the message of a posted comment, or a submitted
+// review, in the conversation of the Turn's Work Item, once per operation: on
+// the Pull Request of the number pullRequest, or on the Work Item itself for 0.
+// The texts are as the agent wrote them, without signatures and markers.
 type ConversationPorts interface {
 	RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error
+	RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error
 }
 
 // createIssueComment publishes one signed comment to the scoped Issue or,
@@ -554,6 +547,10 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if !ok {
 		return nil, mcp.ErrToolDependency
 	}
+	conversation, ok := invocation.Ports.(ConversationPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
 	alreadySubmitted, err := history.HasPriorSuccessfulReview(ctx)
 	if err != nil {
 		return nil, mcp.ErrToolDependency
@@ -611,15 +608,14 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if err := githubapi.CheckFinalBodyLength(reviewBody); err != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
+	written := make([]githubapi.ReviewCommentRequest, len(arguments.Comments))
 	comments := make([]githubapi.ReviewCommentRequest, len(arguments.Comments))
 	for index, comment := range arguments.Comments {
-		signedComment := githubapi.AppendSignature(comment.Body, footer)
-		if err := checkSignedBodyLength(signedComment, ""); err != nil {
+		written[index] = githubapi.ReviewCommentRequest(comment)
+		comments[index] = written[index]
+		comments[index].Body = githubapi.AppendSignature(comment.Body, footer)
+		if err := checkSignedBodyLength(comments[index].Body, ""); err != nil {
 			return nil, err
-		}
-		comments[index] = githubapi.ReviewCommentRequest{
-			Path: comment.Path, Body: signedComment, Line: comment.Line, Side: comment.Side,
-			StartLine: comment.StartLine, StartSide: comment.StartSide,
 		}
 	}
 	review, err := provider.github.SubmitReview(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
@@ -635,6 +631,12 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	}
 	if review.ID <= 0 || review.NodeID == "" || review.User.ID <= 0 || review.CommitID != scope.HeadSHA || review.State != expectedState || review.HTMLURL == "" {
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
+	}
+	if err := conversation.RecordNativeReview(ctx, invocation.OperationID, githubapi.ReviewRequest{
+		Body: arguments.Body, CommitID: review.CommitID, Event: arguments.Event, Comments: written,
+	}, scope.PullRequest.Number); err != nil {
+		// The review is on GitHub, so reconciliation finds it and records it.
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
 	return json.Marshal(struct {
 		ReviewID int64  `json:"review_id"`

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -116,6 +118,12 @@ var (
 	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
 	_ mcpgithub.ConversationPorts      = recoveryPorts{}
 )
+
+// RecordNativeReview records a review of the recovered Turn that
+// reconciliation found.
+func (ports recoveryPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
 
 func (ports recoveryPorts) RecoveredMutation(id string) (mcpgithub.PublicationRecord, bool) {
 	record, ok := ports.publication.(*mcpgithub.PublicationRecord)

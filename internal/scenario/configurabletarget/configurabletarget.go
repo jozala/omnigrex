@@ -158,7 +158,7 @@ func Compose(composition Composition) (Composed, error) {
 
 // ProviderConfig is the GitHub provider's configuration of a target: the
 // GitHub API client, the installation credentials that credential mints for
-// the Developer and Reviewer Apps, the Apps' bot logins, and the deliveries
+// the Developer App, the Apps' bot logins, and the deliveries
 // the intake completes.
 func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
 	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
@@ -172,14 +172,10 @@ func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Co
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return credential(ctx, scenario.DeveloperApp)
 		},
-		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
-			return credential(ctx, scenario.ReviewerApp)
-		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
 		},
 		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     deliveries,
 		RemoteBase:     remote,
 	}
@@ -228,6 +224,7 @@ type Adapter struct {
 	coordinator *coordinator.Coordinator
 	webhooks    Webhooks
 	processor   *webhook.Processor
+	workItems   repository.WorkItems
 
 	mutex      sync.Mutex
 	operations int
@@ -273,7 +270,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}
+	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems}
 	observed.mutex.Lock()
 	defer observed.mutex.Unlock()
 	observed.adapter = adapter
@@ -413,9 +410,17 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			if turn.Event != nil {
 				admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
 			}
-		case githubprovider.InputReview:
-			if trigger.Review != nil {
-				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
+		case definition.InputReview:
+			var trigger integration.TriggerInput
+			if len(turn.TriggerInput) != 0 {
+				if err := json.Unmarshal(turn.TriggerInput, &trigger); err != nil {
+					return scenario.Admission{}, err
+				}
+			}
+			if trigger.Review != "" {
+				// A Review that a person gave in Omnigrex has no GitHub ID.
+				id, _ := strconv.ParseInt(strings.TrimPrefix(trigger.Review, "github-review-"), 10, 64)
+				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(id))
 			}
 		case githubprovider.InputComment:
 			if trigger.Command != nil {

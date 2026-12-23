@@ -35,10 +35,10 @@ const refusalPrefix = "attempt-refused-"
 // trigger of the Work Item's Definition (plan section 3.5) or resume it
 // (Q12). kind is a human trigger kind, triggerResume, or triggerBinding for
 // the binding of a dormant Work Item (rebind); value is the label, command
-// name, review state, push target, or Workflow; revision is the reviewed
+// name, verdict of a Review, push target, or Workflow; revision is the reviewed
 // commit or the pushed head, which the request carries (Q15); and
 // permission is the actor's permission, which the core resolves only once
-// the event matched (permits).
+// the event matched (permits), or nil for a person who acts through Omnigrex.
 type humanEvent struct {
 	delivery   string
 	permission integration.Permission
@@ -64,6 +64,9 @@ type humanEvent struct {
 	// gave a command, for its entry in the conversation.
 	actor   repository.Person
 	comment int64
+	// review is the entry of a Review that a person gives in Omnigrex, which
+	// is stored with what it starts.
+	review *repository.Entry
 }
 
 // trigger is the activation trigger a human event's request records.
@@ -83,8 +86,12 @@ func (event humanEvent) consumable() bool {
 }
 
 // permits reports whether the actor's permission is at least minimum,
-// which it resolves.
+// which it resolves. The core checks no repository role of a person who acts
+// through Omnigrex (UI-Q12).
 func (event humanEvent) permits(ctx context.Context, minimum string) (bool, error) {
+	if event.permission == nil {
+		return true, nil
+	}
 	level, err := event.permission.Resolve(ctx)
 	if err != nil {
 		return false, fmt.Errorf("check the repository role of the actor of delivery %s: %w", event.delivery, err)
@@ -961,8 +968,12 @@ func participantFor(item *repository.WorkItem, profile string) repository.Partic
 // that does not change from one delivery to the next, such as that of
 // every push to the branch of a closed Change Proposal, its own, so it is
 // reported once however many deliveries it refuses (V5 r4 K3). The event is
-// consumed after it (applyHuman).
+// consumed after it (applyHuman). An event of a person who acts through
+// Omnigrex is not reported on the subject.
 func (coordinator *Coordinator) refuse(ctx context.Context, event humanEvent, item repository.WorkItem, refusal integration.Refusal) (fired, error) {
+	if event.permission == nil {
+		return consumed, nil
+	}
 	if refusal.Key == "" {
 		refusal.Key = refusalPrefix + event.delivery
 	}

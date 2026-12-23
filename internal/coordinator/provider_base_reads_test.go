@@ -25,12 +25,9 @@ package coordinator_test
 // settings file .omnigrex/github.yaml, which is one read fewer.
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/jozala/omnigrex/internal/scenario"
 )
 
 // baseReadsWorkflow is the walking skeleton whose development Stage a
@@ -202,11 +199,6 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			// The Reviewer App's credential is configured, so a lookup of it
-			// is counted.
-			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
-				return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
-			}
 			if tc.workflow != "" {
 				h.commitWorkflow(tc.workflow)
 			}
@@ -229,7 +221,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			lookups := counted.allLookups()
 			slices.Sort(lookups)
 			if !slices.Equal(lookups, tc.lookups) {
-				t.Errorf("App login and Reviewer credential lookups:\n  %s\nwant exactly the base's:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
+				t.Errorf("App login lookups:\n  %s\nwant exactly the base's:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
 			}
 		})
 	}

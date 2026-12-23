@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,4 +199,52 @@ func (f *collaborationFixture) RejectCollaborationReceipt(_ context.Context, _, 
 		}
 	}
 	return collaboration.ErrInvalid
+}
+
+// reviewConversation records the reviews that it is handed.
+type reviewConversation struct {
+	Conversation
+	reviews []ReviewEvent
+	err     error
+}
+
+func (conversation *reviewConversation) IngestReview(_ context.Context, review ReviewEvent) error {
+	conversation.reviews = append(conversation.reviews, review)
+	return conversation.err
+}
+
+// A submitted or edited review goes to the conversation and passes on, since
+// its verdict may be a trigger; a dismissal changes nothing (UI-Q25, Q53). A
+// payload without what a Review records is malformed, and a review that is not
+// recorded leaves the delivery to the next try.
+func TestReviewsGoToTheConversationAndPassOn(t *testing.T) {
+	const valid = `{"pull_request":{"id":70,"number":9},"review":{"id":81,"state":"approved","commit_id":"c1","html_url":"https://github.com/owner/repo/pull/9#pullrequestreview-81","submitted_at":"2027-01-02T03:04:05Z","user":{"id":42,"login":"maintainer","type":"User"}}}`
+	handle := func(action, payload string, err error) (*reviewConversation, bool, error) {
+		conversation := &reviewConversation{err: err}
+		adapter := &IssueCollaboration{Conversation: conversation}
+		handled, err := adapter.HandleCollaboration(t.Context(), Claim{Delivery: Delivery{
+			EventName: "pull_request_review", Action: action, RepositoryID: 1, RepositoryOwner: "owner", RepositoryName: "repo", Payload: json.RawMessage(payload),
+		}})
+		return conversation, handled, err
+	}
+	for action, count := range map[string]int{"submitted": 1, "edited": 1, "dismissed": 0} {
+		conversation, handled, err := handle(action, valid, nil)
+		if err != nil || handled || len(conversation.reviews) != count {
+			t.Fatalf("%s: HandleCollaboration() = %t, %v with the reviews %+v, want %d and the event passed on", action, handled, err, conversation.reviews, count)
+		}
+		for _, review := range conversation.reviews {
+			if review.Action != action || review.Repository != (Repository{ID: 1, Owner: "owner", Name: "repo"}) || review.PullRequest.Number != 9 || review.Review.ID != 81 || review.Review.CommitID != "c1" || review.Review.User.Login != "maintainer" {
+				t.Errorf("%s: review = %+v, want the event's", action, review)
+			}
+		}
+	}
+	for _, missing := range []string{`,"number":9`, `"id":81,`, `"state":"approved",`, `"commit_id":"c1",`, `"submitted_at":"2027-01-02T03:04:05Z",`} {
+		if conversation, _, err := handle("submitted", strings.Replace(valid, missing, "", 1), nil); !errors.Is(err, ErrMalformedPayload) || len(conversation.reviews) != 0 {
+			t.Errorf("without %s: HandleCollaboration() = %v, want ErrMalformedPayload", missing, err)
+		}
+	}
+	lost := errors.New("the store is unavailable")
+	if _, _, err := handle("submitted", valid, lost); !errors.Is(err, lost) {
+		t.Errorf("HandleCollaboration() = %v, want the failure of the record", err)
+	}
 }

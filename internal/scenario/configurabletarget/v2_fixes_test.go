@@ -487,20 +487,18 @@ func TestAFailingOnStartActionStopsTheTurn(t *testing.T) {
 	})
 }
 
-// I4 (guard, green by design): the coordinator reads the review evidence of
-// review_approved with the Reviewer App's credential (Q5): with every read
-// of the Change Proposal and its reviews by the Developer App failing during
-// the Reviewer's Turn, the approval is still declared and completes the
-// Attempt.
-func TestReviewEvidenceIsReadWithTheReviewerCredential(t *testing.T) {
+// The review evidence of review_approved is Omnigrex's record (UI-Q25): with
+// every read of the Change Proposal's reviews failing on GitHub during the
+// Reviewer's Turn, the approval is still declared and completes the Attempt.
+func TestReviewEvidenceIsReadFromTheRecord(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(reviewWorkflow))
 		scriptProposal(run)
 		run.Script(baseline.Reviewer,
 			scriptedagent.Hook(func(context.Context) error {
-				for _, path := range []string{"/repos/acme/widgets/pulls/2", "/repos/acme/widgets/pulls/2/reviews"} {
-					run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: path, Actor: developerBot, Status: http.StatusBadGateway, Times: -1})
+				for _, actor := range []string{developerBot, reviewerBot} {
+					run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2/reviews", Actor: actor, Status: http.StatusBadGateway, Times: -1})
 				}
 				return nil
 			}),

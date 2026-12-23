@@ -204,8 +204,8 @@ func newHarness(t *testing.T) *harness {
 				return credentials.token(ctx, scenario.DeveloperApp)
 			},
 			Apps:           apps(developerBot, reviewerBot),
-			DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
-			Deliveries: h.deliveries, RemoteBase: remote,
+			DeveloperLogin: login(developerBot),
+			Deliveries:     h.deliveries, RemoteBase: remote,
 		},
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(),

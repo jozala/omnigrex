@@ -89,7 +89,7 @@ func (h *harness) counting() *countedRequests {
 		counted.mutex.Unlock()
 		return credential(ctx, owner, repository)
 	}
-	apps, developer, reviewer := h.config.Provider.Apps, h.config.Provider.DeveloperLogin, h.config.Provider.ReviewerLogin
+	apps, developer := h.config.Provider.Apps, h.config.Provider.DeveloperLogin
 	h.config.Provider.Apps = func(ctx context.Context) ([]string, error) {
 		counted.lookup("apps")
 		return apps(ctx)
@@ -97,16 +97,6 @@ func (h *harness) counting() *countedRequests {
 	h.config.Provider.DeveloperLogin = func(ctx context.Context) (string, error) {
 		counted.lookup("developer login")
 		return developer(ctx)
-	}
-	h.config.Provider.ReviewerLogin = func(ctx context.Context) (string, error) {
-		counted.lookup("reviewer login")
-		return reviewer(ctx)
-	}
-	if reviewerCredential := h.config.Provider.ReviewerCredential; reviewerCredential != nil {
-		h.config.Provider.ReviewerCredential = func(ctx context.Context, owner, repository string) (string, error) {
-			counted.lookup("reviewer credential " + owner + "/" + repository)
-			return reviewerCredential(ctx, owner, repository)
-		}
 	}
 	if err := h.recompose(h.config); err != nil {
 		h.t.Fatalf("compose the coordinator over the counted GitHub: %v", err)

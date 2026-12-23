@@ -182,8 +182,8 @@ func TestAStopOfAnUnsubmittedTurnEndsTheStopping(t *testing.T) {
 // also runs on a push to the Change Proposal, from Human Handoff or
 // COMPLETED.
 var v5PushedFix = strings.Replace(v5Triggers,
-	"      - github_pull_request_review: changes_requested\n",
-	"      - github_pull_request_review: changes_requested\n      - github_push: change_proposal\n        reactivates: true\n", 1)
+	"      - review: changes_requested\n",
+	"      - review: changes_requested\n      - github_push: change_proposal\n        reactivates: true\n", 1)
 
 // replacedProposalGitHub reports Pull Request number as another Pull
 // Request, of another identity, that login opened: GitHub's answer for a

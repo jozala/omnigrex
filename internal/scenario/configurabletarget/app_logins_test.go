@@ -1,12 +1,11 @@
 package configurabletarget_test
 
 // Phase-two V2 review fix round 1, test T-C4 (C4), written before the fix:
-// each Omnigrex App's authority follows its configured bot login
-// (githubprovider.Config DeveloperLogin and ReviewerLogin), never the order of
-// Apps(), which only lists Omnigrex's own Apps, whose events never trigger
-// (Q16). On the composed memory target the Apps are listed Reviewer first:
-// the Reviewer App's native review is still the review authority of
-// review_approved (Q5), and only the Developer App's comment still carries
+// the Developer App's authority follows its configured bot login
+// (githubprovider.Config DeveloperLogin), never the order of Apps(), which only
+// lists Omnigrex's own Apps, whose events never trigger (Q16). On the composed
+// memory target the Apps are listed Reviewer first: the Reviewer's approval is
+// still evidence of review_approved (Q5), and only the Developer App's comment still carries
 // Omnigrex's marker, so a Reviewer App copy of a configured comment does
 // not suppress it (C3).
 
@@ -51,7 +50,6 @@ func TestTheAppAuthoritiesFollowTheConfiguredLogins(t *testing.T) {
 	reversed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.Provider.Apps = func(context.Context) ([]string, error) { return []string{reviewerBot, developerBot}, nil }
 		config.Provider.DeveloperLogin = func(context.Context) (string, error) { return developerBot, nil }
-		config.Provider.ReviewerLogin = func(context.Context) (string, error) { return reviewerBot, nil }
 	}}
 	run, maintainer, issue := composedRun(t, reversed, workflowFile(announcedReview))
 	scriptProposal(run)
@@ -73,10 +71,10 @@ func TestTheAppAuthoritiesFollowTheConfiguredLogins(t *testing.T) {
 		t.Fatalf("copy the comment: %v", copyErr)
 	}
 
-	// Review authority: the Reviewer App's approval declares the outcome.
+	// The Reviewer's approval declares the outcome.
 	wantCalls(t, run, append(slices.Clone(proposalCalls), reviewCalls...)...)
 	if labels := issueLabelsOf(run); !slices.Contains(labels, completedLabel) {
-		t.Errorf("Issue labels = %q, want %s: the Reviewer App's approval is the review authority", labels, completedLabel)
+		t.Errorf("Issue labels = %q, want %s: the Reviewer's approval is the evidence", labels, completedLabel)
 	}
 	// Comment dedup: the Developer App still posts its own comment, once.
 	if got := developerComment(t, run, approvedComment); got != own {

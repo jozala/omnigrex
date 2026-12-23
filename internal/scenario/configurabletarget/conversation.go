@@ -60,6 +60,7 @@ var entryKinds = map[repository.EntryKind]EntryKind{
 	repository.EntryStageOutput: EntryStageOutput,
 	repository.EntryHandoff:     "Human Handoff notice",
 	repository.EntryRefusal:     "refusal",
+	repository.EntryReview:      EntryReview,
 }
 
 // messageKinds are the kinds of a message by the kind of its author.
@@ -76,29 +77,42 @@ var messageKinds = map[repository.PersonKind]EntryKind{
 // is the one conversation query of the M8 S2 acceptance scenarios
 // (m8_s2_test.go), over the repositories of either binding.
 func Conversation(ctx context.Context, repositories repository.Repositories, reference string) ([]ConversationEntry, error) {
-	number, err := strconv.ParseInt(strings.TrimPrefix(reference, "W-"), 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("the Work Item reference %q: %w", reference, err)
-	}
-	id, err := repositories.WorkItems.Numbered(ctx, number)
-	if err != nil {
-		return nil, err
-	}
-	stored, err := repositories.Conversation.List(ctx, id)
+	stored, err := storedConversation(ctx, repositories, reference)
 	if err != nil {
 		return nil, err
 	}
 	entries := make([]ConversationEntry, 0, len(stored))
 	for _, entry := range stored {
-		kind := entryKinds[entry.Kind]
-		if entry.Kind == repository.EntryMessage {
-			kind = messageKinds[entry.Author.Kind]
-		}
-		entries = append(entries, ConversationEntry{
-			Position: entry.Position, Kind: kind, At: entry.At, Text: entry.Text, Activation: entry.Activation,
-			Author:    Person{Kind: personKinds[entry.Author.Kind], Name: entry.Author.Name, ExternalID: entry.Author.ExternalID},
-			CommentID: entry.CommentID, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
-		})
+		entries = append(entries, conversationEntry(entry))
 	}
 	return entries, nil
+}
+
+func storedConversation(ctx context.Context, repositories repository.Repositories, reference string) ([]repository.Entry, error) {
+	id, err := workItemOf(ctx, repositories.WorkItems, reference)
+	if err != nil {
+		return nil, err
+	}
+	return repositories.Conversation.List(ctx, id)
+}
+
+// workItemOf is the ID of the Work Item reference, such as W-1.
+func workItemOf(ctx context.Context, workItems repository.WorkItems, reference string) (string, error) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(reference, "W-"), 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("the Work Item reference %q: %w", reference, err)
+	}
+	return workItems.Numbered(ctx, number)
+}
+
+func conversationEntry(entry repository.Entry) ConversationEntry {
+	kind := entryKinds[entry.Kind]
+	if entry.Kind == repository.EntryMessage {
+		kind = messageKinds[entry.Author.Kind]
+	}
+	return ConversationEntry{
+		Position: entry.Position, Kind: kind, At: entry.At, Text: entry.Text, Activation: entry.Activation,
+		Author:    Person{Kind: personKinds[entry.Author.Kind], Name: entry.Author.Name, ExternalID: entry.Author.ExternalID},
+		CommentID: entry.CommentID, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
+	}
 }

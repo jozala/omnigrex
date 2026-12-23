@@ -21,7 +21,7 @@ func TestPlannerRolePolicyGrantsClarificationAndNoPublication(t *testing.T) {
 	// It keeps its read and CI tools, refresh_default_branch,
 	// post_message, and complete_stage.
 	kept := []string{
-		"get_work_item", "list_conversation", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+		"get_work_item", "list_conversation", "list_reviews", "get_pull_request", "list_review_threads", "get_check_runs",
 		"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 		"refresh_default_branch", "post_message", "complete_stage",
 	}

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 )
 
 // EntryKind is the kind of an entry of a Work Item's conversation (UI-Q7).
@@ -34,6 +36,9 @@ const (
 	EntryHandoff EntryKind = "HANDOFF"
 	// EntryRefusal is Omnigrex's report of something it refused.
 	EntryRefusal EntryKind = "REFUSAL"
+	// EntryReview is a Review of the Change Proposal, which Entry.Review tells
+	// more of (UI-Q25).
+	EntryReview EntryKind = "REVIEW"
 )
 
 // inputKinds are the kinds of an accepted human input by the command that
@@ -43,6 +48,37 @@ var inputKinds = map[string]EntryKind{"answer": EntryAnswer, "amend": EntryAmend
 // InputEntryKind is the kind of the entry of the human input that command,
 // such as answer, gives.
 func InputEntryKind(command string) EntryKind { return inputKinds[command] }
+
+// verdicts are what a Review can say of the commit it judged.
+var verdicts = []string{definition.ReviewApproved, definition.ReviewChangesRequested, definition.ReviewCommented}
+
+// Review is what a Review judged and how (UI-Q25), beside the text and the
+// author of its entry. It is recorded once and never changes, so entries share
+// it.
+type Review struct {
+	Verdict string `json:"verdict"`
+	// Commit is the head of the Change Proposal that the Review judged, or ""
+	// for one of a Work Item without a Change Proposal.
+	Commit   string          `json:"commit,omitempty"`
+	Comments []InlineComment `json:"comments,omitempty"`
+}
+
+// InlineComment is a comment of a Review on the lines StartLine to Line of the
+// file at Path, on Side of the diff: ReviewSideLeft or ReviewSideRight. A
+// comment on one line has it in both, and one on the whole file has 0.
+type InlineComment struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Side      string `json:"side"`
+	Text      string `json:"text"`
+}
+
+// The sides of a diff: the file before the change, and after it.
+const (
+	ReviewSideLeft  = "LEFT"
+	ReviewSideRight = "RIGHT"
+)
 
 // Entry is one entry of a Work Item's conversation (UI-Q6, Q7). An entry
 // whose text a record of the Work Item or of its collaboration holds
@@ -82,11 +118,14 @@ type Entry struct {
 	Backfilled bool
 	Edited     bool
 	Deleted    bool
+	// Review is what an EntryReview judged, nil for any other kind. The URL of
+	// one that was ingested from the Code Host links to it there.
+	Review *Review
 }
 
 // Conversation stores the one conversation of each Work Item. Entries are
 // only appended, and kept forever; only the entry of a comment changes, with
-// its comment (UI-Q6, Q46).
+// its comment, and the text of a Review from the Code Host (UI-Q6, Q46).
 type Conversation interface {
 	// List returns the entries of workItem in their order; a Work Item
 	// without entries, or an unknown one, has none.
@@ -125,13 +164,16 @@ func (shown ShownTexts) Show(request string, revision int) ShownTexts {
 
 // MergeEntry is the stored entry after next, which is about the same comment
 // or operation, whatever order and however often the deliveries arrive in: an
-// entry that no comment gave stays; a kind other than a message tells what
-// Omnigrex accepted the comment as; a deleted comment stays deleted; and a
-// comment takes the text of an edit, or of a newer read, unless a newer one
-// was applied.
+// entry that no comment gave stays, but for the edited text of a Review; a kind
+// other than a message tells what Omnigrex accepted the comment as; a deleted
+// comment stays deleted; and a comment takes the text of an edit, or of a newer
+// read, unless a newer one was applied.
 func MergeEntry(stored, next Entry) Entry {
 	switch {
 	case next.CommentID == 0:
+		if next.Kind == EntryReview && next.Edited && next.Text != stored.Text {
+			stored.Text, stored.Edited = next.Text, true
+		}
 	case next.Kind != EntryMessage:
 		if stored.Kind == EntryMessage {
 			stored.Kind, stored.Operation, stored.Input = next.Kind, next.Operation, next.Input
@@ -165,6 +207,8 @@ func ValidateEntry(entry Entry) error {
 		return invalid("an entry of a comment links to it and tells when it last changed")
 	case entry.Deleted && entry.Text != "":
 		return invalid("an entry of a deleted comment has no text")
+	case (entry.Kind == EntryReview) != (entry.Review != nil):
+		return invalid("an entry is a Review exactly when it tells what it judged")
 	}
 	valid := false
 	switch entry.Kind {
@@ -178,11 +222,20 @@ func ValidateEntry(entry Entry) error {
 		valid = entry.Activation != "" && entry.Text == ""
 	case EntryHandoff:
 		valid = entry.Attempt > 0 && entry.Text == ""
+	case EntryReview:
+		valid = entry.CommentID == 0 && validReview(*entry.Review)
 	}
 	if !valid {
 		return invalid(fmt.Sprintf("an entry of the kind %q has its text or names its record", entry.Kind))
 	}
 	return nil
+}
+
+func validReview(review Review) bool {
+	return slices.Contains(verdicts, review.Verdict) && !strings.ContainsRune(review.Commit, 0) && !slices.ContainsFunc(review.Comments, func(comment InlineComment) bool {
+		return comment.Path == "" || strings.ContainsRune(comment.Path+comment.Text, 0) || comment.StartLine < 0 || comment.Line < 0 ||
+			comment.Side != ReviewSideLeft && comment.Side != ReviewSideRight
+	})
 }
 
 // EntriesOf are the entries that storing next adds to the conversation of

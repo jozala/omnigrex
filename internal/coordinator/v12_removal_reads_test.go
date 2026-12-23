@@ -12,12 +12,9 @@ package coordinator_test
 // and its one addition.
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/jozala/omnigrex/internal/scenario"
 )
 
 // removalWorkflow is baseReadsWorkflow whose development Stage shows the
@@ -102,9 +99,6 @@ func TestARemovedLabelCostsNothingUnlessItRestoresAnIndicator(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
-				return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
-			}
 			h.commitWorkflow(removalWorkflow)
 			counted := h.counting()
 			issue := tc.setup(h)
@@ -122,7 +116,7 @@ func TestARemovedLabelCostsNothingUnlessItRestoresAnIndicator(t *testing.T) {
 			lookups := counted.allLookups()
 			slices.Sort(lookups)
 			if !slices.Equal(lookups, tc.lookups) {
-				t.Errorf("App login and Reviewer credential lookups:\n  %s\nwant exactly:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
+				t.Errorf("App login lookups:\n  %s\nwant exactly:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
 			}
 			if tc.want != nil && !slices.Contains(h.issueLabelsOf(issue), "work:building") {
 				t.Errorf("Issue labels = %q, want the status indicator work:building restored", h.issueLabelsOf(issue))

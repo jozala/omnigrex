@@ -161,7 +161,7 @@ func (api *GitHub) ListPullRequestFiles(_ context.Context, credential, _, _ stri
 }
 
 func (api *GitHub) ListPullRequestReviews(_ context.Context, credential, owner, repository string, number int) ([]githubapi.Review, error) {
-	api.Record(mcp.ToolListPullRequestReviews, credential, owner, repository, number, "")
+	api.Record("list_pull_request_reviews", credential, owner, repository, number, "")
 	if api.ListedReviews != nil {
 		return api.ListedReviews, nil
 	}
@@ -189,7 +189,8 @@ func (api *GitHub) ListPullRequestReviewComments(_ context.Context, credential, 
 	return []githubapi.ReviewComment{}, nil
 }
 
-// ReviewHistory reports whether the live Turn's lineage already submitted a review.
+// ReviewHistory reports whether the live Turn's lineage already submitted a
+// review. It keeps no conversation.
 type ReviewHistory struct {
 	HasPriorReview bool
 	HasErr         error
@@ -203,6 +204,14 @@ func (*ReviewHistory) Authority() execution.TurnAuthority {
 func (history *ReviewHistory) HasPriorSuccessfulReview(context.Context) (bool, error) {
 	history.ReviewChecks++
 	return history.HasPriorReview, history.HasErr
+}
+
+// RecordMessage records nothing.
+func (*ReviewHistory) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+// RecordNativeReview records nothing.
+func (*ReviewHistory) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
 }
 
 func (api *GitHub) ListReviewThreads(_ context.Context, credential, owner, repository string, number int) ([]githubapi.ReviewThread, error) {

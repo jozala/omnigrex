@@ -520,12 +520,8 @@ type frozenRequest struct {
 // grant recorded on the activation, or, before its first submission, the
 // Role Policy's tools, which it records first, so that every submission of
 // every Turn request of the activation, its continuations included,
-// requests the grant of its first. With the grant it records the
-// provider's evidence state of the Work Item's associated Change Proposal,
-// if it has one, whatever triggered the activation (Reads.EvidenceState),
-// such as its review watermark, so that only a review submitted after the
-// activation started is evidence of its declaration (Q5). With every Turn request's first submission it records
-// the Change Proposal head the request works on (V5 r1 D6): for the
+// requests the grant of its first. With every Turn request's first submission
+// it records the Change Proposal head the request works on (V5 r1 D6): for the
 // activation's first request the revision its request carries, and
 // otherwise the associated Change Proposal's head then, so a continuation
 // works on the head an earlier Turn of the activation pushed; a retried
@@ -571,11 +567,6 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 				}
 			}
 			return frozen, nil
-		}
-		if recorded.Capabilities == nil && associated {
-			if recorded.EvidenceState, err = reads.EvidenceState(ctx, item.ChangeProposal); err != nil {
-				return frozenRequest{}, err
-			}
 		}
 		head := ""
 		var adopted json.RawMessage
@@ -653,9 +644,9 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 //
 // A required Stage input that the Turn would not have fails the submission
 // for good, before any Runtime Process launches, whatever its source: the
-// triggering event, the Change Proposal, or a provider's source that the
-// activation's trigger input does not supply (Provider.SuppliedInputs),
-// such as a command's text that a resume cannot give a Stage the Definition
+// triggering event, the Change Proposal, or a source that the activation's
+// trigger input does not supply (triggerReview, Provider.SuppliedInputs), such
+// as a command's text that a resume cannot give a Stage the Definition
 // changed to require it. The Issue and a literal every activation has, and
 // a resumed activation without an open Change Proposal works on none and
 // opens one (V5 r2 E5). The first Turn of an activation that
@@ -698,6 +689,14 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 			}
 		case input.Source == definition.InputEvent:
 			if turn.Event == nil {
+				return missingInput(state, input.Source)
+			}
+		case input.Source == definition.InputReview:
+			review, err := triggerReview(turn.TriggerInput)
+			if err != nil {
+				return fmt.Errorf("%w: the trigger input of activation %s: %w", errPermanent, state.activation.ID, err)
+			}
+			if review == "" {
 				return missingInput(state, input.Source)
 			}
 		default:
@@ -961,11 +960,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	application.mutex.Lock()
 	launch := application.launch
 	application.mutex.Unlock()
-	var reads integration.Reads
-	if launch != nil {
-		reads = launch.reads
-	}
-	content, err := application.coordinator.config.Provider.TurnContent(ctx, reads, application.work(referenceOf(state.item), launch))
+	content, err := application.coordinator.config.Provider.TurnContent(application.work(referenceOf(state.item), launch))
 	if err != nil {
 		return nil, fmt.Errorf("render the provider's content of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -976,6 +971,11 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	}
 	rendered.workItem = fmt.Sprintf("Work Item %s of %s/%s", repository.WorkItemName(item.Number), item.Repository.Owner, item.Repository.Name)
 	rendered.workItemInput = workItemInput(item, conversation)
+	if slices.Contains(turn.sources(), definition.InputReview) {
+		if rendered.reviewInput, err = reviewInput(turn.TriggerInput, conversation); err != nil {
+			return nil, fmt.Errorf("render the Review of Turn %s: %w", key.AgentTurnID, err)
+		}
+	}
 	if turn.Handoff != nil {
 		rendered.resumeContext = resumeContext(conversation, turn.Handoff.At)
 	}
@@ -1015,10 +1015,11 @@ type prompt struct {
 	content   integration.TurnContent
 	delivered delivered
 	// workItem names the Work Item, workItemInput is its work_item input,
+	// reviewInput the review input, or "" when no Review triggered the Stage,
 	// descriptionNotice tells a change of its description, and resumeContext
 	// what humans wrote since the Human Handoff, for a Turn that resumes one
 	// (LL5).
-	workItem, workItemInput, descriptionNotice, resumeContext string
+	workItem, workItemInput, reviewInput, descriptionNotice, resumeContext string
 }
 
 // delivered is the human input batch of a Turn as its collaboration
@@ -1162,6 +1163,8 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 		line = "- " + input.Literal + "\n"
 	case input.Source == definition.InputWorkItem:
 		line = prompt.workItemInput
+	case input.Source == definition.InputReview && prompt.reviewInput != "":
+		line = prompt.reviewInput
 	case input.Source == definition.InputEvent && turn.Event != nil:
 		var event strings.Builder
 		var payload eventPayload
@@ -1665,12 +1668,10 @@ func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definitio
 	return proposal, err
 }
 
-// ObserveReview observes the review evidence of the Turn's declaration (Q5)
-// through the provider (Provider.ObserveReview): of the Work Item's
-// associated Change Proposal, from the evidence state its activation
-// recorded with its Turn grant, so only a review submitted after the
-// activation started is evidence of its declaration. A Work Item without an
-// association has no review evidence at all.
+// ObserveReview observes the review evidence of the Turn's declaration (Q5,
+// UI-Q25): the Work Item's associated Change Proposal as it is now, and the
+// Reviews of it that the Turn's activation submitted, as they are recorded. A
+// Work Item without an association has no review evidence at all.
 func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvidence, error) {
 	coordinator := ports.coordinator
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -1680,11 +1681,25 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	if len(item.ChangeProposal) == 0 {
 		return definition.ReviewEvidence{}, nil
 	}
-	activation := findActivation(&item, ports.turn.Activation)
-	if activation == nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
+	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	if err != nil {
+		return definition.ReviewEvidence{}, err
 	}
-	return coordinator.config.Provider.ObserveReview(ctx, referenceOf(item), item.ChangeProposal, activation.EvidenceState)
+	proposal, err := reads.ChangeProposal(ctx, item.ChangeProposal)
+	if err != nil || proposal.State == integration.ChangeProposalReplaced {
+		return definition.ReviewEvidence{}, err
+	}
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, item.ID)
+	if err != nil {
+		return definition.ReviewEvidence{}, err
+	}
+	evidence := definition.ReviewEvidence{Associated: true, Open: proposal.State == integration.ChangeProposalOpen, Head: proposal.Head}
+	for _, entry := range entries {
+		if entry.Kind == repository.EntryReview && entry.Activation == ports.turn.Activation && entry.ChangeProposal == proposal.Number {
+			evidence.Reviews = append(evidence.Reviews, definition.Review{Verdict: entry.Review.Verdict, Commit: entry.Review.Commit})
+		}
+	}
+	return evidence, nil
 }
 
 // Recorded reads the declaration recorded on the Turn's activation, which

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -20,10 +21,18 @@ type recordedMessage struct {
 	pullRequest     int64
 }
 
-// conversationPorts keep the messages of posted comments, or fail with err.
+type recordedReview struct {
+	operation   string
+	review      githubapi.ReviewRequest
+	pullRequest int64
+}
+
+// conversationPorts keep the messages of posted comments and the submitted
+// reviews, or fail with err.
 type conversationPorts struct {
 	err      error
 	messages []recordedMessage
+	reviews  []recordedReview
 }
 
 func (*conversationPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
@@ -32,6 +41,13 @@ func (ports *conversationPorts) RecordMessage(_ context.Context, operation, text
 	ports.messages = append(ports.messages, recordedMessage{operation, text, pullRequest})
 	return ports.err
 }
+
+func (ports *conversationPorts) RecordNativeReview(_ context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	ports.reviews = append(ports.reviews, recordedReview{operation, review, pullRequest})
+	return ports.err
+}
+
+func (*conversationPorts) HasPriorSuccessfulReview(context.Context) (bool, error) { return false, nil }
 
 // A posted comment is recorded as the agent wrote it, with the number of the
 // Pull Request it is on. When the record fails, the comment is on GitHub
@@ -77,6 +93,83 @@ func TestRecoveryRecordsTheMessageBeforeItSettlesTheCall(t *testing.T) {
 		result, err := reconciler.Reconcile(t.Context(), mcptest.ReconciliationContext(), mutation)
 		if want := []recordedMessage{{mcptest.ReconciliationMutationID, "Update", 23}}; !slices.Equal(ports.messages, want) {
 			t.Errorf("messages = %+v, want %+v", ports.messages, want)
+		}
+		if found := err == nil && result.Disposition == mcp.ReconciliationFound; found != (failure == nil) {
+			t.Errorf("Reconcile() = (%+v, %v) after the record failed with %v", result, err, failure)
+		}
+	}
+}
+
+// A submitted review is recorded as the agent wrote it, without the signatures
+// that GitHub shows, on the commit that it judged (UI-Q25). When the record
+// fails, the review is on GitHub nevertheless, so the outcome of the call is
+// unknown.
+func TestASubmittedReviewIsRecordedOrItsOutcomeIsUnknown(t *testing.T) {
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		Policies: role.BuiltinPolicyCatalog(), GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Reviewer: "reviewer-secret"},
+		Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []recordedReview{{"review-1", githubapi.ReviewRequest{
+		Event: githubapi.ReviewRequestChanges, Body: "Fix this", CommitID: mcptest.HeadSHA,
+		Comments: []githubapi.ReviewCommentRequest{{
+			Path: "internal/mcp/backend.go", Body: "Validate this range", StartLine: 50, StartSide: githubapi.ReviewSideRight, Line: 53, Side: githubapi.ReviewSideRight,
+		}},
+	}, 23}}
+	for _, failure := range []error{nil, errors.New("the store is unavailable")} {
+		ports := &conversationPorts{err: failure}
+		_, err := mcptest.Direct(t, provider).Execute(t.Context(), mcp.Invocation{
+			Name: mcp.ToolSubmitReview, Scope: mcptest.Bind(mcptest.ToolScope(role.Reviewer)), Class: mcp.MutationTool, OperationID: "review-1", Ports: ports,
+			Arguments: json.RawMessage(`{"operation_id":"review-1","event":"REQUEST_CHANGES","body":"Fix this","comments":[{"path":"internal/mcp/backend.go","start_line":50,"start_side":"RIGHT","line":53,"side":"RIGHT","body":"Validate this range"}]}`),
+		})
+		if !reflect.DeepEqual(ports.reviews, want) {
+			t.Errorf("reviews = %+v, want %+v", ports.reviews, want)
+		}
+		if failure == nil && err != nil || failure != nil && !mcp.IsOutcomeUnknown(err) {
+			t.Errorf("Execute() error = %v after the record failed with %v", err, failure)
+		}
+	}
+}
+
+// Recovery records the review that it finds, as the agent wrote it, before it
+// settles the call.
+func TestRecoveryRecordsTheReviewBeforeItSettlesTheCall(t *testing.T) {
+	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
+	signature := mcptest.Signature(role.Reviewer)
+	line, review := 12, int64(801)
+	reconciliation := mcptest.ReconciliationContext()
+	reconciliation.Role = role.Reviewer
+	reconciliation.ReviewerActorID = 91
+	reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{
+		Reviews: []githubapi.Review{{
+			ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + signature + "\n\n" + marker,
+			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"}, HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
+		}},
+		Threads: []githubapi.ReviewThread{{ID: "PRRT_1", Path: "review.go", Comments: []githubapi.ReviewComment{{
+			ID: 9001, NodeID: "PRRC_9001", PullRequestReviewID: &review, Body: "Added\n\n" + signature, Path: "review.go", Line: &line, Side: "RIGHT",
+		}}}},
+	}, &mcptest.ReconciliationPublications{})
+	encoded, err := json.Marshal(map[string]any{
+		"operation_id": "caller-review", "event": "REQUEST_CHANGES", "body": "Fix this", "signature": signature,
+		"comments": []map[string]any{{"path": "review.go", "line": 12, "side": "RIGHT", "body": "Added"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, string(encoded))
+	mutation.Metadata.ExternalResourceID = "9123:654"
+	want := []recordedReview{{mcptest.ReconciliationMutationID, githubapi.ReviewRequest{
+		Event: githubapi.ReviewRequestChanges, Body: "Fix this", CommitID: mcptest.HeadSHA,
+		Comments: []githubapi.ReviewCommentRequest{{Path: "review.go", Line: 12, Side: githubapi.ReviewSideRight, Body: "Added"}},
+	}, 23}}
+	for _, failure := range []error{errors.New("the store is unavailable"), nil} {
+		ports := &conversationPorts{err: failure}
+		reconciler.Conversation = ports
+		result, err := reconciler.Reconcile(t.Context(), reconciliation, mutation)
+		if !reflect.DeepEqual(ports.reviews, want) {
+			t.Errorf("reviews = %+v, want %+v", ports.reviews, want)
 		}
 		if found := err == nil && result.Disposition == mcp.ReconciliationFound; found != (failure == nil) {
 			t.Errorf("Reconcile() = (%+v, %v) after the record failed with %v", result, err, failure)

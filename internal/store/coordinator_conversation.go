@@ -19,14 +19,14 @@ type coordinatorConversation struct{ store *Store }
 var _ repository.Conversation = coordinatorConversation{}
 
 const entryColumns = `"position", kind, author_kind, author_name, author_external_id, written_at, text, operation, activation_id, attempt_number,
-       round_id, input_id, comment_id, url, change_proposal, source_updated_at, backfilled, edited, deleted`
+       round_id, input_id, comment_id, url, change_proposal, source_updated_at, backfilled, edited, deleted, review`
 
 func scanEntry(row pgx.CollectableRow) (repository.Entry, error) {
 	var entry repository.Entry
 	var updated *time.Time
 	err := row.Scan(&entry.Position, &entry.Kind, &entry.Author.Kind, &entry.Author.Name, &entry.Author.ExternalID, &entry.At, &entry.Text,
 		&entry.Operation, &entry.Activation, &entry.Attempt, &entry.Round, &entry.Input, &entry.CommentID, &entry.URL, &entry.ChangeProposal,
-		&updated, &entry.Backfilled, &entry.Edited, &entry.Deleted)
+		&updated, &entry.Backfilled, &entry.Edited, &entry.Deleted, &entry.Review)
 	entry.At, entry.Updated = entry.At.UTC(), timeOrZero(updated).UTC()
 	return entry, err
 }
@@ -119,12 +119,12 @@ func recordEntryTx(ctx context.Context, tx pgx.Tx, workItem string, entry reposi
 	case errors.Is(err, pgx.ErrNoRows):
 		if err := tx.QueryRow(ctx, `
 INSERT INTO work_item_conversation (work_item_id, `+entryColumns+`)
-SELECT $1, COALESCE(max("position"), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+SELECT $1, COALESCE(max("position"), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
 FROM work_item_conversation WHERE work_item_id = $1
 RETURNING "position"`,
 			workItem, string(entry.Kind), string(entry.Author.Kind), entry.Author.Name, entry.Author.ExternalID, entry.At, entry.Text, entry.Operation,
 			entry.Activation, entry.Attempt, entry.Round, entry.Input, entry.CommentID, entry.URL, entry.ChangeProposal, optionalTime(entry.Updated),
-			entry.Backfilled, entry.Edited, entry.Deleted).Scan(&entry.Position); err != nil {
+			entry.Backfilled, entry.Edited, entry.Deleted, entry.Review).Scan(&entry.Position); err != nil {
 			return repository.Entry{}, fmt.Errorf("append to the conversation of Work Item %s: %w", workItem, err)
 		}
 		return entry, nil

@@ -31,8 +31,7 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 	}
 	scope := mcptest.ToolScope(role.Reviewer)
 	tools := []string{
-		mcp.ToolGetPullRequest,
-		mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
+		mcp.ToolGetPullRequest, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
 	}
 	for _, name := range tools {
 		result, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(`{}`), Scope: mcptest.Bind(scope), Class: mcp.ReadTool})
@@ -43,15 +42,13 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 	wantCalls := []mcptest.GitHubCall{
 		{Name: mcp.ToolGetPullRequest, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
 		{Name: mcp.ToolGetPullRequest, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
-		{Name: mcp.ToolListPullRequestReviews, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
-		{Name: mcp.ToolGetPullRequest, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
 		{Name: mcp.ToolListReviewThreads, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
 		{Name: mcp.ToolGetCheckRuns, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Head: mcptest.HeadSHA},
 	}
 	if !reflect.DeepEqual(api.Calls, wantCalls) {
 		t.Fatalf("GitHub read calls = %#v, want %#v", api.Calls, wantCalls)
 	}
-	if credentials.DeveloperCalls != 4 || credentials.ReviewerCalls != 0 {
+	if credentials.DeveloperCalls != 3 || credentials.ReviewerCalls != 0 {
 		t.Fatalf("credential calls = developer %d, reviewer %d", credentials.DeveloperCalls, credentials.ReviewerCalls)
 	}
 }
@@ -925,7 +922,7 @@ func TestPRReadAbsenceIsNotAReadFailure(t *testing.T) {
 	}
 	scope := mcptest.ToolScope(role.Developer)
 	scope.PullRequest = nil
-	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
+	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListReviewThreads} {
 		invocation := mcp.Invocation{Name: name, Class: mcp.ReadTool, Scope: mcptest.Bind(scope), Arguments: json.RawMessage(`{}`)}
 		result, err := mcptest.Direct(t, backend).Execute(context.Background(), invocation)
 		if err != nil || string(result) != `{"status":"no_pr_target"}` {

@@ -315,8 +315,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	}
 	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
-		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
-		Deliveries:         githubServices.inbox, RemoteBase: remoteBase,
+		Deliveries: githubServices.inbox, RemoteBase: remoteBase,
 	}))
 	if err != nil {
 		return fmt.Errorf("configure the GitHub provider: %w", err)
@@ -711,13 +710,11 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 
 // withAppLogins returns config with the bot logins of the Omnigrex Apps
 // that the GitHub provider takes: Apps, the logins of both Apps, whose
-// events never trigger; DeveloperLogin, the Developer App's; and
-// ReviewerLogin, the Reviewer App's; each resolved from that App's own
-// identity.
+// events never trigger, and DeveloperLogin, the Developer App's; each
+// resolved from that App's own identity.
 func (github *configuredGitHub) withAppLogins(config githubprovider.Config) githubprovider.Config {
 	config.Apps = appLogins{github.developer, github.reviewer}.resolve
 	config.DeveloperLogin = github.developer.resolve
-	config.ReviewerLogin = github.reviewer.resolve
 	return config
 }
 

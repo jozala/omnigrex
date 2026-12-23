@@ -290,16 +290,10 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Credential: func(context.Context, string, string) (string, error) {
 			return "developer-token", nil
 		},
-		// V2: the Reviewer App's installation credential, the Reviewer
-		// credential authority of submit_review.
-		ReviewerCredential: func(context.Context, string, string) (string, error) {
-			return "reviewer-token", nil
-		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
 		},
 		DeveloperLogin: func(context.Context) (string, error) { return "omnigrex-developer[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
 		Deliveries:     inbox,
 		RemoteBase:     remote,
 	})

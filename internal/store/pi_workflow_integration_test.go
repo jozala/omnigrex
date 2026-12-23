@@ -81,8 +81,8 @@ func TestPiControlledWorkflow(t *testing.T) {
 		}
 		f.requireSecretFreeHistory(t, developer.participant)
 		var absent, reads int
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE state='SUCCEEDED' AND kind='READ') FROM tool_invocations WHERE agent_turn_id=$1`, developer.turnID).Scan(&absent, &reads); err != nil || absent != 3 || reads != 6 {
-			t.Fatalf("scoped reads: absent=%d reads=%d err=%v; want 3 explicit absences before open_pr and 3 successful reads after", absent, reads, err)
+		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE state='SUCCEEDED' AND kind='READ') FROM tool_invocations WHERE agent_turn_id=$1`, developer.turnID).Scan(&absent, &reads); err != nil || absent != 2 || reads != 4 {
+			t.Fatalf("scoped reads: absent=%d reads=%d err=%v; want 2 explicit absences before open_pr and 2 successful reads after", absent, reads, err)
 		}
 		f.requireStageCompleted(t, developer)
 	})

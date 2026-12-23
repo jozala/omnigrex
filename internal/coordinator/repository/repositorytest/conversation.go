@@ -2,10 +2,12 @@ package repositorytest
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -28,6 +30,18 @@ func edited(entry repository.Entry) repository.Entry {
 func deleted(entry repository.Entry) repository.Entry {
 	entry.Text, entry.Deleted = "", true
 	return entry
+}
+
+// reviewEntry is the entry of a Review that alice gave on the Code Host.
+func reviewEntry(operation, text string) repository.Entry {
+	return repository.Entry{
+		Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"},
+		At: writtenAt, Text: text, Operation: operation, URL: "https://example.test/review", ChangeProposal: 12,
+		Review: &repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "abc123", Comments: []repository.InlineComment{
+			{Path: "docs/\"greeting\".md", StartLine: 12, Line: 17, Side: repository.ReviewSideRight, Text: "One <b>sentence</b>.\nPlease."},
+			{Path: "former.md", Side: repository.ReviewSideLeft, Text: "Keep this file."},
+		}},
+	}
 }
 
 func record(t *testing.T, repositories repository.Repositories, workItem string, entries ...repository.Entry) {
@@ -185,6 +199,61 @@ func RunConversation(t *testing.T, open Open) {
 		if entries := conversation(t, repositories, item.ID); len(entries) != 1 || entries[0].Kind != repository.EntryAnswer || entries[0].Input != "A1" ||
 			entries[0].Text != "/omnigrex answer R1 Bye" || !entries[0].Edited {
 			t.Errorf("List() = %+v, want one answer with the current text of its comment", entries)
+		}
+	})
+	t.Run("AReviewKeepsWhatItJudged", func(t *testing.T) {
+		repositories := open(t)
+		item := create(t, repositories, "work-item-1")
+		submitted, repeated := reviewEntry("review-1", "Please greet."), reviewEntry("review-1", "Another text.")
+		repeated.Author, repeated.Review = repository.OmnigrexPerson, &repository.Review{Verdict: definition.ReviewApproved}
+		without := reviewEntry("review-2", "")
+		without.URL, without.ChangeProposal, without.Activation, without.Review = "", 0, "activation-1", &repository.Review{Verdict: definition.ReviewCommented}
+		// Another kind may have the same operation.
+		message := repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson, At: writtenAt, Text: "Posted.", Operation: "review-1"}
+		record(t, repositories, item.ID, submitted, repeated, without, message)
+		want := []repository.Entry{submitted, without, message}
+		for index := range want {
+			want[index].Position = int64(index + 1)
+		}
+		if got := conversation(t, repositories, item.ID); !reflect.DeepEqual(got, want) {
+			t.Errorf("List() = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("AnEditedReviewChangesItsTextAlone", func(t *testing.T) {
+		repositories := open(t)
+		item := create(t, repositories, "work-item-1")
+		submitted, change := reviewEntry("review-1", "Please greet."), edited(reviewEntry("review-1", "Please greet them."))
+		change.Review = &repository.Review{Verdict: definition.ReviewApproved, Commit: "def456"}
+		unchanged := edited(submitted)
+		record(t, repositories, item.ID, submitted, unchanged)
+		submitted.Position = 1
+		if got := conversation(t, repositories, item.ID); !reflect.DeepEqual(got, []repository.Entry{submitted}) {
+			t.Errorf("List() after an edit that left the text = %+v, want %+v", got, submitted)
+		}
+		record(t, repositories, item.ID, change, change, reviewEntry("review-1", "Please greet."))
+		submitted.Text, submitted.Edited = "Please greet them.", true
+		if got := conversation(t, repositories, item.ID); !reflect.DeepEqual(got, []repository.Entry{submitted}) {
+			t.Errorf("List() = %+v, want the new text and the verdict, commit, and inline comments as submitted: %+v", got, submitted)
+		}
+	})
+	t.Run("RecordRejectsAnInvalidReview", func(t *testing.T) {
+		repositories := open(t)
+		item := create(t, repositories, "work-item-1")
+		for name, change := range map[string]func(*repository.Entry){
+			"a Review that judged nothing":         func(entry *repository.Entry) { entry.Review = nil },
+			"a message with a verdict":             func(entry *repository.Entry) { entry.Kind = repository.EntryMessage },
+			"an unknown verdict":                   func(entry *repository.Entry) { entry.Review.Verdict = "dismissed" },
+			"no operation":                         func(entry *repository.Entry) { entry.Operation = "" },
+			"a Review that is a comment":           func(entry *repository.Entry) { entry.CommentID, entry.Updated = 7, writtenAt },
+			"an inline comment on no file":         func(entry *repository.Entry) { entry.Review.Comments[0].Path = "" },
+			"an inline comment on no side":         func(entry *repository.Entry) { entry.Review.Comments[0].Side = "" },
+			"a NUL character in an inline comment": func(entry *repository.Entry) { entry.Review.Comments[0].Text = "a\x00b" },
+		} {
+			entry := reviewEntry("review-1", "Hello")
+			change(&entry)
+			if _, err := repositories.Conversation.Record(t.Context(), item.ID, entry); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("%s: Record() error = %v, want ErrInvalid", name, err)
+			}
 		}
 	})
 	t.Run("AWorkItemsWritesAppendTheirEntries", func(t *testing.T) {

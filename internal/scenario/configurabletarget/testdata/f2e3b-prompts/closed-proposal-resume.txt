@@ -5,6 +5,7 @@ Inputs:
   Its conversation, oldest first:
   - alice (human) acted: "Started the Workflow x."
   - developer (agent) declared the outcome published; list_conversation reads its summary.
+  - alice (human) gave a Review with the verdict changes requested at commit 4a1849b1f0696b6a6f37c541041cfe9ba4450db8 on Change Proposal #2: "Please use English."
   - Omnigrex moved Attempt 1 to Human Handoff (NO_OUTCOME); list_conversation tells the detail.
   - alice (human) acted: "Resumed the work at the Stage human_fix."
 - Change Proposal: the Work Item has no open Change Proposal; open one with open_pr if the Stage calls for one.
@@ -12,7 +13,7 @@ Inputs:
 This Stage resumes Attempt 1 of the Work Item, which moved to Human Handoff (NO_OUTCOME) with the reported detail "The Turn completed without an accepted outcome declaration.".
 No human wrote in the Work Item's conversation since the Human Handoff.
 
-The Work Item's branch omnigrex/w-1 already exists at head b38fe91c94b5d1756c1ef4eada2180cb04d5d1c6, from earlier work; this Turn works on it, and the Work Item has no open Change Proposal.
+The Work Item's branch omnigrex/w-1 already exists at head 4a1849b1f0696b6a6f37c541041cfe9ba4450db8, from earlier work; this Turn works on it, and the Work Item has no open Change Proposal.
 Pull Request #2 from it was closed without being merged; review that history and revert what should not be kept before you open a new Change Proposal.
 
 When the Stage is done, call complete_stage with one of these outcomes:

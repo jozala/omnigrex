@@ -253,7 +253,23 @@
   },
   {
     "name": "list_conversation",
-    "description": "Read the conversation of the current Work Item, oldest first: what humans, bots, agents, and Omnigrex wrote on the Work Item and its Change Proposal, with question rounds, answers, outcomes, Stage outputs, Human Handoffs, and refusals. Reviews are not in it yet. One call returns the newest entries that fit; when older ones are left out, the answer says how many, and before with the first returned position reads them. A plan revision is named, such as P1; read its text with get_plan.",
+    "description": "Read the conversation of the current Work Item, oldest first: what humans, bots, agents, and Omnigrex wrote on the Work Item and its Change Proposal, with question rounds, answers, outcomes, Stage outputs, Human Handoffs, refusals, and Reviews. One call returns the newest entries that fit; when older ones are left out, the answer says how many, and before with the first returned position reads them. A plan revision is named, such as P1; read its text with get_plan.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "Return only entries before this position, to read older entries than an earlier call returned.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_reviews",
+    "description": "Read the Reviews of the current Work Item, oldest first, by anyone: agents, humans on GitHub or in Omnigrex, and bots. Each has its author, text, verdict (approved, changes_requested, or commented), the commit it judged, and its inline comments with file, lines, and side (LEFT is the file before the change). A verdict stays as it was given: a Review that was dismissed on GitHub since is not marked. One call returns the newest Reviews that fit; when older ones are left out, the answer says how many, and before with the first returned position reads them. Read the state of the inline threads on GitHub with list_review_threads.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -270,15 +286,6 @@
   {
     "name": "get_pull_request",
     "description": "Get the scoped Pull Request at the read target: the latest durably published head in this Developer Turn, otherwise the starting head. Returns successful {status: no_pr_target} when no authorized PR observation target exists (not a repository-wide absence claim).",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {},
-      "type": "object"
-    }
-  },
-  {
-    "name": "list_pull_request_reviews",
-    "description": "Get reviews and head_sha for the scoped Pull Request at the read target. Returns successful {status: no_pr_target} when no authorized PR observation target exists (not a repository-wide absence claim).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},

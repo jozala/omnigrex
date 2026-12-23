@@ -14,8 +14,8 @@ const OutcomeKindReviewApproved = "review_approved"
 // The review_approved outcome kind declares that the Reviewer approved the
 // Work Item's Change Proposal (Q5). Only a Reviewer may declare it (Q18).
 // Its evidence contract is the associated, open Change Proposal whose latest
-// native review by Reviewer authority approves its current head; that head
-// is the verified revision the declaration records.
+// Review by the declaring activation approves its current head; that head is
+// the verified revision the declaration records.
 func init() {
 	registerOutcomeKind(outcomeKind{
 		name:         OutcomeKindReviewApproved,
@@ -28,10 +28,10 @@ func init() {
 }
 
 // verifyLatestReview checks the evidence contract of a review outcome kind
-// (Q5): the Work Item's associated, open Change Proposal, whose latest
-// native review by Reviewer authority is of state on its current head. It
-// returns that head.
-func verifyLatestReview(ctx context.Context, evidence Evidence, state string) (string, error) {
+// (Q5, UI-Q25): the Work Item's associated, open Change Proposal, on whose
+// current head the latest recorded Review of the declaring activation gives
+// verdict. It returns that head.
+func verifyLatestReview(ctx context.Context, evidence Evidence, verdict string) (string, error) {
 	review, err := evidence.Review(ctx)
 	if err != nil {
 		return "", fmt.Errorf("observe the review: %w", err)
@@ -44,14 +44,14 @@ func verifyLatestReview(ctx context.Context, evidence Evidence, state string) (s
 	case review.Head == "":
 		return "", fmt.Errorf("%w: the Change Proposal head is unknown", ErrOutcomeEvidence)
 	case len(review.Reviews) == 0:
-		return "", fmt.Errorf("%w: the Reviewer submitted no native review", ErrOutcomeEvidence)
+		return "", fmt.Errorf("%w: this Stage activation submitted no Review", ErrOutcomeEvidence)
 	}
 	latest := review.Reviews[len(review.Reviews)-1]
 	switch {
-	case latest.State != state:
-		return "", fmt.Errorf("%w: the Reviewer's latest native review is %s, not %s", ErrOutcomeEvidence, latest.State, state)
+	case latest.Verdict != verdict:
+		return "", fmt.Errorf("%w: the latest Review of this Stage activation has the verdict %s, not %s", ErrOutcomeEvidence, latest.Verdict, verdict)
 	case latest.Commit != review.Head:
-		return "", fmt.Errorf("%w: the Reviewer's %s review is of %s, not of the current head", ErrOutcomeEvidence, state, latest.Commit)
+		return "", fmt.Errorf("%w: the Review with the verdict %s judged %s, not the current head", ErrOutcomeEvidence, verdict, latest.Commit)
 	}
 	return review.Head, nil
 }

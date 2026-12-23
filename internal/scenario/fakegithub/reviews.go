@@ -89,6 +89,33 @@ func (server *Server) DismissReview(user User, number int, id int64, message str
 	return nil
 }
 
+// EditReview replaces the text of the review id of Pull Request number as user,
+// as a human edits it on GitHub, which sends pull_request_review edited.
+func (server *Server) EditReview(user User, number int, id int64, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull == nil {
+		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
+	}
+	edited := server.reviewOf(target, fmt.Sprint(id))
+	if edited == nil {
+		return fmt.Errorf("fakegithub: Pull Request #%d has no review %d", number, id)
+	}
+	previous := edited.body
+	edited.body = body
+	server.emit("pull_request_review", "edited", actor, map[string]any{
+		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, edited),
+		"changes": map[string]any{"body": map[string]any{"from": previous}},
+	})
+	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews", number)), nil)
+	return nil
+}
+
 // ReportPatches makes the files of every Pull Request carry their patch, one
 // hunk that replaces the whole file, so an App can comment on their lines.
 func (server *Server) ReportPatches() {
