@@ -633,11 +633,13 @@ ON CONFLICT (work_item_id, "position") DO UPDATE SET
 	return nil
 }
 
-// sameStoredEffect reports whether an effect's stored row needs no write.
+// sameStoredEffect reports whether an effect's stored row needs no write. The
+// Change Proposal that it names never changes, so only whether it names one is
+// compared.
 func sameStoredEffect(stored, next repository.Effect) bool {
 	return stored.State == next.State && stored.Tries == next.Tries && stored.NotBefore.Equal(next.NotBefore) &&
 		stored.ClaimedUntil.Equal(next.ClaimedUntil) && stored.LastError == next.LastError && stored.FinishedAt.Equal(next.FinishedAt) &&
-		stored.FirstTry.Equal(next.FirstTry)
+		stored.FirstTry.Equal(next.FirstTry) && (len(stored.ChangeProposal) == 0) == (len(next.ChangeProposal) == 0)
 }
 
 // loadWorkItemTx reads one Work Item aggregate; forUpdate locks its Work Item
