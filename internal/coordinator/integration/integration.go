@@ -825,11 +825,11 @@ type TurnWork struct {
 // 3.14, input sources), in its own words; the core renders the rest of the
 // prompt around it: the Stage, the Work Item with its conversation, the
 // event and literal inputs and the inputs' prefixes, the Human Handoff
-// record, the delivered human input, and the outcomes. Every human or agent text the provider inlines is
-// bounded, attributed to its author, and quoted as reported text, so none
-// of it becomes a line of the prompt or is read as a command (Q16, Q18); a
-// text cut at its bound says so on a line that names the MCP tool that
-// reads the rest (Q17).
+// record, the delivered human input, and the outcomes. Every human or agent
+// text the provider inlines is bounded, attributed to its author, and quoted
+// as reported text, so none of it becomes a line of the prompt or is read as
+// a command (Q16, Q18); a text cut at its bound says so on a line that names
+// the MCP tool that reads the rest (Q17).
 type TurnContent struct {
 	// Inputs are the list entries of the input sources the provider
 	// renders, by input name, such as change_proposal, each in
