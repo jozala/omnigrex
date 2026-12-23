@@ -121,7 +121,7 @@ func TestLiveResultPublicationRequiresClosedBarriersAndCurrentAuthority(t *testi
 		defer cancel()
 		lease := openLiveTurn(t, database, pool, ctx, 1612)
 		mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-			OperationID: "ambiguous-before-publication", ToolName: "comment_on_issue",
+			OperationID: "ambiguous-before-publication", ToolName: "post_message",
 			Request: json.RawMessage(`{"body":"ambiguous"}`),
 		})
 		if err != nil {

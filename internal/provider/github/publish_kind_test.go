@@ -18,7 +18,7 @@ stages:
   planning:
     profile: planner
     instructions: Write the plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

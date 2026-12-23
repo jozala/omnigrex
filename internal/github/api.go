@@ -68,6 +68,8 @@ type Issue struct {
 	Assignees []User `json:"assignees"`
 	// CreatedAt is when GitHub created the Issue.
 	CreatedAt time.Time `json:"created_at"`
+	// UpdatedAt is when GitHub last changed the Issue.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type IssueComment struct {

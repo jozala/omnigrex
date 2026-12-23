@@ -45,7 +45,7 @@ A recommendation is not a human decision.
 
 #### Publish the plan
 
-Nothing of the plan shows on GitHub before your Stage ends; use `comment_on_issue` only for short progress notes.
+Nothing of the plan shows on GitHub before your Stage ends; use `post_message` only for short progress notes.
 When the plan is complete, declare the Stage's `plan_published` outcome with `complete_stage`, with the whole plan as Markdown in its `output` and a one-line `summary`.
 The output is the plan revision that Omnigrex records and that the outcome's actions publish whole, as Markdown; Omnigrex numbers the revisions and records the default-branch commit you investigated, so call `refresh_default_branch` first when the plan must reflect the latest default branch.
 An output over 60,000 bytes, or one that would not fit on GitHub once published, is rejected and nothing is recorded: shorten it and declare again in the same Turn.

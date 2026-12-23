@@ -23,7 +23,7 @@ func runStopLaneR4(t *testing.T, binding Binding) {
 	t.Run("AStopDoesNotWaitForAnotherActivationsClaimedSubmission", func(t *testing.T) {
 		repositories := open(t)
 		item := withAttempt(repositories, t, create(t, repositories, "work-item-1"), repository.AttemptActive)
-		item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
+		item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
 		item.Attempts[0].Activations = append(item.Attempts[0].Activations, activation("activation-2", "turn-request-2", repository.ActivationPending))
 		submit := effect("effect-1", stopLaneSubmit, "", repository.EffectPending)
 		submit.Activation = "activation-2"

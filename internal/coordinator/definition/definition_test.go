@@ -114,7 +114,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -211,8 +211,8 @@ func TestParseRejectsMalformedDocuments(t *testing.T) {
 		"outcome without kind":   strings.Replace(walkingSkeleton, "        kind: change_proposal_published\n", "", 1),
 		"invalid outcome name":   strings.Replace(walkingSkeleton, "      published:\n", "      Published Now:\n", 1),
 		"non-boolean ends":       strings.Replace(walkingSkeleton, "ends_attempt: true", "ends_attempt: sometimes", 1),
-		"unknown input":          strings.Replace(walkingSkeleton, "inputs: [issue]", "inputs: [issue, pull_request_diff]", 1),
-		"duplicate input":        strings.Replace(walkingSkeleton, "inputs: [issue]", "inputs: [issue, issue]", 1),
+		"unknown input":          strings.Replace(walkingSkeleton, "inputs: [work_item]", "inputs: [work_item, pull_request_diff]", 1),
+		"duplicate input":        strings.Replace(walkingSkeleton, "inputs: [work_item]", "inputs: [work_item, work_item]", 1),
 		"non-string text":        strings.Replace(walkingSkeleton, "instructions: Implement the Issue and open one Change Proposal.", "instructions: [Implement]", 1),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
@@ -248,8 +248,8 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 	for name, content := range map[string]string{
 		"github_checks Stage kind":             stage("    profile: developer\n", "    kind: github_checks\n    checks: required\n    deadline: 60m\n"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
-		"input that no trigger provides (Q17)": stage("inputs: [issue]", "inputs: [issue, change_proposal]"),
-		"change_proposal input (C8)":           stage("inputs: [issue]", "inputs: [change_proposal]"),
+		"input that no trigger provides (Q17)": stage("inputs: [work_item]", "inputs: [work_item, change_proposal]"),
+		"change_proposal input (C8)":           stage("inputs: [work_item]", "inputs: [change_proposal]"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)
@@ -259,7 +259,7 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 func TestParseAcceptsOptionalStageFields(t *testing.T) {
 	for name, content := range map[string]string{
 		"no instructions":  strings.Replace(walkingSkeleton, "    instructions: Implement the Issue and open one Change Proposal.\n", "", 1),
-		"no inputs":        strings.Replace(walkingSkeleton, "    inputs: [issue]\n", "", 1),
+		"no inputs":        strings.Replace(walkingSkeleton, "    inputs: [work_item]\n", "", 1),
 		"no ends_attempt":  strings.Replace(walkingSkeleton, "        ends_attempt: true\n", "", 1),
 		"ends_attempt off": strings.Replace(walkingSkeleton, "ends_attempt: true", "ends_attempt: false", 1),
 	} {

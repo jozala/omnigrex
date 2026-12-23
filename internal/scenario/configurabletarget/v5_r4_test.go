@@ -292,7 +292,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -302,7 +302,7 @@ stages:
   triage:
     profile: reviewer
     instructions: Triage the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:triage
         reactivates: true

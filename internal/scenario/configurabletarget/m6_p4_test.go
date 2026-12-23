@@ -43,14 +43,15 @@ package configurabletarget_test
 //   - It runs as an ordered durable effect job with bounded retries; a
 //     retry writes the same body, and exhaustion hands off.
 //
-// What the issue input says about a description that Omnigrex rewrote:
+// What the work_item input says about a description that Omnigrex rewrote:
 // the plan settles only that the plan reaches the Developer through the
-// issue input (M6-Q13) and that the Stage instructions name it as the
+// work_item input (M6-Q13) and that the Stage instructions name it as the
 // requirement (section 3.6), which the template's development instructions
 // do (internal/coordinator/definition/planned_template_test.go). It adds no
-// attribution of the Issue body, so the scenarios pin that the issue input
-// reports the current description whole, the hidden marker included, and
-// nothing about who it names as the body's author.
+// attribution of the Issue body, so the scenarios pin that the work_item input
+// reports the current description whole, without the hidden marker, which
+// only GitHub holds (M8 slice S2), and nothing about who it names as the
+// description's author.
 
 import (
 	"context"
@@ -367,7 +368,7 @@ func TestHumanEditOverwrittenByPlan(t *testing.T) {
 
 // implement-command-starts-development-with-plan (M6-Q2 human gate, Q13,
 // Q16): after the plan, a maintainer's /omnigrex implement starts
-// development, whose Turn takes the issue input and no event, and whose
+// development, whose Turn takes the work_item input and no event, and whose
 // prompt reports the current description, the whole plan, as the Issue's
 // body. development, ci, and review then run as in development.yaml, with
 // its labels, to COMPLETED; the review reads the plan through issue too.
@@ -393,18 +394,18 @@ func TestImplementCommandStartsDevelopmentWithPlan(t *testing.T) {
 		}
 		development := run.Effects().Admissions[1]
 		if development.Profile != baseline.Developer || development.Role != "DEVELOPER" || !slices.Contains(development.Inputs, scenario.IssueInput(workItem)) {
-			t.Errorf("development admission = %+v, want the developer Profile's Turn with the issue input", development)
+			t.Errorf("development admission = %+v, want the developer Profile's Turn with the work_item input", development)
 		}
 		for _, input := range development.Inputs {
 			if input.Kind == scenario.InputEvent {
-				t.Errorf("development admission inputs = %+v, want no event: the plan reaches it through issue (M6-Q13)", development.Inputs)
+				t.Errorf("development admission inputs = %+v, want no event: the plan reaches it through work_item (M6-Q13)", development.Inputs)
 			}
 		}
 		prompts := profilePrompts(run, baseline.Developer)
-		if prompt := onlyPrompt(t, prompts, 0, "Developer"); !strings.Contains(prompt, reported(description)) {
-			t.Errorf("the Developer's prompt does not report the description with the plan %s:\n%s", reported(description), prompt)
+		if prompt := onlyPrompt(t, prompts, 0, "Developer"); !strings.Contains(prompt, reported(published(description))) {
+			t.Errorf("the Developer's prompt does not report the description with the plan %s:\n%s", reported(published(description)), prompt)
 		}
-		if review := onlyPrompt(t, profilePrompts(run, baseline.Reviewer), 0, "Reviewer"); !strings.Contains(review, reported(description)) {
+		if review := onlyPrompt(t, profilePrompts(run, baseline.Reviewer), 0, "Reviewer"); !strings.Contains(review, reported(published(description))) {
 			t.Errorf("the Reviewer's prompt does not report the description with the plan:\n%s", review)
 		}
 		wantLabels(t, "while development runs", developing, plannedBindingLabel, developingLabel)
@@ -446,8 +447,8 @@ func TestImplementDuringPlanningWaitsForPlan(t *testing.T) {
 				t.Fatalf("admitted Stages = %q, want planning and then the queued development", stages)
 			}
 			description := wantDescription(t, "the Issue description", run, plan)
-			if prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer"); !strings.Contains(prompt, reported(description)) {
-				t.Errorf("the Developer's prompt does not report the published plan %s:\n%s", reported(description), prompt)
+			if prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer"); !strings.Contains(prompt, reported(published(description))) {
+				t.Errorf("the Developer's prompt does not report the published plan %s:\n%s", reported(published(description)), prompt)
 			}
 			if additions := countLines(omnigrexMutations(run.Effects()), addition(planReadyIndicator)); additions != 0 {
 				t.Errorf("Omnigrex additions of %s = %d, want none: development was queued when the plan was published", planReadyIndicator, additions)
@@ -470,8 +471,8 @@ func TestImplementDuringPlanningWaitsForPlan(t *testing.T) {
 			}
 			description := wantDescription(t, "the Issue description", run, replannedPlan)
 			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
-			if !strings.Contains(prompt, reported(description)) {
-				t.Errorf("the Developer's prompt does not report the latest plan %s:\n%s", reported(description), prompt)
+			if !strings.Contains(prompt, reported(published(description))) {
+				t.Errorf("the Developer's prompt does not report the latest plan %s:\n%s", reported(published(description)), prompt)
 			}
 			if strings.Contains(prompt, "Link it from the README.") {
 				t.Errorf("the Developer's prompt holds the earlier plan, want only the latest:\n%s", prompt)
@@ -499,8 +500,8 @@ func TestReplanCommandPublishesNewRevision(t *testing.T) {
 			t.Fatalf("admitted Stages = %q, want planning again on the command", stages)
 		}
 		prompt := onlyPrompt(t, profilePrompts(run, planner), 1, "Planner")
-		if !strings.Contains(prompt, reported(earlier)) {
-			t.Errorf("the replan's prompt does not report the current description, the first revision %s:\n%s", reported(earlier), prompt)
+		if !strings.Contains(prompt, reported(published(earlier))) {
+			t.Errorf("the replan's prompt does not report the current description, the first revision %s:\n%s", reported(published(earlier)), prompt)
 		}
 		if !strings.Contains(prompt, feedback) {
 			t.Errorf("the replan's prompt lacks the feedback %q:\n%s", feedback, prompt)
@@ -546,8 +547,8 @@ func TestReplanAfterDevelopmentRunsBetweenStages(t *testing.T) {
 		wantDeclarations(t, run, baseline.Developer)
 		wantLabels(t, "while the replan runs between Stages", replanned, plannedBindingLabel, planningIndicator)
 		description := wantDescription(t, "the Issue description after the late replan", run, replannedPlan)
-		if review := onlyPrompt(t, profilePrompts(run, baseline.Reviewer), 0, "Reviewer"); !strings.Contains(review, reported(description)) {
-			t.Errorf("the Reviewer's prompt does not report the new revision %s:\n%s", reported(description), review)
+		if review := onlyPrompt(t, profilePrompts(run, baseline.Reviewer), 0, "Reviewer"); !strings.Contains(review, reported(published(description))) {
+			t.Errorf("the Reviewer's prompt does not report the new revision %s:\n%s", reported(published(description)), review)
 		}
 		wantAttemptCompleted(t, mustRead(t, read))
 	})
@@ -699,7 +700,7 @@ stages:
   report:
     profile: developer
     instructions: Investigate the Issue and report what it needs.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -750,8 +751,8 @@ func TestDescriptionUpdatePublishesSummaryWithoutOutput(t *testing.T) {
 	})
 	t.Run("include_agent_output where no agent output exists", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			onStart := strings.Replace(summaryDescription, "    inputs: [issue]\n",
-				"    inputs: [issue]\n    on_start:\n      - github_issue_description_update: {include_agent_output: true}\n", 1)
+			onStart := strings.Replace(summaryDescription, "    inputs: [work_item]\n",
+				"    inputs: [work_item]\n    on_start:\n      - github_issue_description_update: {include_agent_output: true}\n", 1)
 			reportedInvalid(t, target, onStart, regexp.MustCompile(`include_agent_output`), regexp.MustCompile(`on_start`))
 			// The same action in the outcome's actions loads.
 			run, maintainer, issue, _ := m6Run(t, target, summaryDescription)
@@ -774,7 +775,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the Issue and write an implementation plan.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: work:planning}
     triggers:
       - omnigrex_event: workflow.started
@@ -787,7 +788,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the plan in the Issue description and open one Change Proposal.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     status: {github_label: work:building}
     triggers:
       - omnigrex_event: plan.published
@@ -817,8 +818,8 @@ func TestPlanOutcomeEventStartsDevelopment(t *testing.T) {
 		}
 		description := wantDescription(t, "the Issue description", run, plan)
 		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
-		if !strings.Contains(prompt, reported(description)) {
-			t.Errorf("the Developer's prompt does not report the plan in the description %s:\n%s", reported(description), prompt)
+		if !strings.Contains(prompt, reported(published(description))) {
+			t.Errorf("the Developer's prompt does not report the plan in the description %s:\n%s", reported(published(description)), prompt)
 		}
 		if !strings.Contains(prompt, planSummary) {
 			t.Errorf("the Developer's prompt lacks the plan declaration's summary %q in its event input:\n%s", planSummary, prompt)

@@ -27,7 +27,7 @@ func TestProductionReconcilerFindsExactCommentArtifactUsingReservationIdentity(t
 		{ID: 702, NodeID: "IC_702", Body: "Visible update\n\n<!-- omnigrex:v1 workflow=workflow-1 assignment=assignment-1 operation=caller-key -->"},
 	}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"caller-key","body":"Visible update"}`)
+	mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"caller-key","body":"Visible update"}`)
 	mutation.Metadata.ExternalResourceID = "9123:456"
 	mutation.State = mcp.MutationSucceeded
 
@@ -59,7 +59,7 @@ func TestProductionReconcilerFindsSignedCommentFromPersistedSignature(t *testing
 			{ID: 701, NodeID: "IC_701", Body: "Visible update\n\n" + signature + "\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-701"},
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, reservation)
+		mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, reservation)
 		mutation.Metadata.ExternalResourceID = "9123:456"
 		mutation.State = mcp.MutationSucceeded
 
@@ -78,7 +78,7 @@ func TestProductionReconcilerFindsSignedCommentFromPersistedSignature(t *testing
 			{ID: 703, NodeID: "IC_703", Body: "Visible update\n\n_By Omnigrex: `other-profile` [Developer]_\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-703"},
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, reservation)
+		mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, reservation)
 		mutation.Metadata.ExternalResourceID = "9123:456"
 		mutation.State = mcp.MutationSucceeded
 
@@ -258,7 +258,7 @@ func TestProductionReconcilerRecoversMutationsForRoleRemovedFromPolicyCatalog(t 
 		}}}
 		reconciliation := mcptest.ReconciliationContext()
 		reconciliation.Role = retiredRole
-		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"retired-comment","body":"Retired update"}`)
+		mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"retired-comment","body":"Retired update"}`)
 		mutation.Metadata.ExternalResourceID = "9123:456"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
@@ -537,7 +537,7 @@ func TestProductionReconcilerReconcilesPublications(t *testing.T) {
 
 func TestProductionReconcilerTreatsAbsentExternalArtifactAsUnresolved(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
-	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"caller-key","body":"Visible update"}`)
+	mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"caller-key","body":"Visible update"}`)
 	mutation.Metadata.ExternalResourceID = "9123:456"
 
 	t.Run("not yet visible", func(t *testing.T) {

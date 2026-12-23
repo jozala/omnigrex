@@ -1,7 +1,7 @@
 package agentinstructions_test
 
 // M6 slice P2 (M6 plan section 3.6; M6-Q13, Q14; decision 0094):
-// role-guidance-names-human-comments-as-requirements. The issue input
+// role-guidance-names-human-comments-as-requirements. The work_item input
 // inlines every comment, attributed as human, bot, or Omnigrex, so the
 // built-in guidance of every Role that takes issue, the Developer, the
 // Reviewer, and the Planner, says that requirements come from human

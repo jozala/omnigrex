@@ -142,8 +142,12 @@ func Invoke(tool string, arguments map[string]any) Intent {
 	return Intent{Kind: KindInvoke, Tool: tool, Arguments: maps.Clone(arguments)}
 }
 
-// Read invokes a read tool without a mutation operation identity.
+// Read invokes a read tool without a mutation operation identity. Without
+// arguments, nil, the call names none.
 func Read(tool string, arguments map[string]any) Intent {
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
 	return Intent{Kind: KindRead, Tool: tool, Arguments: maps.Clone(arguments)}
 }
 

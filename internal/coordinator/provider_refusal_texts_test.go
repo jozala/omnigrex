@@ -61,7 +61,7 @@ func TestTheRefusalTextsAreTodays(t *testing.T) {
 		},
 		"a binding to a Workflow the default branch does not define": {
 			label: "omnigrex:workflow:missing", consumed: true,
-			want: comment{"Omnigrex did not bind this Issue to Workflow `missing` and removed the label `omnigrex:workflow:missing`: the default branch at 5dd2ea08cc7cad85ccaf04c449d37672243ce7c9 defines no Workflow `missing` under .omnigrex/workflows.",
+			want: comment{"Omnigrex did not bind this Issue to Workflow `missing` and removed the label `omnigrex:workflow:missing`: the default branch at 2c00cc034383578e9c1a677a47f93e1b9147274a defines no Workflow `missing` under .omnigrex/workflows.",
 				"binding-rejected-d0000000-0000-4000-8000-000000000002"},
 		},
 		"a binding to another Workflow": {

@@ -320,21 +320,21 @@ func TestReadToolInvocationIsRecordedUnderTheLiveEpochFence(t *testing.T) {
 	started := time.Now().UTC().Add(-25 * time.Millisecond)
 	finished := started.Add(20 * time.Millisecond)
 	recorded, err := databases[0].RecordReadInvocation(ctx, lease, store.ReadInvocation{
-		ToolName: "get_issue", Request: json.RawMessage(`{}`), Result: json.RawMessage(`{"number":8}`),
+		ToolName: "get_work_item", Request: json.RawMessage(`{}`), Result: json.RawMessage(`{"number":8}`),
 		StartedAt: started, FinishedAt: finished,
 	})
 	if err != nil {
 		t.Fatalf("RecordReadInvocation() error = %v", err)
 	}
 	if recorded.AgentTurnID != turn.ID || recorded.ExecutionEpoch != turn.ExecutionEpoch || recorded.InvocationNumber != 1 ||
-		recorded.ToolName != "get_issue" || !recorded.Succeeded || recorded.Duration != 20*time.Millisecond {
+		recorded.ToolName != "get_work_item" || !recorded.Succeeded || recorded.Duration != 20*time.Millisecond {
 		t.Errorf("recorded read invocation = %#v", recorded)
 	}
 
 	stale := lease
 	stale.OwnerToken = "30000000-0000-4000-8000-000000000099"
 	if _, err := databases[0].RecordReadInvocation(ctx, stale, store.ReadInvocation{
-		ToolName: "get_issue", Request: json.RawMessage(`{}`), Result: json.RawMessage(`{}`), StartedAt: started, FinishedAt: finished,
+		ToolName: "get_work_item", Request: json.RawMessage(`{}`), Result: json.RawMessage(`{}`), StartedAt: started, FinishedAt: finished,
 	}); !errors.Is(err, store.ErrAgentTurnFenceLost) {
 		t.Errorf("RecordReadInvocation() stale lease error = %v, want ErrAgentTurnFenceLost", err)
 	}
@@ -447,7 +447,7 @@ func TestAgentTurnMutationAdmissionCloseSerializesWithReservation(t *testing.T) 
 	go func() {
 		<-start
 		_, err := databases[1].ReserveMutation(ctx, lease, store.MutationSpec{
-			OperationID: "github:issue-comment:race", ToolName: "comment_on_issue", Request: json.RawMessage(`{"body":"hello"}`),
+			OperationID: "github:issue-comment:race", ToolName: "post_message", Request: json.RawMessage(`{"body":"hello"}`),
 		})
 		reserveResult <- err
 	}()
@@ -459,7 +459,7 @@ func TestAgentTurnMutationAdmissionCloseSerializesWithReservation(t *testing.T) 
 		t.Fatalf("racing ReserveMutation() error = %v", err)
 	}
 	if _, err := databases[1].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "github:issue-comment:after-close", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "github:issue-comment:after-close", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	}); !errors.Is(err, store.ErrMutationAdmissionClosed) {
 		t.Errorf("ReserveMutation() after close error = %v, want ErrMutationAdmissionClosed", err)
 	}
@@ -492,7 +492,7 @@ func TestAgentTurnMutationOperationIDIsScopedToLineage(t *testing.T) {
 	firstLease := acquire(firstFixture, "runtime-first")
 	secondLease := acquire(secondFixture, "runtime-second")
 	spec := store.MutationSpec{
-		OperationID: "caller-operation-1", ToolName: "comment_on_issue",
+		OperationID: "caller-operation-1", ToolName: "post_message",
 		Request: json.RawMessage(`{"body":"same request"}`), ExternalService: "github",
 		ExternalResourceID: "issue-1", ExpectedSHA: "head-1",
 	}
@@ -649,7 +649,7 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 		t.Fatalf("StartMutation() error = %v", err)
 	}
 	unstarted, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "github:issue-comment:never-started", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "github:issue-comment:never-started", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatalf("ReserveMutation() for unstarted operation error = %v", err)
@@ -765,7 +765,7 @@ func TestBeginAgentTurnRecoveryHandsOffLiveTurnAndReleasesSlot(t *testing.T) {
 		t.Fatalf("OpenMutationAdmission() error = %v", err)
 	}
 	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "github:live-handoff", ToolName: "comment_on_issue", Request: json.RawMessage(`{"body":"ambiguous"}`),
+		OperationID: "github:live-handoff", ToolName: "post_message", Request: json.RawMessage(`{"body":"ambiguous"}`),
 	})
 	if err != nil {
 		t.Fatalf("ReserveMutation() error = %v", err)
@@ -886,7 +886,7 @@ func TestBeginAgentTurnRecoveryRejectsInvalidStateWithoutPartialJobs(t *testing.
 				}
 				for index := range 2 {
 					mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-						OperationID: fmt.Sprintf("recovery-state-%d", index), ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+						OperationID: fmt.Sprintf("recovery-state-%d", index), ToolName: "post_message", Request: json.RawMessage(`{}`),
 					})
 					if err != nil {
 						t.Fatal(err)
@@ -913,7 +913,7 @@ func TestBeginAgentTurnRecoveryRejectsInvalidStateWithoutPartialJobs(t *testing.
 					t.Fatal(err)
 				}
 				mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-					OperationID: "stale-recovery-authority", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+					OperationID: "stale-recovery-authority", ToolName: "post_message", Request: json.RawMessage(`{}`),
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -994,7 +994,7 @@ func TestAgentTurnRecoveryBlocksSuccessorUntilRecoveredResultIsConsumed(t *testi
 	if err := database.OpenMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "workflow-barrier", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`)})
+	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "workflow-barrier", ToolName: "post_message", Request: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1316,7 +1316,7 @@ func TestRecoverExpiredAgentTurnAcceptsPostAdmissionCloseStatuses(t *testing.T) 
 			}
 			if test.mutationState != "" {
 				mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-					OperationID: "post-close-mutation", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+					OperationID: "post-close-mutation", ToolName: "post_message", Request: json.RawMessage(`{}`),
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -1375,7 +1375,7 @@ func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *test
 		t.Fatalf("OpenMutationAdmission() error = %v", err)
 	}
 	completed, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "github:comment:complete", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "github:comment:complete", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatalf("ReserveMutation() error = %v", err)
@@ -1390,7 +1390,7 @@ func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *test
 		t.Errorf("duplicate CompleteMutation() error = %v, want ErrMutationStateConflict", err)
 	}
 	failed, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "github:comment:failed", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "github:comment:failed", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatalf("second ReserveMutation() error = %v", err)

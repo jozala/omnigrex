@@ -56,7 +56,7 @@ const v11Review = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Check that the greeting reads well.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

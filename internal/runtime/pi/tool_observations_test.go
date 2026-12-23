@@ -19,7 +19,7 @@ func TestToolEndingsNeedNoPairingOrTimingFallback(t *testing.T) {
 			{"type": "tool_execution_start", "toolName": "bash", "toolCallId": "second"},
 			{"type": "tool_execution_end", "toolName": "bash", "toolCallId": "second", "isError": false, "durationMs": 25},
 			{"type": "tool_execution_end", "toolName": "read", "toolCallId": "first", "isError": true},
-			{"type": "tool_execution_end", "toolName": "omnigrex_get_issue", "toolCallId": "unmatched", "isError": false, "durationMs": -1},
+			{"type": "tool_execution_end", "toolName": "omnigrex_get_work_item", "toolCallId": "unmatched", "isError": false, "durationMs": -1},
 			{"type": "tool_execution_end", "toolName": "bash", "toolCallId": "second", "isError": false, "durationMs": 25},
 			{"type": "tool_execution_end", "toolName": "SENTINEL_SECRET", "isError": false},
 			{"type": "tool_execution_end", "toolName": "read", "isError": "SENTINEL_SECRET", "durationMs": map[string]any{}},

@@ -541,7 +541,7 @@ func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, turn piGateTurn)
 	}
 	if acceptance, err := f.database.TurnRequests().Submit(f.ctx, turnexecution.TurnRequest{
 		ID: uuid.NewString(), SessionID: turn.participant.SessionID, Intent: json.RawMessage(`{"gate":"recovery-barrier"}`),
-		Capabilities: []string{"get_issue"}, Route: coordinator.ResultRoute,
+		Capabilities: []string{"get_work_item"}, Route: coordinator.ResultRoute,
 	}); !errors.Is(err, turnexecution.ErrSessionBusy) {
 		t.Fatalf("Session admitted %#v beside an unresolved execution: %v", acceptance, err)
 	}

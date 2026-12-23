@@ -174,9 +174,13 @@ type recoveryPorts struct {
 var (
 	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
 	_ clarification.RecoveryPorts      = recoveryPorts{}
+	_ mcpgithub.ConversationPorts      = recoveryPorts{}
 )
 
 func (ports recoveryPorts) Authority() execution.TurnAuthority { return ports.authority }
+
+// RecordMessage records nothing: the fixtures keep no conversation.
+func (recoveryPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
 
 func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger { return ports.ledger }
 

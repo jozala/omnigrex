@@ -67,7 +67,7 @@ stages:
       repository path in a code span, or link a file that exists on the
       default branch with its full
       https://github.com/<owner>/<repo>/blob/<default branch>/<path> URL.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:planning}
     # The first design and nine redesigns per Attempt.
     max_activations_per_attempt: 10
@@ -128,7 +128,7 @@ stages:
       finished, asks a question, stopped, or whose Issue closed. Events
       replace each other while you are busy, so it may name another slice or
       none; list_work_items and get_plan are the state you act on.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     status: {github_label: omnigrex:dispatching}
     # A slice wakes the Dispatcher a few times at most, and slice.yaml admits
     # at most 40 slices per milestone.
@@ -213,7 +213,7 @@ stages:
       For gaps_found, set its status to delivered with gaps and add a
       remaining-work section that lists each gap as a slice, under a key
       that no earlier slice used, with the keys of the slices it depends on.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     status: {github_label: omnigrex:planning}
     # Three acceptances per Attempt; the fourth hands off.
     max_activations_per_attempt: 3

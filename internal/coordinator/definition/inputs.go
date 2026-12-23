@@ -15,9 +15,9 @@ import (
 // trigger of a Stage must supply each of its required inputs, which the
 // Definition's validation checks.
 const (
-	// InputIssue is the Work Item's subject, such as its Issue with its
-	// comments, which every activation has.
-	InputIssue = "issue"
+	// InputWorkItem is the Work Item with its title, its description, and
+	// its conversation, which every activation has.
+	InputWorkItem = "work_item"
 	// InputChangeProposal is the Work Item's Change Proposal at the head
 	// that the triggering event carries: only an event whose every emitter
 	// is an outcome that verified a Change Proposal head provides it.
@@ -41,7 +41,7 @@ const (
 )
 
 // coreInputSources are the input sources of the core.
-var coreInputSources = []string{InputChangeProposal, InputEvent, InputIssue}
+var coreInputSources = []string{InputChangeProposal, InputEvent, InputWorkItem}
 
 // Input is one input of an agent Stage's Turn prompt (Q17), in its
 // Definition order: a source, with the Prefix text that introduces it in

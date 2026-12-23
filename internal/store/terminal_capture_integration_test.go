@@ -105,7 +105,7 @@ func TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence(t *te
 			}
 			if test.toolEvidence {
 				if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-					ToolName: "comment_on_issue", OperationID: "capture-evidence", Request: json.RawMessage(`{}`),
+					ToolName: "post_message", OperationID: "capture-evidence", Request: json.RawMessage(`{}`),
 				}); err != nil {
 					t.Fatal(err)
 				}

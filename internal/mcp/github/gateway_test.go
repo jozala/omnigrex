@@ -270,7 +270,7 @@ func TestOversizedCommentBodyReturnsExplicitLengthError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"comment_on_issue","arguments":%s}}`, oversized)
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"post_message","arguments":%s}}`, oversized)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) ||

@@ -72,7 +72,7 @@ stages:
   delivery:
     profile: developer
     instructions: Deliver the Issue and declare resolved once every part of it has merged.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -100,7 +100,7 @@ stages:
   acceptance:
     profile: planner
     instructions: Check the default branch against the plan; report failing or unfinished checks as gaps.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: main.passed
       - omnigrex_event: main.failed

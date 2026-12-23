@@ -136,10 +136,10 @@ test('owned request subscriptions are isolated across rebinds and unsubscribe wi
 });
 
 test('terminal tools preserve only bounded evidence and native duration, never payloads', () => {
-  for (const name of ['read', 'edit', 'write', 'bash', 'grep', 'find', 'ls', 'omnigrex_get_issue']) {
+  for (const name of ['read', 'edit', 'write', 'bash', 'grep', 'find', 'ls', 'omnigrex_get_work_item']) {
     const source = { type: 'tool_execution_end', toolName: name, toolCallId: 'call_1', isError: true, durationMs: 1.25,
       args: 'SENTINEL_SECRET', result: 'SENTINEL_SECRET', details: 'SENTINEL_SECRET' };
-    const wire = controlEvent(source, ['get_issue']);
+    const wire = controlEvent(source, ['get_work_item']);
     assert.equal(wire.toolName, name); assert.equal(wire.durationMs, 1.25); assert.equal(wire.isError, true);
     assert.ok(!JSON.stringify(wire).includes('SENTINEL_SECRET'));
   }
@@ -152,7 +152,7 @@ test('terminal tools preserve only bounded evidence and native duration, never p
   assert.equal(hostile.toolName, undefined); assert.equal(hostile.toolCallId, undefined);
   assert.equal(hostile.isError, undefined); assert.equal(hostile.durationMs, 0);
   assert.equal(controlEvent({ type: 'tool_execution_start', durationMs: 10 }).durationMs, undefined);
-  assert.equal(controlEvent({ type: 'tool_execution_end', toolName: 'omnigrex_unregistered' }, ['get_issue']).toolName, undefined);
+  assert.equal(controlEvent({ type: 'tool_execution_end', toolName: 'omnigrex_unregistered' }, ['get_work_item']).toolName, undefined);
 });
 
 test('entry_appended never reads transcript payloads emitted by session_start', () => {

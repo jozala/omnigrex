@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"testing"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -50,44 +49,21 @@ func TestReadResultsWithNULMatchLedgerAndAgentOnEveryStore(t *testing.T) {
 			const body = "a\x00b\x00 雪\n\t \\u0000\x00"
 			const sanitized = "ab 雪\n\t \\u0000"
 			run.EditIssueBody(maintainer, issue, body)
-			var expected any
-			path := fmt.Sprintf("/repos/%s/%s/issues/%d", scenario.Owner, scenario.Repository, issue)
-			var before int
-			// Observe the controlled source independently before either MCP call.
-			observeSource := scriptedagent.Hook(func(ctx context.Context) error {
-				client, err := githubapi.NewAPIClient(nil, run.GitHub().URL())
-				if err != nil {
-					return err
-				}
-				app, _ := run.GitHub().App(scenario.DeveloperApp)
-				token, err := client.CreateInstallationToken(ctx, run.GitHub().AppJWT(scenario.DeveloperApp), app.InstallationID)
-				if err != nil {
-					return err
-				}
-				source, err := client.GetIssue(ctx, token.Token, scenario.Owner, scenario.Repository, issue)
-				if err != nil {
-					return err
-				}
-				if source.Body != body {
-					return fmt.Errorf("source body = %q", source.Body)
-				}
-				source.Body = sanitized
-				raw, err := json.Marshal(source)
-				if err != nil {
-					return err
-				}
-				expected = decodeNULValue(t, raw)
-				before = getReads(run)[path]
-				return nil
-			})
-			verifyReexecution := scriptedagent.Hook(func(context.Context) error {
-				if got := getReads(run)[path] - before; got != 2 {
-					return fmt.Errorf("Issue read executions = %d, want 2", got)
-				}
-				return nil
-			})
-			run.Script(baseline.Developer, observeSource,
-				scriptedagent.Read("get_issue", map[string]any{}), scriptedagent.Retry(), verifyReexecution,
+			// Observe the controlled source independently: GitHub holds the
+			// NUL characters, before the first MCP call as before the second,
+			// whose execution reads the description edited in between.
+			observeSource := func(want string) scriptedagent.Intent {
+				return scriptedagent.Hook(func(context.Context) error {
+					if got := issueBody(t, run); got != want {
+						return fmt.Errorf("source body = %q, want %q", got, want)
+					}
+					return nil
+				})
+			}
+			run.Script(baseline.Developer, observeSource(body),
+				scriptedagent.Read("get_work_item", nil),
+				meanwhile(run, func() { run.EditIssueBody(maintainer, issue, body+" again") }), observeSource(body+" again"),
+				scriptedagent.Read("get_work_item", nil),
 				scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting."),
 				scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))
 			run.AddLabel(maintainer, issue, bindingLabelX)
@@ -98,13 +74,13 @@ func TestReadResultsWithNULMatchLedgerAndAgentOnEveryStore(t *testing.T) {
 				if call.Status != "succeeded" {
 					t.Fatalf("call %s failed: %s", call.Tool, run.AgentResults()[i])
 				}
-				if call.Tool == "get_issue" {
+				if call.Tool == "get_work_item" {
 					agents = append(agents, decodeNULValue(t, []byte(run.AgentResults()[i])))
 				}
 			}
 			var recorded []any
 			for _, r := range target.reads(t) {
-				if r.ToolName != "get_issue" {
+				if r.ToolName != "get_work_item" {
 					continue
 				}
 				if !reflect.DeepEqual(decodeNULValue(t, r.Request), map[string]any{}) {
@@ -122,8 +98,9 @@ func TestReadResultsWithNULMatchLedgerAndAgentOnEveryStore(t *testing.T) {
 				if !reflect.DeepEqual(agents[i], recorded[i]) {
 					t.Fatalf("invocation %d agent %#v != stored %#v", i, agents[i], recorded[i])
 				}
-				if !reflect.DeepEqual(agents[i], expected) || !reflect.DeepEqual(recorded[i], expected) {
-					t.Fatalf("invocation %d agent %#v and stored %#v, want %#v", i, agents[i], recorded[i], expected)
+				expected := []string{sanitized, sanitized + " again"}[i]
+				if got := agents[i].(map[string]any)["description"]; got != expected {
+					t.Fatalf("invocation %d description %#v, want %#v", i, got, expected)
 				}
 			}
 			item := mustRead(t, read)

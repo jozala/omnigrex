@@ -31,7 +31,7 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 	}
 	scope := mcptest.ToolScope(role.Reviewer)
 	tools := []string{
-		mcp.ToolGetIssue, mcp.ToolListIssueComments, mcp.ToolGetPullRequest,
+		mcp.ToolGetPullRequest,
 		mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
 	}
 	for _, name := range tools {
@@ -41,8 +41,6 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 		}
 	}
 	wantCalls := []mcptest.GitHubCall{
-		{Name: mcp.ToolGetIssue, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 12},
-		{Name: mcp.ToolListIssueComments, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 12},
 		{Name: mcp.ToolGetPullRequest, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
 		{Name: mcp.ToolGetPullRequest, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
 		{Name: mcp.ToolListPullRequestReviews, Credential: "developer-secret", Owner: "acme", Repository: "widgets", Number: 23},
@@ -53,7 +51,7 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 	if !reflect.DeepEqual(api.Calls, wantCalls) {
 		t.Fatalf("GitHub read calls = %#v, want %#v", api.Calls, wantCalls)
 	}
-	if credentials.DeveloperCalls != 6 || credentials.ReviewerCalls != 0 {
+	if credentials.DeveloperCalls != 4 || credentials.ReviewerCalls != 0 {
 		t.Fatalf("credential calls = developer %d, reviewer %d", credentials.DeveloperCalls, credentials.ReviewerCalls)
 	}
 }
@@ -71,7 +69,7 @@ func TestProductionBackendUsesDeveloperCredentialsForAllComments(t *testing.T) {
 	}
 	scope := mcptest.ToolScope(role.Reviewer)
 	invocations := []mcp.Invocation{
-		{Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"issue-comment","body":"Issue"}`), Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "issue-comment"},
+		{Name: mcp.ToolPostMessage, Arguments: json.RawMessage(`{"operation_id":"issue-comment","body":"Issue"}`), Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "issue-comment"},
 		{Name: mcp.ToolCommentOnPullRequest, Arguments: json.RawMessage(`{"operation_id":"pr-comment","body":"Pull Request"}`), Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "pr-comment"},
 	}
 	for _, invocation := range invocations {
@@ -502,7 +500,7 @@ func TestProductionBackendPerformsMarkedGitHubMutationsAndCommitBoundReview(t *t
 	initial.PullRequest = nil
 	invocations := []mcp.Invocation{
 		{Name: mcp.ToolOpenPR, Arguments: json.RawMessage(`{"operation_id":"open-1","title":"Implement it","body":"Description"}`), Scope: mcptest.Bind(initial), Class: mcp.MutationTool, OperationID: "open-1"},
-		{Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"issue-comment-1","body":"Issue update"}`), Scope: mcptest.Bind(developer), Class: mcp.MutationTool, OperationID: "issue-comment-1"},
+		{Name: mcp.ToolPostMessage, Arguments: json.RawMessage(`{"operation_id":"issue-comment-1","body":"Issue update"}`), Scope: mcptest.Bind(developer), Class: mcp.MutationTool, OperationID: "issue-comment-1"},
 		{Name: mcp.ToolCommentOnPullRequest, Arguments: json.RawMessage(`{"operation_id":"pr-comment-1","body":"PR update"}`), Scope: mcptest.Bind(developer), Class: mcp.MutationTool, OperationID: "pr-comment-1"},
 	}
 	for _, invocation := range invocations {
@@ -599,9 +597,9 @@ func TestProductionBackendPublishesReservationSignatureVerbatim(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolCommentOnIssue, Arguments: arguments, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "issue-comment-1",
+		Name: mcp.ToolPostMessage, Arguments: arguments, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "issue-comment-1",
 	}); err != nil {
-		t.Fatalf("Execute(comment_on_issue) error = %v", err)
+		t.Fatalf("Execute(post_message) error = %v", err)
 	}
 	if api.IssueCommentRequest.Body != "Issue update\n\n"+mcptest.Signature(role.Developer) {
 		t.Fatalf("Issue comment body = %q", api.IssueCommentRequest.Body)
@@ -621,9 +619,9 @@ func TestProductionBackendRejectsMissingParticipantIdentity(t *testing.T) {
 	scope := mcptest.ToolScope(role.Developer)
 	scope.AgentProfileName = ""
 	if _, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"issue-comment-1","body":"Issue update"}`), Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "issue-comment-1",
+		Name: mcp.ToolPostMessage, Arguments: json.RawMessage(`{"operation_id":"issue-comment-1","body":"Issue update"}`), Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "issue-comment-1",
 	}); !errors.Is(err, mcp.ErrInvalidInvocation) {
-		t.Fatalf("Execute(comment_on_issue) error = %v, want ErrInvalidInvocation", err)
+		t.Fatalf("Execute(post_message) error = %v, want ErrInvalidInvocation", err)
 	}
 	if api.IssueCommentRequest.Body != "" {
 		t.Fatalf("unsigned comment reached GitHub: %#v", api.IssueCommentRequest)
@@ -646,10 +644,10 @@ func TestProductionBackendRejectsOversizedSignedBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolCommentOnIssue, Arguments: arguments, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "too-long",
+		Name: mcp.ToolPostMessage, Arguments: arguments, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "too-long",
 	})
 	if !errors.Is(err, mcp.ErrInvalidInvocation) {
-		t.Fatalf("Execute(comment_on_issue) error = %v, want ErrInvalidInvocation", err)
+		t.Fatalf("Execute(post_message) error = %v, want ErrInvalidInvocation", err)
 	}
 	if api.IssueCommentRequest.Body != "" {
 		t.Fatalf("oversized comment reached GitHub: body length %d", len(api.IssueCommentRequest.Body))
@@ -679,10 +677,10 @@ func TestProductionBackendRejectsEveryUntrustedOmnigrexLikeBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-				Name: mcp.ToolCommentOnIssue, Arguments: arguments, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "malformed-marker",
+				Name: mcp.ToolPostMessage, Arguments: arguments, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "malformed-marker",
 			})
 			if !errors.Is(err, mcp.ErrInvalidInvocation) {
-				t.Errorf("Execute(comment_on_issue) error = %v, want ErrInvalidInvocation", err)
+				t.Errorf("Execute(post_message) error = %v, want ErrInvalidInvocation", err)
 			}
 			if api.IssueCommentRequest.Body != "" || api.IssueCommentRequest.Marker != "" {
 				t.Errorf("Issue comment request = %#v, want no GitHub mutation", api.IssueCommentRequest)
@@ -807,7 +805,7 @@ func TestProductionBackendScopesSharedCallerOperationIDByTool(t *testing.T) {
 func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t *testing.T) {
 	scope := mcptest.ToolScope(role.Developer)
 	comment := mcp.Invocation{
-		Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"comment-1","body":"Update"}`),
+		Name: mcp.ToolPostMessage, Arguments: json.RawMessage(`{"operation_id":"comment-1","body":"Update"}`),
 		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "comment-1",
 	}
 	newBackend := func(api *mcptest.GitHub, publisher *mcptest.Publisher) *mcpgithub.Provider {
@@ -855,7 +853,7 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
 	}
-	read := mcp.Invocation{Name: mcp.ToolGetIssue, Arguments: json.RawMessage(`{}`), Scope: mcptest.Bind(scope), Class: mcp.ReadTool}
+	read := mcp.Invocation{Name: mcp.ToolGetPullRequest, Arguments: json.RawMessage(`{}`), Scope: mcptest.Bind(scope), Class: mcp.ReadTool}
 	if _, err := mcptest.Direct(t, credentialFailure).Execute(context.Background(), read); err == nil || strings.Contains(err.Error(), "super-secret") || mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("credential resolution error = %v", err)
 	}

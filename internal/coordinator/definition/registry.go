@@ -152,6 +152,10 @@ type ActionKind struct {
 	Ignorable bool
 	Context   *ContextForm
 	Target    string
+	// WritesDescription marks a kind whose action replaces the description
+	// of the Work Item's subject, which the core then records as a revision
+	// of the Work Item's (UI-Q5).
+	WritesDescription bool
 }
 
 // ContextForm is the object form of an action kind whose action appends
@@ -227,8 +231,12 @@ func RegisterActionKind(kind ActionKind) {
 			}
 		}
 	}
-	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable, context: kind.Context, target: kind.Target})
+	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable, context: kind.Context, target: kind.Target, writesDescription: kind.WritesDescription})
 }
+
+// ActionWritesDescription reports whether an action of the kind replaces the
+// description of the Work Item's subject (ActionKind.WritesDescription).
+func ActionWritesDescription(kind string) bool { return actionKinds[kind].writesDescription }
 
 // RegisterRule registers a provider's semantic rule of a Definition, such as
 // the rules of the labels it names and of its indicators. Parse applies it before the core's own
@@ -399,6 +407,9 @@ type actionKind struct {
 	// it may set ignore_failure (Q14). An action that cannot fail, such as
 	// omnigrex_event, which commits with the change that emits it, may not.
 	ignorable bool
+	// writesDescription marks a kind whose action replaces the description
+	// of the Work Item's subject (ActionKind.WritesDescription).
+	writesDescription bool
 	// context is the kind's context form, or nil for the value alone.
 	context *ContextForm
 	// redact describes the redact member of a kind whose action carries

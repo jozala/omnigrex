@@ -21,7 +21,7 @@ stages:
   planning:
     profile: planner
     instructions: Plan the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -32,7 +32,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: plan.ready
     outcomes:
@@ -52,7 +52,7 @@ stages:
   respond:
     profile: developer
     instructions: Respond to the push onto the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_push: change_proposal
     outcomes:

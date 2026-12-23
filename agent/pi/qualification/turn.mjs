@@ -90,7 +90,7 @@ try {
       }
       if (step > 1) return;
       if (step === 1) await notify('continue');
-      name = 'omnigrex_get_issue'; args = {};
+      name = 'omnigrex_get_work_item'; args = {};
     } else if ((fault === 'clarification' || fault === 'clarification-restart')) {
       // Fetch bounded records through the real production MCP bridge.
       // Historical fixture bodies need not be re-read to interpret this new answer.

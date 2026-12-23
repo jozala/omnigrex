@@ -482,7 +482,7 @@ const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -491,7 +491,7 @@ const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
   human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - github_pull_request_review: changes_requested
     outcomes:
@@ -643,7 +643,7 @@ func v5Redo(reactivating bool) string {
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -653,7 +653,7 @@ func v5Redo(reactivating bool) string {
   redo:
     profile: developer
     instructions: Redo the Change Proposal from scratch.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
 ` + trigger + `    outcomes:
       published:
@@ -866,7 +866,7 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -877,7 +877,7 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: polish
     outcomes:
@@ -886,7 +886,7 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

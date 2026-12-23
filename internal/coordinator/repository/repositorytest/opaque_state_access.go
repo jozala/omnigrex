@@ -23,7 +23,7 @@ func checksStateIs(item repository.WorkItem, state json.RawMessage) bool {
 
 func setEvidenceState(item *repository.WorkItem, state json.RawMessage) {
 	activation := &item.Attempts[0].Activations[0]
-	activation.Capabilities = []string{"get_issue", "submit_review"}
+	activation.Capabilities = []string{"get_work_item", "submit_review"}
 	activation.EvidenceState = bytes.Clone(state)
 }
 

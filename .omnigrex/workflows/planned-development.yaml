@@ -59,7 +59,7 @@ stages:
       plan; the human comments since then are the feedback to address.
       Your plan replaces the whole description, so carry over what still
       holds.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:planning}
     # The first plan and four replans per Attempt.
     max_activations_per_attempt: 5
@@ -94,7 +94,7 @@ stages:
       which is the requirement; if no plan was published there, the Issue
       description as its opener wrote it is the requirement.
       Open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - github_command: implement
@@ -148,7 +148,7 @@ stages:
       is no review verdict and settles none of them.
       The requirement is the Issue description - also when Omnigrex wrote
       it, such as a published plan - together with the human comments.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     # Three repairs per Attempt; the fourth CI failure hands off.
     status: {github_label: omnigrex:developing}
     max_activations_per_attempt: 3
@@ -176,7 +176,7 @@ stages:
       stale verdict forward.
       The requirement is the Issue description - also when Omnigrex wrote
       it, such as a published plan - together with the human comments.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
@@ -210,7 +210,7 @@ stages:
       finding was addressed.
       The requirement is the Issue description - also when Omnigrex wrote
       it, such as a published plan - together with the human comments.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     # Two fixes per Attempt: the third changes-requested review hands off.
     status: {github_label: omnigrex:developing}
     max_activations_per_attempt: 2

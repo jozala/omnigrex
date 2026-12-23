@@ -453,7 +453,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -464,7 +464,7 @@ stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -475,7 +475,7 @@ stages:
   notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: notes
     outcomes:

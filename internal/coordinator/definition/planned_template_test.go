@@ -131,7 +131,7 @@ func TestPlannedTemplateStagesProfilesAndBudgets(t *testing.T) {
 }
 
 // The planning Stage (M6-Q2, Q16, Q17, section 3.7): workflow.started and
-// /omnigrex replan start it; its issue input reads the current Issue
+// /omnigrex replan start it; its work_item input reads the current Issue
 // (M6-Q9); its status is omnigrex:planning; its one plan_published outcome
 // replaces the description with the agent's output and then comments, with
 // the Definition's own text, how to continue; it emits no event and ends
@@ -147,8 +147,8 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 	if status := member(t, planning, "status"); !reflect.DeepEqual(status, map[string]any{"github_label": "omnigrex:planning"}) {
 		t.Errorf("planning status = %v, want omnigrex:planning", status)
 	}
-	if inputs, _ := planning["inputs"].([]any); !slices.Contains(inputs, any("issue")) {
-		t.Errorf("planning inputs = %v, want the issue input", planning["inputs"])
+	if inputs, _ := planning["inputs"].([]any); !slices.Contains(inputs, any("work_item")) {
+		t.Errorf("planning inputs = %v, want the work_item input", planning["inputs"])
 	}
 	wantTriggers := []any{map[string]any{"omnigrex_event": "workflow.started"}, map[string]any{"github_command": "replan"}}
 	if triggers, _ := planning["triggers"].([]any); !reflect.DeepEqual(triggers, wantTriggers) {

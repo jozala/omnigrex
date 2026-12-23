@@ -60,7 +60,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: workflow.started
@@ -80,7 +80,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -93,7 +93,7 @@ const (
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -110,7 +110,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -121,7 +121,7 @@ const (
   review:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

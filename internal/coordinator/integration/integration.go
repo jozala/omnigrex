@@ -32,6 +32,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	"github.com/jozala/omnigrex/internal/role"
@@ -128,6 +129,32 @@ type Trigger struct {
 	// never interprets it. It carries only what the occurrence itself
 	// carries, so it costs no read.
 	Input json.RawMessage
+	// Actor is the human who caused the occurrence, for the conversation of
+	// the Work Item (UI-Q7), or the zero Person for any other cause, and
+	// Comment the comment that gave a command, or 0.
+	Actor   repository.Person
+	Comment int64
+}
+
+// Comment is a comment that was written, edited, or deleted (UI-Q6), as the
+// entry that ingests it: on the subject of WorkItem, or on the Change
+// Proposal of ChangeProposal, which names its Work Item only by the ID it
+// claims.
+type Comment struct {
+	WorkItem       WorkItemReference
+	ChangeProposal json.RawMessage
+	Entry          repository.Entry
+	// Origin tells where a comment of the provider's own comes from.
+	Origin Origin
+}
+
+// Origin is what a comment that Omnigrex posted says about itself: the Work
+// Item and the operation it was posted for, and whether an agent's tool call
+// posted it. It is zero for any other comment.
+type Origin struct {
+	WorkItem  string
+	Operation string
+	Agent     bool
 }
 
 // Permission resolves an actor's permission level in today's
@@ -408,6 +435,9 @@ type Reads interface {
 	// it is, its title and description as the first revision of the Work
 	// Item's, by whoever opened the subject and when (UI-Q5, Q18).
 	Texts(ctx context.Context) (open bool, texts repository.TextRevision, err error)
+	// Comments reads the comments of the subject, oldest first, as the
+	// entries that a new Work Item's conversation starts with (UI-Q16).
+	Comments(ctx context.Context) ([]repository.Entry, error)
 	// ChangeProposal reads the Change Proposal of the provider's
 	// reference now, such as the Work Item's association (Q20).
 	ChangeProposal(ctx context.Context, reference json.RawMessage) (ChangeProposal, error)
@@ -607,8 +637,8 @@ type Provider interface {
 	// provider reads only when it publishes is sized at its largest.
 	FitOutput(requests []ActionRequest) error
 	// Refuse reports a refused trigger on the Work Item's subject, once
-	// under its key.
-	Refuse(ctx context.Context, refusal Refusal) error
+	// under its key, and returns the text of the report.
+	Refuse(ctx context.Context, refusal Refusal) (string, error)
 	// Present presents a Work Item's current states.
 	Present(ctx context.Context, presentation Presentation) error
 	// Reads opens the reads of a Work Item's subject, while the core
@@ -780,10 +810,7 @@ type ChangeProposalLoss struct {
 // Sources are the input sources of the Turn's Stage, whose entries the
 // provider renders (TurnContent.Inputs), and TriggerInput is the
 // provider's record of what the activation's trigger supplied to them
-// (Trigger.Input), or nil. HandoffAt is when the Work Item moved to the
-// Human Handoff that the activation resumes from, for the first Turn of an
-// activation that the resume trigger restarted, whose prompt reports what
-// Users wrote since (LL5); it is zero for any other Turn.
+// (Trigger.Input), or nil.
 type TurnWork struct {
 	WorkItem       WorkItemReference
 	ChangeProposal json.RawMessage
@@ -792,36 +819,24 @@ type TurnWork struct {
 	Closed         []int64
 	Sources        []string
 	TriggerInput   json.RawMessage
-	HandoffAt      time.Time
 }
 
 // TurnContent is the provider's content of one Turn's prompt (plan section
 // 3.14, input sources), in its own words; the core renders the rest of the
-// prompt around it: the Stage, the event and literal inputs and the
-// inputs' prefixes, the Human Handoff record, the delivered human input,
-// and the outcomes. Every human or agent text the provider inlines is
+// prompt around it: the Stage, the Work Item with its conversation, the
+// event and literal inputs and the inputs' prefixes, the Human Handoff
+// record, the delivered human input, and the outcomes. Every human or agent text the provider inlines is
 // bounded, attributed to its author, and quoted as reported text, so none
 // of it becomes a line of the prompt or is read as a command (Q16, Q18); a
 // text cut at its bound says so on a line that names the MCP tool that
 // reads the rest (Q17).
 type TurnContent struct {
-	// Subject names the Work Item's subject, such as an Issue in its
-	// repository.
-	Subject string
 	// Inputs are the list entries of the input sources the provider
-	// renders, by input name, such as issue and change_proposal, each in
+	// renders, by input name, such as change_proposal, each in
 	// lines that end in a newline. A source whose activation's trigger did
 	// not supply it, such as an optional command text of a Stage that a
 	// label activated, has no entry.
 	Inputs map[string]string
-	// Resume is the line, ending in a newline, that tells a resumed Turn
-	// whose Agent Session is new where to pick up the interrupted work.
-	Resume string
-	// ResumeContext is what Users wrote on the subject and on the Change
-	// Proposal the Turn works on since the Human Handoff that the Turn's
-	// activation resumes from (TurnWork.HandoffAt, LL5), in lines that end
-	// in a newline, or "" for a Turn that resumes none.
-	ResumeContext string
 	// ChangeProposal names the Change Proposal the Turn works on at its
 	// head, or is "" for none.
 	ChangeProposal string
@@ -867,6 +882,8 @@ type TurnPorts interface {
 	createworkitem.Ports
 	createworkitem.RecordPorts
 	getplan.Ports
+	workitem.Ports
+	ConversationPorts
 	listworkitems.Ports
 	clarification.RequestPorts
 	clarification.TurnAdmissionPorts
@@ -877,6 +894,15 @@ type TurnPorts interface {
 	// AdmitReview fences a native review of the Turn by the core's rule
 	// (decision 0076).
 	AdmitReview(ctx context.Context) error
+}
+
+// ConversationPorts record what the Turn's agent said, once its comment was
+// posted, in the Work Item's conversation.
+type ConversationPorts interface {
+	// RecordMessage records the message that the comment of operation
+	// carries, once: on the Change Proposal of the number changeProposal, or
+	// on the Work Item's subject for 0.
+	RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error
 }
 
 // TurnRecovery is what the mutation recovery of a recovered Turn is built
@@ -904,6 +930,7 @@ type TurnRecovery struct {
 // collaboration ledger.
 type RecoveryPorts interface {
 	mcp.TurnPorts
+	ConversationPorts
 	completestage.Ports
 	createworkitem.RecordPorts
 	clarification.RecoveryPorts
@@ -915,6 +942,16 @@ type Core interface {
 	// wraps ErrInvalidTrigger; any other error is retried with the
 	// delivery.
 	Receive(ctx context.Context, trigger Trigger) error
+	// Ingest records a comment in the conversation of its Work Item and
+	// returns the entry as stored, or false for a comment that concerns no
+	// Work Item or that posts an entry of its own.
+	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
+	// Record records an entry in the conversation of a Work Item
+	// (repository.Conversation), now when it has no time.
+	Record(ctx context.Context, workItem string, entry repository.Entry) error
+	// EditTexts records an edit of the title and description of a Work
+	// Item's subject (UI-Q5), if the subject has a Work Item.
+	EditTexts(ctx context.Context, workItem WorkItemReference, texts repository.TextRevision) error
 	// Concerns is the cheap Work Item gate: whether a human trigger
 	// concerns one of the core's Work Items, which the core decides from
 	// its own records alone. A provider reads nothing more for a trigger

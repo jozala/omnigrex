@@ -112,7 +112,10 @@ type recoveryPorts struct {
 	publication mcp.PublishedMutation
 }
 
-var _ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
+var (
+	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
+	_ mcpgithub.ConversationPorts      = recoveryPorts{}
+)
 
 func (ports recoveryPorts) RecoveredMutation(id string) (mcpgithub.PublicationRecord, bool) {
 	record, ok := ports.publication.(*mcpgithub.PublicationRecord)

@@ -228,7 +228,6 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 	}
 	owner := scope.Repository.Owner
 	repository := scope.Repository.Name
-	issueNumber := int(scope.Issue.Number)
 	pullRequestNumber := 0
 	if scope.PullRequest != nil {
 		pullRequestNumber = int(scope.PullRequest.Number)
@@ -236,31 +235,19 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 
 	var result any
 	switch tool.Name {
-	case mcp.ToolGetIssue:
-		issue, callErr := provider.github.GetIssue(ctx, credential, owner, repository, issueNumber)
-		if callErr != nil {
-			return nil, newGitHubReadError(callErr)
-		}
-		if issue.ID != scope.Issue.ID || int64(issue.Number) != scope.Issue.Number {
-			field := "issue.id"
-			if issue.ID == scope.Issue.ID {
-				field = "issue.number"
-			}
-			return nil, githubReadError{precondition: true, failure: readFailure{
-				code: "read_precondition_failed", stage: "scoped_identity_validation", reason: "identity_mismatch", field: field,
-			}}
-		}
-		result = issue
-	case mcp.ToolListIssueComments:
-		comments, callErr := provider.github.ListIssueComments(ctx, credential, owner, repository, issueNumber)
-		if callErr != nil {
-			return nil, newGitHubReadError(callErr)
-		}
-		result = comments
 	case mcp.ToolGetPullRequest:
 		pullRequest, callErr := provider.github.GetPullRequest(ctx, credential, owner, repository, pullRequestNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
+		}
+		if scope.PullRequest != nil && (pullRequest.ID != scope.PullRequest.ID || int64(pullRequest.Number) != scope.PullRequest.Number) {
+			field := "pull_request.id"
+			if pullRequest.ID == scope.PullRequest.ID {
+				field = "pull_request.number"
+			}
+			return nil, githubReadError{precondition: true, failure: readFailure{
+				code: "read_precondition_failed", stage: "scoped_identity_validation", reason: "identity_mismatch", field: field,
+			}}
 		}
 		if !matchesScopedPullRequest(pullRequest, scope) {
 			return nil, mcp.ErrToolPrecondition
@@ -288,8 +275,8 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 		return provider.publishChanges(ctx, invocation, credential, bound.recordProposedTip)
 	case mcp.ToolOpenPR:
 		return provider.openPullRequest(ctx, invocation, credential)
-	case mcp.ToolCommentOnIssue:
-		return provider.commentOnIssue(ctx, invocation, credential)
+	case mcp.ToolPostMessage:
+		return provider.postMessage(ctx, invocation, credential)
 	case mcp.ToolCommentOnPullRequest:
 		return provider.commentOnPullRequest(ctx, invocation, credential)
 	case mcp.ToolSubmitReview:
@@ -484,7 +471,7 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	return result, nil
 }
 
-func (provider *Provider) commentOnIssue(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
+func (provider *Provider) postMessage(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
 	return provider.createIssueComment(ctx, invocation, credential, false)
 }
 
@@ -493,6 +480,13 @@ func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation m
 		return nil, mcp.ErrInvalidInvocation
 	}
 	return provider.createIssueComment(ctx, invocation, credential, true)
+}
+
+// ConversationPorts record the message of a posted comment in the
+// conversation of the Turn's Work Item, once per operation: on the Pull
+// Request of the number pullRequest, or on the Work Item itself for 0.
+type ConversationPorts interface {
+	RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error
 }
 
 // createIssueComment publishes one signed comment to the scoped Issue or,
@@ -522,9 +516,13 @@ func (provider *Provider) createIssueComment(ctx context.Context, invocation mcp
 	if err := checkSignedBodyLength(signed, marker); err != nil {
 		return nil, err
 	}
-	number := int(scope.Issue.Number)
+	conversation, ok := invocation.Ports.(ConversationPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	number, changeProposal := int(scope.Issue.Number), int64(0)
 	if pullRequest {
-		number = int(scope.PullRequest.Number)
+		number, changeProposal = int(scope.PullRequest.Number), scope.PullRequest.Number
 	}
 	var comment githubapi.IssueComment
 	if pullRequest {
@@ -536,6 +534,11 @@ func (provider *Provider) createIssueComment(ctx context.Context, invocation mcp
 	}
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
+	}
+	if err := conversation.RecordMessage(ctx, invocation.OperationID, arguments.Body, changeProposal); err != nil {
+		// The comment is posted, so reconciliation finds it and records the
+		// message.
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
 	return encodeCommentResult(comment)
 }
@@ -1121,7 +1124,7 @@ func replayMetadataForScope(tool string, scope TurnScope) mcp.MutationMetadata {
 			metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.PullRequest.ID)
 		}
 		metadata.ExpectedSHA = scope.HeadSHA
-	case mcp.ToolCommentOnIssue:
+	case mcp.ToolPostMessage:
 		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
 	}
 	return metadata

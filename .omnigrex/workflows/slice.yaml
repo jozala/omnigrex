@@ -63,7 +63,7 @@ stages:
       Name the decisions of the milestone's approved record that this slice
       implements, so the Developer records them with the code, and the
       acceptance scenarios that show the slice works.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:planning}
     triggers:
       - omnigrex_event: workflow.started
@@ -97,7 +97,7 @@ stages:
       commit.
       Start your output with the line "ATDD commit: <full SHA>", followed by
       the failing test output.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: plan.ready
@@ -132,7 +132,7 @@ stages:
       commit that the event names.
       Write the decision records that the slice plan names with the code, and
       document every user-facing change.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: atdd.published
@@ -180,7 +180,7 @@ stages:
       symptom, without changing the tests of the ATDD commit.
       The requirement is the slice plan that get_plan returns, the milestone
       plan at level 1, and this Issue with its human comments.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     # Three repairs per Attempt; the fourth CI failure hands off.
     max_activations_per_attempt: 3
@@ -213,7 +213,7 @@ stages:
       without weakening them; otherwise request changes.
       When the head changed since an earlier review, evaluate the current
       head and check every earlier finding again.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     # One review per CI pass: the first, three review fixes, and two conflict
     # resolutions.
@@ -254,7 +254,7 @@ stages:
       otherwise request changes.
       When the head changed since an earlier review, evaluate the current
       head and check every earlier finding again.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     # One review per approval of the integrity review.
     max_activations_per_attempt: 6
@@ -293,7 +293,7 @@ stages:
       finding was addressed.
       The requirement is the slice plan that get_plan returns, the milestone
       plan at level 1, and this Issue with its human comments.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     # Three fixes per Attempt; the fourth changes-requested review hands off.
     max_activations_per_attempt: 3
@@ -346,7 +346,7 @@ stages:
       again.
       The requirement is the slice plan that get_plan returns, the milestone
       plan at level 1, and this Issue with its human comments.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     # Two resolutions per Attempt; the third conflict hands off.
     max_activations_per_attempt: 2

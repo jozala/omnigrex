@@ -126,12 +126,12 @@ func (api *GitHub) Record(name, credential, owner, repository string, number int
 }
 
 func (api *GitHub) GetIssue(_ context.Context, credential, owner, repository string, number int) (githubapi.Issue, error) {
-	api.Record(mcp.ToolGetIssue, credential, owner, repository, number, "")
+	api.Record("get_issue", credential, owner, repository, number, "")
 	return githubapi.Issue{ID: 456, Number: number, Title: "Issue"}, nil
 }
 
 func (api *GitHub) ListIssueComments(_ context.Context, credential, owner, repository string, number int) ([]githubapi.IssueComment, error) {
-	api.Record(mcp.ToolListIssueComments, credential, owner, repository, number, "")
+	api.Record("list_issue_comments", credential, owner, repository, number, "")
 	return []githubapi.IssueComment{}, nil
 }
 

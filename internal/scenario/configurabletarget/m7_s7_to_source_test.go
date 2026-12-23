@@ -16,8 +16,8 @@ import (
 // wakes for slice.published from its Started Work Items, with the event as
 // an optional input.
 var s7ToSourceMilestone = strings.Replace(s6Milestone,
-	"    inputs: [issue]\n    max_activations_per_attempt: 5\n    triggers:\n      - github_command: dispatch\n",
-	"    inputs: [issue, {event: {optional: true}}]\n    max_activations_per_attempt: 5\n    triggers:\n      - github_command: dispatch\n"+fromStarted("slice.published"), 1)
+	"    inputs: [work_item]\n    max_activations_per_attempt: 5\n    triggers:\n      - github_command: dispatch\n",
+	"    inputs: [work_item, {event: {optional: true}}]\n    max_activations_per_attempt: 5\n    triggers:\n      - github_command: dispatch\n"+fromStarted("slice.published"), 1)
 
 // s7ToSourceSlice is the slice of S6 with a repository_publish Stage of its
 // own plan, without merge, whose published outcome sends slice.published to

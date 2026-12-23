@@ -19,11 +19,11 @@ func TestPlannerRolePolicyGrantsClarificationAndNoPublication(t *testing.T) {
 		t.Fatal("the built-in Role Policy has no PLANNER")
 	}
 	// It keeps its read and CI tools, refresh_default_branch,
-	// comment_on_issue, and complete_stage.
+	// post_message, and complete_stage.
 	kept := []string{
-		"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+		"get_work_item", "list_conversation", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
 		"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
-		"refresh_default_branch", "comment_on_issue", "complete_stage",
+		"refresh_default_branch", "post_message", "complete_stage",
 	}
 	for _, tool := range append(kept, clarificationTools...) {
 		if authority, granted := policy.CredentialAuthorityForTool(tool); !granted || authority != role.OrchestratorAuthority {

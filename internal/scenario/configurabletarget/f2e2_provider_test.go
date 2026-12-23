@@ -47,7 +47,7 @@ const providerTriggers = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -56,7 +56,7 @@ const providerTriggers = "version: 1\n" + formerDefaultStates + `stages:
   followup:
     profile: developer
     instructions: Follow up on what a maintainer asked for.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 10
     triggers:
       - github_label: work:notes

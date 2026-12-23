@@ -169,7 +169,7 @@ func TestAHandedOffTurnCannotAskForClarification(t *testing.T) {
 var v5GatedFix = v4Workflow + `  human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - github_pull_request_review: changes_requested
     outcomes:
@@ -225,7 +225,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -234,7 +234,7 @@ stages:
   notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_limit_exhausted:
       - github_comment: The release notes reached their limit.
     triggers:
@@ -710,8 +710,8 @@ func TestAResumedActivationTakesTheInterruptedActivationsEvent(t *testing.T) {
 	t.Parallel()
 	const maxTries = 8
 	withEvent := strings.Replace(effectFailureWorkflow,
-		"    inputs: [issue, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n",
-		"    inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1)
+		"    inputs: [work_item, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n",
+		"    inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1)
 	if withEvent == effectFailureWorkflow {
 		t.Fatal("the Workflow's review has no inputs to extend")
 	}

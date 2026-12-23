@@ -81,7 +81,7 @@ var planWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   planning:
     profile: planner
     instructions: Investigate the Issue and write an implementation plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -105,7 +105,7 @@ var replanWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   planning:
     profile: planner
     instructions: Investigate the Issue and write an implementation plan.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
@@ -128,7 +128,7 @@ func reportWorkflow(commentOptions ...string) string {
   report:
     profile: developer
     instructions: Investigate the Issue and report what it needs.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -145,7 +145,7 @@ func reportWorkflow(commentOptions ...string) string {
 // inputs, whose done outcome comments with its own agent output and ends
 // the Attempt. When commented, the report outcome first comments with the
 // agent's output; a scenario that reads the follow Stage's prompt leaves
-// that comment out, since the issue input may inline it (M6-Q14).
+// that comment out, since the work_item input may inline it (M6-Q14).
 func reportChain(inputs string, commented bool, eventOptions ...string) string {
 	var actions string
 	if commented {
@@ -159,7 +159,7 @@ func reportChain(inputs string, commented bool, eventOptions ...string) string {
   report:
     profile: developer
     instructions: Investigate the Issue and report what it needs.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -577,7 +577,7 @@ const ungranted = "invalid tool call"
 // internal/role (m6_planner_policy_test.go).
 func TestPlannerRolePolicyGrantsClarificationAndNoPublication(t *testing.T) {
 	t.Parallel()
-	granted := []string{mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord, mcp.ToolCommentOnIssue}
+	granted := []string{mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord, mcp.ToolPostMessage}
 	refused := []string{mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolSubmitReview}
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, _ := m6Run(t, target, planWorkflow)
@@ -712,7 +712,7 @@ func TestOutputRedactedByDefault(t *testing.T) {
 	})
 	t.Run("the event", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, _ := m6Run(t, target, reportChain("[issue, event]", false))
+			run, maintainer, issue, _ := m6Run(t, target, reportChain("[work_item, event]", false))
 			run.Script(baseline.Developer, scriptedagent.FinishWithOutput("reported", reportSummary, secretOutput))
 			run.Script(baseline.Developer, scriptedagent.Finish("finished", "Followed up."))
 			bind(run, maintainer, issue)
@@ -740,7 +740,7 @@ func TestOutputRedactedByDefault(t *testing.T) {
 	})
 	t.Run("redact: false on the event", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, _ := m6Run(t, target, reportChain("[issue, event]", false, unredacted))
+			run, maintainer, issue, _ := m6Run(t, target, reportChain("[work_item, event]", false, unredacted))
 			run.Script(baseline.Developer, scriptedagent.FinishWithOutput("reported", reportSummary, secretOutput))
 			run.Script(baseline.Developer, scriptedagent.Finish("finished", "Followed up."))
 			bind(run, maintainer, issue)
@@ -877,7 +877,7 @@ func TestSummaryStillQuoted(t *testing.T) {
 	t.Parallel()
 	const summary = "Followed up: a < b & c.\nNothing else."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := m6Run(t, target, reportChain("[issue]", true))
+		run, maintainer, issue, read := m6Run(t, target, reportChain("[work_item]", true))
 		run.Script(baseline.Developer, scriptedagent.FinishWithOutput("reported", reportSummary, plan))
 		run.Script(baseline.Developer, scriptedagent.Finish("finished", summary))
 		bind(run, maintainer, issue)
@@ -900,8 +900,8 @@ func TestEventInputCarriesOutput(t *testing.T) {
 		inputs  string
 		carried bool
 	}{
-		"a Stage that takes the event":      {"[issue, event]", true},
-		"a Stage that leaves the event out": {"[issue]", false},
+		"a Stage that takes the event":      {"[work_item, event]", true},
+		"a Stage that leaves the event out": {"[work_item]", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {

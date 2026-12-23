@@ -72,22 +72,15 @@ func (provider *Integration) RepositoryCredential(ctx context.Context, workItem 
 	return provider.credential(ctx, subject.Repository)
 }
 
-// TurnContent implements integration.Provider: the prompt names the Issue
-// in its repository and renders the inputs of the Turn's Stage (Q17). The
-// issue input inlines the Issue's title and whole body and its comments,
-// each attributed with its author's kind, read now, the comments bounded
-// (decision 0094), and the review input the triggering review with its
-// inline comments, read now, bounded; the comment input is the text after
-// the triggering command's line, frozen with the activation's request; and
-// the change_proposal input names the Pull Request at its head. A resumed
-// Turn on a new Agent Session picks up the interrupted work from the Issue
-// and its comments; the first Turn of an activation that omnigrex:run
-// resumed from Human Handoff learns what Users commented on the Issue and
-// its Pull Request since (LL5); and a Turn on the Work Item's existing
-// branch learns of the Pull Requests from it that were closed without being
-// merged, so it keeps only what it should (V5 r2 E5). A Turn that takes
-// none of the read inputs and resumes no Human Handoff reads nothing. The
-// reads use the credential of the launch's reads, when the prompt has them.
+// TurnContent implements integration.Provider: it renders the inputs that a
+// Turn's Stage takes from GitHub (Q17). The review input is the triggering
+// review with its inline comments, read now, bounded; the comment input is
+// the text after the triggering command's line, frozen with the activation's
+// request; and the change_proposal input names the Pull Request at its head.
+// A Turn on the Work Item's existing branch learns of the Pull Requests from
+// it that were closed without being merged, so it keeps only what it should
+// (V5 r2 E5). A Turn that takes no review reads nothing. The reads use the
+// credential of the launch's reads, when the prompt has them.
 func (provider *Integration) TurnContent(ctx context.Context, opened integration.Reads, work integration.TurnWork) (integration.TurnContent, error) {
 	subject, err := linkedTo(work.WorkItem)
 	if err != nil {
@@ -98,41 +91,29 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 		return integration.TurnContent{}, err
 	}
 	content := integration.TurnContent{
-		Subject: fmt.Sprintf("Issue #%d of %s/%s", subject.Issue.Number, subject.Repository.Owner, subject.Repository.Name),
 		Inputs: map[string]string{
 			definition.InputChangeProposal: "- Change Proposal: the Work Item has no open Change Proposal; open one with open_pr if the Stage calls for one.\n",
 		},
-		Resume: "Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.\n",
 	}
-	var pullRequest PullRequest
 	if len(work.ChangeProposal) != 0 {
-		if pullRequest, err = DecodePullRequest(work.ChangeProposal); err != nil {
+		pullRequest, err := DecodePullRequest(work.ChangeProposal)
+		if err != nil {
 			return integration.TurnContent{}, err
 		}
 		content.ChangeProposal = fmt.Sprintf("Pull Request #%d at head %s", pullRequest.Number, work.Head)
 		content.Inputs[definition.InputChangeProposal] = "- Change Proposal: " + content.ChangeProposal + ".\n"
 	}
-	prompt := &turnReads{provider: provider, subject: subject, workItem: work.WorkItem.ID}
+	prompt := &turnReads{provider: provider, subject: subject}
 	// The launch's reads carry the credential it resolved, which the
 	// prompt reuses, so it resolves none of its own (read parity).
 	if launched, ok := opened.(*reads); ok && launched.subject.Repository.ID == subject.Repository.ID {
 		prompt.credential = launched.credential
-	}
-	if slices.Contains(work.Sources, definition.InputIssue) {
-		if content.Inputs[definition.InputIssue], err = prompt.issueEntry(ctx); err != nil {
-			return integration.TurnContent{}, err
-		}
 	}
 	if slices.Contains(work.Sources, InputComment) && trigger.Command != nil {
 		content.Inputs[InputComment] = commandEntry(*trigger.Command)
 	}
 	if slices.Contains(work.Sources, InputReview) && trigger.Review != nil {
 		if content.Inputs[InputReview], err = prompt.reviewEntry(ctx, *trigger.Review); err != nil {
-			return integration.TurnContent{}, err
-		}
-	}
-	if !work.HandoffAt.IsZero() {
-		if content.ResumeContext, err = prompt.resumeContext(ctx, work.HandoffAt, pullRequest.Number); err != nil {
 			return integration.TurnContent{}, err
 		}
 	}

@@ -22,8 +22,8 @@ import (
 // budget was used up, and why, as the Human Handoff's detail would have.
 func TestExhaustedBudgetRouteGivesTheHandlingStageTheReason(t *testing.T) {
 	t.Parallel()
-	withEvent := strings.Replace(routedBudgetWorkflow, "decide how the Work Item goes on.\n    inputs: [issue]\n",
-		"decide how the Work Item goes on.\n    inputs: [issue, event]\n", 1)
+	withEvent := strings.Replace(routedBudgetWorkflow, "decide how the Work Item goes on.\n    inputs: [work_item]\n",
+		"decide how the Work Item goes on.\n    inputs: [work_item, event]\n", 1)
 	if withEvent == routedBudgetWorkflow {
 		t.Fatal("the fixture changes nothing")
 	}

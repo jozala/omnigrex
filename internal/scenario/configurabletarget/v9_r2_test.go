@@ -42,7 +42,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -153,7 +153,7 @@ func TestAResumeAfterARefusedTriggerReceivesTheRefusedTriggersInput(t *testing.T
 var v9LabelFix = v9Idle(`  fix:
     profile: developer
     instructions: Fix what the maintainer asks for.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
     outcomes:
@@ -169,7 +169,7 @@ var v9LabelFix = v9Idle(`  fix:
 var v9CommandFix = v9Idle(`  fix:
     profile: developer
     instructions: Fix what the maintainer asks for.
-    inputs: [issue, comment]
+    inputs: [work_item, comment]
     triggers:
       - github_command: fix
         reactivates: true

@@ -17,7 +17,7 @@ const genericFailure = 'Omnigrex MCP operation failed or was rejected';
 // Exercise the registered owned extension over real HTTP with the pinned MCP
 // client SDK, including initialization and exact per-Turn tool discovery.
 async function registeredMCPTools(t, reply, options = {}) {
-  const names = ['get_pull_request', 'list_pull_request_reviews', 'list_review_threads', ...ciTools, 'get_issue', 'get_check_runs', 'publish_changes'];
+  const names = ['get_pull_request', 'list_pull_request_reviews', 'list_review_threads', ...ciTools, 'get_work_item', 'get_check_runs', 'publish_changes'];
   const tools = new Map();
   const handlers = new Map();
   const server = http.createServer(async (request, response) => {
@@ -135,7 +135,7 @@ test('CI error payload accepts the gateway 256-byte boundary', async t => {
 test('non-CI tools cannot classify gateway errors as CI diagnostics', async t => {
   let result;
   const execute = await registeredMCPTools(t, () => ({ result }));
-  for (const tool of ['get_issue', 'get_check_runs', 'publish_changes']) {
+  for (const tool of ['get_work_item', 'get_check_runs', 'publish_changes']) {
     for (const code of ciCodes) {
       await t.test(`${tool}: ${code}`, async () => {
         result = { isError: true, content: [{ type: 'text', text: `ci diagnostics ${code}: ${code}` }] };
@@ -193,7 +193,7 @@ test('a rejected fetch with an exact CI diagnostic error.message is never promot
 test('successful read content preserves untrusted text and diagnostic-looking data unchanged', async t => {
   let result;
   const execute = await registeredMCPTools(t, () => ({ result }));
-  for (const tool of [...ciTools, 'get_issue']) {
+  for (const tool of [...ciTools, 'get_work_item']) {
     for (const isError of [false, undefined]) {
       await t.test(`${tool}: isError=${isError}`, async () => {
         result = { content: [{ type: 'text', text: `ci diagnostics pending: ${token}\nhttps://untrusted.example/log` },
@@ -236,7 +236,7 @@ for (const method of ['POST', 'GET']) {
           if (!('id' in rpc)) { response.writeHead(202); response.end(); return; }
           const result = rpc.method === 'initialize'
             ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
-            : { tools: [{ name: 'get_issue', description: 'fixture', inputSchema: { type: 'object' } }] };
+            : { tools: [{ name: 'get_work_item', description: 'fixture', inputSchema: { type: 'object' } }] };
           response.writeHead(200, { 'Content-Type': 'application/json' });
           response.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
         });
@@ -244,7 +244,7 @@ for (const method of ['POST', 'GET']) {
         const handlers = new Map();
         const pi = { registerTool() {}, registerCommand() {}, on(name, handler) { handlers.set(name, handler); } };
         const configure = mcpExtension({ mcp: { url: `http://127.0.0.1:${server.address().port}/mcp`,
-          headers: [{ name: 'Authorization', value: token }] }, mcpTools: ['get_issue'], tools: [] });
+          headers: [{ name: 'Authorization', value: token }] }, mcpTools: ['get_work_item'], tools: [] });
         try {
           if (method === 'POST') await assert.rejects(configure(pi), { message: 'Omnigrex MCP initialization failed' });
           else await configure(pi);
@@ -294,7 +294,7 @@ test('plain MCP JSON Schema validates and coerces through the pinned Pi executio
     const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({ id: 'schema', object: 'chat.completion.chunk', created: 1, model: 'controlled', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     chunk({ role: 'assistant' });
     if (!results.length) {
-      chunk({ tool_calls: [{ index: 0, id: 'schema-call', type: 'function', function: { name: 'omnigrex_get_issue', arguments: JSON.stringify(args) } }] });
+      chunk({ tool_calls: [{ index: 0, id: 'schema-call', type: 'function', function: { name: 'omnigrex_get_work_item', arguments: JSON.stringify(args) } }] });
       chunk({}, 'tool_calls');
     } else { chunk({ content: 'validation observed' }); chunk({}, 'stop'); }
     response.end('data: [DONE]\n\n');
@@ -316,7 +316,7 @@ test('plain MCP JSON Schema validates and coerces through the pinned Pi executio
         resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
           disabledBuiltinExtensions: ['mcp'], extensionFactories: [extension] } });
       const { session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(root),
-        model: services.modelRuntime.getModel('diagnostic', 'controlled'), tools: ['omnigrex_get_issue'] });
+        model: services.modelRuntime.getModel('diagnostic', 'controlled'), tools: ['omnigrex_get_work_item'] });
       t.after(() => session.dispose());
       return session;
     },

@@ -683,6 +683,9 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 		if triggers, ok := consumer.(webhook.TriggerCommands); ok {
 			collaboration.Triggers = triggers
 		}
+		if conversation, ok := consumer.(webhook.Conversation); ok {
+			collaboration.Conversation = conversation
+		}
 		processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 			Coordinator:      consumer,
 			Collaboration:    collaboration,

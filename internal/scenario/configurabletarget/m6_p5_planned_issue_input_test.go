@@ -5,7 +5,7 @@ package configurabletarget_test
 // A Planned Issue is opened by the Developer App, and its body carries the
 // marker of the source Work Item's github_issue_create action, not of a
 // description that github_issue_description_update wrote for the Work Item
-// that reads it. The issue input of a Workflow bound to it later therefore
+// that reads it. The work_item input of a Workflow bound to it later therefore
 // attributes the Issue, and so its body, to its opener, which it names as
 // Omnigrex, and does not claim that Omnigrex last rewrote a description.
 // The template's development instructions, which name the description as

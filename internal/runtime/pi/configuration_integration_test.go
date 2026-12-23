@@ -157,7 +157,7 @@ func TestPiConfigurationAndRoleAuthority(t *testing.T) {
 						t.Fatalf("configuration: %+v %v; safe stderr: %s", got, err, stderr.String())
 					}
 				}
-				for _, name := range []string{"native/read", "native/edit", "native/write", "native/bash", "native/grep", "native/find", "native/ls", "mcp_client/get_issue"} {
+				for _, name := range []string{"native/read", "native/edit", "native/write", "native/bash", "native/grep", "native/find", "native/ls", "mcp_client/get_work_item"} {
 					if !seen[name] {
 						t.Errorf("missing live tool observation %s", name)
 					}

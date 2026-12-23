@@ -1,14 +1,17 @@
-Work on Stage development of Workflow x for Issue #1 of acme/widgets.
+Work on Stage development of Workflow x for Work Item W-1 of acme/widgets.
 
 Inputs:
-- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  Its comments, oldest first:
-  - omnigrex-developer[bot] (Omnigrex) wrote: "A human needs to take over.\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=86abf48d-a925-5fcd-9619-49d35679b1e1.1.1:on_handoff:0 -->"
+- Work Item W-1 "Add a greeting", opened by alice (human), with the description "Add a file with a friendly greeting for new contributors.".
+  Its conversation, oldest first:
+  - alice (human) acted: "Started the Workflow x."
+  - Omnigrex moved Attempt 1 to Human Handoff (NO_OUTCOME); list_conversation tells the detail.
+  - omnigrex-developer[bot] (Omnigrex) wrote: "A human needs to take over."
+  - alice (human) acted: "Resumed the work at the Stage development."
 
 This Stage resumes Attempt 1 of the Work Item, which moved to Human Handoff (NO_OUTCOME) with the reported detail "The Turn completed without an accepted outcome declaration.".
-No User commented on Issue #1 or Pull Request #2 since the Human Handoff.
-Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.
-The interrupted work left the Change Proposal: Pull Request #2 at head 123cf0ab21e569588e543688c683f5a5d7784a82.
+No human wrote in the Work Item's conversation since the Human Handoff.
+Your Agent Session is new and holds none of that work; read the Work Item and its conversation to pick it up.
+The interrupted work left the Change Proposal: Pull Request #2 at head e4a63c60d60ecb5e105fc96d924655f948e5a6ac.
 
 When the Stage is done, call complete_stage with one of these outcomes:
 - published (change_proposal_published)

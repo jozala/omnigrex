@@ -94,8 +94,9 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 }
 
 // recoveryPorts are the coordinator's ports of a recovered Turn
-// (integration.RecoveryPorts). They read what the Turn recorded and never
-// record: the execution lost its authority.
+// (integration.RecoveryPorts). They read what the Turn recorded, and record
+// nothing but, in the conversation, what the Turn is found to have said: the
+// execution lost its authority.
 type recoveryPorts struct {
 	authority   execution.TurnAuthority
 	coordinator *Coordinator
@@ -108,12 +109,16 @@ var _ integration.RecoveryPorts = recoveryPorts{}
 // CollaborationLedger is the Work Item collaboration that the clarification
 // group reconciles a recovered mutation against.
 func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger {
-	return collaborationLedger{ports.coordinator.config.Repositories.Collaboration}
+	return collaborationLedger{Collaboration: ports.coordinator.config.Repositories.Collaboration, coordinator: ports.coordinator, turn: ports.turn}
 }
 
 // collaborationLedger is the collaboration repository as the clarification
 // group's recovery ledger, with every optional ledger.
-type collaborationLedger struct{ repository.Collaboration }
+type collaborationLedger struct {
+	repository.Collaboration
+	coordinator *Coordinator
+	turn        Turn
+}
 
 var (
 	_ clarification.RequestRejectionLedger    = collaborationLedger{}
@@ -123,7 +128,7 @@ var (
 )
 
 func (ledger collaborationLedger) ConfirmClarificationPublication(ctx context.Context, workItem, round string, source collaboration.Source) error {
-	return ledger.ConfirmPublication(ctx, workItem, round, source)
+	return ledger.coordinator.confirmQuestions(ctx, ledger.turn, workItem, round, source)
 }
 
 func (ports recoveryPorts) Authority() execution.TurnAuthority { return ports.authority }

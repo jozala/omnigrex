@@ -27,8 +27,9 @@ const ActionDescriptionUpdate = "github_issue_description_update"
 // edit made since stays (replaceBody).
 func init() {
 	definition.RegisterActionKind(definition.ActionKind{
-		Name:      ActionDescriptionUpdate,
-		Ignorable: true,
+		Name:              ActionDescriptionUpdate,
+		Ignorable:         true,
+		WritesDescription: true,
 		Context: &definition.ContextForm{
 			Description:  "The new description of the Work Item's Issue, which replaces the whole body: its text, or its text, if any, with what of the action context it appends (M6-Q4, Q20).",
 			Object:       "The text of the description, if any, and what of the action context it appends; it must write something.",
@@ -44,8 +45,7 @@ func init() {
 }
 
 // descriptionOperation prefixes the operation of a description's marker,
-// so a reader tells a description that this action wrote from any other
-// text that carries a marker (omnigrexWrote).
+// so it is told from the marker of any other text.
 const descriptionOperation = "description:"
 
 // descriptionMarker is the marker of the description that the action of

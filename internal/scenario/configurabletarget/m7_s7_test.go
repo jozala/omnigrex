@@ -110,7 +110,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the milestone and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 6
     triggers:
       - omnigrex_event: workflow.started
@@ -125,7 +125,7 @@ stages:
 const s7Dispatch = `  dispatch:
     profile: dispatcher
     instructions: Start the Work Items of the published plan that can start now.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 6
     triggers:
       - omnigrex_event: plan.published
@@ -474,7 +474,7 @@ func TestSidePullRequestIsNotChangeProposal(t *testing.T) {
 	const respond = `  respond:
     profile: developer
     instructions: Respond to the review of the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 3
     triggers:
       - github_pull_request_review: approved
@@ -676,7 +676,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items that can start now.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

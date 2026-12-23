@@ -24,7 +24,7 @@ try {
       if (request.headers.authorization !== 'Bearer upgrade-only-mcp') throw new Error('wrong fixture authority');
       if (message.id === undefined) { response.writeHead(202); response.end(); return; }
       const result = message.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'upgrade-fixture', version: '1' } }
-        : message.method === 'tools/list' ? { tools: [{ name: 'get_issue', description: 'Unused qualification fixture', inputSchema: { type: 'object', properties: {} } }] }
+        : message.method === 'tools/list' ? { tools: [{ name: 'get_work_item', description: 'Unused qualification fixture', inputSchema: { type: 'object', properties: {} } }] }
         : (() => { throw new Error('upgrade must not invoke business tools'); })();
       response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result })); return;
     }

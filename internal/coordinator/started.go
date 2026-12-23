@@ -336,6 +336,9 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	if err != nil {
 		return link, err
 	}
+	if item.Entries, err = reads.Comments(ctx); err != nil {
+		return link, fmt.Errorf("read the comments of the Started Work Item %s: %w", link.Key, err)
+	}
 	created, err := workItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.settleBound(ctx, source, link), nil
@@ -374,7 +377,7 @@ func (coordinator *Coordinator) settleBound(ctx context.Context, source integrat
 		if err != nil || open {
 			return err
 		}
-		return coordinator.applyIssueState(ctx, reference)
+		return coordinator.applyIssueState(ctx, reference, integration.Trigger{})
 	}()
 	if errors.Is(err, integration.ErrPermanent) {
 		coordinator.config.Logger.WarnContext(ctx, "the Issue of a bound Started Work Item is gone; the coordinator settles its link as bound",

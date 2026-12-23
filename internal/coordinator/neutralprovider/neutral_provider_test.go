@@ -135,11 +135,11 @@ func (provider *fakeProvider) Act(_ context.Context, request integration.ActionR
 	return nil
 }
 
-func (provider *fakeProvider) Refuse(_ context.Context, refusal integration.Refusal) error {
+func (provider *fakeProvider) Refuse(_ context.Context, refusal integration.Refusal) (string, error) {
 	provider.mutex.Lock()
 	defer provider.mutex.Unlock()
 	provider.refused = append(provider.refused, refusal)
-	return nil
+	return "Refused.", nil
 }
 
 func (provider *fakeProvider) Present(_ context.Context, presentation integration.Presentation) error {
@@ -180,6 +180,8 @@ func (fakeReads) Texts(context.Context) (bool, repository.TextRevision, error) {
 		Author: repository.Person{Kind: repository.PersonBot, Name: "tracker"},
 	}, nil
 }
+
+func (fakeReads) Comments(context.Context) ([]repository.Entry, error) { return nil, nil }
 
 func (fakeReads) DefaultBranchCommit(context.Context) (string, error) { return commit, nil }
 

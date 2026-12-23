@@ -44,7 +44,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - github_label: work:notes
@@ -67,7 +67,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - github_push: change_proposal
@@ -175,6 +175,9 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 				"GET /repos/acme/widgets/contents/.omnigrex/team/developer.md",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/reviewer.md",
 				"GET /repos/acme/widgets/issues/1",
+				// The comments that the Issue already has start the Work
+				// Item's conversation (UI-Q16).
+				"GET /repos/acme/widgets/issues/1/comments",
 				"GET /repos/acme/widgets/issues/1/labels",
 				"GET /repos/acme/widgets/pulls",
 				"GET /repos/acme/widgets/collaborators/alice/permission",

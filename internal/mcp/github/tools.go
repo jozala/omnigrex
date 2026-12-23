@@ -248,7 +248,7 @@ func gitHubMutationMetadata(tool string, scope TurnScope) mcp.MutationMetadata {
 			metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.PullRequest.ID)
 		}
 		metadata.ExpectedSHA = scope.HeadSHA
-	case mcp.ToolCommentOnIssue:
+	case mcp.ToolPostMessage:
 		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
 	}
 	return metadata
@@ -268,7 +268,7 @@ const placeholderMarkerOperationID = "00000000-0000-4000-8000-000000000000"
 
 func signedPublicationTool(tool string) bool {
 	switch tool {
-	case mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview:
+	case mcp.ToolRequestClarification, mcp.ToolPostMessage, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview:
 		return true
 	default:
 		return false
@@ -389,8 +389,6 @@ func mustMarshalJSON(value any) json.RawMessage {
 var toolCatalog = []mcp.ToolDefinition{
 
 	{Name: mcp.ToolRefreshDefaultBranch, Description: "Acquire a verified default-branch snapshot into this live workspace without changing HEAD/index/source. Use a new operation_id for each fresh observation; replay returns the original snapshot, not a new observation. Check the returned ref/SHA locally. Only status current satisfies final freshness guidance; stale is usable but requires a fresh call, default_branch_changed/unavailable do not establish freshness. This is a local side effect, not publication or mergeability certification.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema()}, "operation_id"), Class: mcp.MutationTool},
-	{Name: mcp.ToolGetIssue, Description: "Get the scoped Issue and its current metadata.", InputSchema: mcp.EmptyObjectSchema(), Class: mcp.ReadTool},
-	{Name: mcp.ToolListIssueComments, Description: "List comments on the scoped Issue.", InputSchema: mcp.EmptyObjectSchema(), Class: mcp.ReadTool},
 	{Name: mcp.ToolGetPullRequest, Description: "Get the scoped Pull Request at the read target: the latest durably published head in this Developer Turn, otherwise the starting head. Returns successful {status: no_pr_target} when no authorized PR observation target exists (not a repository-wide absence claim).", InputSchema: mcp.EmptyObjectSchema(), Class: mcp.ReadTool},
 	{Name: mcp.ToolListPullRequestReviews, Description: "Get reviews and head_sha for the scoped Pull Request at the read target. Returns successful {status: no_pr_target} when no authorized PR observation target exists (not a repository-wide absence claim).", InputSchema: mcp.EmptyObjectSchema(), Class: mcp.ReadTool},
 	{Name: mcp.ToolListReviewThreads, Description: "Get threads and head_sha for the scoped Pull Request at the read target. Returns successful {status: no_pr_target} when no authorized PR observation target exists (not a repository-wide absence claim).", InputSchema: mcp.EmptyObjectSchema(), Class: mcp.ReadTool},
@@ -431,7 +429,7 @@ var toolCatalog = []mcp.ToolDefinition{
 			}, "path", "line", "side", "body"),
 		},
 	}, "operation_id", "event"), Class: mcp.MutationTool},
-	{Name: mcp.ToolCommentOnIssue, Description: "Add an idempotent comment to the scoped Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
+	{Name: mcp.ToolPostMessage, Description: "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and on the Linked Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "body": publicationBodySchema(1),
 	}, "operation_id", "body"), Class: mcp.MutationTool},
 	{Name: mcp.ToolCommentOnPullRequest, Description: "Add an idempotent comment to the scoped Pull Request.", InputSchema: mcp.ObjectSchema(map[string]any{

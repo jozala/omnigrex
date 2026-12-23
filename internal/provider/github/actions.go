@@ -189,7 +189,7 @@ type issueOf struct {
 // participants returns the logins of the human participants of the Work
 // Item's Issue, whose mentions a Stage output keeps live (decision 0093):
 // its author, its assignees, and the authors of its comments, each only
-// when GitHub reports a User, as the issue input attributes comments
+// when GitHub reports a User, as the work_item input attributes comments
 // (attributedComments), so no App or bot is ever mentioned. Listed are the
 // comments of the Issue or Pull Request that issue names, which it reuses
 // when that is the Work Item's Issue.

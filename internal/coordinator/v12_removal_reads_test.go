@@ -22,7 +22,7 @@ import (
 
 // removalWorkflow is baseReadsWorkflow whose development Stage shows the
 // status indicator work:building while its activation is active.
-var removalWorkflow = strings.Replace(baseReadsWorkflow, "    inputs: [issue]\n", "    inputs: [issue]\n    status: {github_label: work:building}\n", 1)
+var removalWorkflow = strings.Replace(baseReadsWorkflow, "    inputs: [work_item]\n", "    inputs: [work_item]\n    status: {github_label: work:building}\n", 1)
 
 func TestARemovedLabelCostsNothingUnlessItRestoresAnIndicator(t *testing.T) {
 	const credential = "credential acme/widgets"

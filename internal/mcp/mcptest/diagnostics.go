@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 )
 
 // DiagnosticGateway registers and initializes one Developer Turn on a gateway that logs JSON diagnostics to logs.
+// The Turn of a production backend has a Pull Request, whose reads reach GitHub.
 func DiagnosticGateway(t *testing.T, backend any, durable *Store, ledger *RecordingLedger, logs io.Writer) (*Gateway, mcp.Registration) {
 	t.Helper()
 	now := time.Now()
@@ -26,6 +28,9 @@ func DiagnosticGateway(t *testing.T, backend any, durable *Store, ledger *Record
 	}
 	scope := ValidScope(now)
 	scope.HeadSHA = HeadSHA
+	if _, production := backend.(*mcpgithub.Provider); production {
+		scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
+	}
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatal(err)
@@ -56,5 +61,10 @@ func DiagnosticEntries(t *testing.T, logs *bytes.Buffer) []map[string]any {
 	return entries
 }
 
-// DiagnosticCall is a get_issue tools/call request carrying a sentinel request ID.
-const DiagnosticCall = `{"jsonrpc":"2.0","id":"private-sentinel","method":"tools/call","params":{"name":"get_issue","arguments":{}}}`
+// The diagnostic calls are tools/call requests carrying a sentinel request
+// ID: DiagnosticCall of a tool that every Turn may call, and
+// DiagnosticPullRequestCall of one that reads GitHub.
+const (
+	DiagnosticCall            = `{"jsonrpc":"2.0","id":"private-sentinel","method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`
+	DiagnosticPullRequestCall = `{"jsonrpc":"2.0","id":"private-sentinel","method":"tools/call","params":{"name":"get_pull_request","arguments":{}}}`
+)

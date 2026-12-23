@@ -321,7 +321,7 @@ func TestScriptedAgentActsThroughTheGatewayWithTheTurnGrant(t *testing.T) {
 	)
 
 	wantCalls := []scriptedagent.Call{
-		{Profile: probeProfile, Tool: mcp.ToolCommentOnIssue, Status: scriptedagent.Succeeded},
+		{Profile: probeProfile, Tool: mcp.ToolPostMessage, Status: scriptedagent.Succeeded},
 		{Profile: probeProfile, Tool: mcp.ToolOpenPR, Status: scriptedagent.Rejected},
 	}
 	if got := run.AgentCalls(); !slices.Equal(got, wantCalls) {

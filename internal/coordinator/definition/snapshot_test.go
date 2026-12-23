@@ -26,7 +26,7 @@ stages:
     outcomes: { published: { ends_attempt: true, kind: "change_proposal_published" } }
     triggers: [ { omnigrex_event: workflow.started } ]
     inputs:
-      - issue
+      - work_item
     instructions: "Implement the Issue and open one Change Proposal."
     profile: developer   # bound Agent Profile
 version: 1
@@ -85,7 +85,7 @@ func TestSnapshotContentChangesWithTheDefinition(t *testing.T) {
 		"profile":      strings.Replace(walkingSkeleton, "profile: developer", "profile: implementer", 1),
 		"outcome name": strings.Replace(walkingSkeleton, "published:", "opened:", 1),
 		"ends_attempt": strings.Replace(walkingSkeleton, "ends_attempt: true", "ends_attempt: false", 1),
-		"inputs":       strings.Replace(walkingSkeleton, "    inputs: [issue]\n", "", 1),
+		"inputs":       strings.Replace(walkingSkeleton, "    inputs: [work_item]\n", "", 1),
 	} {
 		if snapshot := snapshotOf(t, changed, commitA); snapshot.Hash == original.Hash {
 			t.Errorf("changing the %s keeps the snapshot hash", name)

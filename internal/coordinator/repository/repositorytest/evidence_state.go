@@ -46,7 +46,7 @@ func RunEvidenceState(t *testing.T, open Open) {
 			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"proposal":9001}`)
 		}},
 		{"EvidenceStateThatIsNotJSON", activeAttempt, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
 			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"proposal":`)
 		}},
 		{"ChangedEvidenceState", evidencedActivation, func(item *repository.WorkItem) {
@@ -78,7 +78,7 @@ func RunEvidenceState(t *testing.T, open Open) {
 func evidencedActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
 	activation := &item.Attempts[0].Activations[0]
-	activation.Capabilities = []string{"get_issue", "submit_review"}
+	activation.Capabilities = []string{"get_work_item", "submit_review"}
 	activation.EvidenceState = bytes.Clone(evidenceState)
 	return saved(t, repositories, item)
 }

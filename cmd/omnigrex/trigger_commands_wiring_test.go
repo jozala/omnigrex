@@ -27,8 +27,9 @@ import (
 )
 
 // triggerConsumer is a webhook consumer that decides its own trigger
-// commands, as the configurable coordinator does.
-type triggerConsumer struct{}
+// commands and records the conversations, as the configurable coordinator
+// does.
+type triggerConsumer struct{ webhook.Conversation }
 
 func (triggerConsumer) ApplyPending(context.Context) (bool, error) { return false, nil }
 
@@ -84,5 +85,9 @@ func TestTheProcessorsCollaborationTakesTheCoordinatorsTriggerCommands(t *testin
 	triggers := issue.Elem().FieldByName("Triggers")
 	if triggers.IsNil() || triggers.Elem().Type() != reflect.TypeFor[triggerConsumer]() {
 		t.Errorf("the Issue collaboration's Triggers = %v, want the consumer's trigger commands", triggers)
+	}
+	conversation := issue.Elem().FieldByName("Conversation")
+	if conversation.IsNil() || conversation.Elem().Type() != reflect.TypeFor[triggerConsumer]() {
+		t.Errorf("the Issue collaboration's Conversation = %v, want the consumer's conversation", conversation)
 	}
 }

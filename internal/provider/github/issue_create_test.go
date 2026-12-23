@@ -14,7 +14,7 @@ stages:
   report:
     profile: developer
     instructions: Report what the Issue needs.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

@@ -39,7 +39,7 @@ const (
 func stoppingItem(t *testing.T, repositories repository.Repositories, id string, queued []repository.Effect, stops ...repository.Effect) repository.WorkItem {
 	t.Helper()
 	item := withAttempt(repositories, t, create(t, repositories, id), repository.AttemptActive)
-	item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
+	item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
 	item.Effects = queued
 	item = saved(t, repositories, item)
 	item.Attempts[0].Activations[0].State = repository.ActivationEnded

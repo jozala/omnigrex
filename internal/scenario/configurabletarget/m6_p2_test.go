@@ -1,7 +1,7 @@
 package configurabletarget_test
 
 // M6 slice P2 (M6 plan section 3.6; M6-Q14, Q23, Q25; decision 0094):
-// every comment in the issue input. The scenarios run on every target
+// every comment in the work_item input. The scenarios run on every target
 // (memory, and postgres in the integration tier); a scenario that reads the
 // Work Item runs on every readable target. They are written from the plan
 // before the implementation, and assert prompts semantically: what a prompt
@@ -9,7 +9,7 @@ package configurabletarget_test
 //
 // Expected behaviour of the targets:
 //
-//   - The issue input inlines every comment of the Issue, whatever its
+//   - The work_item input inlines every comment of the Issue, whatever its
 //     author: the newest comments that fit the 16000-character budget,
 //     oldest first, and how many older comments it left out (M6-Q14).
 //   - Each inlined comment is reported text, quoted as a Go string literal
@@ -24,8 +24,8 @@ package configurabletarget_test
 //     the prompt and never activates a Stage (decision 0079).
 //   - The resume context of decision 0091 stays human-only (LL5): the
 //     comments of Apps and bots after the Human Handoff reach the resumed
-//     Turn only through its issue input.
-//   - The issue input inlines the whole Issue body, up to GitHub's
+//     Turn only through its work_item input.
+//   - The work_item input inlines the whole Issue body, up to GitHub's
 //     65,536-byte maximum, and never cuts it (M6-Q23, M6-Q25).
 //
 // The Role guidance clause of M6-Q14 is composed into the Agent
@@ -94,21 +94,21 @@ func wantAttributedAs(t *testing.T, what, prompt, text, login, kind string) {
 }
 
 // wantLeftOutCount checks that a line of the prompt says how many older
-// comments the issue input left out and names the tool that reads them.
+// comments the work_item input left out and names the tool that reads them.
 func wantLeftOutCount(t *testing.T, what, prompt string, count string) {
 	t.Helper()
 	number := regexp.MustCompile(`\b` + count + `\b`)
 	for _, line := range strings.Split(prompt, "\n") {
-		if number.MatchString(line) && strings.Contains(line, "list_issue_comments") {
+		if number.MatchString(line) && strings.Contains(line, "list_conversation") {
 			return
 		}
 	}
-	t.Errorf("%s: no line of the prompt says that %s older comments were left out and names list_issue_comments:\n%s", what, count, prompt)
+	t.Errorf("%s: no line of the prompt says that %s older comments were left out and names list_conversation:\n%s", what, count, prompt)
 }
 
 // bot-and-omnigrex-comments-inlined-attributed (M6-Q14, plan section 3.6):
 // on the shipped development.yaml, whose development Stage takes issue, the
-// issue input inlines the comments of a human, of another App's bot, and of
+// work_item input inlines the comments of a human, of another App's bot, and of
 // both Omnigrex Apps, in their order, each attributed with its author's
 // login and kind.
 func TestBotAndOmnigrexCommentsInlinedAttributed(t *testing.T) {
@@ -140,7 +140,7 @@ func TestBotAndOmnigrexCommentsInlinedAttributed(t *testing.T) {
 		wantAttributedAs(t, "the Reviewer App's comment", prompt, byReviewer, reviewerBot, kindOmnigrex)
 		wantAttributedAs(t, "bob's comment", prompt, bySecondHuman, "bob", kindHuman)
 		wantInOrder(t, "the comments", prompt, reported(byHuman), reported(byThirdParty), reported(byDeveloper), reported(byReviewer), reported(bySecondHuman))
-		wantNoTruncation(t, "the Issue within its bounds", prompt, "get_issue", "list_issue_comments")
+		wantNoTruncation(t, "the Issue within its bounds", prompt, "get_work_item", "list_conversation")
 		wantNoLine(t, "the Issue body", prompt, injectedOutcome)
 	})
 }
@@ -149,7 +149,7 @@ func TestBotAndOmnigrexCommentsInlinedAttributed(t *testing.T) {
 // newest comments that fit the 16000-character budget are inlined whatever
 // their author, so the comments of Apps and bots count against the budget,
 // and a line says how many older comments were left out and names
-// list_issue_comments.
+// list_conversation.
 func TestCommentBudgetKeepsNewestAndCountsLeftOut(t *testing.T) {
 	t.Parallel()
 	const filler = "ч"
@@ -191,7 +191,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -203,7 +203,7 @@ stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: polish
     outcomes:
@@ -214,7 +214,7 @@ stages:
 
 // inlined-command-text-never-parsed (M6-Q14, plan section 3.6): command
 // text in the comments of Apps and bots, and in agent text that Omnigrex
-// published in its Human Handoff comment, is inlined into the issue input as
+// published in its Human Handoff comment, is inlined into the work_item input as
 // reported text, the Omnigrex comment as Omnigrex published it on GitHub;
 // none of it forms a line of the prompt or activates the polish Stage.
 func TestInlinedCommandTextNeverParsed(t *testing.T) {
@@ -254,7 +254,7 @@ func TestInlinedCommandTextNeverParsed(t *testing.T) {
 			t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
 		}
 		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
-		wantAttributedAs(t, "the Omnigrex Human Handoff comment", prompt, handoffComment, developerBot, kindOmnigrex)
+		wantAttributedAs(t, "the Omnigrex Human Handoff comment", prompt, published(handoffComment), developerBot, kindOmnigrex)
 		wantAttributedAs(t, "the third-party App's command", prompt, byThirdParty, thirdPartyBot, kindBot)
 		wantAttributedAs(t, "the Developer App's command", prompt, byDeveloper, developerBot, kindOmnigrex)
 		wantAttributedAs(t, "the Reviewer App's command", prompt, byReviewer, reviewerBot, kindOmnigrex)
@@ -268,7 +268,7 @@ func TestInlinedCommandTextNeverParsed(t *testing.T) {
 
 // resume-context-stays-human-only (M6-Q14, plan section 3.6, LL5): the
 // resumed Turn of a Stage that takes issue sees the comments that Apps and
-// bots wrote after the Human Handoff in its issue input, attributed, and
+// bots wrote after the Human Handoff in its work_item input, attributed, and
 // only there: the resume context after the Human Handoff record still holds
 // only what Users wrote since, so a User's comment shows twice and an App's
 // once.
@@ -280,7 +280,7 @@ func TestResumeContextStaysHumanOnly(t *testing.T) {
 		byDeveloperApp = "Developer App note after the Human Handoff."
 		byReviewerApp  = "Reviewer App note after the Human Handoff."
 	)
-	definition := strings.Replace(v9Resumable, "    inputs: []\n", "    inputs: [issue]\n", 1)
+	definition := strings.Replace(v9Resumable, "    inputs: []\n", "    inputs: [work_item]\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, definition)
 		run.Script(baseline.Developer,
@@ -313,10 +313,10 @@ func TestResumeContextStaysHumanOnly(t *testing.T) {
 		}
 		inputs, resume := strings.Join(lines[:record], "\n"), strings.Join(lines[record:], "\n")
 
-		wantAttributedAs(t, "the third-party App's comment in the issue input", inputs, byThirdParty, thirdPartyBot, kindBot)
-		wantAttributedAs(t, "the Developer App's comment in the issue input", inputs, byDeveloperApp, developerBot, kindOmnigrex)
-		wantAttributedAs(t, "the Reviewer App's comment in the issue input", inputs, byReviewerApp, reviewerBot, kindOmnigrex)
-		wantAttributedAs(t, "alice's comment in the issue input", inputs, onIssue, baseline.Maintainer, kindHuman)
+		wantAttributedAs(t, "the third-party App's comment in the work_item input", inputs, byThirdParty, thirdPartyBot, kindBot)
+		wantAttributedAs(t, "the Developer App's comment in the work_item input", inputs, byDeveloperApp, developerBot, kindOmnigrex)
+		wantAttributedAs(t, "the Reviewer App's comment in the work_item input", inputs, byReviewerApp, reviewerBot, kindOmnigrex)
+		wantAttributedAs(t, "alice's comment in the work_item input", inputs, onIssue, baseline.Maintainer, kindHuman)
 		wantAttributed(t, "alice's comment in the resume context", resume, onIssue, baseline.Maintainer)
 		wantAbsent(t, "the resume context", resume, byThirdParty, byDeveloperApp, byReviewerApp, "A human needs to take over.")
 		for text, want := range map[string]int{onIssue: 2, byThirdParty: 1, byDeveloperApp: 1, byReviewerApp: 1} {

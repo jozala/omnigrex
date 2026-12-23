@@ -112,7 +112,7 @@ func TestMutationReconciliationCompletionPublishesRecoveredResult(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	lease, mutation, _, stop, reconcile := beginControlledRecovery(t, database, pool, ctx, 1803,
-		"recovered-comment", "comment_on_issue", json.RawMessage(`{"body":"ambiguous"}`))
+		"recovered-comment", "post_message", json.RawMessage(`{"body":"ambiguous"}`))
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func fenceExpiredTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, c
 	if unresolvedMutation {
 		var err error
 		mutation, err = database.ReserveMutation(ctx, lease, store.MutationSpec{
-			OperationID: "pending-recovery", ToolName: "comment_on_issue",
+			OperationID: "pending-recovery", ToolName: "post_message",
 			Request: json.RawMessage(`{"body":"ambiguous"}`),
 		})
 		if err != nil {

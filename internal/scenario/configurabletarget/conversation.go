@@ -2,6 +2,9 @@ package configurabletarget
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -45,14 +48,57 @@ const (
 	EntryStageOutput EntryKind = "Stage output"
 )
 
+// entryKinds are the kinds of the acceptance scenarios by the stored kind.
+// A message is its author's: see entryKind.
+var entryKinds = map[repository.EntryKind]EntryKind{
+	repository.EntryAnswer:      "answer",
+	repository.EntryAmendment:   "amendment",
+	repository.EntrySteering:    "steering",
+	repository.EntryHumanAction: "human action",
+	repository.EntryQuestions:   "question round",
+	repository.EntryOutcome:     "outcome summary",
+	repository.EntryStageOutput: EntryStageOutput,
+	repository.EntryHandoff:     "Human Handoff notice",
+	repository.EntryRefusal:     "refusal",
+}
+
+// messageKinds are the kinds of a message by the kind of its author.
+var messageKinds = map[repository.PersonKind]EntryKind{
+	repository.PersonOmnigrexUser: EntryHumanMessage,
+	repository.PersonGitHubUser:   EntryHumanMessage,
+	repository.PersonAgent:        EntryAgentMessage,
+	repository.PersonOmnigrex:     "Omnigrex message",
+	repository.PersonBot:          "bot message",
+}
+
 // Conversation reads the stored conversation of the Work Item reference,
 // such as W-1, in the order of its positions, deleted entries included. It
 // is the one conversation query of the M8 S2 acceptance scenarios
-// (m8_s2_test.go).
-//
-// Omnigrex stores no conversation yet, so it finds no entry. The
-// implementation of S2 supplies the query over its own repositories, for
-// the memory and the PostgreSQL binding alike.
-func Conversation(context.Context, repository.Repositories, string) ([]ConversationEntry, error) {
-	return nil, nil
+// (m8_s2_test.go), over the repositories of either binding.
+func Conversation(ctx context.Context, repositories repository.Repositories, reference string) ([]ConversationEntry, error) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(reference, "W-"), 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("the Work Item reference %q: %w", reference, err)
+	}
+	id, err := repositories.WorkItems.Numbered(ctx, number)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := repositories.Conversation.List(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]ConversationEntry, 0, len(stored))
+	for _, entry := range stored {
+		kind := entryKinds[entry.Kind]
+		if entry.Kind == repository.EntryMessage {
+			kind = messageKinds[entry.Author.Kind]
+		}
+		entries = append(entries, ConversationEntry{
+			Position: entry.Position, Kind: kind, At: entry.At, Text: entry.Text, Activation: entry.Activation,
+			Author:    Person{Kind: personKinds[entry.Author.Kind], Name: entry.Author.Name, ExternalID: entry.Author.ExternalID},
+			CommentID: entry.CommentID, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
+		})
+	}
+	return entries, nil
 }

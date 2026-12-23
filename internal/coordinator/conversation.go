@@ -1,0 +1,155 @@
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// Ingest implements integration.Core: it records a comment in the
+// conversation of the Work Item it concerns (UI-Q6), unless it is Omnigrex's
+// own comment for an entry that the conversation holds or that the agent's
+// tool call records.
+func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.Comment) (repository.Entry, bool, error) {
+	reference, item, found, err := coordinator.find(ctx, comment.WorkItem)
+	if err != nil || !found {
+		return repository.Entry{}, false, err
+	}
+	if len(comment.ChangeProposal) != 0 && !coordinator.config.Provider.Claims(reference, item.ChangeProposal, comment.ChangeProposal) {
+		return repository.Entry{}, false, nil
+	}
+	if origin := comment.Origin; origin.WorkItem == item.ID {
+		if origin.Agent {
+			return repository.Entry{}, false, nil
+		}
+		entries, err := coordinator.config.Repositories.Conversation.List(ctx, item.ID)
+		if err != nil {
+			return repository.Entry{}, false, err
+		}
+		if slices.ContainsFunc(entries, func(entry repository.Entry) bool {
+			return entry.CommentID != comment.Entry.CommentID && entry.Operation == origin.Operation
+		}) {
+			return repository.Entry{}, false, nil
+		}
+	}
+	entry, err := coordinator.config.Repositories.Conversation.Record(ctx, item.ID, comment.Entry)
+	return entry, err == nil, err
+}
+
+// Record implements integration.Core.
+func (coordinator *Coordinator) Record(ctx context.Context, workItem string, entry repository.Entry) error {
+	if entry.At.IsZero() {
+		entry.At = coordinator.config.Now()
+	}
+	if _, err := coordinator.config.Repositories.Conversation.Record(ctx, workItem, entry); err != nil {
+		return fmt.Errorf("record in the conversation of Work Item %s: %w", workItem, err)
+	}
+	return nil
+}
+
+// EditTexts implements integration.Core: it appends the title and
+// description of an edit as a revision (UI-Q5). The last write wins: an edit
+// that changes neither text, or that is older than the latest revision,
+// appends nothing.
+func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integration.WorkItemReference, texts repository.TextRevision) error {
+	reference, _, found, err := coordinator.find(ctx, workItem)
+	if err != nil || !found {
+		return err
+	}
+	return coordinator.appendTexts(ctx, reference.ID, texts)
+}
+
+func (coordinator *Coordinator) appendTexts(ctx context.Context, id string, texts repository.TextRevision) error {
+	if texts.At.IsZero() {
+		texts.At = coordinator.config.Now()
+	}
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
+		if err != nil {
+			return fmt.Errorf("read Work Item %s: %w", id, err)
+		}
+		latest := item.Texts[len(item.Texts)-1]
+		if latest.Title == texts.Title && latest.Description == texts.Description || !texts.Updated.IsZero() && texts.Updated.Before(latest.Updated) {
+			return nil
+		}
+		item.Texts = append(item.Texts, texts)
+		if _, err = coordinator.config.Repositories.WorkItems.Save(ctx, item); !errors.Is(err, repository.ErrStale) {
+			if err != nil {
+				return fmt.Errorf("store the title and description of Work Item %s: %w", id, err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("store the title and description of Work Item %s: %w", id, repository.ErrStale)
+}
+
+// publishedTexts records the title and description that an action of
+// Omnigrex, such as a published plan, left on the subject, so that the next
+// Turn reads them without waiting for the edit's own event.
+func (coordinator *Coordinator) publishedTexts(ctx context.Context, item repository.WorkItem) error {
+	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	if err != nil {
+		return err
+	}
+	open, texts, err := reads.Texts(ctx)
+	if err != nil || !open {
+		return err
+	}
+	texts.Author, texts.At = repository.OmnigrexPerson, coordinator.config.Now()
+	return coordinator.appendTexts(ctx, item.ID, texts)
+}
+
+// humanAction is the entry of what actor did in the delivery, or none for a
+// cause that is no human.
+func (coordinator *Coordinator) humanAction(actor repository.Person, delivery, text string) []repository.Entry {
+	if actor == (repository.Person{}) {
+		return nil
+	}
+	return []repository.Entry{{Kind: repository.EntryHumanAction, Author: actor, At: coordinator.config.Now(), Text: text, Operation: delivery}}
+}
+
+// startAction is the entry of the human event that starts stage, or none for
+// a review or a push, which are no entries of a conversation. The comment of
+// a command becomes the entry of its action.
+func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem, stage string) ([]repository.Entry, error) {
+	switch {
+	case event.kind == triggerBinding:
+		return coordinator.humanAction(event.actor, event.delivery, startedText(event.value)), nil
+	case event.kind == triggerResume:
+		return coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Resumed the work at the Stage %s.", stage)), nil
+	case definition.TriggerProvidesChangeProposal(event.kind):
+		return nil, nil
+	case event.comment == 0:
+		return coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Asked for the Stage %s with the %s %s.", stage, definition.TriggerNoun(event.kind), event.value)), nil
+	}
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
+	if err != nil {
+		return nil, err
+	}
+	index := slices.IndexFunc(entries, func(entry repository.Entry) bool { return entry.CommentID == event.comment })
+	if index < 0 {
+		return nil, nil
+	}
+	entry := entries[index]
+	entry.Kind, entry.Operation = repository.EntryHumanAction, event.delivery
+	return []repository.Entry{entry}, nil
+}
+
+func startedText(workflow string) string { return fmt.Sprintf("Started the Workflow %s.", workflow) }
+
+// recordRefusal records the report of a refusal, under its key, in the
+// conversation of the Work Item it concerns, if that exists.
+func (coordinator *Coordinator) recordRefusal(ctx context.Context, refusal integration.Refusal, report string) error {
+	err := coordinator.Record(ctx, refusal.WorkItem.ID, repository.Entry{
+		Kind: repository.EntryRefusal, Author: repository.OmnigrexPerson, At: coordinator.config.Now(), Text: report, Operation: refusal.Key,
+	})
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	return err
+}

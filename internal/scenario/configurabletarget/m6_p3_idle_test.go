@@ -47,7 +47,7 @@ stages:
   investigation:
     profile: developer
     instructions: Investigate the Issue and report what you found.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: work:building}
     triggers:
       - omnigrex_event: workflow.started
@@ -59,7 +59,7 @@ stages:
   implement:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: work:implementing}
     triggers:
       - github_command: implement

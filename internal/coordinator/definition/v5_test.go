@@ -39,7 +39,7 @@ package definition_test
 //   - reactivates: true lets the trigger start a new Attempt at its own Stage
 //     while the Work Item is in Human Handoff or COMPLETED (Q12); without it
 //     the trigger fires only in an active Attempt.
-//   - Inputs (Q17): every trigger provides the issue input. Only the
+//   - Inputs (Q17): every trigger provides the work_item input. Only the
 //     triggers that carry a revision, github_pull_request_review and
 //     github_push, provide change_proposal, at that revision. The event input
 //     is the omnigrex_event that a Stage emitted, which no human trigger is,
@@ -86,7 +86,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -99,7 +99,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
@@ -113,7 +113,7 @@ stages:
   review_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - github_pull_request_review: changes_requested
         actor: write
@@ -124,7 +124,7 @@ stages:
   notes:
     profile: developer
     instructions: Write release notes for the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: release-notes
         actor: maintain
@@ -206,28 +206,28 @@ func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 	}
 }
 
-// Q17: a human trigger provides the issue input, and the change_proposal
+// Q17: a human trigger provides the work_item input, and the change_proposal
 // input only when it carries a revision; no human trigger provides the event
 // input. Every trigger of a Stage must provide each of its inputs.
 func TestHumanTriggersProvideTheirInputs(t *testing.T) {
 	stage := func(trigger, inputs string) string {
 		return strings.Replace(strings.Replace(humanTriggers,
 			"      - github_command: release-notes\n        actor: maintain\n        reactivates: true\n", trigger, 1),
-			"    instructions: Write release notes for the Change Proposal.\n    inputs: [issue]\n",
+			"    instructions: Write release notes for the Change Proposal.\n    inputs: [work_item]\n",
 			"    instructions: Write release notes for the Change Proposal.\n    inputs: "+inputs+"\n", 1)
 	}
 	for name, tc := range map[string]struct {
 		content string
 		valid   bool
 	}{
-		"label with the Issue":                  {stage("      - github_label: work:notes\n", "[issue]"), true},
-		"command with the Issue":                {stage("      - github_command: release-notes\n", "[issue]"), true},
-		"review with the Change Proposal":       {stage("      - github_pull_request_review: approved\n", "[issue, change_proposal]"), true},
-		"label without a Change Proposal":       {stage("      - github_label: work:notes\n", "[issue, change_proposal]"), false},
+		"label with the Issue":                  {stage("      - github_label: work:notes\n", "[work_item]"), true},
+		"command with the Issue":                {stage("      - github_command: release-notes\n", "[work_item]"), true},
+		"review with the Change Proposal":       {stage("      - github_pull_request_review: approved\n", "[work_item, change_proposal]"), true},
+		"label without a Change Proposal":       {stage("      - github_label: work:notes\n", "[work_item, change_proposal]"), false},
 		"command without a Change Proposal":     {stage("      - github_command: release-notes\n", "[change_proposal]"), false},
-		"label without an event":                {stage("      - github_label: work:notes\n", "[issue, event]"), false},
+		"label without an event":                {stage("      - github_label: work:notes\n", "[work_item, event]"), false},
 		"review without an event":               {stage("      - github_pull_request_review: approved\n", "[event]"), false},
-		"push beside an event that provides it": {strings.Replace(humanTriggers, "    inputs: [issue, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n", "    inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1), false},
+		"push beside an event that provides it": {strings.Replace(humanTriggers, "    inputs: [work_item, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n", "    inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1), false},
 	} {
 		_, err := definition.Parse(definitionX, []byte(tc.content))
 		if tc.valid && err != nil {

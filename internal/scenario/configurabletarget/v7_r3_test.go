@@ -280,9 +280,10 @@ const earlierAnswer = "Use English for the greeting of Attempt 1."
 // V9 fix round 1 (orchestrator decision of 2026-12-12) scopes P6 to the
 // delivery of clarification input: Attempt 2's Turn takes no answer and its
 // prompt delivers no human input. The answer is also a User comment on the
-// Issue, which the issue input of development inlines like every User
+// Issue, which the work_item input of development inlines like every User
 // comment (Q17, L5): the answer's text may appear in the prompt only as
-// that comment, reported and attributed to its author.
+// that entry of the conversation, which holds the answer without its command
+// line (M8 slice S2, UI-Q7), reported and attributed to its author.
 func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -329,13 +330,10 @@ func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T)
 		if promptedInput.MatchString(prompt) {
 			t.Errorf("Attempt 2's prompt delivers Attempt 1's answer as human input:\n%s", prompt)
 		}
-		answerComment := "/omnigrex answer R1\n" + earlierAnswer
-		if strings.Contains(strings.ReplaceAll(prompt, strconv.Quote(answerComment), ""), earlierAnswer) {
-			t.Errorf("Attempt 2's prompt holds Attempt 1's answer other than as the reported Issue comment %s:\n%s", strconv.Quote(answerComment), prompt)
+		if strings.Contains(strings.Replace(prompt, strconv.Quote(earlierAnswer), "", 1), earlierAnswer) {
+			t.Errorf("Attempt 2's prompt holds Attempt 1's answer other than as the one reported entry %s:\n%s", strconv.Quote(earlierAnswer), prompt)
 		}
-		if strings.Contains(prompt, strconv.Quote(answerComment)) {
-			wantAttributed(t, "the answer as an Issue comment", prompt, answerComment, baseline.Maintainer)
-		}
+		wantAttributed(t, "the answer in the conversation", prompt, earlierAnswer, baseline.Maintainer)
 		// A delivered answer would wait for its assessment before the
 		// outcome, so Attempt 2 completes only without it.
 		if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
@@ -350,7 +348,7 @@ func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T)
 var v7ClosedTriggers = v5Workflow + `  human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - github_pull_request_review: changes_requested
         reactivates: true

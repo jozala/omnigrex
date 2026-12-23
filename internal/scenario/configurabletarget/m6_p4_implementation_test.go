@@ -2,16 +2,15 @@ package configurabletarget_test
 
 // M6 slice P4, scenarios added by the implementation step.
 //
-// The issue input (M6-Q13, plan section 3.6) never attributes a description that Omnigrex wrote to the
-// Issue's opener. When the current Issue body carries an Omnigrex marker,
-// as the description that github_issue_description_update wrote does, the
-// input still names the Issue's opener and says that Omnigrex last wrote
-// the description and that a human may have edited it since, since GitHub
-// does not report who edited a body last. The Role guidance on
-// Omnigrex-authored text then applies, and the template's development
-// instructions name the plan in the description as the requirement. A human
-// who rewrites the description without Omnigrex's marker makes it a human
-// description again.
+// The work_item input (M6-Q13, plan section 3.6) never attributes a
+// description that Omnigrex wrote to the Work Item's opener. While
+// github_issue_description_update wrote the current description, the input
+// still names the opener and says that Omnigrex last wrote the description.
+// The Role guidance on Omnigrex-authored text then applies, and the
+// template's development instructions name the plan in the description as the
+// requirement. A human who edits the description makes it a human
+// description again, whether or not the edit keeps Omnigrex's marker: every
+// revision has its author (M8 slice S2, UI-Q5).
 
 import (
 	"net/http"
@@ -26,9 +25,9 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
-// omnigrexDescription is the line of the issue input that says Omnigrex
-// last wrote the Issue description.
-const omnigrexDescription = "Omnigrex, not necessarily the Issue's opener, last wrote this description through a Workflow action"
+// omnigrexDescription is the line of the work_item input that says Omnigrex
+// last wrote the description.
+const omnigrexDescription = "Omnigrex, not necessarily the Work Item's opener, last wrote this description through a Workflow action"
 
 func TestIssueInputSaysOmnigrexWroteTheDescription(t *testing.T) {
 	t.Parallel()
@@ -44,7 +43,7 @@ func TestIssueInputSaysOmnigrexWroteTheDescription(t *testing.T) {
 				t.Errorf("the first planning prompt says that Omnigrex wrote the human's request:\n%s", first)
 			}
 			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
-			for _, want := range []string{"opened by " + maintainer.Login, omnigrexDescription, "a human may have edited it since"} {
+			for _, want := range []string{"opened by " + maintainer.Login, omnigrexDescription} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("the Developer's prompt lacks %q about the description that Omnigrex wrote:\n%s", want, prompt)
 				}
@@ -62,8 +61,8 @@ func TestIssueInputSaysOmnigrexWroteTheDescription(t *testing.T) {
 			command(run, maintainer, issue, replanCommand)
 
 			prompt := onlyPrompt(t, profilePrompts(run, planner), 1, "Planner")
-			if !strings.Contains(prompt, "CONTRIBUTING.md") || !strings.Contains(prompt, omnigrexDescription) {
-				t.Errorf("the replan's prompt does not report the edited description as last written by Omnigrex and maybe edited since:\n%s", prompt)
+			if !strings.Contains(prompt, "CONTRIBUTING.md") || strings.Contains(prompt, omnigrexDescription) {
+				t.Errorf("the replan's prompt does not report the edited description as the opener's, who edited it:\n%s", prompt)
 			}
 		})
 	})
