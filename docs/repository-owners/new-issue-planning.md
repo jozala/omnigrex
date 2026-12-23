@@ -21,7 +21,7 @@ The Definition declares `omnigrex:planning` as the Stage's status, and the indic
 ## What the Workflow does
 
 1. A human adds the label `omnigrex:workflow:planning` to an Issue, which starts the `planning` Stage.
-2. The Planner reads the Issue and its comments, investigates the repository, and may ask the humans of the Issue a question or declare itself blocked.
+2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans of the Issue a question or declare itself blocked.
 3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 4. The `github_issue_create` action creates the new Issue through the Developer App: the planned Issue's title, a body that starts with a "Planned in #N" line followed by the plan, and the labels you configure.
 5. Omnigrex comments on the planned Issue with a link to the new Issue, and the template's comment says how to continue; the Attempt is COMPLETED.

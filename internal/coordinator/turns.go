@@ -53,10 +53,10 @@ import (
 // The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
 // TriggerInput, what the trigger supplied, such as a command's text, and
 // Handoff.At, the time the Work Item moved to Human Handoff. Read when the
-// prompt is rendered at Refresh, with the launch's credential, are the
-// Issue with its comments, the review with its inline comments, and the
-// comments that Users wrote since Handoff.At, so the prompt shows them as
-// they are when the Turn starts.
+// prompt is rendered at Refresh are the stored Work Item with its
+// conversation, of which the resume context is what humans wrote since
+// Handoff.At, and, with the launch's credential, the review with its inline
+// comments, so the prompt shows them as they are when the Turn starts.
 type Turn struct {
 	WorkItem   string `json:"work_item"`
 	Workflow   string `json:"workflow"`
