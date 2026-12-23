@@ -45,6 +45,15 @@ func (q Question) asksTheSame(other Question) bool {
 	return q.Body == other.Body && q.Recommended == other.Recommended && slices.Equal(q.Options, other.Options)
 }
 
+// cloneQuestions returns a deep copy of questions.
+func cloneQuestions(questions []Question) []Question {
+	cloned := slices.Clone(questions)
+	for index := range cloned {
+		cloned[index].Options = slices.Clone(cloned[index].Options)
+	}
+	return cloned
+}
+
 // option returns the option of q with the ID id.
 func (q Question) option(id string) (Option, bool) {
 	index := slices.IndexFunc(q.Options, func(option Option) bool { return option.ID == id })
@@ -66,9 +75,11 @@ func invalidOptions(q Question) string {
 		switch {
 		case option.ID == "" || utf8.RuneCountInString(option.ID) > MaxOptionIDLength:
 			return "invalid_option_id"
-		case strings.TrimSpace(option.Label) == "" || utf8.RuneCountInString(option.Label) > MaxOptionLabelLength || strings.ContainsFunc(option.Label, breaksLine):
+		case !strings.ContainsFunc(option.Label, visible) || utf8.RuneCountInString(option.Label) > MaxOptionLabelLength || strings.ContainsFunc(option.Label, breaksLine):
 			return "invalid_option_label"
-		case slices.ContainsFunc(q.Options[:index], func(prior Option) bool { return prior.ID == option.ID || prior.Label == option.Label }):
+		case slices.ContainsFunc(q.Options[:index], func(prior Option) bool {
+			return prior.ID == option.ID || strings.TrimSpace(prior.Label) == strings.TrimSpace(option.Label)
+		}):
 			return "duplicate_option"
 		}
 	}
@@ -76,6 +87,12 @@ func invalidOptions(q Question) string {
 		return "unknown_recommended_option"
 	}
 	return ""
+}
+
+// visible reports whether character leaves a mark of its own on the screen,
+// unlike a space, a control or format character, or a filler.
+func visible(character rune) bool {
+	return unicode.In(character, unicode.L, unicode.N, unicode.P, unicode.S) && !unicode.Is(unicode.Other_Default_Ignorable_Code_Point, character)
 }
 
 // breaksLine reports whether character has no place in a text of one line.

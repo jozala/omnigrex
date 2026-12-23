@@ -69,6 +69,27 @@ type Round struct {
 	Source    *Source `json:"source,omitempty"`
 }
 
+// Clone returns a deep copy of r, so a holder of the copy cannot change the
+// stored round.
+func (r Round) Clone() Round {
+	r.Questions = cloneQuestions(r.Questions)
+	r.Resolutions = slices.Clone(r.Resolutions)
+	for index := range r.Resolutions {
+		resolution := &r.Resolutions[index]
+		resolution.ResponseIDs = slices.Clone(resolution.ResponseIDs)
+		resolution.ConsideredResponseIDs = slices.Clone(resolution.ConsideredResponseIDs)
+	}
+	if r.Artifact != nil {
+		artifact := *r.Artifact
+		r.Artifact = &artifact
+	}
+	if r.Source != nil {
+		source := *r.Source
+		r.Source = &source
+	}
+	return r
+}
+
 // HasResolutionEffect proves this operation's complete requested interpretation,
 // not merely equal content from an earlier operation. Coverage and origin are
 // orchestrator metadata; only the origin binds the effect to its reservation.
@@ -305,7 +326,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			supersedesReference = prior.Reference
 		}
 	}
-	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
+	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: cloneQuestions(questions)}
 	// Carry only unchanged decisions owned by this Participant; changed question
 	// identities require new evidence. The source round retains its full history.
 	for _, previous := range s.Rounds {

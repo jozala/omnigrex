@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,6 +77,39 @@ func runCollaborationOptions(t *testing.T, binding Binding) {
 			if got.ID != round.ID || got.Introduction != "Two choices." || !reflect.DeepEqual(got.Questions, optionQuestions) {
 				t.Errorf("the %s round = %+v, want its introduction and its questions as they were asked", what, got)
 			}
+		}
+	})
+	t.Run("AStoredRoundAndAnswerAreTheirOwnCopies", func(t *testing.T) {
+		c := collaborate(t, binding, repository.AttemptActive, "development", false)
+		deface := func(questions []collaboration.Question) {
+			questions[1].Body, questions[0].Options[0].Label = "Changed?", "Changed"
+		}
+		asked := slices.Clone(optionQuestions)
+		asked[0].Options = slices.Clone(asked[0].Options)
+		round, err := c.request(t, "", asked, func(round collaboration.Round) error { deface(round.Questions); return nil })
+		if err != nil {
+			t.Fatalf("Request() error = %v", err)
+		}
+		wantStored := func(after string) {
+			t.Helper()
+			if stored, err := c.repositories.Collaboration.GetClarificationRound(t.Context(), collaborationWorkItem, round.ID); err != nil || !reflect.DeepEqual(stored.Questions, optionQuestions) {
+				t.Errorf("the stored questions after a change of %s = %+v, %v, want them as they were asked", after, stored.Questions, err)
+			}
+		}
+		wantStored("the preflighted round")
+		deface(round.Questions)
+		wantStored("the returned round")
+		deface(asked)
+		wantStored("the request's questions")
+
+		if err := c.repositories.Collaboration.ConfirmPublication(t.Context(), collaborationWorkItem, round.ID, collaboration.Source{Channel: "github_issue_comment", ID: "3000"}); err != nil {
+			t.Fatal(err)
+		}
+		answers := []collaboration.QuestionAnswer{{QuestionID: "language", Option: "pl"}}
+		receipt := c.admit(t, collaboration.Command{Kind: "answer", Target: round.Reference, Answers: answers})
+		answers[0].Option = "en"
+		if stored := c.input(t, receipt); len(stored.Answers) != 1 || stored.Answers[0].Option != "pl" {
+			t.Errorf("the stored answers after a change of the command = %+v, want the option as it was chosen", stored.Answers)
 		}
 	})
 	t.Run("AnInvalidOptionLeavesNoRound", func(t *testing.T) {

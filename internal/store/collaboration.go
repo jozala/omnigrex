@@ -310,7 +310,7 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 			return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 		}
 		round.Introduction = introduction
-		state.Rounds[len(state.Rounds)-1] = round
+		state.Rounds[len(state.Rounds)-1] = round.Clone()
 		if preflight != nil {
 			if err = preflight(round); err != nil {
 				return err

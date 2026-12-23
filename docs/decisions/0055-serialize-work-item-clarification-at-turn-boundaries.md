@@ -41,7 +41,7 @@ Accepted does not establish release qualification; delivery and verification rem
 ## Amendment (2026-12-23)
 Milestone M8 gives a question optional options and a recommended one (UI-Q9), and the implementation settled what the design left open.
 A question has at most 20 options; an option's ID follows the rules of a question's ID, and its label is one line of at most 200 characters.
-Two options of a question with one label are rejected as duplicates like two with one ID, because people and agents see only the label of a chosen option.
+A label needs a visible character, and two options of a question whose labels differ in no more than surrounding spaces are rejected as duplicates like two with one ID, because people and agents see only the label of a chosen option.
 The bounds of options are in the prose of the tool's schema and not in its constraints, so that a violation returns the rejection that names the question instead of a masked schema error.
 The options and the recommendation belong to the content of a question identity like the body, because an answer may agree with the recommendation; another recommendation needs another question ID.
 An accepted answer holds either one text for the round or the answers to single questions, with each chosen option by its ID.
