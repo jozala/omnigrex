@@ -32,10 +32,11 @@ The earlier release rejects the new placeholders in the same way, so merge the c
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.
 A new Work Item continues a branch `omnigrex/w-<n>` that already exists, even when an unrelated Work Item left it.
-Before you start on an empty database, or after you restore an older backup, do this in every managed repository while no Agent Turn runs:
+Before you start the orchestrator on an empty database or on a restored older backup, do this in every managed repository:
 
-1. Close the open pull requests from `omnigrex/w-*` and `omnigrex/publish/w-*` branches.
-2. Delete those branches; after a restore, keep the ones of the Work Items that the restored database holds.
+1. Find the leftover branches: on an empty database, all `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>` branches; after a restore, only those whose `<n>` is higher than the [highest restored number](restore.md#remove-leftover-branches).
+2. Close the open pull requests from the leftover branches.
+3. Delete the leftover branches.
 
 For the same reason, connect a repository to one installation only: two installations would give the same branch to different Work Items.
 
