@@ -204,7 +204,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			h := newHarness(t)
 			// The Reviewer App's credential is configured, so a lookup of it
 			// is counted.
-			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
+			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string, _ int64) (string, error) {
 				return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
 			}
 			if tc.workflow != "" {

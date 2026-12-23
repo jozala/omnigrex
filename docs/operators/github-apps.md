@@ -86,6 +86,8 @@ Install both Apps on the owning account or organization and grant each access to
 For selected-repository installations, add new repositories to both Apps before preflight.
 Coordinate access approvals with repository owners and organization administrators.
 Omnigrex creates short-lived installation tokens; no personal access token is required.
+Each one is limited to the repository that it is used for, by the repository's ID, so nothing is written to another repository that took over the name of a renamed one.
+Only preflight, which knows a repository by its name, uses a token for the whole installation.
 
 Follow [secret placement and groups](secrets.md) before starting the orchestrator.
 Verify an actual Developer App delivery receives HTTP 202 as described in [installation](installation.md#7-verify-and-hand-over).

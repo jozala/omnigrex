@@ -102,7 +102,7 @@ func TestARemovedLabelCostsNothingUnlessItRestoresAnIndicator(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
+			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string, _ int64) (string, error) {
 				return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
 			}
 			h.commitWorkflow(removalWorkflow)

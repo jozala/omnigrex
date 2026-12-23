@@ -38,7 +38,7 @@ type CollaborationAPI interface {
 	CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 }
 type CollaborationCredentials interface {
-	RepositoryCredential(context.Context, string, string) (string, error)
+	RepositoryCredential(context.Context, string, string, int64) (string, error)
 }
 
 // TriggerCommands reports whether a Work Item's Workflow subscribes a
@@ -205,7 +205,7 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 		}
 		command = collaboration.Command{Kind: "invalid", Body: afterCommandLine(payload.Comment.Body)}
 	}
-	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName)
+	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName, claim.RepositoryID)
 	if err != nil {
 		return true, err
 	}

@@ -110,14 +110,15 @@ type Deliveries interface {
 // Config holds what the GitHub provider owns.
 type Config struct {
 	GitHub GitHub
-	// Credential returns the Developer App's installation credential for a
-	// repository.
-	Credential func(ctx context.Context, owner, repository string) (string, error)
+	// Credential returns the Developer App's installation credential for the
+	// repository owner/repository, which reaches only the one with
+	// repositoryID.
+	Credential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
 	// ReviewerCredential returns the Reviewer App's installation credential
 	// for a repository, through which the core observes the review evidence
 	// of a review outcome (Q5). Without it no review outcome can be
 	// declared.
-	ReviewerCredential func(ctx context.Context, owner, repository string) (string, error)
+	ReviewerCredential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
 	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
 	// particular order. Their events never trigger (Q16). They are
 	// required: GitHub may report an App as a collaborator with write
@@ -175,7 +176,7 @@ func (provider *Integration) DefinitionProvider() definition.Provider { return P
 
 // credential returns the Developer App's credential of a repository.
 func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
-	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name)
+	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name, repository.ID)
 	if err != nil {
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
@@ -252,7 +253,7 @@ func (provider *Integration) reviewerCredential(ctx context.Context, repository 
 	if provider.config.ReviewerCredential == nil {
 		return "", errors.New("no Reviewer App credential is configured")
 	}
-	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
+	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name, repository.ID)
 	if err != nil {
 		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}

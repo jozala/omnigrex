@@ -612,11 +612,11 @@ type roleRepositoryCredentials struct {
 }
 
 func (credentials roleRepositoryCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
-	return credentials.developer.RepositoryCredential(ctx, repository.Owner, repository.Name)
+	return credentials.developer.RepositoryCredential(ctx, repository.Owner, repository.Name, repository.ID)
 }
 
 func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
-	return credentials.reviewer.RepositoryCredential(ctx, repository.Owner, repository.Name)
+	return credentials.reviewer.RepositoryCredential(ctx, repository.Owner, repository.Name, repository.ID)
 }
 
 type configuredGitHub struct {

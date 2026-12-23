@@ -57,7 +57,7 @@ func bot(login string) githubapi.User   { return githubapi.User{Login: login, Ty
 func participantsProvider(fake *participantsGitHub) *Integration {
 	return &Integration{config: Config{
 		GitHub:         fake,
-		Credential:     func(context.Context, string, string) (string, error) { return "token", nil },
+		Credential:     func(context.Context, string, string, int64) (string, error) { return "token", nil },
 		DeveloperLogin: func(context.Context) (string, error) { return "developer[bot]", nil },
 	}}
 }

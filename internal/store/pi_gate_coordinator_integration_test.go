@@ -287,12 +287,12 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 	// deliveries, and its webhook intake is the Processor's coordinator.
 	provider, err := githubprovider.New(githubprovider.Config{
 		GitHub: prerequisiteResolutions{f.github},
-		Credential: func(context.Context, string, string) (string, error) {
+		Credential: func(context.Context, string, string, int64) (string, error) {
 			return "developer-token", nil
 		},
 		// V2: the Reviewer App's installation credential, the Reviewer
 		// credential authority of submit_review.
-		ReviewerCredential: func(context.Context, string, string) (string, error) {
+		ReviewerCredential: func(context.Context, string, string, int64) (string, error) {
 			return "reviewer-token", nil
 		},
 		Apps: func(context.Context) ([]string, error) {

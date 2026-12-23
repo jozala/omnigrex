@@ -165,7 +165,7 @@ func (probe *probeCoordinator) comment(ctx context.Context, intent probeIntent, 
 }
 
 func (probe *probeCoordinator) token(ctx context.Context) (string, error) {
-	return probe.ports.Credential(ctx, scenario.DeveloperApp)
+	return probe.ports.Credential(ctx, scenario.DeveloperApp, 0)
 }
 
 func (probe *probeCoordinator) HandleDelivery(ctx context.Context, delivery webhook.Delivery) error {

@@ -432,13 +432,18 @@ func (client *APIClient) VerifyRepositoryInstallation(ctx context.Context, appJW
 	return nil
 }
 
-func (client *APIClient) CreateInstallationToken(ctx context.Context, appJWT string, installationID int64) (InstallationToken, error) {
+// CreateInstallationToken creates a token of the installation, which reaches the
+// repositories with repositoryIDs, or without any all of the installation's.
+func (client *APIClient) CreateInstallationToken(ctx context.Context, appJWT string, installationID int64, repositoryIDs ...int64) (InstallationToken, error) {
 	if installationID <= 0 {
 		return InstallationToken{}, &ConfigurationError{Cause: ErrInvalidInstallationID}
 	}
+	request := struct {
+		RepositoryIDs []int64 `json:"repository_ids,omitempty"`
+	}{repositoryIDs}
 	var token InstallationToken
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", installationID)
-	if err := client.doJSON(ctx, http.MethodPost, path, appJWT, struct{}{}, &token); err != nil {
+	if err := client.doJSON(ctx, http.MethodPost, path, appJWT, request, &token); err != nil {
 		var apiError *APIError
 		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
 			return InstallationToken{}, &NotInstalledError{InstallationID: installationID, Cause: err}
