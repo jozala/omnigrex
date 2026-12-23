@@ -530,8 +530,8 @@ func TestAPIClientTellsTheCommentsOfATransferredIssue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAPIClient() error = %v", err)
 	}
-	if _, err := client.ListIssueComments(context.Background(), "installation-token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrOtherIssue) || !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
-		t.Errorf("ListIssueComments() error = %v, want ErrOtherIssue", err)
+	if _, err := client.ListIssueComments(context.Background(), "installation-token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrOtherResource) || !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		t.Errorf("ListIssueComments() error = %v, want ErrOtherResource", err)
 	}
 }
 

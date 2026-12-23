@@ -241,7 +241,7 @@ func TestAnEntryIsPostedOnce(t *testing.T) {
 // another one, gets no comment, and no retry can cure that.
 func TestNoEntryIsPostedOnATransferredIssue(t *testing.T) {
 	provider, fake := linkedIssue("Hello", "")
-	fake.err = fmt.Errorf("%w: comment 7", githubapi.ErrOtherIssue)
+	fake.err = fmt.Errorf("%w: comment 7", githubapi.ErrOtherResource)
 	entry := said("Ann", "Hello.")
 	entry.Key, entry.WorkItem = "entry-5", linkedWorkItem()
 	if err := provider.PostEntry(t.Context(), entry); !errors.Is(err, integration.ErrPermanent) {

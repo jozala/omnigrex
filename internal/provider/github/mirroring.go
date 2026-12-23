@@ -145,7 +145,10 @@ func since(before, after integration.ShownText) integration.ShownText {
 // which GitHub refuses as unprocessable, or on one that was transferred.
 func lasting(err error) error {
 	var apiError *githubapi.APIError
-	if errors.Is(err, githubapi.ErrOtherIssue) || errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
+	switch {
+	case errors.Is(err, githubapi.ErrOtherResource):
+		return fmt.Errorf("%w: GitHub answers for another Issue, as after a transfer: %w", integration.ErrPermanent, err)
+	case errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity:
 		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 	}
 	return permanent(err)

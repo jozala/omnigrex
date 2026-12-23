@@ -49,9 +49,11 @@ func (client *APIClient) CreateIssue(ctx context.Context, installationToken, own
 	if err := client.doJSON(ctx, http.MethodPost, path, installationToken, payload, &issue); err != nil {
 		return Issue{}, err
 	}
-	if issue.ID <= 0 || issue.NodeID == "" || issue.Number <= 0 || issue.Title != input.Title || issue.Body != body ||
-		!resourcePathMatches(issue.HTMLURL, fmt.Sprintf("/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issue.Number)) {
+	if issue.ID <= 0 || issue.NodeID == "" || issue.Number <= 0 || issue.Title != input.Title || issue.Body != body {
 		return Issue{}, fmt.Errorf("%w: created Issue response is incomplete or does not match request", ErrInvalidAPIResponse)
+	}
+	if err := client.isIssue(ctx, installationToken, owner, repository, issue.Number, issue.HTMLURL); err != nil {
+		return Issue{}, err
 	}
 	return issue, nil
 }

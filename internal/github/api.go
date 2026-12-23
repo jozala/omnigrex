@@ -23,10 +23,10 @@ const (
 
 var ErrInvalidAPIResponse = errors.New("invalid GitHub API response")
 
-// ErrOtherIssue is an ErrInvalidAPIResponse that is about another Issue than
-// the requested one, as for an Issue that was transferred, whose requests GitHub
-// redirects.
-var ErrOtherIssue = fmt.Errorf("%w: it is about another Issue", ErrInvalidAPIResponse)
+// ErrOtherResource is an ErrInvalidAPIResponse that is about something else than
+// what was requested, as for an Issue that was transferred, whose requests
+// GitHub redirects to its new repository.
+var ErrOtherResource = fmt.Errorf("%w: it is about something else than the request", ErrInvalidAPIResponse)
 
 var (
 	ErrInvalidIssueNumber       = errors.New("GitHub Issue number must be positive")
@@ -344,6 +344,9 @@ func NewAPIClient(httpClient HTTPDoer, baseURL string) (*APIClient, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	if redirecting, ok := httpClient.(*http.Client); ok {
+		httpClient = withoutRedirectedWrites(redirecting)
+	}
 	return &APIClient{httpClient: httpClient, baseURL: strings.TrimRight(baseURL, "/")}, nil
 }
 
@@ -461,9 +464,13 @@ func (client *APIClient) GetIssue(ctx context.Context, installationToken, owner,
 	if err != nil {
 		return Issue{}, err
 	}
-	expectedHTMLPath := fmt.Sprintf("/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issueNumber)
-	if err := validateIssueResponse(issue, issueNumber, expectedHTMLPath); err != nil {
+	if err := validateIssueResponse(issue, issueNumber); err != nil {
 		return Issue{}, responseFailure(metadata, "issue_validation", "", err)
+	}
+	if err := client.isIssue(ctx, installationToken, owner, repository, issueNumber, issue.HTMLURL); errors.Is(err, ErrOtherResource) {
+		return Issue{}, responseFailure(metadata, "issue_validation", "", otherIssue("issue.html_url"))
+	} else if err != nil {
+		return Issue{}, err
 	}
 	return issue, nil
 }
@@ -477,6 +484,7 @@ func (client *APIClient) ListIssueComments(ctx context.Context, installationToke
 	}
 	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100", url.PathEscape(owner), url.PathEscape(repository), issueNumber)
 	comments := make([]IssueComment, 0)
+	issueURL := "" // the address of the Issue, once a comment told it
 	seenPages := make(map[string]struct{})
 	seenComments := make(map[int64]struct{})
 	for path != "" {
@@ -493,8 +501,11 @@ func (client *APIClient) ListIssueComments(ctx context.Context, installationToke
 			if comment.ID <= 0 || comment.NodeID == "" || strings.TrimSpace(comment.Body) == "" || !validResponseURL(comment.HTMLURL) || comment.CreatedAt.IsZero() || comment.UpdatedAt.IsZero() {
 				return nil, fmt.Errorf("%w: Issue comment response is incomplete", ErrInvalidAPIResponse)
 			}
-			if !resourcePathMatches(comment.IssueURL, fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issueNumber)) {
-				return nil, fmt.Errorf("%w: comment %d belongs to %s", ErrOtherIssue, comment.ID, comment.IssueURL)
+			if comment.IssueURL != issueURL {
+				if err := client.isIssue(ctx, installationToken, owner, repository, issueNumber, comment.IssueURL); err != nil {
+					return nil, err
+				}
+				issueURL = comment.IssueURL
 			}
 			if _, exists := seenComments[comment.ID]; exists {
 				return nil, fmt.Errorf("%w: duplicate Issue comment id", ErrInvalidAPIResponse)
@@ -1545,9 +1556,11 @@ func (client *APIClient) createComment(ctx context.Context, installationToken, o
 	if err := client.doJSON(ctx, http.MethodPost, path, installationToken, payload, &comment); err != nil {
 		return IssueComment{}, err
 	}
-	expectedPath := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), number)
-	if comment.ID <= 0 || comment.NodeID == "" || comment.Body != body || !validResponseURL(comment.HTMLURL) || comment.CreatedAt.IsZero() || comment.UpdatedAt.IsZero() || !resourcePathMatches(comment.IssueURL, expectedPath) {
+	if comment.ID <= 0 || comment.NodeID == "" || comment.Body != body || !validResponseURL(comment.HTMLURL) || comment.CreatedAt.IsZero() || comment.UpdatedAt.IsZero() {
 		return IssueComment{}, fmt.Errorf("%w: created comment response is incomplete or does not match request", ErrInvalidAPIResponse)
+	}
+	if err := client.isIssue(ctx, installationToken, owner, repository, number, comment.IssueURL); err != nil {
+		return IssueComment{}, err
 	}
 	return comment, nil
 }
@@ -1745,6 +1758,13 @@ func (client *APIClient) doJSONWithMetadata(ctx context.Context, method, path, c
 	}
 
 	response, err := client.httpClient.Do(request)
+	if err == nil && writes(method) && redirects(response) {
+		_ = response.Body.Close()
+		if request, err = client.atNewName(request, response, path, credential); err != nil {
+			return metadata, err
+		}
+		response, err = client.httpClient.Do(request)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return metadata, responseFailure(metadata, "github_http", CancellationReason(ctx.Err()), ctx.Err())
