@@ -231,7 +231,7 @@ SELECT EXISTS (
 // Its exact live Turn fence and operation ledger make retry after a lost response safe.
 // preflight must be side-effect-free. It runs after authoritative validation on
 // the complete round, but before saving identities/references or committing.
-func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	var round collaboration.Round
 	var rejection *collaboration.RequestValidationError
 	err := s.withLockedAgentTurnLease(ctx, lease, "reserve clarification", func(tx pgx.Tx, turn lockedTurn) error {
@@ -248,14 +248,15 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 			return err
 		}
 		var intent struct {
-			Questions []collaboration.Question `json:"questions"`
+			Introduction string                   `json:"introduction"`
+			Questions    []collaboration.Question `json:"questions"`
 		}
 		if err = json.Unmarshal(request, &intent); err != nil {
 			return err
 		}
 		// Nil and empty Go slices represent the same empty request; compare
 		// exact entries, not slice allocation. Bodies and order remain exact.
-		if !slices.Equal(intent.Questions, questions) {
+		if intent.Introduction != introduction || !slices.EqualFunc(intent.Questions, questions, collaboration.Question.Equal) {
 			return ErrMutationOperationConflict
 		}
 		for _, prior := range state.RequestRejections {
@@ -294,12 +295,6 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 				unsettled = true
 			}
 		}
-		var args struct {
-			Introduction string `json:"introduction"`
-		}
-		if err = json.Unmarshal(request, &args); err != nil {
-			return err
-		}
 		if unsettled {
 			err = &collaboration.RequestValidationError{Code: "earlier_publication_unsettled"}
 		} else if len(questions) > maximumClarificationQuestions {
@@ -314,12 +309,8 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 			state.RequestRejections = append(state.RequestRejections, collaboration.RequestRejection{OperationID: operation, ParticipantID: turn.AgentParticipantID, TurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch, Validation: *rejection})
 			return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 		}
-		for i := range state.Rounds {
-			if state.Rounds[i].ID == round.ID {
-				state.Rounds[i].Introduction = args.Introduction
-				round = state.Rounds[i]
-			}
-		}
+		round.Introduction = introduction
+		state.Rounds[len(state.Rounds)-1] = round
 		if preflight != nil {
 			if err = preflight(round); err != nil {
 				return err
@@ -533,14 +524,15 @@ WHERE collaboration.owner_id = $1 AND preparation->>'participant_id' = $2 AND pr
 	}
 	// Select just this record: repeatedly decoding and serializing the entire
 	// aggregate for each chunk makes large discussions unnecessarily expensive.
-	var raw []byte
+	var raw, round []byte
 	switch collection {
 	case "human_input", "human_input_history":
-		err = tx.QueryRow(ctx, `SELECT item - 'delivery_pending' FROM work_item_collaboration collaboration,
+		err = tx.QueryRow(ctx, `SELECT item - 'delivery_pending', CASE WHEN item ? 'answers' THEN
+    (SELECT round FROM jsonb_array_elements(collaboration.state->'rounds') AS round WHERE round->>'id'=item->>'round_id') END FROM work_item_collaboration collaboration,
    LATERAL jsonb_array_elements(collaboration.state->'inputs') WITH ORDINALITY AS records(item,position)
    WHERE collaboration.owner_id=$1 AND item->>'participant_id'=$2 AND COALESCE(item->>'delivered_to','')<>''
    AND (($3='human_input' AND item->>'delivered_to'=$4) OR ($3='human_input_history' AND item->>'delivered_to'<>$4))
-   ORDER BY position OFFSET $5 LIMIT 1`, ownerID, participant, collection, turn, index).Scan(&raw)
+   ORDER BY position OFFSET $5 LIMIT 1`, ownerID, participant, collection, turn, index).Scan(&raw, &round)
 	case "assessment_history":
 		err = tx.QueryRow(ctx, `SELECT state->'assessments'->$2::int FROM work_item_collaboration WHERE owner_id=$1`, ownerID, index).Scan(&raw)
 	case "clarification_history":
@@ -550,6 +542,11 @@ WHERE collaboration.owner_id = $1 AND preparation->>'participant_id' = $2 AND pr
 	}
 	if err != nil {
 		return nil, 0, err
+	}
+	if round != nil {
+		if raw, err = collaboration.ShownInput(raw, round); err != nil {
+			return nil, 0, err
+		}
 	}
 	return raw, limit, nil
 }

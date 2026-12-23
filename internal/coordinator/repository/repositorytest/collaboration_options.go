@@ -1,0 +1,134 @@
+package repositorytest
+
+// M8 slice S8: the round of a request keeps its introduction, and its
+// questions their options, and an answer to single questions reads alike in
+// every binding (UI-Q9, Q39).
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// optionQuestions ask with options and a recommendation, and without.
+var optionQuestions = []collaboration.Question{
+	{ID: "language", Body: "Which language?", Options: []collaboration.Option{{ID: "pl", Label: "Polish"}, {ID: "en", Label: "English"}}, Recommended: "en"},
+	{ID: "file", Body: "Which file?"},
+	{ID: "place", Body: "Which place?"},
+}
+
+// request requests a round of the developer's Turn.
+func (c collaborating) request(t *testing.T, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	t.Helper()
+	encoded, err := json.Marshal(questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	operation := c.developer.Reserve(t, "request_clarification", map[string]any{"introduction": introduction, "questions": decoded})
+	return c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, introduction, questions, preflight)
+}
+
+// record is the whole record of the collection's first input as the
+// developer's prepared Turn reads it.
+func (c collaborating) record(t *testing.T, index int) collaboration.Input {
+	t.Helper()
+	var content strings.Builder
+	for offset := 0; ; {
+		page, err := c.repositories.Collaboration.Record(t.Context(), collaborationWorkItem, c.developer.Participant, c.developer.ID, "human_input", index, offset)
+		if err != nil {
+			t.Fatalf("Record(%d, %d) error = %v", index, offset, err)
+		}
+		content.WriteString(page.Content)
+		if page.NextOffset == nil {
+			break
+		}
+		offset = *page.NextOffset
+	}
+	var input collaboration.Input
+	if err := json.Unmarshal([]byte(content.String()), &input); err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
+func runCollaborationOptions(t *testing.T, binding Binding) {
+	t.Run("ARoundKeepsItsIntroductionAndOptions", func(t *testing.T) {
+		c := collaborate(t, binding, repository.AttemptActive, "development", false)
+		var preflighted collaboration.Round
+		round, err := c.request(t, "Two choices.", optionQuestions, func(round collaboration.Round) error { preflighted = round; return nil })
+		if err != nil {
+			t.Fatalf("Request() error = %v", err)
+		}
+		stored, err := c.repositories.Collaboration.GetClarificationRound(t.Context(), collaborationWorkItem, round.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, got := range map[string]collaboration.Round{"returned": round, "preflighted": preflighted, "stored": stored, "listed": c.state(t).Rounds[0]} {
+			if got.ID != round.ID || got.Introduction != "Two choices." || !reflect.DeepEqual(got.Questions, optionQuestions) {
+				t.Errorf("the %s round = %+v, want its introduction and its questions as they were asked", what, got)
+			}
+		}
+	})
+	t.Run("AnInvalidOptionLeavesNoRound", func(t *testing.T) {
+		c := collaborate(t, binding, repository.AttemptActive, "development", false)
+		_, err := c.request(t, "", []collaboration.Question{optionQuestions[1], {ID: "language", Body: "Which language?", Recommended: "en"}}, nil)
+		var rejection *collaboration.RequestValidationError
+		if !errors.As(err, &rejection) || *rejection != (collaboration.RequestValidationError{Code: "unknown_recommended_option", QuestionIndex: 2}) {
+			t.Fatalf("Request() error = %v, want the recommendation of question 2 rejected", err)
+		}
+		if state := c.state(t); len(state.Rounds) != 0 || len(state.References) != 0 {
+			t.Errorf("rounds = %+v and references = %+v, want none", state.Rounds, state.References)
+		}
+		if round, err := c.request(t, "", optionQuestions, nil); err != nil || round.Reference != "R1" {
+			t.Errorf("the corrected Request() = %+v, %v, want R1", round, err)
+		}
+	})
+	t.Run("AnAnswerToQuestionsReadsByItsLabels", func(t *testing.T) {
+		c := collaborate(t, binding, repository.AttemptActive, "development", false)
+		round, err := c.request(t, "", optionQuestions, nil)
+		if err != nil {
+			t.Fatalf("Request() error = %v", err)
+		}
+		if err := c.repositories.Collaboration.ConfirmPublication(t.Context(), collaborationWorkItem, round.ID, collaboration.Source{Channel: "github_issue_comment", ID: "3000"}); err != nil {
+			t.Fatal(err)
+		}
+		give := func(answers ...collaboration.QuestionAnswer) collaboration.Receipt {
+			t.Helper()
+			return c.admit(t, collaboration.Command{Kind: "answer", Target: round.Reference, Answers: answers})
+		}
+		before := c.current(t).Revision
+		if refused := give(collaboration.QuestionAnswer{QuestionID: "language", Option: "de"}); refused.ResponseID != "" || refused.Feedback != `Rejected: the question "language" has no option "de".` {
+			t.Errorf("AdmitHumanInput() = %+v, want the unknown option refused", refused)
+		}
+		if state := c.state(t); len(state.Inputs) != 0 || c.current(t).Revision != before {
+			t.Errorf("the refused answer changed the inputs to %+v and the revision from %d to %d", state.Inputs, before, c.current(t).Revision)
+		}
+
+		// The note makes the record longer than one page.
+		note := strings.Repeat("Keep \"ż\".\n", collaboration.RecordChunkRunes/8)
+		answers := []collaboration.QuestionAnswer{{QuestionID: "language", Option: "pl", Text: note}, {QuestionID: "file", Text: "welcome.txt"}}
+		accepted := c.input(t, give(answers...))
+		if accepted.Body != "" || !reflect.DeepEqual(accepted.Answers, answers) {
+			t.Errorf("stored answer = %+v, want its options by their IDs", accepted)
+		}
+		c.input(t, c.admit(t, answer(round, "As you recommend.")))
+		c.input(t, c.admit(t, collaboration.Command{Kind: "amend", Target: accepted.Reference, Body: "English after all."}))
+		c.prepare(t, c.developer)
+		text := `Question "language": chose the option "Polish" and wrote "` + strings.Repeat(`Keep \"ż\".\n`, collaboration.RecordChunkRunes/8) + `".` +
+			"\n" + `Question "file": wrote "welcome.txt".` + "\n" + `Left open by this answer: "place".`
+		for index, want := range []string{text, "As you recommend.", "English after all."} {
+			if shown := c.record(t, index); shown.Body != want || shown.Answers != nil || shown.RoundID != round.ID || shown.Actor.Name != "alice" {
+				t.Errorf("record %d = %+v, want alice's text %q for %s", index, shown, want, round.Reference)
+			}
+		}
+	})
+}

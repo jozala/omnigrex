@@ -166,7 +166,7 @@ func (collaborations collaborations) Record(_ context.Context, workItem, partici
 	return collaboration.PageRecord(records[index], limit, index, offset)
 }
 
-func (collaborations collaborations) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (collaborations collaborations) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	var round collaboration.Round
 	var rejection *collaboration.RequestValidationError
 	err := collaborations.fenced(ctx, fence, workItem, func(stored *workItemCollaboration, key execution.Key) error {
@@ -207,6 +207,8 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 			})
 			return nil
 		}
+		round.Introduction = introduction
+		state.Rounds[len(state.Rounds)-1] = round
 		if preflight != nil {
 			return preflight(round)
 		}

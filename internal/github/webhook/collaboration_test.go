@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestIssueCommandsQueueOnceAndReconcileAcknowledgment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(f.state.Inputs) != 1 || f.state.Inputs[0] != original {
+	if len(f.state.Inputs) != 1 || !reflect.DeepEqual(f.state.Inputs[0], original) {
 		t.Fatal("edit or deletion rewrote history")
 	}
 }

@@ -20,11 +20,11 @@ type ClarificationLedger struct {
 	Source              collaboration.Source
 }
 
-func (f *ClarificationLedger) RequestClarification(_ context.Context, id string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (f *ClarificationLedger) RequestClarification(_ context.Context, id, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	if f.Limit > 0 && len(questions) > f.Limit {
 		return collaboration.Round{}, &collaboration.RequestValidationError{Code: "question_limit_exceeded"}
 	}
-	round := collaboration.Round{Reference: "R1", ParticipantID: ReconciliationContext().Turn.AgentParticipantID, TurnID: ReconciliationContext().Turn.ID, ID: "R" + id, Questions: questions}
+	round := collaboration.Round{Reference: "R1", ParticipantID: ReconciliationContext().Turn.AgentParticipantID, TurnID: ReconciliationContext().Turn.ID, ID: "R" + id, Introduction: introduction, Questions: questions}
 	if preflight != nil {
 		if err := preflight(round); err != nil {
 			return collaboration.Round{}, err

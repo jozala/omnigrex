@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,7 @@ func TestRequestValidationPreservesImmutableRound(t *testing.T) {
 			if !errors.As(err, &e) || e.Code != tc.code || e.QuestionIndex != tc.index {
 				t.Fatal(err)
 			}
-			if len(s.Rounds) != 1 || len(s.References) != 1 || s.Rounds[0].Questions[0] != original[0] {
+			if len(s.Rounds) != 1 || len(s.References) != 1 || !reflect.DeepEqual(s.Rounds[0].Questions[0], original[0]) {
 				t.Fatal("history changed")
 			}
 		})

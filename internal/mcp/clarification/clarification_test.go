@@ -68,6 +68,52 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	}
 }
 
+// A lost response is reconciled for a round with an introduction, options, and
+// a recommendation as well, also when a question has an empty list of them,
+// which the stored round leaves out; another text is another request.
+func TestClarificationWithOptionsReconcilesAfterALostResponse(t *testing.T) {
+	const request = `{"operation_id":"ask1","introduction":"Two choices.","questions":[` +
+		`{"id":"Q1","body":"Which policy?","options":[{"id":"keep","label":"Keep it"},{"id":"drop","label":"Drop it"}],"recommended":"keep"},` +
+		`{"id":"Q2","body":"Which file?","options":[]}],"signature":"persisted-signature"}`
+	ledger := &mcptest.ClarificationLedger{}
+	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
+	credentials := &mcptest.Credentials{Developer: "developer-secret"}
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(request)})
+	if !mcp.IsOutcomeUnknown(err) || !strings.Contains(api.Posted.Body, "Two choices.") || !strings.Contains(api.Posted.Body, "- Keep it **(recommended)**\n   - Drop it\n") {
+		t.Fatalf("Execute() error = %v after posting %q, want the round posted with its options and the response lost", err, api.Posted.Body)
+	}
+	// The ledger stores the round as JSON.
+	stored, err := json.Marshal(ledger.Round)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger.Round = collaboration.Round{}
+	if err := json.Unmarshal(stored, &ledger.Round); err != nil {
+		t.Fatal(err)
+	}
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconcile := func(request string) (mcp.MutationReconciliation, error) {
+		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestClarification, request)
+		mutation.Metadata.ExternalResourceID = "9123:456"
+		return reconciler.Reconcile(t.Context(), mcptest.ReconciliationContext(), mutation)
+	}
+	for _, change := range [][2]string{{"Drop it", "Drop all"}, {`"recommended":"keep"`, `"recommended":"drop"`}, {"Two choices.", "Three choices."}} {
+		if result, err := reconcile(strings.Replace(request, change[0], change[1], 1)); !errors.Is(err, mcp.ErrInvalidMutationReconciliation) || ledger.Published {
+			t.Errorf("Reconcile() with %s instead of %s = %+v, %v, want it invalid", change[1], change[0], result, err)
+		}
+	}
+	if result, err := reconcile(request); err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || api.Posts != 1 {
+		t.Errorf("Reconcile() = %+v, %v after %d posts, want the one posted round found", result, err, api.Posts)
+	}
+}
+
 type alternateClarificationPublisher struct {
 	source collaboration.Source
 	posts  int
@@ -238,7 +284,7 @@ type rejectingRequestLedger struct {
 	err error
 }
 
-func (f *rejectingRequestLedger) RequestClarification(context.Context, string, []collaboration.Question, func(collaboration.Round) error) (collaboration.Round, error) {
+func (f *rejectingRequestLedger) RequestClarification(context.Context, string, string, []collaboration.Question, func(collaboration.Round) error) (collaboration.Round, error) {
 	return collaboration.Round{}, f.err
 }
 

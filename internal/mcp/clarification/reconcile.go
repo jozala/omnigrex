@@ -3,7 +3,7 @@ package clarification
 import (
 	"context"
 	"encoding/json"
-	"reflect"
+	"slices"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -119,7 +119,7 @@ func (tool requestTool) ReconcileMutation(ctx context.Context, invocation mcp.In
 	if err != nil {
 		return unresolved(), nil
 	}
-	if round.ParticipantID != participant || round.TurnID != turn || !reflect.DeepEqual(round.Questions, args.Questions) || round.Introduction != args.Introduction {
+	if round.ParticipantID != participant || round.TurnID != turn || !slices.EqualFunc(round.Questions, args.Questions, collaboration.Question.Equal) || round.Introduction != args.Introduction {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	var request struct {

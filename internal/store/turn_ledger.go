@@ -268,8 +268,8 @@ func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, owne
 	return portError(ports.ledger.store.ConfirmClarificationPublication(ctx, ownerID, roundID, source))
 }
 
-func (ports turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	round, err := ports.ledger.store.RequestClarification(ctx, ports.ledger.lease, operationID, questions, preflight)
+func (ports turnPorts) RequestClarification(ctx context.Context, operationID, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	round, err := ports.ledger.store.RequestClarification(ctx, ports.ledger.lease, operationID, introduction, questions, preflight)
 	return round, portError(err)
 }
 

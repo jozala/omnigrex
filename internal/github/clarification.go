@@ -36,6 +36,18 @@ func clarificationBody(round collaboration.Round) string {
 	}
 	for i, question := range round.Questions {
 		fmt.Fprintf(&body, "%d. %s\n\n", i+1, question.Body)
+		for _, option := range question.Options {
+			// Three spaces start a list below every question, whatever its
+			// number and body. The label is plain text, so it is escaped.
+			fmt.Fprintf(&body, "   - %s", EscapeSignatureDisplayName(strings.TrimSpace(option.Label)))
+			if option.ID == question.Recommended {
+				body.WriteString(" **(recommended)**")
+			}
+			body.WriteString("\n")
+		}
+		if len(question.Options) != 0 {
+			body.WriteString("\n")
+		}
 	}
 	fmt.Fprintf(&body, "Reply with `/omnigrex answer %s`, followed by your answer. You can agree with the recommendations, answer just part, or tell me what you would change.\n", round.Reference)
 
