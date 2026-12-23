@@ -57,6 +57,7 @@ type Repositories struct {
 	Collaboration    Collaboration
 	StartedWorkItems StartedWorkItems
 	Conversation     Conversation
+	Mirroring        Mirroring
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -126,6 +127,7 @@ type WorkItem struct {
 	Repository     CodeRepository
 	Issue          LinkedIssue
 	Texts          []TextRevision
+	Mirror         Mirror
 	Workflow       string
 	Revision       int64
 	Closed         bool
@@ -769,7 +771,9 @@ type WorkItems interface {
 	WithChangeProposal(ctx context.Context, repository int64, members json.RawMessage) (string, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
-	// that breaks an invariant of the aggregate is ErrInvalid.
+	// that breaks an invariant of the aggregate is ErrInvalid. Linking an
+	// Issue that belongs to another Work Item, or to a Started Work Item, is
+	// ErrExists.
 	Save(ctx context.Context, item WorkItem) (WorkItem, error)
 	// SaveFenced is Save while fence, a live Turn execution's authority,
 	// still holds, so an execution that lost its authority records nothing.
@@ -1175,8 +1179,9 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 }
 
 // validateIdentity checks what a Work Item is, which never changes once it
-// is stored: its number, repository, Linked Issue, and the revisions of its
-// texts, to which an edit only appends (UI-Q5).
+// is stored: its number, repository, the Linked Issue once it has one
+// (UI-Q15), and the revisions of its texts, to which an edit only appends
+// (UI-Q5); and what is known of its mirror.
 func validateIdentity(stored *WorkItem, next WorkItem) error {
 	if next.Repository.ID <= 0 || next.Repository.Owner == "" || next.Repository.Name == "" {
 		return invalid("a Work Item belongs to one repository, with its ID, owner, and name")
@@ -1192,13 +1197,19 @@ func validateIdentity(stored *WorkItem, next WorkItem) error {
 			return invalid("a revision of a title and description has a title, an author with a known kind and a name, and a time")
 		}
 	}
+	if next.Mirror.Texts < 0 || next.Mirror.Texts > len(next.Texts) || next.Mirror.Changes < 0 {
+		return invalid("the Linked Issue holds a recorded revision of the title and description, or none")
+	}
 	if stored == nil {
 		if next.Number != 0 {
 			return invalid("the repository numbers a new Work Item")
 		}
 		return nil
 	}
-	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || next.Issue != stored.Issue ||
+	if next.Mirror.Changes < stored.Mirror.Changes || !stored.Mirror.Asked.IsZero() && !next.Mirror.Asked.Equal(stored.Mirror.Asked) {
+		return invalid("the changes to mirror only grow, and the time a new Issue was asked for never changes")
+	}
+	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || stored.Issue != (LinkedIssue{}) && next.Issue != stored.Issue ||
 		len(next.Texts) < len(stored.Texts) || !slices.EqualFunc(next.Texts[:len(stored.Texts)], stored.Texts, sameText) {
 		return invalid("the number, repository, Linked Issue, and recorded texts of a Work Item never change")
 	}

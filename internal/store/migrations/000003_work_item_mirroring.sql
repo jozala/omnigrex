@@ -1,0 +1,41 @@
+-- What the Linked Issue of a Work Item holds of its title, description, and state, as far as Omnigrex knows (UI-Q5):
+-- the number of the revision, 0 for none, whether it is closed, and when the Code Host last changed it. mirror_changes
+-- counts the changes made in Omnigrex that it has to take over, and mirror_asked_at is when somebody asked for a new one.
+ALTER TABLE public.coordinator_work_items
+    ADD COLUMN mirror_changes bigint DEFAULT 0 NOT NULL,
+    ADD COLUMN mirrored_revision integer DEFAULT 0 NOT NULL,
+    ADD COLUMN mirrored_closed boolean DEFAULT false NOT NULL,
+    ADD COLUMN mirrored_at timestamp with time zone,
+    ADD COLUMN mirror_asked_at timestamp with time zone;
+
+-- The two lanes in which a Work Item is mirrored to its Linked Issue (UI-Q41): its conversation up to the entry at
+-- position handled, and its title, description, and state up to the change number handled. failure is why the last thing
+-- that was not mirrored was given up, until mirroring works again. The lanes start when a Work Item is first linked.
+CREATE TABLE public.coordinator_mirroring (
+    work_item_id text NOT NULL,
+    lane text NOT NULL,
+    handled bigint NOT NULL,
+    tries integer DEFAULT 0 NOT NULL,
+    not_before timestamp with time zone,
+    claimed_until timestamp with time zone,
+    failure text DEFAULT ''::text NOT NULL,
+    failed_at timestamp with time zone,
+    CONSTRAINT coordinator_mirroring_pkey PRIMARY KEY (work_item_id, lane),
+    CONSTRAINT coordinator_mirroring_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
+    CONSTRAINT coordinator_mirroring_lane_check CHECK ((lane = ANY (ARRAY['CONVERSATION'::text, 'ISSUE'::text]))),
+    CONSTRAINT coordinator_mirroring_counts_check CHECK (((handled >= 0) AND (tries >= 0)))
+);
+
+-- A Work Item that is linked already is in step with its Issue: mirroring starts with what comes next (UI-Q42).
+UPDATE public.coordinator_work_items AS item SET
+    mirrored_revision = (SELECT count(*) FROM public.work_item_revisions AS revision WHERE revision.work_item_id = item.id),
+    mirrored_closed = item.closed,
+    mirrored_at = (SELECT max(revision.source_updated_at) FROM public.work_item_revisions AS revision WHERE revision.work_item_id = item.id)
+WHERE EXISTS (SELECT 1 FROM public.work_item_linked_issues AS linked WHERE linked.work_item_id = item.id);
+
+INSERT INTO public.coordinator_mirroring (work_item_id, lane, handled)
+SELECT item.id, 'CONVERSATION', COALESCE((SELECT max(entry."position") FROM public.work_item_conversation AS entry WHERE entry.work_item_id = item.id), 0)
+FROM public.coordinator_work_items AS item JOIN public.work_item_linked_issues AS linked ON linked.work_item_id = item.id
+UNION ALL
+SELECT item.id, 'ISSUE', 0
+FROM public.coordinator_work_items AS item JOIN public.work_item_linked_issues AS linked ON linked.work_item_id = item.id;
