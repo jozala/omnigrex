@@ -160,10 +160,10 @@ func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item reposito
 }
 
 // entryKey is the key under which entry is posted once. It is made of what
-// identifies the entry itself and not of its position, which a database that
-// was restored from a backup gives to another entry.
+// identifies the entry itself, its kind and operation, and not of its position,
+// which a database that was restored from a backup gives to another entry.
 func entryKey(entry repository.Entry) string {
-	identity := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%d", entry.Kind, entry.Operation, entry.At.UnixMicro()))
+	identity := sha256.Sum256(fmt.Appendf(nil, "%s\n%s", entry.Kind, entry.Operation))
 	return "entry-" + hex.EncodeToString(identity[:16])
 }
 

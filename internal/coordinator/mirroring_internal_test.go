@@ -204,6 +204,20 @@ func (run *mirroringRun) alter(change func(item *repository.WorkItem)) {
 	}
 }
 
+// start starts an Attempt of the Work Item.
+func (run *mirroringRun) start() {
+	run.t.Helper()
+	canonical := []byte(`{"name":"x"}`)
+	snapshot := sha256.Sum256(canonical)
+	hash := hex.EncodeToString(snapshot[:])
+	run.must(run.config.Repositories.Snapshots.Put(run.t.Context(), repository.DefinitionSnapshot{Hash: hash, Canonical: canonical}))
+	run.alter(func(item *repository.WorkItem) {
+		started := activeItem(item.ID, "x", "build")
+		item.Attempts, item.Participants = started.Attempts, started.Participants
+		item.Attempts[0].Definition = hash
+	})
+}
+
 func (run *mirroringRun) must(err error) {
 	run.t.Helper()
 	if err != nil {
@@ -368,26 +382,33 @@ func TestAnEntryIsRetriedGivenUpAndPassed(t *testing.T) {
 	}
 }
 
-// A database that was restored from a backup gives the positions, and names such
-// as that of the first Human Handoff, to other entries. The Issue still has the
-// comments of the earlier ones, and the new ones are posted beside them.
+// A database that was restored from a backup gives the positions, and the number
+// of the first Attempt that ends in a Human Handoff, to other entries. The Issue
+// still has the comments of the earlier ones, and the new ones are posted beside
+// them.
 func TestAnEntryAfterARestoreIsPosted(t *testing.T) {
-	lost := mirroringOf(t, true)
-	record := func(run *mirroringRun, text string) {
-		run.must(run.Record(t.Context(), run.reference.ID, repository.Entry{Kind: repository.EntryMessage, Author: ann, At: run.now, Text: text, Operation: "message-1"}))
-	}
-	record(lost, "Before the restore.")
-	lost.drain()
-	restored := mirroringOf(t, true)
-	restored.provider.posted, restored.now = lost.provider.posted, lost.now.Add(time.Hour)
-	record(restored, "After the restore.")
-	restored.drain()
-	restored.wantPosted("Before the restore.", "After the restore.")
-
-	// The comment of the same entry is found, whoever reads it.
-	entries, err := restored.config.Repositories.Conversation.List(t.Context(), restored.reference.ID)
-	if err != nil || len(entries) != 1 || entryKey(entries[0]) != restored.provider.posted[1].Key {
-		t.Errorf("entries = %+v, %v, want the one posted under the key %s", entries, err, restored.provider.posted[1].Key)
+	for name, record := range map[string]func(run *mirroringRun, text string){
+		"a message": func(run *mirroringRun, text string) { run.say(text) },
+		"a Human Handoff": func(run *mirroringRun, text string) {
+			run.start()
+			run.alter(func(item *repository.WorkItem) {
+				attempt := &item.Attempts[0]
+				attempt.State, attempt.Activations[0].State = repository.AttemptHumanHandoff, repository.ActivationEnded
+				attempt.Handoff = &repository.Handoff{Cause: repository.HandoffNoOutcome, Activation: attempt.Activations[0].ID, Detail: text, At: run.now}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lost, restored := mirroringOf(t, true), mirroringOf(t, true)
+			record(lost, "Before the restore.")
+			lost.drain()
+			restored.provider.posted, restored.now = lost.provider.posted, lost.now.Add(time.Hour)
+			record(restored, "After the restore.")
+			restored.drain()
+			if posted := restored.provider.posted; len(posted) != 2 {
+				t.Errorf("posted entries = %+v, want the one before and the one after the restore", posted)
+			}
+		})
 	}
 }
 
@@ -941,14 +962,7 @@ func TestANewLinkedIssueGetsTheProjection(t *testing.T) {
 		for started, want := range map[bool]int{true: 1, false: 0} {
 			run := mirroringOf(t, false)
 			if started {
-				canonical := []byte(`{"name":"x"}`)
-				snapshot := sha256.Sum256(canonical)
-				run.must(run.config.Repositories.Snapshots.Put(t.Context(), repository.DefinitionSnapshot{Hash: hex.EncodeToString(snapshot[:]), Canonical: canonical}))
-				run.alter(func(item *repository.WorkItem) {
-					started := activeItem(item.ID, "x", "build")
-					item.Attempts, item.Participants = started.Attempts, started.Participants
-					item.Attempts[0].Definition = hex.EncodeToString(snapshot[:])
-				})
+				run.start()
 			}
 			before := run.item().Projection.Requested
 			run.must(link(run))

@@ -29,7 +29,7 @@ The title and the description are each on their own, by one rule for what a webh
 The text that loses stays as a revision before the one that won, also when Omnigrex's write replaced it unseen, so no text that Omnigrex learned of is gone from it.
 An older edit on GitHub that a newer one there replaced before Omnigrex heard of it leaves no revision, as [decision 0107](0107-store-the-work-item-conversation.md) accepted.
 What Omnigrex adds to an Issue's body follows the description in a block between two hidden markers.
-The comment of an entry is found again by the entry's kind, operation, and time, and not by its position, which a restored database gives to another entry.
+The comment of an entry is found again by the entry's kind and operation, and not by its position, which a restored database gives to another entry.
 Closing a Work Item asks GitHub nothing: the Change Proposal that an action needs and the Work Item has not recorded is looked for when it is the action's turn.
 Recording an entry is what posts a message or a question round: the agent's call succeeds then, the comment follows, and a waiting label may show before the comment with the questions.
 A temporary failure is tried eight times, one minute to about an hour apart, and holds back the later entries of its Work Item; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.

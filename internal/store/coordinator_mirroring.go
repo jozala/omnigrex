@@ -68,8 +68,8 @@ func (mirroring coordinatorMirroring) Save(ctx context.Context, stored, next rep
 	saved, err := mirroring.store.pool.Exec(ctx, `
 UPDATE coordinator_mirroring SET handled = $6, tries = $7, not_before = $8, claimed_until = $9, failure = $10, failed_at = $11
 WHERE work_item_id = $1 AND lane = $2 AND handled = $3 AND tries = $4 AND claimed_until IS NOT DISTINCT FROM $5`,
-		stored.WorkItem, string(stored.Lane), stored.Handled, stored.Tries, optionalTime(stored.ClaimedUntil.Truncate(time.Microsecond)),
-		next.Handled, next.Tries, optionalTime(next.NotBefore), optionalTime(next.ClaimedUntil.Truncate(time.Microsecond)), next.Failure, optionalTime(next.FailedAt))
+		stored.WorkItem, string(stored.Lane), stored.Handled, stored.Tries, optionalTime(stored.ClaimedUntil),
+		next.Handled, next.Tries, optionalTime(next.NotBefore), optionalTime(next.ClaimedUntil), next.Failure, optionalTime(next.FailedAt))
 	if err != nil {
 		return fmt.Errorf("store the mirroring lane %s of Work Item %s: %w", stored.Lane, stored.WorkItem, err)
 	}

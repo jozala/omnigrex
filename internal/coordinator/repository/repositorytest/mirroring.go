@@ -155,6 +155,12 @@ func RunMirroring(t *testing.T, open Open) {
 			record(t, repositories, "work-item-2", omnigrexEntry(operation))
 		}
 		record(t, repositories, "work-item-1", omnigrexEntry("only"))
+		asked := newWorkItem("work-item-3", "x")
+		asked.Issue, asked.Mirror = repository.LinkedIssue{}, repository.Mirror{Asked: now}
+		if _, err := repositories.WorkItems.Create(t.Context(), asked); err != nil {
+			t.Fatal(err)
+		}
+		record(t, repositories, "work-item-3", omnigrexEntry("before its Issue"))
 		stored := lane(t, repositories, "work-item-1", repository.MirrorConversation)
 		handled := stored
 		handled.Handled, handled.Failure, handled.FailedAt = 1, "GitHub is away", now
