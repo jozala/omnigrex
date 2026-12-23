@@ -659,7 +659,7 @@ const refreshWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Refresh your view of the repository.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -670,7 +670,7 @@ const refreshWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   follow_up:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: context.refreshed
     outcomes:

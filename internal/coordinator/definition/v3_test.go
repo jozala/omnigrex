@@ -86,7 +86,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -98,7 +98,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
@@ -115,7 +115,7 @@ stages:
   review_fix:
     profile: developer
     instructions: Address the requested changes on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 2
     on_limit_exhausted:
       - github_label_add: work:review-limit
@@ -157,8 +157,8 @@ func TestParseReadsTheReviewLoop(t *testing.T) {
 	if got := development.MaxActivationsPerAttempt(); got != 1 {
 		t.Errorf("development budget = %d, want the default 1", got)
 	}
-	if fix.Profile() != "developer" || !equalNames(fix.Inputs(), []string{"issue", "change_proposal", "event"}) {
-		t.Errorf("review_fix = profile %q inputs %q, want the developer with issue, change_proposal, and event", fix.Profile(), fix.Inputs())
+	if fix.Profile() != "developer" || !equalNames(fix.Inputs(), []string{"work_item", "change_proposal", "event"}) {
+		t.Errorf("review_fix = profile %q inputs %q, want the developer with work_item, change_proposal, and event", fix.Profile(), fix.Inputs())
 	}
 	wantOutcomes := []definition.Outcome{
 		{Name: "approved", Kind: "review_approved", EndsAttempt: true},

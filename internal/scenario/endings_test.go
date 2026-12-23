@@ -91,7 +91,7 @@ func TestHungAgentEndsItsTurnAtTheDeadlineWithoutRecovery(t *testing.T) {
 	if got := turnEndings(t, run, issue); !slices.Equal(got, []string{"probe:turn-deadline"}) {
 		t.Fatalf("Turn endings = %v, want the published deadline result without advancing the clock", got)
 	}
-	want := []scriptedagent.Call{{Profile: probeProfile, Tool: mcp.ToolCommentOnIssue, Status: scriptedagent.Succeeded}}
+	want := []scriptedagent.Call{{Profile: probeProfile, Tool: mcp.ToolPostMessage, Status: scriptedagent.Succeeded}}
 	if got := run.AgentCalls(); !slices.Equal(got, want) {
 		t.Fatalf("agent calls = %+v, want %+v", got, want)
 	}

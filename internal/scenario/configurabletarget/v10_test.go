@@ -87,10 +87,10 @@ func v10Stage(name, inputs, triggers string) string {
 // on the Change Proposal, reactivating, and on the Issue, not reactivating,
 // and to the command decide on the Change Proposal for a maintainer.
 var v10Triggers = v9Chain(
-	v10Stage("pr_fix", "[issue]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
-		v10Stage("issue_fix", "[issue]", "      - github_label: work:fix\n") +
+	v10Stage("pr_fix", "[work_item]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
+		v10Stage("issue_fix", "[work_item]", "      - github_label: work:fix\n") +
 		v10Stage("pr_notes", "[comment]", "      - github_command: notes\n        on: change_proposal\n        reactivates: true\n") +
-		v10Stage("issue_notes", "[issue]", "      - github_command: notes\n") +
+		v10Stage("issue_notes", "[work_item]", "      - github_command: notes\n") +
 		v10Stage("decide", "[comment]", "      - github_command: decide\n        on: change_proposal\n        actor: maintain\n        reactivates: true\n"))
 
 // v10Resumable publishes the Change Proposal, which records its
@@ -101,7 +101,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -112,7 +112,7 @@ stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -754,7 +754,7 @@ const v10Actions = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -961,7 +961,7 @@ func TestASkippedChangeProposalActionIsLogged(t *testing.T) {
 // v10ProposalInputs subscribes Stages that require the change_proposal
 // input to the label work:fix and the command notes on the Change Proposal.
 var v10ProposalInputs = v9Chain(
-	v10Stage("pr_fix", "[issue, change_proposal]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
+	v10Stage("pr_fix", "[work_item, change_proposal]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
 		v10Stage("pr_notes", "[comment, change_proposal]", "      - github_command: notes\n        on: change_proposal\n        reactivates: true\n"))
 
 // Orchestrator decision of 2026-12-12 on the V10 test author's question 2:

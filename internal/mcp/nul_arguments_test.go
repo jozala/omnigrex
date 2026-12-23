@@ -31,7 +31,7 @@ func TestTheGatewayRecordsAndExecutesToolArgumentsWithoutNUL(t *testing.T) {
 		t.Fatal(err)
 	}
 	mcptest.Initialize(t, gateway, registration)
-	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"nul-comment","body":"Ready\u0000 for\u0000 review."}}}`
+	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"nul-comment","body":"Ready\u0000 for\u0000 review."}}}`
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, call))
 	if strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), `"error"`) {

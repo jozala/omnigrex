@@ -60,7 +60,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -71,7 +71,7 @@ stages:
   quick_review:
     profile: quick-reviewer
     instructions: Skim the Change Proposal for obvious defects.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -84,7 +84,7 @@ stages:
   thorough_review:
     profile: thorough-reviewer
     instructions: Review the Change Proposal in depth.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: quick.approved
     outcomes:

@@ -32,6 +32,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	"github.com/jozala/omnigrex/internal/role"
@@ -66,8 +67,8 @@ const (
 	// cancelled (Q12).
 	TriggerResume = "resume"
 	// TriggerLifecycle reports that the Work Item's subject was closed or
-	// reopened; the core reads its current state, since the state is
-	// level-based (Q12).
+	// reopened, as its Value says with that word; the core reads its current
+	// state, since the state is level-based (Q12).
 	TriggerLifecycle = "lifecycle"
 	// TriggerPresentation reports that someone other than the provider
 	// changed what presents the Work Item's states, such as removed an
@@ -128,6 +129,41 @@ type Trigger struct {
 	// never interprets it. It carries only what the occurrence itself
 	// carries, so it costs no read.
 	Input json.RawMessage
+	// Actor is the human who caused the occurrence, for the conversation of
+	// the Work Item (UI-Q7), or the zero Person for any other cause, and
+	// Comment the comment that gave a command, or 0.
+	Actor   repository.Person
+	Comment int64
+}
+
+// Comment is a comment that was written, edited, or deleted (UI-Q6), as the
+// entry that ingests it: on the subject of WorkItem, or on the Change
+// Proposal of ChangeProposal, whose WorkItem has the ID that the Change
+// Proposal claims, if any.
+type Comment struct {
+	WorkItem       WorkItemReference
+	ChangeProposal json.RawMessage
+	// Associated holds the members that a Work Item's association with the
+	// Change Proposal has (repository.WorkItems.WithChangeProposal).
+	Associated json.RawMessage
+	Entry      repository.Entry
+	// Origin is the ID of the Work Item that Omnigrex posted the comment
+	// for, or "" for a comment that Omnigrex did not post for one. Whatever
+	// posts such a comment records what it says, so it is never ingested.
+	Origin string
+}
+
+// Published is what an action published in Omnigrex's own words, for the
+// conversation and the texts of the Work Item.
+type Published struct {
+	// Message is what a comment says, without the texts of other records
+	// that it includes, or "" without a comment. ChangeProposal is the number
+	// of the Change Proposal it is on, or 0 for the subject.
+	Message        string
+	ChangeProposal int64
+	// Texts are the subject's title and description as the action wrote
+	// them, or nil when it wrote none or someone else changed them since.
+	Texts *repository.TextRevision
 }
 
 // Permission resolves an actor's permission level in today's
@@ -408,6 +444,8 @@ type Reads interface {
 	// it is, its title and description as the first revision of the Work
 	// Item's, by whoever opened the subject and when (UI-Q5, Q18).
 	Texts(ctx context.Context) (open bool, texts repository.TextRevision, err error)
+	// Comments reads the comments of the subject, oldest first (UI-Q16).
+	Comments(ctx context.Context) ([]Comment, error)
 	// ChangeProposal reads the Change Proposal of the provider's
 	// reference now, such as the Work Item's association (Q20).
 	ChangeProposal(ctx context.Context, reference json.RawMessage) (ChangeProposal, error)
@@ -577,6 +615,9 @@ type Evaluation struct {
 	// activation; 0 otherwise. The revision of a Stage that publishes the
 	// Work Item's own plan becomes its current plan (M7-Q68).
 	Published int
+	// Message is the text of the comment that the evaluation or an earlier
+	// one posted once under MessageKey, or "" for none.
+	Message, MessageKey string
 }
 
 // Handoff is an evaluation that hands the Attempt off, with its cause and
@@ -592,8 +633,9 @@ type Provider interface {
 	// validates Definitions for it (Q29, Q33).
 	DefinitionProvider() definition.Provider
 	// Act runs one action request idempotently under its key (Q14). A
-	// failure that no retry can cure is ErrPermanent.
-	Act(ctx context.Context, request ActionRequest) error
+	// failure that no retry can cure is ErrPermanent. It returns what the
+	// action published, also when an earlier try published it.
+	Act(ctx context.Context, request ActionRequest) (Published, error)
 	// FitOutput checks, when a Turn declares an outcome with a Stage
 	// output, that the action requests that would run for the declaration,
 	// each with the output in its context, publish the output whole
@@ -607,8 +649,8 @@ type Provider interface {
 	// provider reads only when it publishes is sized at its largest.
 	FitOutput(requests []ActionRequest) error
 	// Refuse reports a refused trigger on the Work Item's subject, once
-	// under its key.
-	Refuse(ctx context.Context, refusal Refusal) error
+	// under its key, and returns the text of the report.
+	Refuse(ctx context.Context, refusal Refusal) (string, error)
 	// Present presents a Work Item's current states.
 	Present(ctx context.Context, presentation Presentation) error
 	// Reads opens the reads of a Work Item's subject, while the core
@@ -699,15 +741,16 @@ type Provider interface {
 	// Work Item whose call ended before it recorded the subject.
 	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (issue repository.LinkedIssue, found bool, err error)
 	// LinkStartedWorkItem links the subject of a recorded Started Work Item
-	// from the Source Work Item's subject once. A failure that no retry
-	// cures, such as a Source Work Item's subject that is gone or that
-	// refuses comments, is ErrPermanent.
-	LinkStartedWorkItem(ctx context.Context, link StartedLink) error
+	// from the Source Work Item's subject once, and returns the text of the
+	// link. A failure that no retry cures, such as a Source Work Item's
+	// subject that is gone or that refuses comments, is ErrPermanent.
+	LinkStartedWorkItem(ctx context.Context, link StartedLink) (string, error)
 	// ReportOpenStarted comments on the subject of a Source Work Item that
 	// was closed, once under the report's key, with its Started Work Items
-	// that stay open (M7-Q72). A failure that no retry cures, such as a
-	// subject that refuses comments, is ErrPermanent.
-	ReportOpenStarted(ctx context.Context, report OpenStartedReport) error
+	// that stay open (M7-Q72), and returns the text of the comment. A
+	// failure that no retry cures, such as a subject that refuses comments,
+	// is ErrPermanent.
+	ReportOpenStarted(ctx context.Context, report OpenStartedReport) (string, error)
 	// NestStartedWorkItem shows the subject of a recorded Started Work
 	// Item under the Source Work Item's subject, as a GitHub sub-issue of
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
@@ -780,10 +823,7 @@ type ChangeProposalLoss struct {
 // Sources are the input sources of the Turn's Stage, whose entries the
 // provider renders (TurnContent.Inputs), and TriggerInput is the
 // provider's record of what the activation's trigger supplied to them
-// (Trigger.Input), or nil. HandoffAt is when the Work Item moved to the
-// Human Handoff that the activation resumes from, for the first Turn of an
-// activation that the resume trigger restarted, whose prompt reports what
-// Users wrote since (LL5); it is zero for any other Turn.
+// (Trigger.Input), or nil.
 type TurnWork struct {
 	WorkItem       WorkItemReference
 	ChangeProposal json.RawMessage
@@ -792,36 +832,24 @@ type TurnWork struct {
 	Closed         []int64
 	Sources        []string
 	TriggerInput   json.RawMessage
-	HandoffAt      time.Time
 }
 
 // TurnContent is the provider's content of one Turn's prompt (plan section
 // 3.14, input sources), in its own words; the core renders the rest of the
-// prompt around it: the Stage, the event and literal inputs and the
-// inputs' prefixes, the Human Handoff record, the delivered human input,
-// and the outcomes. Every human or agent text the provider inlines is
-// bounded, attributed to its author, and quoted as reported text, so none
-// of it becomes a line of the prompt or is read as a command (Q16, Q18); a
-// text cut at its bound says so on a line that names the MCP tool that
-// reads the rest (Q17).
+// prompt around it: the Stage, the Work Item with its conversation, the
+// event and literal inputs and the inputs' prefixes, the Human Handoff
+// record, the delivered human input, and the outcomes. Every human or agent
+// text the provider inlines is bounded, attributed to its author, and quoted
+// as reported text, so none of it becomes a line of the prompt or is read as
+// a command (Q16, Q18); a text cut at its bound says so on a line that names
+// the MCP tool that reads the rest (Q17).
 type TurnContent struct {
-	// Subject names the Work Item's subject, such as an Issue in its
-	// repository.
-	Subject string
 	// Inputs are the list entries of the input sources the provider
-	// renders, by input name, such as issue and change_proposal, each in
+	// renders, by input name, such as change_proposal, each in
 	// lines that end in a newline. A source whose activation's trigger did
 	// not supply it, such as an optional command text of a Stage that a
 	// label activated, has no entry.
 	Inputs map[string]string
-	// Resume is the line, ending in a newline, that tells a resumed Turn
-	// whose Agent Session is new where to pick up the interrupted work.
-	Resume string
-	// ResumeContext is what Users wrote on the subject and on the Change
-	// Proposal the Turn works on since the Human Handoff that the Turn's
-	// activation resumes from (TurnWork.HandoffAt, LL5), in lines that end
-	// in a newline, or "" for a Turn that resumes none.
-	ResumeContext string
 	// ChangeProposal names the Change Proposal the Turn works on at its
 	// head, or is "" for none.
 	ChangeProposal string
@@ -867,6 +895,8 @@ type TurnPorts interface {
 	createworkitem.Ports
 	createworkitem.RecordPorts
 	getplan.Ports
+	workitem.Ports
+	ConversationPorts
 	listworkitems.Ports
 	clarification.RequestPorts
 	clarification.TurnAdmissionPorts
@@ -877,6 +907,15 @@ type TurnPorts interface {
 	// AdmitReview fences a native review of the Turn by the core's rule
 	// (decision 0076).
 	AdmitReview(ctx context.Context) error
+}
+
+// ConversationPorts record what the Turn's agent said, once its comment was
+// posted, in the Work Item's conversation.
+type ConversationPorts interface {
+	// RecordMessage records the message that the comment of operation
+	// carries, once: on the Change Proposal of the number changeProposal, or
+	// on the Work Item's subject for 0.
+	RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error
 }
 
 // TurnRecovery is what the mutation recovery of a recovered Turn is built
@@ -904,6 +943,7 @@ type TurnRecovery struct {
 // collaboration ledger.
 type RecoveryPorts interface {
 	mcp.TurnPorts
+	ConversationPorts
 	completestage.Ports
 	createworkitem.RecordPorts
 	clarification.RecoveryPorts
@@ -915,6 +955,16 @@ type Core interface {
 	// wraps ErrInvalidTrigger; any other error is retried with the
 	// delivery.
 	Receive(ctx context.Context, trigger Trigger) error
+	// Ingest records a comment in the conversation of its Work Item and
+	// returns the entry as stored, or false for a comment that concerns no
+	// Work Item or that Omnigrex posted for it (Comment.Origin).
+	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
+	// Record records an entry in the conversation of a Work Item
+	// (repository.Conversation), now when it has no time.
+	Record(ctx context.Context, workItem string, entry repository.Entry) error
+	// EditTexts records an edit of the title and description of a Work
+	// Item's subject (UI-Q5), if the subject has a Work Item.
+	EditTexts(ctx context.Context, workItem WorkItemReference, texts repository.TextRevision) error
 	// Concerns is the cheap Work Item gate: whether a human trigger
 	// concerns one of the core's Work Items, which the core decides from
 	// its own records alone. A provider reads nothing more for a trigger

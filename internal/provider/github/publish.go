@@ -150,17 +150,29 @@ func (provider *Integration) evaluatePublish(ctx context.Context, request integr
 		}
 		evaluation.state = written
 	}
+	link := ""
 	if !evaluation.state.Linked {
-		if decided := provider.linkSidePullRequest(ctx, evaluation, credential); decided != nil {
+		posted, decided := provider.linkSidePullRequest(ctx, evaluation, credential)
+		if decided != nil {
 			return *decided
 		}
-		evaluation.state.Linked = true
+		link, evaluation.state.Linked = posted, true
 	}
+	evaluated := provider.finishPublish(ctx, evaluation, credential)
+	if link != "" {
+		evaluated.Message, evaluated.MessageKey = link, sidePullRequestLinkOperation(evaluation.state.PullRequest)
+	}
+	return evaluated
+}
+
+// finishPublish evaluates the open Side Pull Request that holds the plan and
+// is linked from the Issue (evaluatePublish).
+func (provider *Integration) finishPublish(ctx context.Context, evaluation publishEvaluation, credential string) integration.Evaluation {
 	pullRequest, decided := provider.openAtHead(ctx, evaluation, credential)
 	if decided != nil {
 		return *decided
 	}
-	if Publish(stage).Merge == nil {
+	if Publish(evaluation.stage).Merge == nil {
 		return evaluation.decide(evaluation.publishedSummary(""))
 	}
 	return provider.mergeSidePullRequest(ctx, evaluation, credential, pullRequest)
@@ -247,20 +259,21 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 }
 
 // linkSidePullRequest posts the comment on the Work Item's Issue that links
-// the Side Pull Request of the state, once by its marker, or returns the
-// evaluation that postpones or ends the poll instead, which records the
-// state with the head the activation pushed, so the next poll posts it
-// again without writing anew.
-func (provider *Integration) linkSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) *integration.Evaluation {
+// the Side Pull Request of the state, once by its marker, and returns its
+// text, or the evaluation that postpones or ends the poll instead, which
+// records the state with the head the activation pushed, so the next poll
+// posts it again without writing anew.
+func (provider *Integration) linkSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) (string, *integration.Evaluation) {
 	subject, state := evaluation.subject, evaluation.state
 	issue := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
 	link := fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this Issue to `%s` from the Stage `%s`. It is not this Issue's Change Proposal.",
 		state.PullRequest, state.Path, evaluation.stage.Name())
-	if err := issue.comment(ctx, evaluation.request.WorkItem.ID, sidePullRequestLinkOperation(state.PullRequest), fixedText(link)); err != nil {
+	posted, err := issue.comment(ctx, evaluation.request.WorkItem.ID, sidePullRequestLinkOperation(state.PullRequest), fixedText(link))
+	if err != nil {
 		decided := evaluation.waitOrRefused("the posting of the comment that links the Side Pull Request", err)
-		return &decided
+		return "", &decided
 	}
-	return nil
+	return posted, nil
 }
 
 // planWrite is the write of a plan's text to path with message on branch

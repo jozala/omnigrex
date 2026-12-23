@@ -20,9 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -117,9 +119,11 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	if err := composed.restart(composed.configure); err != nil {
 		return nil, err
 	}
+	collaboration := configurabletarget.Collaboration(composed.repositories.Collaboration, ports.GitHub, ports.Credential)
+	collaboration.Conversation = composedWebhooks{composed}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 		Coordinator:   composedWebhooks{composed},
-		Collaboration: configurabletarget.Collaboration(composed.repositories.Collaboration, ports.GitHub, ports.Credential),
+		Collaboration: collaboration,
 		ClaimOwner:    "composed-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
@@ -211,6 +215,18 @@ func (webhooks composedWebhooks) ApplyPending(ctx context.Context) (bool, error)
 
 func (webhooks composedWebhooks) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, payload json.RawMessage) error {
 	return webhooks.composition.webhooks().Complete(ctx, claim, event, payload)
+}
+
+func (webhooks composedWebhooks) IngestComment(ctx context.Context, event webhook.CommentEvent) (bool, error) {
+	return webhooks.composition.webhooks().IngestComment(ctx, event)
+}
+
+func (webhooks composedWebhooks) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
+	return webhooks.composition.webhooks().IngestEdit(ctx, event)
+}
+
+func (webhooks composedWebhooks) RecordInput(ctx context.Context, workItem string, comment githubapi.IssueComment, command string, receipt collaboration.Receipt) error {
+	return webhooks.composition.webhooks().RecordInput(ctx, workItem, comment, command, receipt)
 }
 
 // composedInbox is the in-memory webhook inbox of the composed target. A

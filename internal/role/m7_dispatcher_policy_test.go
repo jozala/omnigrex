@@ -37,7 +37,7 @@ func TestDispatcherRolePolicyStartsWorkItemsWithoutRepositoryWrites(t *testing.T
 	if !found {
 		t.Fatal("the built-in Role Policy has no DISPATCHER")
 	}
-	want := append([]string{"get_issue", "list_issue_comments", "comment_on_issue", "complete_stage", "create_work_item", "get_plan", "list_work_items"}, clarificationTools...)
+	want := append([]string{"get_work_item", "list_conversation", "post_message", "complete_stage", "create_work_item", "get_plan", "list_work_items"}, clarificationTools...)
 	got := slices.Clone(policy.MCPTools)
 	slices.Sort(got)
 	slices.Sort(want)

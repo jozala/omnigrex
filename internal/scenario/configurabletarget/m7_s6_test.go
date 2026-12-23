@@ -85,7 +85,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the milestone and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
@@ -96,7 +96,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items of the plan that can start now.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 5
     triggers:
       - github_command: dispatch
@@ -115,7 +115,7 @@ stages:
   planning:
     profile: slice-planner
     instructions: Investigate the slice and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
@@ -126,7 +126,7 @@ stages:
   dispatch:
     profile: slice-dispatcher
     instructions: Start the tasks of the slice plan.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 5
     triggers:
       - github_command: dispatch
@@ -145,7 +145,7 @@ stages:
   dispatch:
     profile: task-dispatcher
     instructions: Start the leaves of the task.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -164,7 +164,7 @@ stages:
   implement:
     profile: developer
     instructions: Implement the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

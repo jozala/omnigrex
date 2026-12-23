@@ -23,7 +23,7 @@ const requiredDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + `st
   delivery:
     profile: developer
     instructions: Deliver the Issue and declare resolved once every part of it has merged.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

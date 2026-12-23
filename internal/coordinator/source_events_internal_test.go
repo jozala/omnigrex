@@ -29,7 +29,7 @@ func sourceDefinition(t *testing.T, budget string, routes bool) definition.Defin
 		triage = `  triage:
     profile: dispatcher
     instructions: Triage the exhausted milestone.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: dispatch.exhausted
     outcomes:
@@ -42,7 +42,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items that can start now.
-    inputs: [issue, {event: {optional: true}}]
+    inputs: [work_item, {event: {optional: true}}]
     max_activations_per_attempt: `+budget+`
     triggers:
       - omnigrex_event: workflow.started
@@ -73,7 +73,7 @@ stages:
   implement:
     profile: developer
     instructions: Implement the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -335,7 +335,7 @@ stages:
   build:
     profile: developer
     instructions: Build.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -346,7 +346,7 @@ stages:
   check:
     profile: reviewer
     instructions: Check.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: build.done
     outcomes:

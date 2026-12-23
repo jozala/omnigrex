@@ -19,7 +19,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, {change_proposal: {optional: true}}]
+    inputs: [work_item, {change_proposal: {optional: true}}]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: workflow.started

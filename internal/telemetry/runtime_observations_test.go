@@ -19,7 +19,7 @@ func TestLiveToolAndTemporaryFilesystemRecording(t *testing.T) {
 	for _, tool := range []agentevent.ToolObservation{
 		{Layer: "native", Name: "read", Duration: &duration},
 		{Layer: "native", Name: "read", Error: true},
-		{Layer: "mcp_client", Name: "get_issue", Duration: &duration},
+		{Layer: "mcp_client", Name: "get_work_item", Duration: &duration},
 		{Layer: "native", Name: "SENTINEL_SECRET", Duration: &duration},
 	} {
 		event := agentevent.AgentEvent{Kind: "activity", TurnID: "SENTINEL_SECRET", Metadata: agentevent.OperationalMetadata{ToolObservation: &tool, ToolCallID: "SENTINEL_SECRET"}}

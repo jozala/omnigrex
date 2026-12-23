@@ -34,7 +34,7 @@ const s8Commands = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -44,7 +44,7 @@ const s8Commands = "version: 1\n" + formerDefaultStates + `stages:
   notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: changelog
     outcomes:
@@ -54,7 +54,7 @@ const s8Commands = "version: 1\n" + formerDefaultStates + `stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: tidy
       - github_command: lint-fix
@@ -70,7 +70,7 @@ const s8Other = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -80,7 +80,7 @@ const s8Other = "version: 1\n" + formerDefaultStates + `stages:
   preview:
     profile: developer
     instructions: Deploy a preview of the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: deploy-preview
     outcomes:

@@ -20,7 +20,7 @@ var routedReviewLoop = strings.Replace(reviewLoop, "      - github_comment: The 
 	"      - github_comment: The review loop reached its limit.\n      - omnigrex_event: review.limited\n", 1) + `  rescue:
     profile: reviewer
     instructions: The review loop reached its limit; decide how the Work Item goes on.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: review.limited
     outcomes:
@@ -56,11 +56,11 @@ func TestParseRejectsInvalidExhaustionRoutes(t *testing.T) {
 			want: "at most one",
 		},
 		"a handling Stage that routes its own exhaustion": {
-			content: v3Replace(t, routedReviewLoop, "    inputs: [issue, event]\n",
-				"    inputs: [issue, event]\n    on_limit_exhausted:\n      - omnigrex_event: rescue.limited\n") + `  last_resort:
+			content: v3Replace(t, routedReviewLoop, "    inputs: [work_item, event]\n",
+				"    inputs: [work_item, event]\n    on_limit_exhausted:\n      - omnigrex_event: rescue.limited\n") + `  last_resort:
     profile: reviewer
     instructions: Decide.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: rescue.limited
     outcomes:
@@ -78,7 +78,7 @@ func TestParseRejectsInvalidExhaustionRoutes(t *testing.T) {
 			want: "Stage review_fix itself routes its exhausted budget",
 		},
 		"a handling Stage that needs a Change Proposal head": {
-			content: v3Replace(t, routedReviewLoop, "    inputs: [issue, event]\n", "    inputs: [issue, change_proposal, event]\n"),
+			content: v3Replace(t, routedReviewLoop, "    inputs: [work_item, event]\n", "    inputs: [work_item, change_proposal, event]\n"),
 			want:    "cannot provide the change_proposal input",
 		},
 	} {

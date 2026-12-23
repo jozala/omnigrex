@@ -18,7 +18,7 @@ const maxReportedReason = 2000
 // consumed, and a new Attempt that cannot start with what starts it once
 // the cause is gone: the label of the binding, the resume label, or the
 // trigger again.
-func (provider *Integration) Refuse(ctx context.Context, refusal integration.Refusal) error {
+func (provider *Integration) Refuse(ctx context.Context, refusal integration.Refusal) (string, error) {
 	label, _ := deliveredLabel(ctx, refusal.Delivery)
 	var body string
 	if refusal.Binding {
@@ -32,7 +32,7 @@ func (provider *Integration) Refuse(ctx context.Context, refusal integration.Ref
 	}
 	issue, err := provider.issue(ctx, refusal.Delivery, refusal.WorkItem, 0)
 	if err != nil {
-		return err
+		return "", err
 	}
 	return issue.comment(ctx, refusal.WorkItem.ID, refusal.Key, fixedText(body))
 }

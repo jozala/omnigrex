@@ -46,7 +46,7 @@ func TestDescriptionUpdateWritesOncePerAction(t *testing.T) {
 	ctx := context.Background()
 
 	first := descriptionUpdate(t, "plan-1", "## Plan\n\nThe first plan.")
-	if err := provider.Act(ctx, first); err != nil {
+	if _, err := provider.Act(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.updated) != 1 {
@@ -57,45 +57,17 @@ func TestDescriptionUpdateWritesOncePerAction(t *testing.T) {
 	issue.Body = "## Plan\n\nThe first plan, edited by alice.\n\n" + marker
 	fake.issues[3] = issue
 
-	if err := provider.Act(ctx, first); err != nil {
+	if _, err := provider.Act(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.updated) != 1 || fake.issues[3].Body != issue.Body {
 		t.Errorf("the retry wrote %q, want nothing and the human edit kept", fake.updated[1:])
 	}
 
-	if err := provider.Act(ctx, descriptionUpdate(t, "plan-2", "## Plan\n\nThe second plan.")); err != nil {
+	if _, err := provider.Act(ctx, descriptionUpdate(t, "plan-2", "## Plan\n\nThe second plan.")); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.updated) != 2 {
 		t.Errorf("updates = %q, want the second plan to replace the edited first", fake.updated)
-	}
-}
-
-// The issue input says that Omnigrex wrote the description only for the
-// marker of a description update of the Turn's own Work Item: a comment's
-// marker, another Work Item's, or a malformed one, which a human may paste
-// into a description, leaves it the opener's.
-func TestOmnigrexWroteOnlyThisWorkItemsDescription(t *testing.T) {
-	render := func(marker githubapi.Marker) string {
-		rendered, err := githubapi.RenderMarker(marker)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rendered
-	}
-	for name, tc := range map[string]struct {
-		body string
-		want bool
-	}{
-		"this Work Item's description":    {"## Plan\n\n" + render(descriptionMarker("item-1", "effect-1")), true},
-		"another Work Item's description": {"## Plan\n\n" + render(descriptionMarker("item-2", "effect-1")), false},
-		"a comment's marker":              {"Add a greeting.\n\n" + render(githubapi.Marker{WorkflowID: "item-1", OperationID: "effect-1"}), false},
-		"a malformed marker":              {"Add a greeting.\n\n<!-- omnigrex:v1 workflow=item-1 operation=description:x", false},
-		"no marker":                       {"Add a greeting.", false},
-	} {
-		if got := omnigrexWrote(tc.body, "item-1"); got != tc.want {
-			t.Errorf("%s: omnigrexWrote() = %t, want %t", name, got, tc.want)
-		}
 	}
 }

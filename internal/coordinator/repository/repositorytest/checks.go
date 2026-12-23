@@ -229,7 +229,7 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 			item.Attempts[0].Activations[1].TurnRequestID = "turn-request-2"
 		}},
 		{"ChecksWithATurnGrant", checksActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 		}},
 		{"ChecksWithoutAHead", checksActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Checks.Head = ""

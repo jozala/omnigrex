@@ -1,6 +1,6 @@
 // Command fixture serves the real generic MCP gateway with disposable
-// authority bound to the in-memory ledger. It advertises the platform GitHub
-// and clarification tool definitions, plus a stand-in for every other tool
+// authority bound to the in-memory ledger. It advertises the platform GitHub,
+// clarification, and Work Item tool definitions, plus a stand-in for every other tool
 // that a fixture Role's policy grants, but executes every tool as a recording
 // no-op, so it has no GitHub credentials or external mutations.
 package main
@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -85,7 +86,11 @@ func capabilities(provider *mcpgithub.Provider, policies []role.Policy) ([]mcp.C
 	if err != nil {
 		return nil, err
 	}
-	for _, capability := range provider.Capabilities() {
+	workItem, err := workitem.Capabilities(provider)
+	if err != nil {
+		return nil, err
+	}
+	for _, capability := range append(provider.Capabilities(), workItem...) {
 		platform[capability.Definition().Name] = capability
 	}
 	var composed []mcp.Capability

@@ -161,7 +161,7 @@ Do not copy an existing ADR into a second record.
 
 - [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083.
 
-- [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091.
+- [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091; amended by [0107](0107-store-the-work-item-conversation.md).
 
 - [0095: Show an idle Attempt through its own indicator](0095-show-an-idle-attempt-through-its-own-indicator.md) - Accepted, 2026-12-15; amends 0083 and 0089.
 

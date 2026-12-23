@@ -43,7 +43,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -61,7 +61,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -94,7 +94,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 1
     triggers:
       - omnigrex_event: workflow.started
@@ -107,7 +107,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

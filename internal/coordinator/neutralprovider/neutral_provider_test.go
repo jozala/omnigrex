@@ -119,6 +119,7 @@ type fakeProvider struct {
 	presented []integration.Presentation
 	refused   []integration.Refusal
 	channels  []integration.WorkItemReference
+	closed    bool
 }
 
 func (provider *fakeProvider) DefinitionProvider() definition.Provider {
@@ -128,18 +129,18 @@ func (provider *fakeProvider) DefinitionProvider() definition.Provider {
 	}
 }
 
-func (provider *fakeProvider) Act(_ context.Context, request integration.ActionRequest) error {
+func (provider *fakeProvider) Act(_ context.Context, request integration.ActionRequest) (integration.Published, error) {
 	provider.mutex.Lock()
 	defer provider.mutex.Unlock()
 	provider.acted = append(provider.acted, request)
-	return nil
+	return integration.Published{}, nil
 }
 
-func (provider *fakeProvider) Refuse(_ context.Context, refusal integration.Refusal) error {
+func (provider *fakeProvider) Refuse(_ context.Context, refusal integration.Refusal) (string, error) {
 	provider.mutex.Lock()
 	defer provider.mutex.Unlock()
 	provider.refused = append(provider.refused, refusal)
-	return nil
+	return "Refused.", nil
 }
 
 func (provider *fakeProvider) Present(_ context.Context, presentation integration.Presentation) error {
@@ -150,7 +151,7 @@ func (provider *fakeProvider) Present(_ context.Context, presentation integratio
 }
 
 func (provider *fakeProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
-	return fakeReads{}, nil
+	return fakeReads{closed: provider.closed}, nil
 }
 
 // CollaborationChannel names the subject's channel.
@@ -167,7 +168,10 @@ func (provider *fakeProvider) CollaborationChannel(_ context.Context, workItem i
 // fakeReads are the fake provider's reads of its subject: an open subject
 // whose repository holds the Workflow and the Developer's Agent Profile at
 // one commit, without a Change Proposal or a branch.
-type fakeReads struct{ integration.Reads }
+type fakeReads struct {
+	integration.Reads
+	closed bool
+}
 
 var files = map[string]string{
 	".omnigrex/workflows/x.yaml":  workflow,
@@ -180,6 +184,8 @@ func (fakeReads) Texts(context.Context) (bool, repository.TextRevision, error) {
 		Author: repository.Person{Kind: repository.PersonBot, Name: "tracker"},
 	}, nil
 }
+
+func (fakeReads) Comments(context.Context) ([]integration.Comment, error) { return nil, nil }
 
 func (fakeReads) DefaultBranchCommit(context.Context) (string, error) { return commit, nil }
 
@@ -204,7 +210,7 @@ func (fakeReads) FetchFile(_ context.Context, path, commitSHA string) ([]byte, e
 	return []byte(content), nil
 }
 
-func (fakeReads) Open(context.Context) (bool, error) { return true, nil }
+func (reads fakeReads) Open(context.Context) (bool, error) { return !reads.closed, nil }
 
 func (fakeReads) Branch(context.Context) (integration.Branch, error) {
 	return integration.Branch{}, nil

@@ -71,7 +71,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the controlled Issue and open one Change Proposal; ask the maintainer when a choice is unclear.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -84,7 +84,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the controlled Change Proposal; ask the maintainer when a choice is unclear, and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

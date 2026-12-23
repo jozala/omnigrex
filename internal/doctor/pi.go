@@ -24,7 +24,7 @@ type piProbeOptions struct {
 // checkPi initializes the production runner and authenticated MCP extension
 // without a model prompt, real credentials, or a retained-state attachment.
 func checkPi(ctx context.Context, runtime profile.Profile, options piProbeOptions, selections ...agent.ModelSelection) (err error) {
-	diagnostic, err := startDiagnosticMCP(options.MCPHost, map[string]any{"name": "get_issue", "description": "Disposable diagnostic tool", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}})
+	diagnostic, err := startDiagnosticMCP(options.MCPHost, map[string]any{"name": "get_work_item", "description": "Disposable diagnostic tool", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}})
 	if err != nil {
 		return err
 	}

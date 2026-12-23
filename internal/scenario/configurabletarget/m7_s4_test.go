@@ -29,7 +29,7 @@ package configurabletarget_test
 //   - The routing replaces only the Human Handoff: the hook's other actions
 //     still run in order, so the label of on_limit_exhausted is added.
 //   - The handling Stage here is an agent Stage of another Agent Profile
-//     with a done outcome and only the issue input. A non-agent handling
+//     with a done outcome and only the work_item input. A non-agent handling
 //     Stage has no scenario in S4: the only non-agent kind today,
 //     github_checks, needs a Change Proposal head on every trigger, which no
 //     hook's event carries (repository-configuration.md, CI gate). The
@@ -65,7 +65,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - omnigrex_event: development.again
@@ -88,7 +88,7 @@ stages:
 const routedBudgetWorkflow = routedDevelopment + `  rescue:
     profile: reviewer
     instructions: The development budget is used up; decide how the Work Item goes on.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: development.exhausted
     outcomes:
@@ -102,7 +102,7 @@ const routedBudgetWorkflow = routedDevelopment + `  rescue:
 const retryDevelopmentWorkflow = routedDevelopment + `  rescue:
     profile: reviewer
     instructions: The development budget is used up; decide how the Work Item goes on.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: development.exhausted
@@ -122,7 +122,7 @@ const retryDevelopmentWorkflow = routedDevelopment + `  rescue:
 const retryRescueWorkflow = routedDevelopment + `  rescue:
     profile: reviewer
     instructions: The development budget is used up; decide how the Work Item goes on.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: development.exhausted
       - omnigrex_event: rescue.again
@@ -292,7 +292,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - omnigrex_event: development.again

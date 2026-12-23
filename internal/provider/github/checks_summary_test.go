@@ -24,7 +24,7 @@ stages:
   delivery:
     profile: developer
     instructions: Deliver the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

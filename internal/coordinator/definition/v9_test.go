@@ -13,7 +13,7 @@ package definition_test
 //     source whose value holds the source's options, or a literal value:
 //
 //     inputs:
-//     - issue
+//     - work_item
 //     - comment: { prefix: "The maintainer asks:", optional: true }
 //     - { literal: Write the greeting in British English., prefix: "House style:" }
 //
@@ -70,7 +70,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -81,7 +81,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -91,7 +91,7 @@ stages:
   human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal, review]
+    inputs: [work_item, change_proposal, review]
     triggers:
       - github_pull_request_review: changes_requested
     outcomes:
@@ -101,7 +101,7 @@ stages:
   notes:
     profile: developer
     instructions: Write release notes for the Change Proposal.
-    inputs: [issue, comment]
+    inputs: [work_item, comment]
     triggers:
       - github_command: notes
     outcomes:
@@ -112,12 +112,12 @@ stages:
 
 // Lines of v9Inputs that the tests replace.
 const (
-	notesInputs    = "    instructions: Write release notes for the Change Proposal.\n    inputs: [issue, comment]\n"
+	notesInputs    = "    instructions: Write release notes for the Change Proposal.\n    inputs: [work_item, comment]\n"
 	notesTriggers  = "      - github_command: notes\n"
-	fixInputs      = "    instructions: Address the changes a maintainer requested.\n    inputs: [issue, change_proposal, review]\n"
+	fixInputs      = "    instructions: Address the changes a maintainer requested.\n    inputs: [work_item, change_proposal, review]\n"
 	fixTriggers    = "      - github_pull_request_review: changes_requested\n"
-	reviewInputs   = "    instructions: Review the Change Proposal.\n    inputs: [issue, change_proposal, event]\n"
-	developInputs  = "    instructions: Implement the Issue and open one Change Proposal.\n    inputs: [issue]\n"
+	reviewInputs   = "    instructions: Review the Change Proposal.\n    inputs: [work_item, change_proposal, event]\n"
+	developInputs  = "    instructions: Implement the Issue and open one Change Proposal.\n    inputs: [work_item]\n"
 	developTrigger = "      - omnigrex_event: workflow.started\n"
 )
 
@@ -156,28 +156,28 @@ func TestParseAcceptsEveryInputForm(t *testing.T) {
 	}
 	for name, content := range map[string]string{
 		"the command's text and the review":    v9Inputs,
-		"a source as an object without option": withNotes("[{issue: {}}, {comment: {}}]", notesTriggers),
-		"a prefixed command text":              withNotes(`[issue, {comment: {prefix: "The maintainer asks:"}}]`, notesTriggers),
-		"a prefixed and optional Issue":        withNotes(`[{issue: {prefix: "The request:", optional: true}}, comment]`, notesTriggers),
-		"optional false":                       withNotes("[issue, {comment: {optional: false}}]", notesTriggers),
-		"a prefixed review":                    withFix(`[issue, change_proposal, {review: {prefix: "The maintainer reviewed:"}}]`, fixTriggers),
-		"a prefixed event":                     withReviewInputs(`[issue, change_proposal, {event: {prefix: "The development Stage reported:"}}]`),
-		"a prefixed Change Proposal":           withReviewInputs(`[issue, {change_proposal: {prefix: "Review this:"}}, event]`),
-		"a literal":                            withDevelopmentInputs("[issue, {literal: Write the greeting in British English.}]"),
-		"a prefixed literal":                   withDevelopmentInputs(`[issue, {literal: Write the greeting in British English., prefix: "House style:"}]`),
-		"several literals":                     withDevelopmentInputs("[{literal: Use British English.}, issue, {literal: Keep it short.}]"),
+		"a source as an object without option": withNotes("[{work_item: {}}, {comment: {}}]", notesTriggers),
+		"a prefixed command text":              withNotes(`[work_item, {comment: {prefix: "The maintainer asks:"}}]`, notesTriggers),
+		"a prefixed and optional Issue":        withNotes(`[{work_item: {prefix: "The request:", optional: true}}, comment]`, notesTriggers),
+		"optional false":                       withNotes("[work_item, {comment: {optional: false}}]", notesTriggers),
+		"a prefixed review":                    withFix(`[work_item, change_proposal, {review: {prefix: "The maintainer reviewed:"}}]`, fixTriggers),
+		"a prefixed event":                     withReviewInputs(`[work_item, change_proposal, {event: {prefix: "The development Stage reported:"}}]`),
+		"a prefixed Change Proposal":           withReviewInputs(`[work_item, {change_proposal: {prefix: "Review this:"}}, event]`),
+		"a literal":                            withDevelopmentInputs("[work_item, {literal: Write the greeting in British English.}]"),
+		"a prefixed literal":                   withDevelopmentInputs(`[work_item, {literal: Write the greeting in British English., prefix: "House style:"}]`),
+		"several literals":                     withDevelopmentInputs("[{literal: Use British English.}, work_item, {literal: Keep it short.}]"),
 		"only a literal":                       withDevelopmentInputs("[{literal: Use British English.}]"),
 		"a literal of the bound":               withDevelopmentInputs("[{literal: " + bound + "}]"),
-		"a prefix of the bound":                withDevelopmentInputs("[{issue: {prefix: " + bound + "}}]"),
+		"a prefix of the bound":                withDevelopmentInputs("[{work_item: {prefix: " + bound + "}}]"),
 		"a literal with a prefix of the bound": withDevelopmentInputs("[{literal: Use British English., prefix: " + bound + "}]"),
-		"block style":                          withNotes("\n      - issue\n      - comment:\n          prefix: \"The maintainer asks:\"\n          optional: true\n      - literal: Keep the notes short.\n        prefix: \"Style:\"", notesTriggers),
-		"an optional command text beside a label": withNotes("[issue, {comment: {optional: true}}]",
+		"block style":                          withNotes("\n      - work_item\n      - comment:\n          prefix: \"The maintainer asks:\"\n          optional: true\n      - literal: Keep the notes short.\n        prefix: \"Style:\"", notesTriggers),
+		"an optional command text beside a label": withNotes("[work_item, {comment: {optional: true}}]",
 			notesTriggers+"      - github_label: work:notes\n"),
-		"an optional review beside a command": withFix("[issue, {change_proposal: {optional: true}}, {review: {optional: true}}]",
+		"an optional review beside a command": withFix("[work_item, {change_proposal: {optional: true}}, {review: {optional: true}}]",
 			fixTriggers+"      - github_command: fix\n"),
-		"an optional event beside a push": strings.Replace(withReviewInputs("[issue, change_proposal, {event: {optional: true}}]"),
+		"an optional event beside a push": strings.Replace(withReviewInputs("[work_item, change_proposal, {event: {optional: true}}]"),
 			"    triggers:\n      - omnigrex_event: proposal.published\n", "    triggers:\n      - omnigrex_event: proposal.published\n      - github_push: change_proposal\n", 1),
-		"a literal on a label-triggered Stage": withNotes(`[issue, {literal: Write the notes in English., prefix: "Language:"}]`, "      - github_label: work:notes\n"),
+		"a literal on a label-triggered Stage": withNotes(`[work_item, {literal: Write the notes in English., prefix: "Language:"}]`, "      - github_label: work:notes\n"),
 	} {
 		wantAccepted(t, name, content)
 	}
@@ -193,28 +193,28 @@ func TestParseRejectsInvalidInputs(t *testing.T) {
 		content string
 		names   []string
 	}{
-		"an unknown source":                 {withNotes("[issue, pull_request]", notesTriggers), []string{"pull_request"}},
-		"an unknown source object":          {withNotes("[issue, {pull_request: {}}]", notesTriggers), []string{"pull_request"}},
-		"an unknown option":                 {withNotes("[issue, {comment: {required: true}}]", notesTriggers), []string{"required"}},
-		"a non-boolean optional":            {withNotes(`[issue, {comment: {optional: "yes"}}]`, notesTriggers), []string{"optional"}},
-		"an empty prefix":                   {withNotes(`[issue, {comment: {prefix: ""}}]`, notesTriggers), []string{"prefix"}},
-		"a prefix over the bound":           {withNotes("[issue, {comment: {prefix: "+over+"}}]", notesTriggers), []string{"prefix"}},
-		"a non-string prefix":               {withNotes("[issue, {comment: {prefix: [a, b]}}]", notesTriggers), []string{"prefix"}},
-		"options beside the source":         {withNotes(`[issue, {comment: {}, prefix: "The maintainer asks:"}]`, notesTriggers), []string{"prefix"}},
-		"two sources in one object":         {withNotes("[{issue: {}, comment: {}}]", notesTriggers), []string{"comment"}},
-		"options that are no object":        {withNotes("[issue, {comment: true}]", notesTriggers), []string{"comment"}},
-		"a bare literal":                    {withDevelopmentInputs("[issue, literal]"), []string{"literal"}},
-		"an empty literal":                  {withDevelopmentInputs(`[issue, {literal: ""}]`), []string{"literal"}},
-		"a literal over the bound":          {withDevelopmentInputs("[issue, {literal: " + over + "}]"), []string{"literal"}},
-		"a non-string literal":              {withDevelopmentInputs("[issue, {literal: [a, b]}]"), []string{"literal"}},
-		"an optional literal":               {withDevelopmentInputs("[issue, {literal: Use British English., optional: true}]"), []string{"optional"}},
-		"a literal's prefix over the bound": {withDevelopmentInputs("[issue, {literal: Use British English., prefix: " + over + "}]"), []string{"prefix"}},
-		"a literal with an unknown member":  {withDevelopmentInputs("[issue, {literal: Use British English., text: Keep it short.}]"), []string{"text"}},
-		"a source twice":                    {withNotes(`[issue, comment, {comment: {prefix: "Again:"}}]`, notesTriggers), []string{"comment"}},
-		"a source twice, both as objects":   {withNotes(`[{issue: {}}, {issue: {optional: true}}, comment]`, notesTriggers), []string{"issue"}},
-		"one literal twice":                 {withDevelopmentInputs("[issue, {literal: Keep it short.}, {literal: Keep it short.}]"), []string{"inputs"}},
-		"a non-list inputs member":          {withDevelopmentInputs("issue"), []string{"inputs"}},
-		"inputs of a github_checks Stage":   {strings.Replace(ciGate, "    kind: github_checks\n", "    kind: github_checks\n    inputs: [issue]\n", 1), []string{"inputs"}},
+		"an unknown source":                 {withNotes("[work_item, pull_request]", notesTriggers), []string{"pull_request"}},
+		"an unknown source object":          {withNotes("[work_item, {pull_request: {}}]", notesTriggers), []string{"pull_request"}},
+		"an unknown option":                 {withNotes("[work_item, {comment: {required: true}}]", notesTriggers), []string{"required"}},
+		"a non-boolean optional":            {withNotes(`[work_item, {comment: {optional: "yes"}}]`, notesTriggers), []string{"optional"}},
+		"an empty prefix":                   {withNotes(`[work_item, {comment: {prefix: ""}}]`, notesTriggers), []string{"prefix"}},
+		"a prefix over the bound":           {withNotes("[work_item, {comment: {prefix: "+over+"}}]", notesTriggers), []string{"prefix"}},
+		"a non-string prefix":               {withNotes("[work_item, {comment: {prefix: [a, b]}}]", notesTriggers), []string{"prefix"}},
+		"options beside the source":         {withNotes(`[work_item, {comment: {}, prefix: "The maintainer asks:"}]`, notesTriggers), []string{"prefix"}},
+		"two sources in one object":         {withNotes("[{work_item: {}, comment: {}}]", notesTriggers), []string{"comment"}},
+		"options that are no object":        {withNotes("[work_item, {comment: true}]", notesTriggers), []string{"comment"}},
+		"a bare literal":                    {withDevelopmentInputs("[work_item, literal]"), []string{"literal"}},
+		"an empty literal":                  {withDevelopmentInputs(`[work_item, {literal: ""}]`), []string{"literal"}},
+		"a literal over the bound":          {withDevelopmentInputs("[work_item, {literal: " + over + "}]"), []string{"literal"}},
+		"a non-string literal":              {withDevelopmentInputs("[work_item, {literal: [a, b]}]"), []string{"literal"}},
+		"an optional literal":               {withDevelopmentInputs("[work_item, {literal: Use British English., optional: true}]"), []string{"optional"}},
+		"a literal's prefix over the bound": {withDevelopmentInputs("[work_item, {literal: Use British English., prefix: " + over + "}]"), []string{"prefix"}},
+		"a literal with an unknown member":  {withDevelopmentInputs("[work_item, {literal: Use British English., text: Keep it short.}]"), []string{"text"}},
+		"a source twice":                    {withNotes(`[work_item, comment, {comment: {prefix: "Again:"}}]`, notesTriggers), []string{"comment"}},
+		"a source twice, both as objects":   {withNotes(`[{work_item: {}}, {work_item: {optional: true}}, comment]`, notesTriggers), []string{"work_item"}},
+		"one literal twice":                 {withDevelopmentInputs("[work_item, {literal: Keep it short.}, {literal: Keep it short.}]"), []string{"inputs"}},
+		"a non-list inputs member":          {withDevelopmentInputs("work_item"), []string{"inputs"}},
+		"inputs of a github_checks Stage":   {strings.Replace(ciGate, "    kind: github_checks\n", "    kind: github_checks\n    inputs: [work_item]\n", 1), []string{"inputs"}},
 	} {
 		wantRejected(t, name, tc.content, tc.names...)
 	}
@@ -230,73 +230,73 @@ func TestARequiredInputThatATriggerCannotSupplyIsRejected(t *testing.T) {
 		names              []string
 	}{
 		"the command's text on a label": {
-			withNotes("[issue, comment]", "      - github_label: work:notes\n"),
-			withNotes("[issue, {comment: {optional: true}}]", "      - github_label: work:notes\n"),
+			withNotes("[work_item, comment]", "      - github_label: work:notes\n"),
+			withNotes("[work_item, {comment: {optional: true}}]", "      - github_label: work:notes\n"),
 			[]string{"comment", "work:notes"},
 		},
 		"the command's text beside a label": {
-			withNotes("[issue, comment]", notesTriggers+"      - github_label: work:notes\n"),
-			withNotes("[issue, {comment: {optional: true}}]", notesTriggers+"      - github_label: work:notes\n"),
+			withNotes("[work_item, comment]", notesTriggers+"      - github_label: work:notes\n"),
+			withNotes("[work_item, {comment: {optional: true}}]", notesTriggers+"      - github_label: work:notes\n"),
 			[]string{"comment", "work:notes"},
 		},
 		"a prefixed command text on a label": {
-			withNotes(`[issue, {comment: {prefix: "The maintainer asks:"}}]`, "      - github_label: work:notes\n"),
-			withNotes(`[issue, {comment: {prefix: "The maintainer asks:", optional: true}}]`, "      - github_label: work:notes\n"),
+			withNotes(`[work_item, {comment: {prefix: "The maintainer asks:"}}]`, "      - github_label: work:notes\n"),
+			withNotes(`[work_item, {comment: {prefix: "The maintainer asks:", optional: true}}]`, "      - github_label: work:notes\n"),
 			[]string{"comment", "work:notes"},
 		},
 		"the command's text on a review": {
-			withFix("[issue, change_proposal, comment]", fixTriggers),
-			withFix("[issue, change_proposal, {comment: {optional: true}}]", fixTriggers),
+			withFix("[work_item, change_proposal, comment]", fixTriggers),
+			withFix("[work_item, change_proposal, {comment: {optional: true}}]", fixTriggers),
 			[]string{"comment", "changes_requested"},
 		},
 		"the command's text on a push": {
-			withFix("[issue, change_proposal, comment]", "      - github_push: change_proposal\n"),
-			withFix("[issue, change_proposal, {comment: {optional: true}}]", "      - github_push: change_proposal\n"),
+			withFix("[work_item, change_proposal, comment]", "      - github_push: change_proposal\n"),
+			withFix("[work_item, change_proposal, {comment: {optional: true}}]", "      - github_push: change_proposal\n"),
 			[]string{"comment", "change_proposal"},
 		},
 		"the command's text on an event": {
-			withReviewInputs("[issue, change_proposal, comment]"),
-			withReviewInputs("[issue, change_proposal, {comment: {optional: true}}]"),
+			withReviewInputs("[work_item, change_proposal, comment]"),
+			withReviewInputs("[work_item, change_proposal, {comment: {optional: true}}]"),
 			[]string{"comment", "proposal.published"},
 		},
 		"the command's text on the built-in start": {
-			withDevelopmentInputs("[issue, comment]"),
-			withDevelopmentInputs("[issue, {comment: {optional: true}}]"),
+			withDevelopmentInputs("[work_item, comment]"),
+			withDevelopmentInputs("[work_item, {comment: {optional: true}}]"),
 			[]string{"comment", "workflow.started"},
 		},
 		"the review on a command": {
-			withNotes("[issue, review]", notesTriggers),
-			withNotes("[issue, {review: {optional: true}}]", notesTriggers),
+			withNotes("[work_item, review]", notesTriggers),
+			withNotes("[work_item, {review: {optional: true}}]", notesTriggers),
 			[]string{"review", "notes"},
 		},
 		"the review on a label": {
-			withNotes("[issue, review]", "      - github_label: work:notes\n"),
-			withNotes("[issue, {review: {optional: true}}]", "      - github_label: work:notes\n"),
+			withNotes("[work_item, review]", "      - github_label: work:notes\n"),
+			withNotes("[work_item, {review: {optional: true}}]", "      - github_label: work:notes\n"),
 			[]string{"review", "work:notes"},
 		},
 		"the review on a push": {
-			withFix("[issue, change_proposal, review]", "      - github_push: change_proposal\n"),
-			withFix("[issue, change_proposal, {review: {optional: true}}]", "      - github_push: change_proposal\n"),
+			withFix("[work_item, change_proposal, review]", "      - github_push: change_proposal\n"),
+			withFix("[work_item, change_proposal, {review: {optional: true}}]", "      - github_push: change_proposal\n"),
 			[]string{"review", "change_proposal"},
 		},
 		"the review beside a push": {
-			withFix("[issue, change_proposal, review]", fixTriggers+"      - github_push: change_proposal\n"),
-			withFix("[issue, change_proposal, {review: {optional: true}}]", fixTriggers+"      - github_push: change_proposal\n"),
+			withFix("[work_item, change_proposal, review]", fixTriggers+"      - github_push: change_proposal\n"),
+			withFix("[work_item, change_proposal, {review: {optional: true}}]", fixTriggers+"      - github_push: change_proposal\n"),
 			[]string{"review", "change_proposal"},
 		},
 		"the review on an event": {
-			withReviewInputs("[issue, change_proposal, review]"),
-			withReviewInputs("[issue, change_proposal, {review: {optional: true}}]"),
+			withReviewInputs("[work_item, change_proposal, review]"),
+			withReviewInputs("[work_item, change_proposal, {review: {optional: true}}]"),
 			[]string{"review", "proposal.published"},
 		},
 		"the Change Proposal on a label": {
-			withNotes("[issue, change_proposal]", "      - github_label: work:notes\n"),
-			withNotes("[issue, {change_proposal: {optional: true}}]", "      - github_label: work:notes\n"),
+			withNotes("[work_item, change_proposal]", "      - github_label: work:notes\n"),
+			withNotes("[work_item, {change_proposal: {optional: true}}]", "      - github_label: work:notes\n"),
 			[]string{"change_proposal", "work:notes"},
 		},
 		"the event on a command": {
-			withNotes("[issue, event]", notesTriggers),
-			withNotes("[issue, {event: {optional: true}}]", notesTriggers),
+			withNotes("[work_item, event]", notesTriggers),
+			withNotes("[work_item, {event: {optional: true}}]", notesTriggers),
 			[]string{"event", "notes"},
 		},
 	} {
@@ -314,22 +314,22 @@ func TestTheSnapshotHoldsTheInputsWithTheirOptions(t *testing.T) {
 		return snapshotOf(t, content, v9Commit).Hash
 	}
 	for name, pair := range map[string][2]string{
-		"a source as an object without options": {v9Inputs, withNotes("[{issue: {}}, {comment: {}}]", notesTriggers)},
-		"optional false is the default":         {v9Inputs, withNotes("[issue, {comment: {optional: false}}]", notesTriggers)},
-		"block and flow styles":                 {withNotes(`[issue, {comment: {prefix: "Asks:"}}]`, notesTriggers), withNotes("\n      - issue\n      - comment:\n          prefix: \"Asks:\"", notesTriggers)},
+		"a source as an object without options": {v9Inputs, withNotes("[{work_item: {}}, {comment: {}}]", notesTriggers)},
+		"optional false is the default":         {v9Inputs, withNotes("[work_item, {comment: {optional: false}}]", notesTriggers)},
+		"block and flow styles":                 {withNotes(`[work_item, {comment: {prefix: "Asks:"}}]`, notesTriggers), withNotes("\n      - work_item\n      - comment:\n          prefix: \"Asks:\"", notesTriggers)},
 	} {
 		if hash(pair[0]) != hash(pair[1]) {
 			t.Errorf("%s: the snapshots differ", name)
 		}
 	}
 	for name, pair := range map[string][2]string{
-		"a prefix":          {v9Inputs, withNotes(`[issue, {comment: {prefix: "The maintainer asks:"}}]`, notesTriggers)},
-		"another prefix":    {withNotes(`[issue, {comment: {prefix: "Asks:"}}]`, notesTriggers), withNotes(`[issue, {comment: {prefix: "Says:"}}]`, notesTriggers)},
-		"optional true":     {v9Inputs, withNotes("[issue, {comment: {optional: true}}]", notesTriggers)},
-		"a literal":         {v9Inputs, withNotes("[issue, comment, {literal: Keep it short.}]", notesTriggers)},
-		"another literal":   {withNotes("[issue, comment, {literal: Keep it short.}]", notesTriggers), withNotes("[issue, comment, {literal: Keep it long.}]", notesTriggers)},
-		"a literal prefix":  {withNotes("[issue, comment, {literal: Keep it short.}]", notesTriggers), withNotes(`[issue, comment, {literal: Keep it short., prefix: "Style:"}]`, notesTriggers)},
-		"the inputs' order": {v9Inputs, withNotes("[comment, issue]", notesTriggers)},
+		"a prefix":          {v9Inputs, withNotes(`[work_item, {comment: {prefix: "The maintainer asks:"}}]`, notesTriggers)},
+		"another prefix":    {withNotes(`[work_item, {comment: {prefix: "Asks:"}}]`, notesTriggers), withNotes(`[work_item, {comment: {prefix: "Says:"}}]`, notesTriggers)},
+		"optional true":     {v9Inputs, withNotes("[work_item, {comment: {optional: true}}]", notesTriggers)},
+		"a literal":         {v9Inputs, withNotes("[work_item, comment, {literal: Keep it short.}]", notesTriggers)},
+		"another literal":   {withNotes("[work_item, comment, {literal: Keep it short.}]", notesTriggers), withNotes("[work_item, comment, {literal: Keep it long.}]", notesTriggers)},
+		"a literal prefix":  {withNotes("[work_item, comment, {literal: Keep it short.}]", notesTriggers), withNotes(`[work_item, comment, {literal: Keep it short., prefix: "Style:"}]`, notesTriggers)},
+		"the inputs' order": {v9Inputs, withNotes("[comment, work_item]", notesTriggers)},
 	} {
 		if hash(pair[0]) == hash(pair[1]) {
 			t.Errorf("%s: the snapshots are equal, want the inputs in the snapshot", name)
@@ -337,9 +337,9 @@ func TestTheSnapshotHoldsTheInputsWithTheirOptions(t *testing.T) {
 	}
 
 	// A restored snapshot is the Definition it was taken of.
-	full := withNotes(`[{issue: {prefix: "The request:"}}, {comment: {prefix: "The maintainer asks:", optional: true}}, {literal: Keep the notes short., prefix: "Style:"}, {literal: Use British English.}]`,
+	full := withNotes(`[{work_item: {prefix: "The request:"}}, {comment: {prefix: "The maintainer asks:", optional: true}}, {literal: Keep the notes short., prefix: "Style:"}, {literal: Use British English.}]`,
 		notesTriggers+"      - github_label: work:notes\n")
-	full = strings.Replace(full, fixInputs, "    instructions: Address the changes a maintainer requested.\n    inputs: [issue, change_proposal, {review: {prefix: \"The maintainer reviewed:\"}}]\n", 1)
+	full = strings.Replace(full, fixInputs, "    instructions: Address the changes a maintainer requested.\n    inputs: [work_item, change_proposal, {review: {prefix: \"The maintainer reviewed:\"}}]\n", 1)
 	snapshot := snapshotOf(t, full, v9Commit)
 	restored, err := definition.Restore(snapshot.Hash, snapshot.Canonical)
 	if err != nil {
@@ -367,26 +367,26 @@ func TestSchemaAndValidatorAgreeOnInputs(t *testing.T) {
 	over := strings.Repeat("a", maxInputText+1)
 	for name, tc := range map[string]schemaCase{
 		"every source by name":             {content: v9Inputs, valid: true},
-		"sources as objects":               {content: withNotes(`[{issue: {prefix: "The request:", optional: true}}, {comment: {}}]`, notesTriggers), valid: true},
-		"a prefixed literal":               {content: withDevelopmentInputs(`[issue, {literal: Keep it short., prefix: "Style:"}]`), valid: true},
-		"an optional review on a command":  {content: withNotes("[issue, {review: {optional: true}}]", notesTriggers), valid: true},
-		"an unknown source":                {content: withNotes("[issue, pull_request]", notesTriggers)},
-		"an unknown option":                {content: withNotes("[issue, {comment: {required: true}}]", notesTriggers)},
-		"options beside the source":        {content: withNotes(`[issue, {comment: {}, prefix: "Asks:"}]`, notesTriggers)},
-		"two sources in one object":        {content: withNotes("[{issue: {}, comment: {}}]", notesTriggers)},
-		"a prefix over the bound":          {content: withNotes("[issue, {comment: {prefix: "+over+"}}]", notesTriggers)},
-		"an empty prefix":                  {content: withNotes(`[issue, {comment: {prefix: ""}}]`, notesTriggers)},
-		"a literal over the bound":         {content: withDevelopmentInputs("[issue, {literal: " + over + "}]")},
-		"an empty literal":                 {content: withDevelopmentInputs(`[issue, {literal: ""}]`)},
-		"an optional literal":              {content: withDevelopmentInputs("[issue, {literal: Keep it short., optional: true}]")},
-		"a bare literal":                   {content: withDevelopmentInputs("[issue, literal]")},
-		"one item twice":                   {content: withNotes("[issue, comment, comment]", notesTriggers)},
-		"a source twice in two forms":      {content: withNotes(`[issue, comment, {comment: {prefix: "Again:"}}]`, notesTriggers), semantic: true},
-		"a required review on a command":   {content: withNotes("[issue, review]", notesTriggers), semantic: true},
-		"a required comment on a label":    {content: withNotes("[issue, comment]", "      - github_label: work:notes\n"), semantic: true},
-		"a required comment on an event":   {content: withReviewInputs("[issue, change_proposal, comment]"), semantic: true},
-		"a required review on the start":   {content: withDevelopmentInputs("[issue, review]"), semantic: true},
-		"a required comment on the review": {content: withFix("[issue, change_proposal, comment]", fixTriggers), semantic: true},
+		"sources as objects":               {content: withNotes(`[{work_item: {prefix: "The request:", optional: true}}, {comment: {}}]`, notesTriggers), valid: true},
+		"a prefixed literal":               {content: withDevelopmentInputs(`[work_item, {literal: Keep it short., prefix: "Style:"}]`), valid: true},
+		"an optional review on a command":  {content: withNotes("[work_item, {review: {optional: true}}]", notesTriggers), valid: true},
+		"an unknown source":                {content: withNotes("[work_item, pull_request]", notesTriggers)},
+		"an unknown option":                {content: withNotes("[work_item, {comment: {required: true}}]", notesTriggers)},
+		"options beside the source":        {content: withNotes(`[work_item, {comment: {}, prefix: "Asks:"}]`, notesTriggers)},
+		"two sources in one object":        {content: withNotes("[{work_item: {}, comment: {}}]", notesTriggers)},
+		"a prefix over the bound":          {content: withNotes("[work_item, {comment: {prefix: "+over+"}}]", notesTriggers)},
+		"an empty prefix":                  {content: withNotes(`[work_item, {comment: {prefix: ""}}]`, notesTriggers)},
+		"a literal over the bound":         {content: withDevelopmentInputs("[work_item, {literal: " + over + "}]")},
+		"an empty literal":                 {content: withDevelopmentInputs(`[work_item, {literal: ""}]`)},
+		"an optional literal":              {content: withDevelopmentInputs("[work_item, {literal: Keep it short., optional: true}]")},
+		"a bare literal":                   {content: withDevelopmentInputs("[work_item, literal]")},
+		"one item twice":                   {content: withNotes("[work_item, comment, comment]", notesTriggers)},
+		"a source twice in two forms":      {content: withNotes(`[work_item, comment, {comment: {prefix: "Again:"}}]`, notesTriggers), semantic: true},
+		"a required review on a command":   {content: withNotes("[work_item, review]", notesTriggers), semantic: true},
+		"a required comment on a label":    {content: withNotes("[work_item, comment]", "      - github_label: work:notes\n"), semantic: true},
+		"a required comment on an event":   {content: withReviewInputs("[work_item, change_proposal, comment]"), semantic: true},
+		"a required review on the start":   {content: withDevelopmentInputs("[work_item, review]"), semantic: true},
+		"a required comment on the review": {content: withFix("[work_item, change_proposal, comment]", fixTriggers), semantic: true},
 	} {
 		schemaErr := validateDocument(t, schema, tc.content)
 		_, parseErr := definition.Parse(definitionX, []byte(tc.content))

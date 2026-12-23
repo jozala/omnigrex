@@ -78,7 +78,7 @@ func (provider *Integration) withGitHub(github GitHub) *Integration {
 // have created one, however many Issues the repository holds.
 func TestTheFirstTryOfAnIssueCreationListsNoIssue(t *testing.T) {
 	fake := &issuesGitHub{newest: olderIssues(200, 150)}
-	if err := issuesProvider(fake).Act(t.Context(), issueCreateRequest(t, 1, firstTry)); err != nil {
+	if _, err := issuesProvider(fake).Act(t.Context(), issueCreateRequest(t, 1, firstTry)); err != nil {
 		t.Fatal(err)
 	}
 	if fake.listings != 0 || len(fake.created) != 1 || len(fake.posted[3]) != 1 {
@@ -100,7 +100,7 @@ func TestARetryOfAnIssueCreationReadsOnlyTheIssuesSinceItsFirstTry(t *testing.T)
 		{Number: 201, User: bot("developer[bot]"), Body: "# Plan\n\n" + marker, CreatedAt: firstTry.Add(-30 * time.Minute)},
 	}
 	created := &issuesGitHub{newest: append(recent, olderIssues(200, 150)...)}
-	if err := issuesProvider(created).Act(t.Context(), issueCreateRequest(t, 2, firstTry)); err != nil {
+	if _, err := issuesProvider(created).Act(t.Context(), issueCreateRequest(t, 2, firstTry)); err != nil {
 		t.Fatal(err)
 	}
 	if created.visited != 2 || len(created.created) != 0 || len(created.posted[3]) != 1 || created.posted[3][0] != "Omnigrex created #201 from this Issue." {
@@ -109,7 +109,7 @@ func TestARetryOfAnIssueCreationReadsOnlyTheIssuesSinceItsFirstTry(t *testing.T)
 	}
 
 	none := &issuesGitHub{newest: olderIssues(200, 150)}
-	if err := issuesProvider(none).Act(t.Context(), issueCreateRequest(t, 2, firstTry)); err != nil {
+	if _, err := issuesProvider(none).Act(t.Context(), issueCreateRequest(t, 2, firstTry)); err != nil {
 		t.Fatal(err)
 	}
 	if none.visited != 1 || len(none.created) != 1 {
@@ -121,7 +121,7 @@ func TestARetryOfAnIssueCreationReadsOnlyTheIssuesSinceItsFirstTry(t *testing.T)
 // Issue, which GitHub numbered before any Issue created from it.
 func TestAnIssueLookupWithoutAFirstTryStopsAtTheWorkItemsIssue(t *testing.T) {
 	fake := &issuesGitHub{newest: olderIssues(10, 10)}
-	if err := issuesProvider(fake).Act(t.Context(), issueCreateRequest(t, 0, time.Time{})); err != nil {
+	if _, err := issuesProvider(fake).Act(t.Context(), issueCreateRequest(t, 0, time.Time{})); err != nil {
 		t.Fatal(err)
 	}
 	if want := 10 - 3 + 1; fake.visited != want || len(fake.created) != 1 {

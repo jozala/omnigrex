@@ -206,7 +206,7 @@ func runProviderSmoke(t *testing.T, content []byte, prompt bool, subscription ..
 			if prompt {
 				text := "Reply with exactly OK. Do not use tools."
 				if len(subscription) != 0 {
-					text = "Call omnigrex_get_issue once to read the isolated fixture, then reply with exactly OK. Do not use any other tools."
+					text = "Call omnigrex_get_work_item once to read the isolated fixture, then reply with exactly OK. Do not use any other tools."
 				}
 				outcome, err := connection.Prompt(ctx, text, nil)
 				if err != nil || !outcome.Admitted || outcome.Status != agent.Completed {
@@ -250,7 +250,7 @@ func runProviderSmoke(t *testing.T, content []byte, prompt bool, subscription ..
 func providerSmokeConfiguration(model string, credentials []byte, endpoint agent.MCPEndpoint, toolUse ...bool) (pi.Configuration, error) {
 	instructions := "Verify provider connectivity without using tools."
 	if len(toolUse) != 0 && toolUse[0] {
-		instructions = "Verify provider connectivity by calling the isolated omnigrex_get_issue fixture once, then reply briefly."
+		instructions = "Verify provider connectivity by calling the isolated omnigrex_get_work_item fixture once, then reply briefly."
 	}
 	p, err := agentprofile.Parse(".omnigrex/team/provider-smoke.md", []byte(fmt.Sprintf("---\nname: provider-smoke\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: %q\nthinking: low\npermissions:\n  read: deny\n---\n%s\n", model, instructions)), role.BuiltinPolicyCatalog())
 	if err != nil {
@@ -261,7 +261,7 @@ func providerSmokeConfiguration(model string, credentials []byte, endpoint agent
 	if err != nil {
 		return pi.Configuration{}, pi.ErrConfiguration
 	}
-	inputs.MCPTools = []string{"get_issue"}
+	inputs.MCPTools = []string{"get_work_item"}
 	return pi.Render(inputs, endpoint, credentials)
 }
 
@@ -347,7 +347,7 @@ func providerSmokeMCP(token string, calls *atomic.Int32, toolUse ...bool) http.H
 		case "initialize":
 			response["result"] = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "provider-smoke", "version": "1"}}
 		case "tools/list":
-			response["result"] = map[string]any{"tools": []any{map[string]any{"name": "get_issue", "description": "Unused live-smoke fixture", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}}
+			response["result"] = map[string]any{"tools": []any{map[string]any{"name": "get_work_item", "description": "Unused live-smoke fixture", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}}
 		case "tools/call":
 			calls.Add(1)
 			if len(toolUse) != 0 && toolUse[0] {

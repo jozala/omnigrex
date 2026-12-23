@@ -53,21 +53,21 @@ func decodeIssueCreateOptions(options string) (issueCreateOptions, error) {
 // of their own; it relies on no search index, which lags, and on no filter
 // whose handling of App authors GitHub does not document. An Issue that was
 // deleted, transferred, or stripped of its marker before a retry is not
-// found, so the retry creates another.
-func (issue issueOf) createIssue(ctx context.Context, request integration.ActionRequest) error {
+// found, so the retry creates another. It returns the comment's text.
+func (issue issueOf) createIssue(ctx context.Context, request integration.ActionRequest) (string, error) {
 	options, err := decodeIssueCreateOptions(request.Options)
 	if err != nil {
-		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+		return "", fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 	}
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
 	if err != nil {
-		return err
+		return "", err
 	}
 	number := 0
 	if request.Try != 1 {
 		created, found, err := issue.createdIssue(ctx, request.WorkItem.ID, request.Key, request.FirstTry)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if found {
 			number = created.Number
@@ -75,7 +75,7 @@ func (issue issueOf) createIssue(ctx context.Context, request integration.Action
 	}
 	if number == 0 {
 		if number, err = issue.create(ctx, request, options, marker); err != nil {
-			return err
+			return "", err
 		}
 	}
 	return issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(fmt.Sprintf("Omnigrex created #%d from this Issue.", number)))

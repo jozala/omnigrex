@@ -471,7 +471,7 @@ func TestHumanTriggersOnAClosedIssueAreRefusedWithAComment(t *testing.T) {
 var v7ClarifyingRedo = clarifyingWorkflow + `  redo:
     profile: developer
     instructions: Redo the Change Proposal from scratch.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:redo
         reactivates: true

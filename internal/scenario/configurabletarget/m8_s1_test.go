@@ -93,7 +93,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Work Item and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -455,7 +455,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the milestone and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -477,7 +477,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items of the published plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: plan.published
     outcomes:
@@ -497,7 +497,7 @@ stages:
   implement:
     profile: developer
     instructions: Look at the slice.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

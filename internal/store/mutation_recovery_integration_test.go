@@ -49,7 +49,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 		t.Fatalf("StartMutation() UNKNOWN candidate error = %v", err)
 	}
 	reconciling, err := database.ReserveMutation(ctx, turnLease, store.MutationSpec{
-		OperationID: "github:issue-comment:recovery-context", ToolName: "comment_on_issue",
+		OperationID: "github:issue-comment:recovery-context", ToolName: "post_message",
 		Request: json.RawMessage(`{"body":"status"}`), ExternalService: "github",
 	})
 	if err != nil {
@@ -327,7 +327,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 	defer cancel()
 	lease := openLiveTurn(t, database, pool, ctx, 341)
 	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "verify-succeeded-missing", ToolName: mcp.ToolCommentOnIssue,
+		OperationID: "verify-succeeded-missing", ToolName: mcp.ToolPostMessage,
 		Request:         json.RawMessage(`{"operation_id":"verify-succeeded-missing","body":"durable"}`),
 		ExternalService: "github", ExternalResourceID: "341:341",
 	})
@@ -445,7 +445,7 @@ func recoveredWithSucceededMutation(t *testing.T, database *store.Store, pool *p
 	lease := openLiveTurn(t, database, pool, ctx, number)
 	operation := fmt.Sprintf("reconcile-after-stop-%d", number)
 	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: operation, ToolName: mcp.ToolCommentOnIssue,
+		OperationID: operation, ToolName: mcp.ToolPostMessage,
 		Request:         json.RawMessage(fmt.Sprintf(`{"operation_id":%q,"body":"durable"}`, operation)),
 		ExternalService: "github", ExternalResourceID: fmt.Sprintf("%d:%d", number, number),
 	})
@@ -530,7 +530,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	defer cancel()
 	lease := openLiveTurn(t, databases[0], pool, ctx, 342)
 	mutation, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "verify-succeeded-concurrently", ToolName: mcp.ToolCommentOnIssue,
+		OperationID: "verify-succeeded-concurrently", ToolName: mcp.ToolPostMessage,
 		Request:         json.RawMessage(`{"operation_id":"verify-succeeded-concurrently","body":"durable"}`),
 		ExternalService: "github", ExternalResourceID: "342:342",
 	})

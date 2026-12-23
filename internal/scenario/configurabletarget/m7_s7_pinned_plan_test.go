@@ -25,7 +25,7 @@ stages:
   planning:
     profile: task-planner
     instructions: Plan the task.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -98,7 +98,7 @@ stages:
   planning:
     profile: task-planner
     instructions: Plan the task.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: workflow.started
@@ -120,7 +120,7 @@ stages:
   check:
     profile: task-dispatcher
     instructions: Read the plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: pin.published
     outcomes:

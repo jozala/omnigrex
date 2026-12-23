@@ -46,8 +46,8 @@ After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer impl
 The continue comment therefore invites `/omnigrex implement` only while the implementation has not started.
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 
-The `development` Stage takes the `issue` input, so its prompt quotes the Issue description with the plan.
-The `issue` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
+The `development` Stage takes the `work_item` input, so its prompt quotes the Issue description with the plan.
+The `work_item` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
 Keep that rule, or one like it, when you change the instructions.
 The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions name the Issue description as the requirement also when Omnigrex wrote it, so their agents read the current plan as the requirement, together with the human comments.
 
@@ -55,7 +55,7 @@ The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`,
 
 Each plan replaces the whole Issue description, with a hidden Omnigrex marker at its end and no header.
 Omnigrex does not compare the description with what it read before, so a human edit made while the Planner works is overwritten by the next plan; GitHub keeps every earlier description in its edit history.
-A human edit after the plan is part of the current Issue, which a replan reads.
+The author of the current description is whoever last changed it, so agents read a plan that a human edited as that human's description, and a replan reads it too.
 The plan renders as Markdown as a Stage output comment does: a mention stays live only for the Issue's human participants, `/omnigrex` lines are escaped, and HTML comments are removed; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 `complete_stage` refuses a plan that would not fit in the description, so the Planner shortens it; a plan is never cut.
 
@@ -96,7 +96,7 @@ If a replan after the implementation started should only inform the later Stages
 ## Keep the plan in a comment
 
 To keep the Issue description as the human wrote it, publish the plan as a comment instead.
-Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan comment:
+Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan that `get_plan` returns:
 
 ```yaml
 stages:
@@ -116,10 +116,11 @@ stages:
               include_agent_output: true
   development:
     profile: developer
-    instructions: Implement the plan in the latest plan comment of Omnigrex on the Issue, which is the requirement, and open one Change Proposal.
-    inputs: [issue]
+    instructions: Implement the plan that get_plan returns, which is the requirement, and open one Change Proposal.
+    inputs: [work_item]
     triggers:
       - github_command: implement
 ```
 
-The `issue` input inlines the newest comments that fit 16,000 characters, attributed to Omnigrex for a plan comment; a longer plan is left out of the prompt, and the Developer reads it with `list_issue_comments`.
+The comment is for the people on the Issue.
+The `work_item` input names the plan revision without its text, whatever its length, and the Developer reads it with `get_plan`.

@@ -58,10 +58,10 @@ func (reconciler *Provider) reconcileMutation(ctx context.Context, invocation mc
 		return reconciler.reconcilePublication(ctx, reconciliation, mutation)
 	case mcp.ToolOpenPR:
 		return reconciler.reconcileOpenPullRequest(ctx, reconciliation, mutation, marker)
-	case mcp.ToolCommentOnIssue:
-		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, false)
+	case mcp.ToolPostMessage:
+		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker, false)
 	case mcp.ToolCommentOnPullRequest:
-		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, true)
+		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker, true)
 	case mcp.ToolSubmitReview:
 		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
 	default:
@@ -181,7 +181,7 @@ func (reconciler *Provider) reconcileOpenPullRequest(ctx context.Context, reconc
 	return unresolvedReconciliation(), nil
 }
 
-func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation reconciliationScope, mutation recoveredMutation, marker string, pullRequestComment bool) (mcp.MutationReconciliation, error) {
+func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation, marker string, pullRequestComment bool) (mcp.MutationReconciliation, error) {
 	var request struct {
 		Body      string `json:"body"`
 		Signature string `json:"signature"`
@@ -195,13 +195,17 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation
 	if request.Signature != "" {
 		expectedBody = githubapi.JoinBodyParts(githubapi.AppendSignature(request.Body, request.Signature), marker)
 	}
-	number := int(reconciliation.Issue.Number)
+	conversation, ok := ports.(ConversationPorts)
+	if !ok {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
+	}
+	number, changeProposal := int(reconciliation.Issue.Number), int64(0)
 	expectedResourceID := reconciliation.Issue.ID
 	if pullRequestComment {
 		if reconciliation.ChangeProposal == nil || !exactTurnExpectedHead(reconciliation, mutation) {
 			return unresolvedReconciliation(), nil
 		}
-		number = int(reconciliation.ChangeProposal.PullRequestNumber)
+		number, changeProposal = int(reconciliation.ChangeProposal.PullRequestNumber), reconciliation.ChangeProposal.PullRequestNumber
 		expectedResourceID = reconciliation.ChangeProposal.PullRequestID
 	}
 	if !exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, expectedResourceID) {
@@ -231,6 +235,9 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation
 		result, err := encodeCommentResult(matches[0])
 		if err != nil {
 			return unresolvedReconciliation(), nil
+		}
+		if err := conversation.RecordMessage(ctx, mutation.ID, request.Body, changeProposal); err != nil {
+			return mcp.MutationReconciliation{}, dependencyError("record the message")
 		}
 		return foundReconciliation(result), nil
 	}
@@ -488,7 +495,7 @@ var retiredRoleRecoveryAuthorities = map[string]role.CredentialAuthority{
 	mcp.ToolRefreshDefaultBranch: role.OrchestratorAuthority,
 	mcp.ToolPublishChanges:       role.OrchestratorAuthority,
 	mcp.ToolOpenPR:               role.OrchestratorAuthority,
-	mcp.ToolCommentOnIssue:       role.OrchestratorAuthority,
+	mcp.ToolPostMessage:          role.OrchestratorAuthority,
 	mcp.ToolCommentOnPullRequest: role.OrchestratorAuthority,
 }
 

@@ -118,10 +118,10 @@ try {
     }
     const call = (name, args) => ({ id: `call-${++requests}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
     let tool;
-    if (prompt === 'configuration-budget') tool = call('omnigrex_get_issue', {});
+    if (prompt === 'configuration-budget') tool = call('omnigrex_get_work_item', {});
     const longMessage = prompt === 'configuration-long' && toolResults.length < 6;
     if (longMessage) tool = call('read', { path: '/workspace/example.txt' });
-    if (prompt === 'configuration-mcp' && !toolResults.length) tool = call('omnigrex_get_issue', {});
+    if (prompt === 'configuration-mcp' && !toolResults.length) tool = call('omnigrex_get_work_item', {});
     if (prompt === 'configuration-budget-audit') {
       const audit = await (await fetch('http://127.0.0.1:8844/audit')).json();
       if (audit.length !== configuration.stepBudget - 1) throw new Error('summary iteration executed MCP authority');
@@ -131,9 +131,9 @@ try {
       const final = names.length === 0;
       if (final !== system.includes('An incomplete outcome is permitted')) throw new Error('summary projection mismatch');
     }
-    if (prompt === 'configuration-revoked' && !toolResults.length) tool = call('omnigrex_get_issue', {});
+    if (prompt === 'configuration-revoked' && !toolResults.length) tool = call('omnigrex_get_work_item', {});
     if (prompt === 'configuration-publish' && !toolResults.length) tool = call('omnigrex_publish_changes', { operation_id: 'fixture-publish' });
-    if (prompt === 'configuration-invalid-arguments' && !toolResults.length) tool = call('omnigrex_get_issue', { unexpected: true });
+    if (prompt === 'configuration-invalid-arguments' && !toolResults.length) tool = call('omnigrex_get_work_item', { unexpected: true });
     if (prompt === 'configuration-developer-only' && !toolResults.length) tool = call('omnigrex_publish_changes', { operation_id: 'fixture' });
     if (prompt === 'configuration-write' && !toolResults.length) tool = call('write', { path: '/workspace/written.txt', content: 'written\n' });
     if (prompt === 'configuration-edit' && !toolResults.length) tool = call('edit', { path: '/workspace/example.txt', oldText: 'before', newText: 'after' });

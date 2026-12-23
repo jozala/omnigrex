@@ -20,7 +20,7 @@ package configurabletarget_test
 //     Attempt idle (M7-Q9). /omnigrex redesign reruns it (M7-Q55).
 //   - /omnigrex dispatch starts publish_plan, which publishes the plan
 //     verbatim through a Side Pull Request and merges it; plan.published
-//     starts the Dispatcher, whose issue input holds the dispatch comment
+//     starts the Dispatcher, whose work_item input holds the dispatch comment
 //     (M7-Q9, Q55). The Dispatcher starts slices with create_work_item and
 //     wakes for slice.finished, slice.asks, slice.stopped, and the built-in
 //     work_item.closed of its Started Work Items (M7-Q20, Q63, Q78).

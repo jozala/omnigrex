@@ -167,7 +167,7 @@ func TestRedeclarationWithOtherContentRefused(t *testing.T) {
 // becomes a line of the prompt.
 func TestEventInputQuotesTheOutputLineByLine(t *testing.T) {
 	t.Parallel()
-	run, maintainer, issue, _ := m6Run(t, readableTargets["memory"], reportChain("[issue, event]", false))
+	run, maintainer, issue, _ := m6Run(t, readableTargets["memory"], reportChain("[work_item, event]", false))
 	run.Script(baseline.Developer, scriptedagent.FinishWithOutput("reported", reportSummary, plan))
 	run.Script(baseline.Developer, scriptedagent.Finish("finished", "Followed up."))
 	bind(run, maintainer, issue)

@@ -65,7 +65,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -86,7 +86,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -96,7 +96,7 @@ stages:
   pr_fix:
     profile: developer
     instructions: Fix what a maintainer asked for on the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
         on: change_proposal
@@ -111,7 +111,7 @@ stages:
   issue_fix:
     profile: developer
     instructions: Rework the request of the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
       - github_command: fix
@@ -333,15 +333,15 @@ func TestSchemaAndValidatorAgreeOnTheTarget(t *testing.T) {
 // them subscribes may not require the input.
 func TestAChangeProposalTriggerProvidesTheChangeProposalInput(t *testing.T) {
 	const (
-		prFixInputs   = "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [issue]\n"
-		withProposal  = "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [issue, change_proposal]\n"
-		issueFixInput = "    instructions: Rework the request of the Issue.\n    inputs: [issue]\n"
+		prFixInputs   = "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [work_item]\n"
+		withProposal  = "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [work_item, change_proposal]\n"
+		issueFixInput = "    instructions: Rework the request of the Issue.\n    inputs: [work_item]\n"
 	)
 	wantAccepted(t, "a Stage whose every trigger targets the Change Proposal", withV10(prFixInputs, withProposal))
 	mixed := strings.Replace(withV10(prFixInputs, withProposal), prFixLabel, prFixLabel+"      - github_label: work:mixed\n", 1)
 	wantRejected(t, "a Stage that a trigger on the Issue also subscribes", mixed, "pr_fix", "work:mixed", "change_proposal")
 	wantRejected(t, "a Stage whose triggers target the Issue",
-		withV10(issueFixInput, "    instructions: Rework the request of the Issue.\n    inputs: [issue, change_proposal]\n"), "issue_fix", "change_proposal")
-	optional := strings.Replace(mixed, withProposal, "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [issue, {change_proposal: {optional: true}}]\n", 1)
+		withV10(issueFixInput, "    instructions: Rework the request of the Issue.\n    inputs: [work_item, change_proposal]\n"), "issue_fix", "change_proposal")
+	optional := strings.Replace(mixed, withProposal, "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [work_item, {change_proposal: {optional: true}}]\n", 1)
 	wantAccepted(t, "a mixed Stage whose change_proposal input is optional", optional)
 }

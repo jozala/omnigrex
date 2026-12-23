@@ -81,7 +81,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     on_start:
       - { github_label_add: work:started, ignore_failure: false }
@@ -104,7 +104,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -303,7 +303,7 @@ func TestAnEventOfADoneOutcomeProvidesNoChangeProposal(t *testing.T) {
 stages:
   development:
     profile: developer
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -313,7 +313,7 @@ stages:
           - omnigrex_event: context.refreshed
   follow_up:
     profile: developer
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: context.refreshed
     outcomes:
@@ -325,6 +325,6 @@ stages:
 	if activated, found := parsed.Activated("context.refreshed"); !found || activated.Name() != "follow_up" {
 		t.Errorf("Activated(context.refreshed) = %q, %t, want follow_up", activated.Name(), found)
 	}
-	_, err := definition.Parse(definitionX, []byte(v7Replace(t, refresh, "inputs: [issue, event]", "inputs: [issue, change_proposal]")))
+	_, err := definition.Parse(definitionX, []byte(v7Replace(t, refresh, "inputs: [work_item, event]", "inputs: [work_item, change_proposal]")))
 	wantInvalid(t, "a change_proposal input from a done outcome's event", err)
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -84,32 +83,32 @@ func (reads *reads) Open(ctx context.Context) (bool, error) {
 }
 
 // Texts implements integration.Reads: the author is the account that opened
-// the Issue by its login and numeric ID (UI-Q18): a GitHub User, one of the
-// Omnigrex Apps, which is Omnigrex, or any other App or bot. The Issue of a
-// deleted account, which GitHub reports without one, is by the User ghost,
-// as GitHub shows it. NUL characters are removed from both texts, as from
-// what an agent reads (mcp), since PostgreSQL stores none.
+// the Issue (Integration.person).
 func (reads *reads) Texts(ctx context.Context) (bool, repository.TextRevision, error) {
 	issue, err := reads.issue(ctx)
 	if err != nil || issue.State != "open" {
 		return false, repository.TextRevision{}, err
 	}
-	author := repository.Person{Kind: repository.PersonGitHubUser, Name: issue.User.Login, ExternalID: strconv.FormatInt(issue.User.ID, 10)}
-	switch {
-	case issue.User.Login == "":
-		author.Name, author.ExternalID = "ghost", ""
-	case !humanAuthor(issue.User):
-		apps, err := reads.provider.apps(ctx)
-		if err != nil {
-			return false, repository.TextRevision{}, err
-		}
-		author.Kind = repository.PersonBot
-		if authorKind(issue.User, apps) == authorOmnigrex {
-			author.Kind = repository.PersonOmnigrex
-		}
+	texts, err := reads.provider.texts(ctx, issue)
+	return err == nil, texts, err
+}
+
+// Comments implements integration.Reads.
+func (reads *reads) Comments(ctx context.Context) ([]integration.Comment, error) {
+	repo, number := reads.subject.Repository, reads.subject.Issue.Number
+	comments, err := reads.github().ListIssueComments(ctx, reads.credential, repo.Owner, repo.Name, int(number))
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
 	}
-	text := func(value string) string { return strings.ReplaceAll(value, "\x00", "") }
-	return true, repository.TextRevision{Title: text(issue.Title), Description: text(issue.Body), Author: author, At: issue.CreatedAt}, nil
+	written := make([]integration.Comment, 0, len(comments))
+	for _, comment := range comments {
+		entry, origin, err := reads.provider.commentEntry(ctx, comment)
+		if err != nil {
+			return nil, err
+		}
+		written = append(written, integration.Comment{Entry: entry, Origin: origin})
+	}
+	return written, nil
 }
 
 // issue reads the Work Item's Issue; an Issue that is gone, or a number that

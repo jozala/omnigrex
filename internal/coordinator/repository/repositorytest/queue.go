@@ -98,7 +98,7 @@ func RunActivationQueue(t *testing.T, open Open) {
 		}},
 		{"ADroppedActivationWithATurnGrant", queuedActivations, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].State = repository.ActivationEnded
-			item.Attempts[0].Activations[1].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 			item.Attempts[0].Activations[1].Dropped = repository.DropStaleRevision
 		}},
 		{"ADroppedActivationWithADeclaration", queuedActivations, func(item *repository.WorkItem) {

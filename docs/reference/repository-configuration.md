@@ -40,7 +40,7 @@ A Workflow Stage names the Profile of its Turns; the coordinator reads it at the
 Several Profiles may share a Role, and each Stage names one of them.
 A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md) or the `planning` Stage of the [new-Issue planning](../repository-owners/new-issue-planning.md) template.
 A Dispatcher Profile serves a Stage whose outcomes are of kind `done`, `needs_human_input`, or `blocked`, and manages Work Items on the human's behalf by [starting Work Items](#started-work-items) with `create_work_item` and reading their state with [`list_work_items`](#reading-started-work-items).
-Its Role Policy holds `get_issue`, `list_issue_comments`, `comment_on_issue`, `create_work_item`, `list_work_items`, `complete_stage`, `get_plan`, and the clarification tools, and no repository write or Change Proposal tool; it edits no files and discards its workspace.
+Its Role Policy holds `get_work_item`, `list_conversation`, `post_message`, `create_work_item`, `list_work_items`, `complete_stage`, `get_plan`, and the clarification tools, and no repository write or Change Proposal tool; it edits no files and discards its workspace.
 Only the Dispatcher holds `create_work_item`.
 Every Role holds [`get_plan`](#pinned-plans-and-get_plan), which reads the Work Item's plan revisions and the plans it was started under.
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
@@ -180,7 +180,7 @@ The comment never holds the binding back: when GitHub fails it, the call still b
 Once the comment's state is recorded, Omnigrex also adds the new Issue as a GitHub sub-issue of the Source Work Item's Issue, at most once: a coordinator that stops in between leaves it no sub-issue.
 The sub-issue is presentation only: when GitHub fails or refuses it, Omnigrex logs a warning and tries no more, the call succeeds, nothing moves to Human Handoff, and the link that Omnigrex recorded stays the authority, which `list_work_items` reads.
 A human who removes the sub-issue, or moves it under another parent, changes no link.
-Since Omnigrex opens the Issue through the Developer App, the [`issue` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
+Since Omnigrex opens the Issue through the Developer App, the [`work_item` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
 Omnigrex records the link of the Started Work Item to its Source Work Item and binds it directly at the default-branch commit it checked, starting its first Attempt at the Stage of `workflow.started`; the label event that the binding label causes binds nothing, since Omnigrex ignores the events it causes.
 The Work Items that one Dispatcher Turn starts have their first Turns submitted in the order it started them, unless a failure delays one, so a Dispatcher sets their priority by the order of its calls; Omnigrex has no priority field.
 A Work Item has at most one Source Work Item, and the link never changes.
@@ -249,7 +249,7 @@ A Stage of the Source Work Item's Workflow subscribes to these events with a tri
 ```yaml
   dispatch:
     profile: dispatcher
-    inputs: [issue, {event: {optional: true}}]
+    inputs: [work_item, {event: {optional: true}}]
     max_activations_per_attempt: 10
     triggers:
       - omnigrex_event: workflow.started
@@ -404,7 +404,7 @@ An input is the name of a source, a one-member object named after its source wit
 
 ```yaml
 inputs:
-  - issue
+  - work_item
   - change_proposal
   - {comment: {prefix: "The maintainer asks:", optional: true}}
   - {literal: Write the greeting in British English., prefix: "House style:"}
@@ -412,7 +412,7 @@ inputs:
 
 | Source | What the prompt carries | Supplied by |
 | --- | --- | --- |
-| `issue` | The Issue's title and author, the author's kind when it is not a human, its whole body, whether Omnigrex last wrote the body, and its comments, oldest first: the newest whole comments that fit in 16000 characters, each attributed to its author as a human, Omnigrex, or a bot | Every trigger |
+| `work_item` | The Work Item's title, who opened it, its whole description with who last wrote it, and its [conversation](#the-conversation-of-a-work-item), oldest first: the newest whole entries that fit in 16000 characters, each attributed to its author as a human, an agent, Omnigrex, or a bot | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
 | `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line, or, for an event that routes an exhausted budget, why the budget refused the activation; for an event from a Started Work Item, also its Issue and Workflow, or why a hook or a closure sent it | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
@@ -424,20 +424,46 @@ A literal, `{literal: <text>}`, renders its text as the Definition writes it, 1 
 A source appears at most once in a Stage's inputs.
 
 Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
-A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_issue_comments` for comments and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
-The Issue body has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
-An Issue body that carries the hidden marker of a description that `github_issue_description_update` wrote for the Work Item, such as a plan, is not attributed to the Issue's opener: the prompt still names the opener and adds a line saying that Omnigrex last wrote the description through a Workflow action and that a human may have edited it since, since GitHub does not report who edited a description last.
+A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_conversation` for an entry of the conversation and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
+The description has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
+A description is by whoever wrote its current text, and the text that the Issue has at the binding counts as its opener's, whoever edited it before: when that is not the opener, a line says who last wrote it, or that Omnigrex did, through a Workflow action such as a published plan.
 The Role guidance on Omnigrex-authored text then applies, so a Stage whose agent should follow such a description names it as the requirement in its instructions.
-A description that a human rewrote without that marker is reported as the opener's description again, and so is one with any other marker, such as one copied from a comment or from another Issue.
-The older comments that do not fit their bound are left out whole, and a line says how many and names `list_issue_comments`.
-Every comment is inlined whatever its author, and attributed as human for a GitHub User, Omnigrex for either of the deployment's Omnigrex Apps, and bot for any other App or bot.
-An Issue opener who is not a GitHub User is named with the same kind, so an Issue that `github_issue_create` opened, a Planned Issue, and the Issue of a [Started Work Item](#started-work-items) read as opened by Omnigrex.
-The built-in Role guidance tells the agent that requirements come from the Issue description that the Issue's opener wrote and from human comments, that bot and Omnigrex comments are context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
+A description that a human edited after Omnigrex wrote it is that human's description.
+The older entries that do not fit their bound are left out whole, and a line says how many and names `list_conversation`.
+Every entry is inlined whatever its author, and attributed as human for a GitHub User, agent for the agent of a Turn, by its Agent Profile, Omnigrex for what Omnigrex itself says, and bot for any other App or bot.
+The opener is named with the same kind, so an Issue that `github_issue_create` opened, a Planned Issue, and the Issue of a [Started Work Item](#started-work-items) read as opened by Omnigrex.
+The built-in Role guidance tells the agent that requirements come from the description, unless Omnigrex wrote it, and from what humans say in the conversation, that what bots, agents, and Omnigrex say is context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
 A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
-Omnigrex reads the Issue with its comments, and the review with its inline comments, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts; a Stage that takes neither reads nothing more.
+Omnigrex reads the Work Item from its own records, and the review with its inline comments from GitHub, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts.
 The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.
 A newer queued request of a Stage replaces an older one with its own inputs, and a reactivating trigger gives its new Attempt's Stage the trigger's own inputs.
+
+### The conversation of a Work Item
+
+Omnigrex stores one conversation per Work Item, forever, and builds the `work_item` input and the context of a resumed Turn from it.
+Agents read the title and description with `get_work_item` and the conversation with `list_conversation`, and write to it with `post_message`.
+Neither the prompt nor these tools read the Issue on GitHub, so an agent sees an edit or a comment once Omnigrex processed its webhook.
+
+The conversation holds:
+
+- what people and bots wrote in comments on the Issue and on the Work Item's Change Proposal, with the comments that the Issue already had when the Work Item was bound;
+- answers, amendments, and steering, and what people did, such as starting the Workflow, asking for a Stage, resuming it, or closing the Issue;
+- the messages of agents, their question rounds, and the summary of every outcome;
+- a reference to every Stage output and plan revision;
+- the comments that Omnigrex posts, Human Handoffs, and refusals.
+
+Reviews are not in it yet; a Stage reads them with the `review` input or the review tools.
+An edited comment shows its current text, and the text of a deleted comment is gone from the prompt and the tools.
+That also holds for a comment on an earlier Change Proposal, while a new comment there stays out.
+A command in a comment that is older than the Work Item starts nothing.
+
+The entry of a `github_comment` action's comment is its `text` alone: the agent output and the Human Handoff's cause that the comment includes are in the entries of the outcome, the Stage output, and the Human Handoff.
+The prompt quotes what people, bots, agents, and Omnigrex wrote, and names an outcome, a Stage output, a plan, and a Human Handoff in one line with the tool that reads it: `list_conversation`, or `get_plan` for a plan.
+`list_conversation` returns the newest entries whose texts fit 64,000 characters, says how many older ones it left out, and reads those with its `before` argument.
+A Turn after a change of the description is told that it changed, and by whom.
+What Omnigrex adds to an Issue is no part of the description that agents read: its hidden markers, and the `Started from` and `Depends on` lines of a Started Work Item.
+
 `omnigrex:run` restarts the interrupted activation with the inputs that its trigger supplied, such as the command's text, as [Resume and reactivation](#resume-and-reactivation) describes, and a refused Stage with the inputs of the trigger that its budget refused.
 When the restarted activation lacks a required input other than `change_proposal` that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
 A restarted activation without an open Change Proposal works on none and can open one, as [Resume and reactivation](#resume-and-reactivation) describes, while any other activation that requires `change_proposal` without one hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
@@ -575,7 +601,7 @@ The binding label of the Workflow that a Dispatcher started a dormant Started Wo
 A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
-The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and the comments that GitHub Users wrote on the Issue and on the Change Proposal that the Turn works on after the Work Item moved to Human Handoff: the newest whole comments that fit in 16000 characters, oldest first, each quoted and attributed to its author, without the comments of Apps and bots, Omnigrex's own included.
+The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and what humans wrote in the [conversation](#the-conversation-of-a-work-item) since the Work Item moved to Human Handoff: the newest whole texts that fit in 16000 characters, oldest first, each quoted and attributed to its author, without what agents, Apps and bots, and Omnigrex itself wrote.
 A reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.
 On a new Agent Participant, that Turn's prompt also names the Change Proposal that the interrupted work left, since its Session holds no memory of it.
 

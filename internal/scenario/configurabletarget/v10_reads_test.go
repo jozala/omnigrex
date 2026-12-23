@@ -24,13 +24,16 @@ import (
 // v10IssueOnly is the V10 chain on the Issue only: development labels and
 // comments on the Issue when it publishes, and issue_fix runs on the label
 // work:fix on the Issue.
-var v10IssueOnly = strings.Replace(v9Chain(v10Stage("issue_fix", "[issue]", "      - github_label: work:fix\n")),
+var v10IssueOnly = strings.Replace(v9Chain(v10Stage("issue_fix", "[work_item]", "      - github_label: work:fix\n")),
 	"          - omnigrex_event: proposal.published\n",
 	"          - omnigrex_event: proposal.published\n          - github_label_add: work:published\n          - github_comment: The work is published.\n", 1)
 
 // v10IssueOnlyReads are the GET requests of v10IssueOnly when work:fix is
 // added to the Issue while development runs, measured at a18ff2c7, the
-// base of V10, on the memory target with this test's harness.
+// base of V10, on the memory target with this test's harness, without the
+// reads of the Issue and its comments that the prompts of its three Turns
+// cost until M8 slice S2 stored the conversation, and with the one read of
+// the comments that starts it at the binding (UI-Q8, Q16).
 var v10IssueOnlyReads = map[string]int{
 	"/repos/acme/widgets":                                      4,
 	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
@@ -42,8 +45,8 @@ var v10IssueOnlyReads = map[string]int{
 	"/repos/acme/widgets/contents/.omnigrex/team/reviewer.md":  7,
 	"/repos/acme/widgets/contents/.omnigrex/workflows":         1,
 	"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
-	"/repos/acme/widgets/issues/1":                             4,
-	"/repos/acme/widgets/issues/1/comments":                    4,
+	"/repos/acme/widgets/issues/1":                             1,
+	"/repos/acme/widgets/issues/1/comments":                    2,
 	"/repos/acme/widgets/issues/1/labels":                      7,
 	"/repos/acme/widgets/pulls":                                1,
 	"/repos/acme/widgets/pulls/2":                              12,
@@ -190,7 +193,7 @@ func TestPullRequestOccurrencesMatchingNoTriggerCostNoRead(t *testing.T) {
 // v10Fix is the V10 chain whose fix Stage reactivates on the label work:fix
 // and the command fix, on the Issue or, with on, on the Change Proposal.
 func v10Fix(on string) string {
-	return v9Chain(v10Stage("fix", "[issue]", "      - github_label: work:fix\n"+on+"        reactivates: true\n      - github_command: fix\n"+on+"        reactivates: true\n"))
+	return v9Chain(v10Stage("fix", "[work_item]", "      - github_label: work:fix\n"+on+"        reactivates: true\n      - github_command: fix\n"+on+"        reactivates: true\n"))
 }
 
 const onChangeProposal = "        on: change_proposal\n"

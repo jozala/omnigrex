@@ -137,7 +137,8 @@ func (provider *Integration) FindStartedWorkItem(ctx context.Context, start inte
 }
 
 // LinkStartedWorkItem implements integration.Provider: it comments on the
-// Source Issue with a link to the Started Work Item's Issue, once. The
+// Source Issue with a link to the Started Work Item's Issue, once, and
+// returns the comment's text. The
 // comment is found by its marker before it is posted, so a later try
 // never posts a second; only two tries that post at the same moment, such
 // as a call again and the coordinator's completion of the same key, can
@@ -145,22 +146,28 @@ func (provider *Integration) FindStartedWorkItem(ctx context.Context, start inte
 // Issue that is gone, deleted or transferred, that the App may no longer
 // comment on, or that refuses the comment as GitHub refuses one on a
 // locked conversation (422), is integration.ErrPermanent.
-func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start integration.StartedLink) error {
+func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start integration.StartedLink) (string, error) {
 	created, err := linkedTo(start.Started)
 	if err != nil {
-		return err
-	}
-	source, err := provider.issue(ctx, "", start.Source, 0)
-	if err != nil {
-		return permanent(err)
+		return "", err
 	}
 	link := fmt.Sprintf("Omnigrex started #%d from this Issue in the Workflow `%s`.", created.Issue.Number, start.Workflow)
-	err = source.comment(ctx, string(start.Source.ID), startOperation(start.Key), fixedText(link))
+	return provider.report(ctx, start.Source, startOperation(start.Key), link)
+}
+
+// report comments text on the Source Issue once under operation, and returns
+// the comment's text.
+func (provider *Integration) report(ctx context.Context, workItem integration.WorkItemReference, operation, text string) (string, error) {
+	source, err := provider.issue(ctx, "", workItem, 0)
+	if err != nil {
+		return "", permanent(err)
+	}
+	posted, err := source.comment(ctx, workItem.ID, operation, fixedText(text))
 	var apiError *githubapi.APIError
 	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
-		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+		return "", fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 	}
-	return permanent(err)
+	return posted, permanent(err)
 }
 
 // ReportOpenStarted implements integration.Provider (M7-Q72): it comments
@@ -169,26 +176,17 @@ func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start inte
 // Source Issue closed none of them. A Source Issue that is gone, that the
 // App may no longer comment on, or that refuses the comment as GitHub
 // refuses one on a locked conversation (422), is integration.ErrPermanent.
-func (provider *Integration) ReportOpenStarted(ctx context.Context, report integration.OpenStartedReport) error {
+func (provider *Integration) ReportOpenStarted(ctx context.Context, report integration.OpenStartedReport) (string, error) {
 	lines := []string{"This Issue was closed, but closing it closes none of the Work Items that Omnigrex started from it. These stay open and continue:", ""}
 	for _, open := range report.Open {
 		started, err := linkedTo(open.Started)
 		if err != nil {
-			return err
+			return "", err
 		}
 		lines = append(lines, fmt.Sprintf("- #%d, `%s` in the Workflow `%s`", started.Issue.Number, open.Key, open.Workflow))
 	}
 	lines = append(lines, "", "Close each one whose work should stop.")
-	source, err := provider.issue(ctx, "", report.Source, 0)
-	if err != nil {
-		return permanent(err)
-	}
-	err = source.comment(ctx, string(report.Source.ID), report.Key, fixedText(strings.Join(lines, "\n")))
-	var apiError *githubapi.APIError
-	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
-		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
-	}
-	return permanent(err)
+	return provider.report(ctx, report.Source, report.Key, strings.Join(lines, "\n"))
 }
 
 // NestStartedWorkItem implements integration.Provider: it adds the Started

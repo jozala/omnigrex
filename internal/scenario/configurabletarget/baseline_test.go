@@ -24,7 +24,7 @@ package configurabletarget_test
 //
 // The target's intent binding (memorytarget.Coordinator.Intents) maps the
 // portable intents to the configurable coordinator's tools: Comment to
-// comment_on_issue, OpenChangeProposal to publish_changes and then open_pr,
+// post_message, OpenChangeProposal to publish_changes and then open_pr,
 // PublishChanges to publish_changes, and Finish(outcome, summary) to the
 // generic complete_stage(outcome, summary) (Q5). Each call gets a fresh
 // operation id. V1 binds no other intent.
@@ -76,7 +76,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

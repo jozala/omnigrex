@@ -53,10 +53,10 @@ import (
 // The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
 // TriggerInput, what the trigger supplied, such as a command's text, and
 // Handoff.At, the time the Work Item moved to Human Handoff. Read when the
-// prompt is rendered at Refresh, with the launch's credential, are the
-// Issue with its comments, the review with its inline comments, and the
-// comments that Users wrote since Handoff.At, so the prompt shows them as
-// they are when the Turn starts.
+// prompt is rendered at Refresh are the stored Work Item with its
+// conversation, of which the resume context is what humans wrote since
+// Handoff.At, and, with the launch's credential, the review with its inline
+// comments, so the prompt shows them as they are when the Turn starts.
 type Turn struct {
 	WorkItem   string `json:"work_item"`
 	Workflow   string `json:"workflow"`
@@ -686,7 +686,7 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 	}
 	for _, input := range turn.Inputs {
 		switch {
-		case input.Optional || input.Source == definition.InputIssue || input.Source == definition.InputLiteral:
+		case input.Optional || input.Source == definition.InputWorkItem || input.Source == definition.InputLiteral:
 		case input.Source == definition.InputChangeProposal:
 			if turn.ChangeProposal == nil && state.activation.Trigger != triggerResume {
 				// A resume, which no trigger of the Stage carries, restarts
@@ -969,21 +969,32 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	if err != nil {
 		return nil, fmt.Errorf("render the provider's content of Turn %s: %w", key.AgentTurnID, err)
 	}
-	return prompt{turn: turn, stage: state.stage, content: content, delivered: delivered}, nil
+	rendered := prompt{turn: turn, stage: state.stage, content: content, delivered: delivered}
+	item, conversation, err := application.coordinator.conversation(ctx, turn.WorkItem)
+	if err != nil {
+		return nil, err
+	}
+	rendered.workItem = fmt.Sprintf("Work Item %s of %s/%s", repository.WorkItemName(item.Number), item.Repository.Owner, item.Repository.Name)
+	rendered.workItemInput = workItemInput(item, conversation)
+	if turn.Handoff != nil {
+		rendered.resumeContext = resumeContext(conversation, turn.Handoff.At)
+	}
+	// An infrastructure retry of a request is shown what the request was.
+	before, err := application.coordinator.config.Repositories.Conversation.ShowTexts(ctx, turn.WorkItem, repository.RetriedRequest(application.claimed.Request.ID), len(item.Texts))
+	if err != nil {
+		return nil, fmt.Errorf("record the description shown to Turn %s: %w", key.AgentTurnID, err)
+	}
+	rendered.descriptionNotice = descriptionNotice(item.Texts, before)
+	return rendered, nil
 }
 
 // work is what the Turn works on, by its provider's references: the Change
 // Proposal of its request at the frozen head, or, once its launch found the
 // Work Item's existing branch, that branch's head (V5 r2 E5); the input
-// sources of its Stage with what its trigger supplied to them (Q17); and,
-// for the first Turn of an activation that omnigrex:run resumed from Human
-// Handoff, when the Work Item moved to it (LL5).
+// sources of its Stage with what its trigger supplied to them (Q17).
 func (application *application) work(workItem integration.WorkItemReference, launch *launchState) integration.TurnWork {
 	turn := application.turn
 	work := integration.TurnWork{WorkItem: workItem, Sources: turn.sources(), TriggerInput: turn.TriggerInput}
-	if turn.Handoff != nil {
-		work.HandoffAt = turn.Handoff.At
-	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		work.ChangeProposal, work.Head = proposal.Reference, proposal.Head
 	}
@@ -994,14 +1005,20 @@ func (application *application) work(workItem integration.WorkItemReference, lau
 }
 
 // prompt renders the Turn's prompt: the Stage, its input references, the
-// human input delivered to it, and the outcomes it can complete with, around
-// the provider's content of what the Turn works on (TurnContent). Larger
-// context is retrieved through MCP tools (Q17).
+// Work Item with its conversation, the human input delivered to the Turn, and
+// the outcomes it can complete with, around the provider's content of what
+// the Turn works on (TurnContent). Larger context is retrieved through MCP
+// tools (Q17).
 type prompt struct {
 	turn      Turn
 	stage     definition.Stage
 	content   integration.TurnContent
 	delivered delivered
+	// workItem names the Work Item, workItemInput is its work_item input,
+	// descriptionNotice tells a change of its description, and resumeContext
+	// what humans wrote since the Human Handoff, for a Turn that resumes one
+	// (LL5).
+	workItem, workItemInput, descriptionNotice, resumeContext string
 }
 
 // delivered is the human input batch of a Turn as its collaboration
@@ -1033,7 +1050,8 @@ func deliveredInput(projection map[string]json.RawMessage) (delivered, error) {
 func (prompt prompt) Render() (string, error) {
 	turn := prompt.turn
 	var text strings.Builder
-	fmt.Fprintf(&text, "Work on Stage %s of Workflow %s for %s.\n", turn.Stage, turn.Workflow, prompt.content.Subject)
+	fmt.Fprintf(&text, "Work on Stage %s of Workflow %s for %s.\n", turn.Stage, turn.Workflow, prompt.workItem)
+	text.WriteString(prompt.descriptionNotice)
 	var inputs strings.Builder
 	for _, input := range turn.Inputs {
 		if err := prompt.renderInput(&inputs, input); err != nil {
@@ -1076,9 +1094,9 @@ func (prompt prompt) renderHandoff(text *strings.Builder) {
 	// so none of it becomes a line or a control sequence of the prompt (V5
 	// r1 D8).
 	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
-	text.WriteString(prompt.content.ResumeContext)
+	text.WriteString(prompt.resumeContext)
 	if turn.Handoff.NewSession {
-		text.WriteString(prompt.content.Resume)
+		text.WriteString("Your Agent Session is new and holds none of that work; read the Work Item and its conversation to pick it up.\n")
 	}
 }
 
@@ -1129,7 +1147,7 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 // with its provenance, the Stage that emitted it or the Started Work Item
 // that sent it with its Stage and Workflow (M7-Q24), and payload, whose summary is quoted as reported text
 // and whose Stage output follows quoted line by line (M6-Q22); or the provider's entry of an input
-// source it renders, such as the Work Item's subject or the Change Proposal
+// source it renders, such as the Change Proposal
 // at the head the Turn works on.
 // An optional input that the activation's trigger did not supply renders
 // nothing. A required one never gets here, since the Turn's submission
@@ -1142,6 +1160,8 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 	switch {
 	case input.Source == definition.InputLiteral:
 		line = "- " + input.Literal + "\n"
+	case input.Source == definition.InputWorkItem:
+		line = prompt.workItemInput
 	case input.Source == definition.InputEvent && turn.Event != nil:
 		var event strings.Builder
 		var payload eventPayload
@@ -1363,7 +1383,7 @@ func (ports turnPorts) RequestClarification(ctx context.Context, operationID str
 }
 
 func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
-	return ports.coordinator.config.Repositories.Collaboration.ConfirmPublication(ctx, workflowID, roundID, source)
+	return ports.coordinator.confirmQuestions(ctx, ports.turn, workflowID, roundID, source)
 }
 
 func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {

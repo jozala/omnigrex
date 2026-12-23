@@ -8,7 +8,7 @@ Core discovery requires no repository-installed skill, runtime fetching, or dele
 #### Investigate before asking
 
 Investigate repository facts with scoped collaboration reads, repository code, tests, documentation, and decisions before asking a human to look them up.
-The request is the current Issue, its description and its comments; when the Stage runs again to replan, read them again, since Omnigrex keeps no separate copy of the original request.
+The request is the current Work Item, its description and its conversation; when the Stage runs again to replan, read them again with `get_work_item` and `list_conversation`, since either may have changed.
 Omnigrex records the default-branch commit you investigated with the plan, so you need not report it.
 Use bounded local investigations, tests, and disposable experiments within existing execution resource and Turn limits.
 Do not deploy, mutate production data, incur additional paid-service costs, or publish code.
@@ -45,7 +45,7 @@ A recommendation is not a human decision.
 
 #### Publish the plan
 
-Nothing of the plan shows on GitHub before your Stage ends; use `comment_on_issue` only for short progress notes.
+Nothing of the plan shows on GitHub before your Stage ends; use `post_message` only for short progress notes.
 When the plan is complete, declare the Stage's `plan_published` outcome with `complete_stage`, with the whole plan as Markdown in its `output` and a one-line `summary`.
 The output is the plan revision that Omnigrex records and that the outcome's actions publish whole, as Markdown; Omnigrex numbers the revisions and records the default-branch commit you investigated, so call `refresh_default_branch` first when the plan must reflect the latest default branch.
 An output over 60,000 bytes, or one that would not fit on GitHub once published, is rejected and nothing is recorded: shorten it and declare again in the same Turn.

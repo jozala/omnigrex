@@ -103,7 +103,7 @@ func milestoneWith(budget int, triggers, stages string) string {
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items of the plan that can start now.
-    inputs: [issue, {event: {optional: true}}]
+    inputs: [work_item, {event: {optional: true}}]
     max_activations_per_attempt: ` + strconv.Itoa(budget) + `
     triggers:
       - omnigrex_event: workflow.started
@@ -134,7 +134,7 @@ const s3SliceStages = `stages:
   implement:
     profile: developer
     instructions: Implement the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -452,7 +452,7 @@ func TestFromStartedSubscriptionValidated(t *testing.T) {
 	const report = `  report:
     profile: dispatcher
     instructions: Report the finished slices.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: slice.finished
         from: started
@@ -482,7 +482,7 @@ func TestFromStartedSubscriptionValidated(t *testing.T) {
 		},
 		{
 			name:      "the Stage takes the change_proposal input",
-			milestone: milestoneWith(5, "", strings.Replace(report, "inputs: [issue, event]", "inputs: [issue, change_proposal]", 1)), slice: s3Slice(admitted),
+			milestone: milestoneWith(5, "", strings.Replace(report, "inputs: [work_item, event]", "inputs: [work_item, change_proposal]", 1)), slice: s3Slice(admitted),
 			rejected: []*regexp.Regexp{eventName(sliceFinished), regexp.MustCompile(`change_proposal`)},
 		},
 		{
@@ -709,7 +709,7 @@ func endingBuild(actions, stages string) string {
   build:
     profile: developer
     instructions: Build the greeting file.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -726,7 +726,7 @@ func endingBuild(actions, stages string) string {
 const checkStage = `  check:
     profile: reviewer
     instructions: Check the greeting file.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: build.done
     outcomes:

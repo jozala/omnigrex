@@ -336,6 +336,11 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	if err != nil {
 		return link, err
 	}
+	comments, err := reads.Comments(ctx)
+	if err != nil {
+		return link, fmt.Errorf("read the comments of the Started Work Item %s: %w", link.Key, err)
+	}
+	item.Entries = backfilled(comments)
 	created, err := workItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.settleBound(ctx, source, link), nil
@@ -356,13 +361,14 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 }
 
 // settleBound settles BOUND the link of a Started Work Item whose Work Item
-// exists, once it read the subject's state again and applied a closure it
-// found (applyIssueState): a closure delivered after the binding read the
-// state and before the Work Item existed changed no Work Item. A failed
-// read or closure is logged as a warning and leaves the link unsettled, so
-// the effect worker reads the state again before it settles it
-// (completeStarted). A subject that is gone is settled BOUND as it is,
-// with a warning: its Work Item exists, and nothing is left to bind.
+// exists, once it read the subject again and recorded what changed after the
+// binding read it and before the Work Item existed, since an event delivered
+// in between concerned no Work Item: comments and an edit (catchUp), and a
+// closure (applyIssueState). A failed read or record is logged as a warning
+// and leaves the link unsettled, so the effect worker reads the subject again
+// before it settles it (completeStarted). A subject that is gone is settled
+// BOUND as it is, with a warning: its Work Item exists, and nothing is left to
+// bind.
 func (coordinator *Coordinator) settleBound(ctx context.Context, source integration.WorkItemReference, link repository.StartedWorkItem) repository.StartedWorkItem {
 	reference := startedReference(source, link)
 	err := func() error {
@@ -370,11 +376,14 @@ func (coordinator *Coordinator) settleBound(ctx context.Context, source integrat
 		if err != nil {
 			return err
 		}
-		open, err := reads.Open(ctx)
-		if err != nil || open {
+		open, texts, err := reads.Texts(ctx)
+		if err != nil {
 			return err
 		}
-		return coordinator.applyIssueState(ctx, reference)
+		if err := coordinator.catchUp(ctx, reads, reference, open, texts); err != nil || open {
+			return err
+		}
+		return coordinator.applyIssueState(ctx, reference, integration.Trigger{})
 	}()
 	if errors.Is(err, integration.ErrPermanent) {
 		coordinator.config.Logger.WarnContext(ctx, "the Issue of a bound Started Work Item is gone; the coordinator settles its link as bound",
@@ -385,6 +394,50 @@ func (coordinator *Coordinator) settleBound(ctx context.Context, source integrat
 		return link
 	}
 	return coordinator.settleStarted(ctx, link, repository.StartBound)
+}
+
+// unknownPerson is who edited a subject when only the edit is known.
+var unknownPerson = repository.Person{Kind: repository.PersonGitHubUser, Name: "unknown"}
+
+// catchUp records the comments of the subject of workItem, and texts, its
+// title and description now if it is open, as far as the conversation and the
+// revisions do not hold them, and a comment that the binding read and that is
+// gone by now as deleted. Nothing here tells who edited the texts. The edit's
+// own event does (EditTexts), unless it came before the Work Item existed, or
+// something else changed the subject after the edit: then the author stays
+// unknown, which is accepted (UI-Q42). A comment recorded here is not marked
+// as backfilled: its own event, when it still comes, may give a command.
+func (coordinator *Coordinator) catchUp(ctx context.Context, reads integration.Reads, workItem integration.WorkItemReference, open bool, texts repository.TextRevision) error {
+	comments, err := reads.Comments(ctx)
+	if err != nil {
+		return err
+	}
+	read := map[int64]bool{}
+	for _, comment := range comments {
+		read[comment.Entry.CommentID] = true
+		comment.WorkItem = workItem
+		if _, _, err := coordinator.Ingest(ctx, comment); err != nil {
+			return err
+		}
+	}
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem.ID)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.Backfilled || entry.Deleted || read[entry.CommentID] {
+			continue
+		}
+		entry.Deleted, entry.Text = true, ""
+		if _, err := coordinator.config.Repositories.Conversation.Record(ctx, workItem.ID, entry); err != nil {
+			return err
+		}
+	}
+	if !open {
+		return nil
+	}
+	texts.Author, texts.At = unknownPerson, texts.Updated
+	return coordinator.appendTexts(ctx, workItem.ID, texts)
 }
 
 // settleStarted settles link now and returns it. A failure leaves the link
@@ -417,7 +470,7 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 		return link, nil
 	}
 	state := repository.StartLinked
-	err := coordinator.config.Provider.LinkStartedWorkItem(ctx, integration.StartedLink{
+	text, err := coordinator.config.Provider.LinkStartedWorkItem(ctx, integration.StartedLink{
 		Source: source, Key: link.Key, Workflow: link.Workflow, Started: startedReference(source, link),
 	})
 	if errors.Is(err, integration.ErrPermanent) {
@@ -426,6 +479,9 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 		state = repository.StartUnlinkable
 	} else if err != nil {
 		return link, fmt.Errorf("link the Started Work Item %s from its Source Work Item: %w", link.Key, err)
+	}
+	if err := coordinator.recordPosted(ctx, source.ID, "started:"+link.Key, text, 0); err != nil {
+		return link, err
 	}
 	recorded, wrote, err := coordinator.config.Repositories.StartedWorkItems.Link(ctx, link.Source, link.Key, state)
 	if err != nil {

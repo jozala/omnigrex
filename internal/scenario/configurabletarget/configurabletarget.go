@@ -119,6 +119,7 @@ type Composition struct {
 type Webhooks interface {
 	webhook.Coordinator
 	webhook.TriggerCommands
+	webhook.Conversation
 }
 
 // Composed is a composed coordinator: the core, and the provider's webhook
@@ -287,7 +288,7 @@ func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient
 // subscriptions that the provider's intake reads from the core.
 func collaborationOf(platform Platform, webhooks Webhooks) *webhook.IssueCollaboration {
 	collaboration := Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential)
-	collaboration.Triggers = webhooks
+	collaboration.Triggers, collaboration.Conversation = webhooks, webhooks
 	return collaboration
 }
 
@@ -397,7 +398,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 	takesChangeProposal := false
 	for _, input := range turn.Inputs {
 		switch input.Source {
-		case definition.InputIssue:
+		case definition.InputWorkItem:
 			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(turn.Issue.Number)))
 		case definition.InputChangeProposal:
 			takesChangeProposal = true
@@ -468,7 +469,7 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 	return func(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
 		case scriptedagent.KindComment:
-			return []scriptedagent.ToolCall{adapter.call(mcp.ToolCommentOnIssue, map[string]any{"body": intent.Body})}, nil
+			return []scriptedagent.ToolCall{adapter.call(mcp.ToolPostMessage, map[string]any{"body": intent.Body})}, nil
 		case scriptedagent.KindOpenChangeProposal:
 			return []scriptedagent.ToolCall{
 				adapter.call(mcp.ToolPublishChanges, map[string]any{"message": intent.Title}),

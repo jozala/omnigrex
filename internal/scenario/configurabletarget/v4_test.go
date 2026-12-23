@@ -65,7 +65,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -93,7 +93,7 @@ stages:
   ci_fix:
     profile: developer
     instructions: Make the failing checks pass on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: ci.failed
@@ -105,7 +105,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
@@ -121,7 +121,7 @@ stages:
   review_fix:
     profile: developer
     instructions: Address the requested changes on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: review.changes_requested

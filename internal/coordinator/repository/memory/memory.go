@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,8 +22,8 @@ import (
 
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
-	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, effects: map[string][]uint64{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}}
+	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, conversations: map[string][]repository.Entry{}, shown: map[string]repository.ShownTexts{}, effects: map[string][]uint64{}}
+	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}}
 }
 
 type store struct {
@@ -32,6 +34,10 @@ type store struct {
 	linked map[int64]string
 	// collaborations are the Work Items' collaborations by Work Item.
 	collaborations map[string]*workItemCollaboration
+	// conversations are the entries of the Work Items, and shown the texts
+	// their Turns were shown, by Work Item.
+	conversations map[string][]repository.Entry
+	shown         map[string]repository.ShownTexts
 	// started are the links of Started Work Items, in reservation order.
 	started []repository.StartedWorkItem
 	// recorded orders every effect ever stored across the Work Items:
@@ -129,7 +135,9 @@ func (items workItems) Create(_ context.Context, item repository.WorkItem) (repo
 		}
 		items.store.linked[item.Issue.ID] = item.ID
 	}
+	items.store.converse(item.ID, repository.EntriesOf(nil, item, time.Now()))
 	created := item.Clone()
+	created.Entries = nil
 	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
 	for id, stored := range items.store.workItems {
@@ -173,6 +181,32 @@ func (items workItems) Numbered(_ context.Context, number int64) (string, error)
 	return "", fmt.Errorf("Work Item %s: %w", repository.WorkItemName(number), repository.ErrNotFound)
 }
 
+func (items workItems) WithChangeProposal(_ context.Context, repositoryID int64, members json.RawMessage) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	for id, item := range items.store.workItems {
+		if item.Repository.ID == repositoryID && hasMembers(item.ChangeProposal, members) {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("the Work Item of the Change Proposal %s: %w", members, repository.ErrNotFound)
+}
+
+// hasMembers reports whether the JSON object object has every member of
+// members.
+func hasMembers(object, members json.RawMessage) bool {
+	var has, wanted map[string]any
+	if json.Unmarshal(object, &has) != nil || json.Unmarshal(members, &wanted) != nil {
+		return false
+	}
+	for name, value := range wanted {
+		if !reflect.DeepEqual(has[name], value) {
+			return false
+		}
+	}
+	return true
+}
+
 func (items workItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
 	return items.save(ctx, item, nil)
 }
@@ -209,7 +243,9 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 			return repository.WorkItem{}, err
 		}
 	}
+	items.store.converse(item.ID, repository.EntriesOf(&stored, item, time.Now()))
 	saved := item.Clone()
+	saved.Entries = nil
 	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	items.store.workItems[saved.ID] = saved
 	items.store.record(saved)

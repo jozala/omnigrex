@@ -54,7 +54,7 @@ type providerSpy struct {
 	mutex     sync.Mutex
 	actions   []integration.ActionRequest
 	presented int
-	act       func(ctx context.Context, request integration.ActionRequest) error
+	act       func(ctx context.Context, request integration.ActionRequest) (integration.Published, error)
 	present   func(ctx context.Context, presentation integration.Presentation) error
 	evidence  func(evidence []string) []string
 }
@@ -67,7 +67,7 @@ func (spy *providerSpy) DefinitionProvider() definition.Provider {
 	return provider
 }
 
-func (spy *providerSpy) Act(ctx context.Context, request integration.ActionRequest) error {
+func (spy *providerSpy) Act(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 	spy.mutex.Lock()
 	spy.actions = append(spy.actions, request)
 	act := spy.act
@@ -299,7 +299,9 @@ func TestTheCoreRequestsItsActionsFromItsProvider(t *testing.T) {
 func TestTheCoreActsOnGitHubOnlyThroughItsProvider(t *testing.T) {
 	h := newHarness(t)
 	h.commitWorkflow(onStartActions)
-	h.spied(&providerSpy{act: func(context.Context, integration.ActionRequest) error { return nil }}, nil)
+	h.spied(&providerSpy{act: func(context.Context, integration.ActionRequest) (integration.Published, error) {
+		return integration.Published{}, nil
+	}}, nil)
 	issue := h.openIssue()
 	delivery := h.labelAsUser(h.maintainer, issue, "omnigrex:workflow:x")
 	if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {
@@ -327,10 +329,10 @@ func TestAFailedActionIsRequestedAgainUnderTheSameKey(t *testing.T) {
 	clock := &testClock{at: time.Now()}
 	failed := false
 	spy := &providerSpy{}
-	spy.act = func(ctx context.Context, request integration.ActionRequest) error {
+	spy.act = func(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 		if request.Kind == githubprovider.ActionLabelAdd && !failed {
 			failed = true
-			return errors.New("GitHub is unavailable")
+			return integration.Published{}, errors.New("GitHub is unavailable")
 		}
 		return spy.Provider.Act(ctx, request)
 	}

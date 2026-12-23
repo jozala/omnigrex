@@ -22,10 +22,10 @@ func TestAnActionRequestCarriesItsTryAndTheEffectsFirstTry(t *testing.T) {
 	clock := &testClock{at: start}
 	failed := false
 	spy := &providerSpy{}
-	spy.act = func(ctx context.Context, request integration.ActionRequest) error {
+	spy.act = func(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 		if request.Kind == githubprovider.ActionLabelAdd && !failed {
 			failed = true
-			return errors.New("GitHub is unavailable")
+			return integration.Published{}, errors.New("GitHub is unavailable")
 		}
 		return spy.Provider.Act(ctx, request)
 	}

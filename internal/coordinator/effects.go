@@ -354,7 +354,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectDeliverEvent:
 		return coordinator.deliverToSource(ctx, item, effect)
 	case effectApplyIssueState:
-		_, err := coordinator.recordIssueState(ctx, referenceOf(item))
+		_, err := coordinator.recordIssueState(ctx, referenceOf(item), integration.Trigger{})
 		if errors.Is(err, integration.ErrPermanent) {
 			return fmt.Errorf("%w: %w", errPermanent, err)
 		}
@@ -367,7 +367,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		if err != nil {
 			return err
 		}
-		return coordinator.config.Provider.Act(ctx, integration.ActionRequest{
+		return coordinator.perform(ctx, integration.ActionRequest{
 			Key: effect.ID, WorkItem: referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
 			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,

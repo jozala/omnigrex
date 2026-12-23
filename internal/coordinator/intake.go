@@ -24,6 +24,7 @@ type bindingEvent struct {
 	workflow   string
 	permission integration.Permission
 	workItem   integration.WorkItemReference
+	actor      repository.Person
 }
 
 var _ integration.Core = (*Coordinator)(nil)
@@ -48,7 +49,7 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 			return fmt.Errorf("%w: the binding of delivery %s carries no permission", integration.ErrInvalidTrigger, trigger.Delivery)
 		}
 		return coordinator.applyBinding(ctx, bindingEvent{
-			deliveryID: trigger.Delivery, workflow: trigger.Value, permission: trigger.Permission, workItem: trigger.WorkItem,
+			deliveryID: trigger.Delivery, workflow: trigger.Value, permission: trigger.Permission, workItem: trigger.WorkItem, actor: trigger.Actor,
 		})
 	case integration.TriggerLifecycle:
 		if err := namesIssue(trigger); err != nil {
@@ -58,7 +59,7 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 		if err != nil || !found {
 			return err
 		}
-		return coordinator.applyIssueState(ctx, workItem)
+		return coordinator.applyIssueState(ctx, workItem, trigger)
 	case integration.TriggerPresentation:
 		if err := namesIssue(trigger); err != nil {
 			return err
@@ -206,6 +207,15 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if err != nil {
 		return err
 	}
+	// The comments are read last, so that the least can change before the
+	// Work Item exists and takes the comment events itself.
+	// The one webhook Processor handles the events of what changes from here on
+	// after this one, so they find the Work Item, and nothing is read again.
+	comments, err := reads.Comments(ctx)
+	if err != nil {
+		return err
+	}
+	item.Entries = append(backfilled(comments), coordinator.humanAction(event.actor, event.deliveryID, startedText(event.workflow))...)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) || errors.Is(err, repository.ErrStale) {
 		// The subject got its Work Item since, or belongs to a Started Work
@@ -339,7 +349,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 	}
 	restart := humanEvent{
 		delivery: event.deliveryID, kind: triggerBinding, value: event.workflow,
-		workItem: event.workItem, permission: event.permission,
+		workItem: event.workItem, permission: event.permission, actor: event.actor,
 	}
 	if !item.Closed && !item.Dormant {
 		return coordinator.drain(ctx, item.ID)
@@ -358,7 +368,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 	if item.Closed {
 		// The subject's reopening has not applied yet: it applies now, as
 		// its own delivery would, since the subject state is level-based.
-		if err := coordinator.applyIssueState(ctx, event.workItem); err != nil {
+		if err := coordinator.applyIssueState(ctx, event.workItem, integration.Trigger{}); err != nil {
 			return err
 		}
 		if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
@@ -424,8 +434,8 @@ func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
 // The reopening leaves the closed Work Item dormant: nothing runs until a
 // binding (rebind) or a human trigger (fire) starts its next Attempt.
 // The Work Item's effects then run (drain).
-func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem integration.WorkItemReference) error {
-	found, err := coordinator.recordIssueState(ctx, workItem)
+func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem integration.WorkItemReference, cause integration.Trigger) error {
+	found, err := coordinator.recordIssueState(ctx, workItem, cause)
 	if err != nil || !found {
 		return err
 	}
@@ -435,7 +445,7 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 // recordIssueState records the state of the Work Item's subject, as
 // applyIssueState applies it, without running the Work Item's effects, and
 // reports whether the Work Item exists.
-func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem integration.WorkItemReference) (bool, error) {
+func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem integration.WorkItemReference, cause integration.Trigger) (bool, error) {
 	id := workItem.ID
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
 		return false, nil
@@ -450,6 +460,11 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 	if err != nil {
 		return true, err
 	}
+	// A replayed or reordered delivery did not cause the state it applies, so
+	// its actor did not either.
+	if open != (cause.Value == "reopened") {
+		cause.Actor = repository.Person{}
+	}
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 		if err != nil {
@@ -462,8 +477,10 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			if deferred, err = coordinator.close(ctx, &next, true); err != nil {
 				return true, err
 			}
+			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
 		case open && item.Closed:
 			next.Closed, next.Dormant = false, true
+			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Reopened the Linked Issue.")
 		default:
 			return true, nil
 		}
@@ -639,15 +656,16 @@ func (coordinator *Coordinator) reject(ctx context.Context, event bindingEvent, 
 	}
 	refusal.Key, refusal.WorkItem, refusal.Delivery = operation, event.workItem, event.deliveryID
 	refusal.Workflow, refusal.Trigger, refusal.Binding = event.workflow, integration.TriggerBinding, true
-	if err := coordinator.config.Provider.Refuse(ctx, refusal); err != nil {
+	report, err := coordinator.config.Provider.Refuse(ctx, refusal)
+	if err != nil {
 		return fmt.Errorf("report the rejected binding: %w", err)
 	}
-	return nil
+	return coordinator.recordRefusal(ctx, refusal, report)
 }
 
 // act asks the provider to run one action on a Work Item under key, while
 // the core applies the trigger of delivery, or as an effect if delivery is
 // "".
 func (coordinator *Coordinator) act(ctx context.Context, delivery string, workItem integration.WorkItemReference, key, kind, value string) error {
-	return coordinator.config.Provider.Act(ctx, integration.ActionRequest{Key: key, WorkItem: workItem, Kind: kind, Value: value, Delivery: delivery})
+	return coordinator.perform(ctx, integration.ActionRequest{Key: key, WorkItem: workItem, Kind: kind, Value: value, Delivery: delivery})
 }

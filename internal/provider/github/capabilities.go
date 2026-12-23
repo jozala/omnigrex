@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -36,7 +37,9 @@ func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 // github, create_work_item, through which a Dispatcher starts Work Items
 // (M7-Q13), list_work_items, through which it reads their state (M7-Q28),
 // get_plan, through which every Role reads its Work Item's plans and the
-// Pinned plans it was started under (M7-Q34, Q42), and the clarification
+// Pinned plans it was started under (M7-Q34, Q42), get_work_item and
+// list_conversation, through which it reads its Work Item and the
+// conversation about it (decision 0103), and the clarification
 // group, through which a Stage asks a human
 // on the Work Item's Issue, reads what was asked and answered, assesses the
 // delivered answers, and resolves its rounds (decision 0055). The
@@ -62,11 +65,15 @@ func Tools(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if err != nil {
 		return nil, err
 	}
+	workItem, err := workitem.Capabilities(stageEvidence{github: github})
+	if err != nil {
+		return nil, err
+	}
 	group, err := clarification.Capabilities(clarification.Config{Channel: github, BindRequestDefinition: clarification.BindQuestionLimit})
 	if err != nil {
 		return nil, err
 	}
-	tools := []mcp.Capability{stage, create, plans, list}
+	tools := append([]mcp.Capability{stage, create, plans, list}, workItem...)
 	for _, name := range []string{mcp.ToolRequestClarification, mcp.ToolGetCollaborationRecord, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification} {
 		tools = append(tools, group[name])
 	}
@@ -84,6 +91,7 @@ var (
 	_ createworkitem.Provider = stageEvidence{}
 	_ listworkitems.Provider  = stageEvidence{}
 	_ getplan.Provider        = stageEvidence{}
+	_ workitem.Provider       = stageEvidence{}
 )
 
 func (evidence stageEvidence) ValidateInvocation(invocation mcp.Invocation, tool mcp.ToolDefinition) error {
@@ -241,6 +249,7 @@ var (
 	_ mcpgithub.ReplaySourcePorts          = turnPorts{}
 	_ mcpgithub.ReviewAdmissionPorts       = turnPorts{}
 	_ mcpgithub.TurnMutationAdmissionPorts = turnPorts{}
+	_ mcpgithub.ConversationPorts          = turnPorts{}
 	_ boundPorts                           = turnPorts{}
 )
 

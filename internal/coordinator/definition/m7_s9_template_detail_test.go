@@ -112,16 +112,16 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 		"Events replace each other while you are busy",
 		"On every wake, whatever event woke you, relay each slice that `list_work_items` shows",
 		"`waiting_for_input`", "`human_handoff`", "`idle`",
-		"Skip a slice only when an earlier relay of yours, in a status comment or in a question to the author, already covered it with the same state and the same `state_since`",
+		"Skip a slice only when an earlier relay of yours, in a status comment or in a question to the author, already covered it with the same state and the same `state_since`: read your earlier Stage outputs and questions with `list_conversation`",
 		"A slice that waits or stops a second time has a new `state_since`, so relay it again",
-		"You cannot read a slice's Issue: `get_issue` and `list_issue_comments` read only the milestone Issue",
+		"You cannot read a slice's Issue: `get_work_item` and `list_conversation` read only the milestone Issue",
 		"The text of a slice's question or stop reaches you only in the event of a wake that this slice's own event caused",
 		"give its state with its `state_since`, its `active_stage`, and its `handoff_cause`",
 		"When this wake also asks the author with `request_clarification`, put the relays into that question",
 		"When only the last condition fails, declare `waiting`",
 		"counting a slice that the milestone's author told you to drop as none left",
 		"in your `dispatched` output",
-		"Do not also comment with `comment_on_issue`",
+		"Do not also comment with `post_message`",
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("the dispatcher Profile's instructions lack %q:\n%s", want, instructions)

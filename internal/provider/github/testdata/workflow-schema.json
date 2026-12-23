@@ -299,8 +299,8 @@
             "change_proposal",
             "comment",
             "event",
-            "issue",
-            "review"
+            "review",
+            "work_item"
           ],
           "type": "string"
         },
@@ -325,12 +325,12 @@
             },
             {
               "required": [
-                "issue"
+                "review"
               ]
             },
             {
               "required": [
-                "review"
+                "work_item"
               ]
             }
           ],
@@ -344,10 +344,10 @@
             "event": {
               "$ref": "#/$defs/input_options"
             },
-            "issue": {
+            "review": {
               "$ref": "#/$defs/input_options"
             },
-            "review": {
+            "work_item": {
               "$ref": "#/$defs/input_options"
             }
           },

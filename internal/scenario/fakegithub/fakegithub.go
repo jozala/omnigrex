@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -280,6 +281,10 @@ type item struct {
 	comments  []*comment
 	pull      *pullRequest
 	createdAt time.Time
+	// updatedAt is when the item last changed (emitItem), or got a comment
+	// or a change of one, or the zero value for one that never did since it
+	// was created.
+	updatedAt time.Time
 	// parent is the Issue whose sub-issue this Issue is, and subIssues
 	// are this Issue's sub-issues in the order they were added.
 	parent    *item
@@ -638,6 +643,47 @@ func (server *Server) Comment(user User, number int, body string) error {
 	return nil
 }
 
+// EditComment replaces the body of the Issue or Pull Request comment id as
+// user, as a human edits it on GitHub. The mutation is the one of an edit
+// through the REST API (routeComment).
+func (server *Server) EditComment(user User, id int64, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target, index := server.commentOf(id)
+	if index < 0 {
+		return fmt.Errorf("fakegithub: no comment %d", id)
+	}
+	if strings.TrimSpace(body) == "" {
+		return errors.New("fakegithub: comment body is required")
+	}
+	details := server.editComment(actor, target, target.comments[index], body)
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath("/issues/comments"), details)
+	return nil
+}
+
+// DeleteComment deletes the Issue or Pull Request comment id as user, as a
+// human deletes it on GitHub. The mutation is the one of a deletion through
+// the REST API (routeComment).
+func (server *Server) DeleteComment(user User, id int64) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target, index := server.commentOf(id)
+	if index < 0 {
+		return fmt.Errorf("fakegithub: no comment %d", id)
+	}
+	details := server.deleteComment(actor, target, index)
+	server.logMutation(actor, http.MethodDelete, server.repositoryPath("/issues/comments"), details)
+	return nil
+}
+
 // CloseIssue closes the open Issue number as user.
 func (server *Server) CloseIssue(user User, number int) error {
 	return server.changeIssueState(user, number, "closed")
@@ -664,6 +710,48 @@ func (server *Server) EditIssueBody(user User, number int, body string) error {
 	}
 	server.setBody(actor, target, body)
 	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/issues/%d", number)), map[string]string{"class": string(classify(body))})
+	return nil
+}
+
+// EditPullRequestBody replaces the description of the Pull Request number as
+// user, as a human edits it on GitHub, with whatever marker it carried.
+func (server *Server) EditPullRequestBody(user User, number int, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull == nil {
+		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
+	}
+	server.setBody(actor, target, body)
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/pulls/%d", number)), map[string]string{"class": string(classify(body))})
+	return nil
+}
+
+// EditIssueTitle renames the Issue number as user, as a human edits its
+// title on GitHub.
+func (server *Server) EditIssueTitle(user User, number int, title string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull != nil {
+		return fmt.Errorf("fakegithub: no Issue #%d", number)
+	}
+	if strings.TrimSpace(title) == "" {
+		return errors.New("fakegithub: Issue title is required")
+	}
+	if from := target.title; from != title {
+		target.title = title
+		server.emitItem(target, "edited", actor, map[string]any{"changes": map[string]any{"title": map[string]any{"from": from}}})
+	}
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/issues/%d", number)), nil)
 	return nil
 }
 
@@ -1049,6 +1137,9 @@ func (server *Server) ShiftCommentTimes(d time.Duration) {
 	}
 	for _, target := range server.items {
 		target.createdAt = target.createdAt.Add(-d)
+		if !target.updatedAt.IsZero() {
+			target.updatedAt = target.updatedAt.Add(-d)
+		}
 		for _, posted := range target.comments {
 			posted.createdAt, posted.updatedAt = posted.createdAt.Add(-d), posted.updatedAt.Add(-d)
 		}
@@ -1067,9 +1158,44 @@ func (server *Server) ShiftCommentTimes(d time.Duration) {
 func (server *Server) createComment(author *account, target *item, body string) *comment {
 	stamped := server.commentTime()
 	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: stamped, updatedAt: stamped}
-	target.comments = append(target.comments, posted)
+	target.comments, target.updatedAt = append(target.comments, posted), stamped
 	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
 	return posted
+}
+
+// commentOf returns the Issue or Pull Request that has the comment id and
+// the comment's index in it, or -1 when none has it. Callers hold the mutex.
+func (server *Server) commentOf(id int64) (*item, int) {
+	for number := 1; number <= server.nextNumber; number++ {
+		target := server.items[number]
+		if index := slices.IndexFunc(target.comments, func(posted *comment) bool { return posted.id == id }); index >= 0 {
+			return target, index
+		}
+	}
+	return nil, -1
+}
+
+// editComment replaces the body of the comment posted on target, emits
+// issue_comment edited with the former body, and returns the Details of the
+// mutation. Callers hold the mutex.
+func (server *Server) editComment(actor *account, target *item, posted *comment, body string) map[string]string {
+	previous := posted.body
+	posted.body, posted.updatedAt = body, server.commentTime()
+	target.updatedAt = posted.updatedAt
+	server.emit("issue_comment", "edited", actor, map[string]any{
+		"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),
+		"changes": map[string]any{"body": map[string]any{"from": previous}},
+	})
+	return map[string]string{"class": string(classify(body)), "number": strconv.Itoa(target.number)}
+}
+
+// deleteComment removes the comment at index of target, emits issue_comment
+// deleted, and returns the Details of the mutation. Callers hold the mutex.
+func (server *Server) deleteComment(actor *account, target *item, index int) map[string]string {
+	posted := target.comments[index]
+	target.comments, target.updatedAt = slices.Delete(target.comments, index, index+1), server.commentTime()
+	server.emit("issue_comment", "deleted", actor, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
+	return map[string]string{"class": string(classify(posted.body)), "number": strconv.Itoa(target.number)}
 }
 
 // submitReview records a review of commitID on target. Callers hold the mutex.

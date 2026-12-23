@@ -84,7 +84,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -96,7 +96,7 @@ const (
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     triggers:
       - omnigrex_event: proposal.published
@@ -113,7 +113,7 @@ const (
   build:
     profile: developer
     instructions: Build the change the Issue asks for.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -124,7 +124,7 @@ const (
   inspect:
     profile: reviewer
     instructions: Inspect the build.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: build.done
     outcomes:
@@ -139,7 +139,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_start:
       - github_label_add: work:started
     triggers:

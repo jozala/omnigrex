@@ -96,6 +96,7 @@ docker compose exec -T postgres psql --username=omnigrex --dbname=omnigrex -Atc 
 
 Then close the pull requests of and delete the [leftover branches](upgrades.md#leftover-branches), those of Work Items with a higher number, in every managed repository.
 Leave the pull requests and branches of all other Work Items as they are.
+Skip this step when you roll back to a release whose database has no `coordinator_work_items.number`: its Work Items have no such reference, and the query above fails there.
 
 ## Verify the replacement
 
@@ -110,6 +111,9 @@ docker compose exec orchestrator \
 Require readiness, all-pass repository diagnostics, and real webhook delivery verification before reopening admission.
 Retained Sessions cannot continue when their exact digests are missing.
 Preserve the original logical namespace instead of remapping state to new names.
+
+Omnigrex learns of comments and of edits of an Issue only from webhooks, so what people wrote after the backup or while ingress was closed is missing from the [conversations](../reference/repository-configuration.md#the-conversation-of-a-work-item) and stays missing.
+Redeliver those webhooks from the Developer App's **Recent deliveries** while GitHub still lists them, or ask people to repeat what matters in a new comment.
 
 ## Restore a supplemental Session export
 

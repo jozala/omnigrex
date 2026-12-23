@@ -379,7 +379,7 @@ const onStartChain = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_start:
       - omnigrex_event: development.started
     triggers:
@@ -390,7 +390,7 @@ const onStartChain = "version: 1\n" + formerDefaultStates + `stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: development.started
     outcomes:

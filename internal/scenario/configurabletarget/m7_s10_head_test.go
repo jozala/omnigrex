@@ -58,16 +58,15 @@ import (
 func startWithFailedHeadRead(t *testing.T, target readableTarget) defaultBranchRun {
 	t.Helper()
 	run, maintainer, issue, read := readableRun(t, target, map[string]string{".omnigrex/workflows/x.yaml": defaultBranchChecksWorkflow, ".omnigrex/team/planner.md": plannerProfile})
-	run.Script(baseline.Developer, scriptedagent.Finish("resolved", "Every part of the Issue has merged."))
 	run.Script(planner, scriptedagent.FinishWithOutput("accepted", "The default branch delivers the Issue.", "## Status\n\nDelivered and accepted."))
 	head := run.GitHub().DefaultBranchHead()
-	// delivery's Turn reads the Issue's comments last before its outcome
-	// starts main_checks, whose first poll then reads the default branch's
-	// head.
+	// The outcome of delivery's Turn starts main_checks, whose first poll then
+	// reads the default branch's head.
 	var hits func() int
-	run.GitHub().BeforeCall(http.MethodGet, "/repos/acme/widgets/issues/1/comments", func() {
+	run.Script(baseline.Developer, scriptedagent.Hook(func(context.Context) error {
 		hits = run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/commits/main", Status: http.StatusBadGateway, Times: 1})
-	})
+		return nil
+	}), scriptedagent.Finish("resolved", "Every part of the Issue has merged."))
 	run.AddLabel(maintainer, issue, bindingLabelX)
 	run.Step()
 	defaultBranch := defaultBranchRun{Run: run, maintainer: maintainer, read: read, head: head}
@@ -238,7 +237,7 @@ stages:
   delivery:
     profile: developer
     instructions: Deliver the Issue and declare resolved once every part of it has merged.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -324,7 +323,7 @@ const queuedDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + `stag
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -405,7 +404,7 @@ const reviewAfterDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + 
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -429,7 +428,7 @@ const reviewAfterDefaultBranchWorkflow = "version: 1\n" + formerDefaultStates + 
   review:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: review.requested
     outcomes:

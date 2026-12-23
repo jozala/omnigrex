@@ -111,7 +111,7 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 		t.Fatalf("stored prompt classification = %q/%q recorded %t", stop, promptError, recorded)
 	}
 	if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "after-end-turn", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "after-end-turn", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	}); !errors.Is(err, store.ErrMutationAdmissionClosed) {
 		t.Fatalf("mutation admitted after recorded prompt ending: %v", err)
 	}

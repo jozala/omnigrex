@@ -21,7 +21,7 @@ Your original description is gone from the Issue; GitHub keeps it in the descrip
 
 Write your feedback as a comment, or edit the plan in the description, then comment `/omnigrex replan`.
 You can also put the feedback in the same comment, on the lines after `/omnigrex replan`.
-The Planner reads the current Issue, its description and its newest comments that fit 16,000 characters, and can read older ones with `list_issue_comments`; it replaces the description with its new plan.
+The Planner reads the current description and the newest entries of the conversation that fit 16,000 characters, and can read older ones with `list_conversation`; it replaces the description with its new plan.
 A new plan overwrites the description, including any edit you made to it while the Planner worked.
 Each plan is also kept as a plan revision, P1, P2, and so on, which the Work Item's agents read with `get_plan`.
 If your repository configures a Workflow that starts Work Items from this one, each started Work Item keeps reading the plan revision that was current when its Issue was created, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
@@ -44,9 +44,9 @@ If you comment `/omnigrex replan` and then `/omnigrex implement`, the Developer 
 
 ## Agents and the plan
 
-Every agent of the Workflow reads the Issue, with its description and its comments, when its Turn starts.
+Every agent of the Workflow reads the current description and the newest comments when its Turn starts.
 The agent's prompt says that Omnigrex last wrote the description, so agents treat the plan as the requirement only where their Stage instructions say so, as the Developer's do.
-If you replace the whole description with a text of your own, delete the hidden Omnigrex marker at its end too, so agents read it as your description.
+The author of the current description is whoever last changed it, so once you edit the plan, agents read the whole description as yours.
 
 ## Plan in a new Issue
 

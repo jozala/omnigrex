@@ -21,7 +21,7 @@ The Definition declares `omnigrex:planning` as the Stage's status, and the indic
 ## What the Workflow does
 
 1. A human adds the label `omnigrex:workflow:planning` to an Issue, which starts the `planning` Stage.
-2. The Planner reads the Issue and its comments, investigates the repository, and may ask the humans of the Issue a question or declare itself blocked.
+2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans of the Issue a question or declare itself blocked.
 3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 4. The `github_issue_create` action creates the new Issue through the Developer App: the planned Issue's title, a body that starts with a "Planned in #N" line followed by the plan, and the labels you configure.
 5. Omnigrex comments on the planned Issue with a link to the new Issue, and the template's comment says how to continue; the Attempt is COMPLETED.
@@ -33,7 +33,7 @@ Close it yourself when the new Issue makes it redundant.
 
 Read the new Issue and edit its body if the plan needs a change.
 Then add the label `omnigrex:workflow:development` to the new Issue; you need at least repository write permission.
-The development Workflow starts on the new Issue, and its Developer reads the whole plan from the Issue body through the `issue` input.
+The development Workflow starts on the new Issue, and its Developer reads the whole plan from the Issue body through the `work_item` input.
 The input names the new Issue as opened by Omnigrex, and the development Workflow's agent Stages name the Issue description as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
 A Workflow of your own that you bind to a Planned Issue needs the same instruction, since the Role guidance otherwise treats text that Omnigrex wrote as context.
 A Planned Issue pins no plan: no Dispatcher started it, so its agents' `get_plan` lists only the plans of its own Work Item, and the plan it was created from travels in its body.

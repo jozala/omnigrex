@@ -74,7 +74,7 @@ func TestParseRequiresExplicitNameAndPolicyBackedRole(t *testing.T) {
 func TestParseUsesInjectedPolicyCatalog(t *testing.T) {
 	const architect role.ID = "ARCHITECT"
 	policies, err := role.NewPolicyCatalog([]role.ID{architect}, []role.Policy{{
-		Role: architect, MCPTools: []string{"get_issue"},
+		Role: architect, MCPTools: []string{"get_work_item"},
 		RepositoryCredentialAuthority: role.OrchestratorAuthority,
 	}})
 	if err != nil {

@@ -110,7 +110,7 @@ func wantNoLabelMutationOf(t *testing.T, run *scenario.Run, number int) {
 const v10ClosedTriggers = v10Resumable + `  pr_fix:
     profile: developer
     instructions: Address the maintainer's request.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
         on: change_proposal
@@ -258,7 +258,7 @@ func openBranchPullRequest(t *testing.T, run *scenario.Run, maintainer fakegithu
 const v10UnadoptedTriggers = v5ResumeWorkflow + `  pr_fix:
     profile: developer
     instructions: Address the maintainer's request.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
         on: change_proposal

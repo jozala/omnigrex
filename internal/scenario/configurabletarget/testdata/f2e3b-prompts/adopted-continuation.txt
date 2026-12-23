@@ -1,16 +1,17 @@
-Work on Stage development of Workflow x for Issue #1 of acme/widgets.
+Work on Stage development of Workflow x for Work Item W-1 of acme/widgets.
 
 Inputs:
-- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  Its comments, oldest first:
-  - omnigrex-developer[bot] (Omnigrex) wrote: "## Questions · R1\n\n1. Should the greeting be in English or in Polish?\n\nReply with `/omnigrex answer R1`, followed by your answer. You can agree with the recommendations, answer just part, or tell me what you would change.\n\n_By Omnigrex: `developer` [Developer]_\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 assignment=ee68963c-d35f-547d-86fe-d7ff543723df operation=memory-mutation-3 -->"
-  - alice (human) wrote: "/omnigrex answer R1\nUse English."
-  - omnigrex-developer[bot] (Omnigrex) wrote: "Thanks, queued as A1 for the agent to consider.\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=b9456d0c-df6a-5d41-871d-6655024ed438 -->"
+- Work Item W-1 "Add a greeting", opened by alice (human), with the description "Add a file with a friendly greeting for new contributors.".
+  Its conversation, oldest first:
+  - alice (human) acted: "Started the Workflow x."
+  - developer (agent) asked R1: "question-1: Should the greeting be in English or in Polish?"
+  - developer (agent) declared the outcome needs_input; list_conversation reads its summary.
+  - alice (human) gave the answer A1 to R1: "Use English."
 
-This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head 7179980dbd6a56b7997c67897e6e3b2aae387b8e.
+This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head 860a2a6e19ccddafa35b73987eed655827a22e16.
 
 Human input delivered to this Turn: 1. Read every record with get_collaboration_record (collection human_input, from index 0), assess each input with assess_human_input, and resolve the questions it answers with resolve_clarification before you call complete_stage.
-- Human input A1 (id Ab9456d0c-df6a-5d41-871d-6655024ed438) answers round R1 (id Rmemory-mutation-3, questions question-1).
+- Human input A1 (id Af5fec598-e8b3-5060-9f83-8fce41001f5d) answers round R1 (id Rmemory-mutation-3, questions question-1).
 
 When the Stage is done, call complete_stage with one of these outcomes:
 - needs_input (needs_human_input)

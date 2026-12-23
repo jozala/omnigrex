@@ -25,7 +25,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the milestone and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

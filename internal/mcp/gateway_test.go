@@ -59,9 +59,9 @@ func TestDeveloperListsOnlyItsFixedConcreteToolSetAfterInitialization(t *testing
 	want := []string{
 		"get_collaboration_record", "request_clarification", "assess_human_input", "resolve_clarification",
 		"refresh_default_branch",
-		"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+		"get_work_item", "list_conversation", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
 		"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
-		"publish_changes", "open_pr", "comment_on_issue", "comment_on_pull_request",
+		"publish_changes", "open_pr", "post_message", "comment_on_pull_request",
 	}
 	got := make([]string, len(payload.Result.Tools))
 	for index, tool := range payload.Result.Tools {
@@ -97,12 +97,12 @@ func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-1","method":"tools/call","params":{"name":"get_issue","arguments":{},"_meta":{"progressToken":17,"io.modelcontextprotocol/related-task":{"taskId":"task-1"}}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-1","method":"tools/call","params":{"name":"get_work_item","arguments":{},"_meta":{"progressToken":17,"io.modelcontextprotocol/related-task":{"taskId":"task-1"}}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `\"number\":12`) {
 		t.Fatalf("tools/call response = %d %s", response.Code, response.Body.String())
 	}
 	call := backend.SingleCall(t)
-	if call.Name != mcp.ToolGetIssue || call.Class != mcp.ReadTool || mcpgithub.TurnScopeOf(call.Scope).WorkflowID != "workflow-1" ||
+	if call.Name != mcp.ToolGetWorkItem || call.Class != mcp.ReadTool || mcpgithub.TurnScopeOf(call.Scope).WorkflowID != "workflow-1" ||
 		call.Scope.AgentSessionID != "session-1" || call.Scope.ExecutionEpoch != 4 || mcpgithub.TurnScopeOf(call.Scope).Repository.ID != 9123 || mcpgithub.TurnScopeOf(call.Scope).Issue.Number != 12 {
 		t.Fatalf("backend invocation = %#v", call)
 	}
@@ -122,8 +122,8 @@ func TestToolCallRejectsInvalidOrUnknownRequestMetadata(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 
 	for _, params := range []string{
-		`{"name":"get_issue","arguments":{},"_meta":null}`,
-		`{"name":"get_issue","arguments":{},"unexpected":true}`,
+		`{"name":"get_work_item","arguments":{},"_meta":null}`,
+		`{"name":"get_work_item","arguments":{},"unexpected":true}`,
 	} {
 		response := httptest.NewRecorder()
 		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion,
@@ -155,7 +155,7 @@ func TestReadToolDoesNotReturnDataWhenLedgerRecordingFails(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-ledger-failure","method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-ledger-failure","method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) {
 		t.Fatalf("tools/call response = %d %s", response.Code, response.Body.String())
 	}
@@ -205,7 +205,7 @@ func TestMutationIsDurablySequencedAndSuccessfulRetryUsesCachedResult(t *testing
 		t.Fatalf("Register() error = %v", err)
 	}
 	mcptest.Initialize(t, gateway, registration)
-	body := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"issue-comment-42","body":"Implemented"}}}`
+	body := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"issue-comment-42","body":"Implemented"}}}`
 
 	first := httptest.NewRecorder()
 	gateway.ServeHTTP(first, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
@@ -266,7 +266,7 @@ func TestRevocationReleasesEachGrantExactlyOnceAfterAdmittedCallsDrain(t *testin
 
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"release-after-drain","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"release-after-drain","body":"Wait"}}}`
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -329,7 +329,7 @@ func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *
 	mcptest.Initialize(t, gateway, second)
 
 	call := func(registration mcp.Registration, operationID string, done chan<- struct{}) {
-		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":%q,"body":"comment"}}}`, operationID)
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":%q,"body":"comment"}}}`, operationID)
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		done <- struct{}{}
 	}
@@ -416,7 +416,7 @@ func TestAmbiguousBackendFailureIsMarkedUnknownWithoutExposingItsCause(t *testin
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"ambiguous-1","body":"Cannot proceed"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"ambiguous-1","body":"Cannot proceed"}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "super-secret") {
 		t.Fatalf("ambiguous mutation response = %d %s", response.Code, response.Body.String())
 	}
@@ -441,7 +441,7 @@ func TestAmbiguousReservationFailureDrainsUnresolvedWithoutStartingBackend(t *te
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"ambiguous-reservation","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"ambiguous-reservation","body":"comment"}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "database-secret") {
 		t.Fatalf("ambiguous reservation response = %d %s", response.Code, response.Body.String())
 	}
@@ -476,7 +476,7 @@ func TestAdmittedMutationContinuesAfterHTTPRequestCancellation(t *testing.T) {
 		"baggage":     "example=value",
 	})
 	ctx, cancel := context.WithCancel(parent)
-	request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"detached-1","body":"Still execute"}}}`).WithContext(ctx)
+	request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"detached-1","body":"Still execute"}}}`).WithContext(ctx)
 	handlerReturned := make(chan struct{})
 	go func() {
 		gateway.ServeHTTP(httptest.NewRecorder(), request)
@@ -550,7 +550,7 @@ func TestHTTP200MutationErrorsHaveOperationOutcomes(t *testing.T) {
 			}
 			mcptest.Initialize(t, gateway, registration)
 			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"observed-failure","body":"secret-prompt"}}}`))
+			gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"observed-failure","body":"secret-prompt"}}}`))
 			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) {
 				t.Fatalf("response: %d %s", response.Code, response.Body.String())
 			}
@@ -597,7 +597,7 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	response := httptest.NewRecorder()
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"fence-loss","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"fence-loss","body":"Wait"}}}`
 		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -650,7 +650,7 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"lifecycle-cancel","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"lifecycle-cancel","body":"Wait"}}}`
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -699,7 +699,7 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"operation-deadline","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"operation-deadline","body":"Wait"}}}`
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -750,7 +750,7 @@ func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"drain-cancel","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"drain-cancel","body":"Wait"}}}`
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -810,7 +810,7 @@ func TestSuccessfulShortMutationStopsFenceWatcher(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	body := `{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"short-success","body":"Done"}}}`
+	body := `{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"short-success","body":"Done"}}}`
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"isError":true`) {
 		t.Fatalf("mutation response = %d %s", response.Code, response.Body.String())
@@ -836,7 +836,7 @@ func TestCloseAndDrainWaitsForNonCooperativeMutationAfterHTTPRequestCancellation
 	mcptest.Initialize(t, gateway, registration)
 
 	requestContext, cancelRequest := context.WithCancel(context.Background())
-	request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"drain-detached","body":"Still execute"}}}`).WithContext(requestContext)
+	request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"drain-detached","body":"Still execute"}}}`).WithContext(requestContext)
 	handlerReturned := make(chan struct{})
 	go func() {
 		gateway.ServeHTTP(httptest.NewRecorder(), request)
@@ -895,7 +895,7 @@ func TestCloseAndDrainRejectsPostCloseCallsAndIsIdempotent(t *testing.T) {
 	}
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("post-close tools/call response = %d %s", response.Code, response.Body.String())
 	}
@@ -916,7 +916,7 @@ func TestCloseAndDrainTimeoutDoesNotReauthorizeRegistration(t *testing.T) {
 
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"timed-drain","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"timed-drain","body":"Wait"}}}`
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -958,7 +958,7 @@ func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(
 	response := httptest.NewRecorder()
 	handlerReturned := make(chan struct{})
 	go func() {
-		body := `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"closing-reservation","body":"Wait"}}}`
+		body := `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"closing-reservation","body":"Wait"}}}`
 		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
@@ -1014,7 +1014,7 @@ func TestMutationsAreSerializedPerAgentSession(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 
 	call := func(operationID string, done chan<- struct{}) {
-		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":%q,"body":"comment"}}}`, operationID)
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":%q,"body":"comment"}}}`, operationID)
 		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		done <- struct{}{}
 	}
@@ -1060,7 +1060,7 @@ func TestEveryListedOperationRevalidatesTheTurnFence(t *testing.T) {
 
 	requests := []string{
 		`{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`,
 	}
 	for _, body := range requests {
 		response := httptest.NewRecorder()
@@ -1311,7 +1311,7 @@ func TestKnownBackendMutationFailureIsDurablyFailed(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"known-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"known-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "credential-bearing") {
 		t.Fatalf("known failure response = %s", response.Body.String())
 	}
@@ -1335,7 +1335,7 @@ func TestKnownBackendPreconditionHasDurableFailureCode(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion,
-		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"precondition","body":"Update"}}}`))
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"precondition","body":"Update"}}}`))
 	if durable.FailureReason() != "tool_precondition_failed" || !strings.Contains(response.Body.String(), "tool precondition failed") {
 		t.Fatalf("backend precondition = %q, response %s", durable.FailureReason(), response.Body)
 	}
@@ -1344,9 +1344,9 @@ func TestKnownBackendPreconditionHasDurableFailureCode(t *testing.T) {
 func TestCachedFailureNeverReturnsUnrecognizedDurableErrorText(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &mcptest.Store{Mutations: map[string]mcpgithub.PublicationRecord{
-		"comment_on_issue\x00historical": {MutationReservation: mcp.MutationReservation{
+		"post_message\x00historical": {MutationReservation: mcp.MutationReservation{
 			ID: mcptest.MutationID(1), Provenance: mcp.MutationProvenance{AgentTurnID: "turn-1", ExecutionEpoch: 4},
-			OperationID: "historical", ToolName: mcp.ToolCommentOnIssue, State: mcp.MutationFailed,
+			OperationID: "historical", ToolName: mcp.ToolPostMessage, State: mcp.MutationFailed,
 			LastError: "github_request_rejected http_status=422 request_id=GH-123 credential-sentinel",
 		}},
 	}}
@@ -1359,7 +1359,7 @@ func TestCachedFailureNeverReturnsUnrecognizedDurableErrorText(t *testing.T) {
 	mcptest.Initialize(t, gateway, registration)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion,
-		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"historical","body":"Update"}}}`))
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"historical","body":"Update"}}}`))
 	if !strings.Contains(response.Body.String(), "mutation previously failed") || strings.Contains(response.Body.String(), "credential-sentinel") || backend.Count() != 0 {
 		t.Fatalf("unrecognized cached failure response = %s, backend calls %d", response.Body, backend.Count())
 	}
@@ -1380,7 +1380,7 @@ func TestStartFailureIsUnresolvedWhenFailureTransitionCannotBeRecorded(t *testin
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"start-persistence-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"start-persistence-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "database-secret") {
 		t.Fatalf("transition failure response = %s", response.Body.String())
 	}
@@ -1411,7 +1411,7 @@ func TestAmbiguousMutationReportsUnresolvedDurableStateWhenMarkUnknownFails(t *t
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"mark-unknown-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"mark-unknown-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("MarkMutationUnknown failure response = %s", response.Body.String())
 	}
@@ -1434,7 +1434,7 @@ func TestKnownMutationFailureReportsUnresolvedDurableStateWhenFailTransitionFail
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"fail-persistence-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"fail-persistence-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("FailMutation failure response = %s", response.Body.String())
 	}
@@ -1460,7 +1460,7 @@ func TestCompletionFailureReportsUnresolvedDurableStateWhenMarkUnknownAlsoFails(
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"complete-mark-unknown-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"complete-mark-unknown-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("completion transition failure response = %s", response.Body.String())
 	}
@@ -1483,7 +1483,7 @@ func TestCloseAndDrainAggregatesUnresolvedStatusAcrossAdmittedMutations(t *testi
 	mcptest.Initialize(t, gateway, registration)
 
 	for index := 1; index <= 2; index++ {
-		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"aggregate-%d","body":"comment"}}}`, index, index)
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"post_message","arguments":{"operation_id":"aggregate-%d","body":"comment"}}}`, index, index)
 		response := httptest.NewRecorder()
 		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) {
@@ -1553,7 +1553,7 @@ func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 func assertUnauthorizedCall(t *testing.T, gateway *mcptest.Gateway, registration mcp.Registration) {
 	t.Helper()
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("closed registration response = %d %s", response.Code, response.Body.String())
 	}

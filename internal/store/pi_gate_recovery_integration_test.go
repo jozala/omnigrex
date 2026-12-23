@@ -68,7 +68,7 @@ stages:
   development:
     profile: developer
     instructions: Study the controlled Issue at length; finish this Stage without a change.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -79,7 +79,7 @@ stages:
   refresh:
     profile: developer
     instructions: Implement the controlled Issue on the current default branch and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: work.studied
     outcomes:
@@ -90,7 +90,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the controlled Change Proposal against the current default branch and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

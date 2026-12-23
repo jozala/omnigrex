@@ -18,7 +18,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

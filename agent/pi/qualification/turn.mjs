@@ -37,9 +37,9 @@ try {
     // PLANNER Role may declare.
     const planOutcome = /\n- (\S+) \(plan_published\)[:\n]/.exec(prompt)?.[1];
     if (!reviewStage && !doneOutcome && !planOutcome && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
-    // A Stage prompt names its Issue.
-    const issueNumber = Number(/ for Issue #(\d+) of /.exec(prompt)?.[1]);
-    if (!issueNumber) throw new Error('missing Issue');
+    // A Stage prompt names its Work Item.
+    const workItem = / for Work Item (W-\d+) of /.exec(prompt)?.[1];
+    if (!workItem) throw new Error('missing Work Item');
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
     // A Stage prompt names no Turn: unless the gate named it, the Turn-scoped
     // paths must name one Turn directory, whose binding to the Turn's identity
@@ -81,16 +81,16 @@ try {
       if (!system.includes('An incomplete outcome is permitted')) throw new Error('missing reserved summary instruction');
     } else if (fault === 'concurrent-turns') {
       // Two Stage Turns of two Work Items on the configurable
-      // coordinator; each names its Turn through the gate and its Issue in
-      // its Stage prompt.
-      const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${turnID}&phase=${phase}&issue=${issueNumber}`);
+      // coordinator; each names its Turn through the gate, its Work Item in
+      // its Stage prompt, and the Linked Issue that its own tool read.
+      const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${turnID}&phase=${phase}&issue=${result(step - 1).linked_issue}`);
       if (step > 0) {
-        if (result(step - 1).number !== issueNumber) throw new Error('cross-Turn MCP authority');
+        if (result(step - 1).work_item !== workItem) throw new Error('cross-Turn MCP authority');
         await notify(step === 1 ? 'first' : 'second');
       }
       if (step > 1) return;
       if (step === 1) await notify('continue');
-      name = 'omnigrex_get_issue'; args = {};
+      name = 'omnigrex_get_work_item'; args = {};
     } else if ((fault === 'clarification' || fault === 'clarification-restart')) {
       // Fetch bounded records through the real production MCP bridge.
       // Historical fixture bodies need not be re-read to interpret this new answer.
@@ -305,7 +305,7 @@ try {
       // Stage of any other Workflow whose prompt has an event line must
       // carry that same ci.passed line: no review starts from another event.
       const ciPassed = /^- Event ci\.passed from Stage ci at head [0-9a-f]{40}, after outcome passed with the summary /m;
-      if (/ of Workflow ci for Issue #\d+ /.test(prompt) && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
+      if (/ of Workflow ci for Work Item W-\d+ /.test(prompt) && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
       if (prompt.includes('\n- Event ') && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
       if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
       const ci = head => {

@@ -243,8 +243,8 @@
     }
   },
   {
-    "name": "get_issue",
-    "description": "Get the scoped Issue and its current metadata.",
+    "name": "get_work_item",
+    "description": "Read the current Work Item: its reference, repository, Workflow, and current title and description, with who last wrote the description and when.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -252,11 +252,18 @@
     }
   },
   {
-    "name": "list_issue_comments",
-    "description": "List comments on the scoped Issue.",
+    "name": "list_conversation",
+    "description": "Read the conversation of the current Work Item, oldest first: what humans, bots, agents, and Omnigrex wrote on the Work Item and its Change Proposal, with question rounds, answers, outcomes, Stage outputs, Human Handoffs, and refusals. Reviews are not in it yet. One call returns the newest entries that fit; when older ones are left out, the answer says how many, and before with the first returned position reads them. A plan revision is named, such as P1; read its text with get_plan.",
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "before": {
+          "description": "Return only entries before this position, to read older entries than an earlier call returned.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
       "type": "object"
     }
   },
@@ -518,8 +525,8 @@
     }
   },
   {
-    "name": "comment_on_issue",
-    "description": "Add an idempotent comment to the scoped Issue.",
+    "name": "post_message",
+    "description": "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and on the Linked Issue.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

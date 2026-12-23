@@ -40,7 +40,7 @@ stages:
       Investigate the Issue and write an implementation plan for it.
       The plan becomes the body of a new Issue, which a Developer implements
       later without this Issue, so state every requirement it needs.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:planning}
     triggers:
       - omnigrex_event: workflow.started

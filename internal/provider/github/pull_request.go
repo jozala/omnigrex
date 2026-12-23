@@ -42,6 +42,12 @@ func EncodePullRequest(pullRequest PullRequest) ([]byte, error) {
 	return json.Marshal(pullRequestReference{Integration: identity.Name, PullRequest: pullRequest})
 }
 
+// numberedPullRequest holds the members that the Change Proposal reference of
+// the Pull Request number has.
+func numberedPullRequest(number int64) ([]byte, error) {
+	return json.Marshal(map[string]any{"integration": identity.Name, "number": number})
+}
+
 // DecodePullRequest reads a Change Proposal reference of the GitHub
 // provider.
 func DecodePullRequest(reference []byte) (PullRequest, error) {

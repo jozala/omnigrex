@@ -571,7 +571,7 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 		}
 	}
 	for _, input := range inputs {
-		if input.Optional || input.Source == InputIssue || input.Source == InputLiteral {
+		if input.Optional || input.Source == InputWorkItem || input.Source == InputLiteral {
 			continue
 		}
 		for _, trigger := range stage.triggers {

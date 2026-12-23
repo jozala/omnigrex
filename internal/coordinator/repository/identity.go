@@ -49,14 +49,20 @@ type Person struct {
 	Name, ExternalID string
 }
 
+// OmnigrexPerson is Omnigrex itself as an author.
+var OmnigrexPerson = Person{Kind: PersonOmnigrex, Name: "Omnigrex"}
+
 // TextRevision is one revision of a Work Item's title and description: both
 // texts as they are after it, who wrote it, and when.
 type TextRevision struct {
 	Title, Description string
 	Author             Person
 	At                 time.Time
+	// Updated is when the Code Host last changed the Issue that the texts
+	// were read from, or zero when that is unknown.
+	Updated time.Time
 }
 
 func sameText(left, right TextRevision) bool {
-	return left.Title == right.Title && left.Description == right.Description && left.Author == right.Author && left.At.Equal(right.At)
+	return left.Title == right.Title && left.Description == right.Description && left.Author == right.Author && left.At.Equal(right.At) && left.Updated.Equal(right.Updated)
 }

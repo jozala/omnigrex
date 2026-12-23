@@ -26,6 +26,7 @@ Once collection has been authorized, the cancellation is retried with backoff un
 A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and `omnigrex:run` resumes it once the collection finished.
 Prior operational history remains in PostgreSQL.
 Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/repository-configuration.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
+The [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) of a Work Item is kept forever.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
 Their retention countdown starts after Issue closure, not after an individual Turn finishes or a Change Proposal becomes ready.

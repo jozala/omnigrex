@@ -15,8 +15,8 @@ func TestTerminalToolOptionalFields(t *testing.T) {
 		{`1.25`, durationPointer(1250 * time.Microsecond)}, {`0`, durationPointer(0)},
 		{`null`, nil}, {`-1`, nil}, {`"SENTINEL_SECRET"`, nil}, {`{}`, nil}, {`86400001`, nil}, {`1e100`, nil},
 	} {
-		got, id := terminalTool([]byte(`{"toolName":"omnigrex_get_issue","toolCallId":"call_1","isError":true,"durationMs":` + tc.timing + `}`))
-		if got == nil || got.Layer != "mcp_client" || got.Name != "get_issue" || !got.Error || id != "call_1" {
+		got, id := terminalTool([]byte(`{"toolName":"omnigrex_get_work_item","toolCallId":"call_1","isError":true,"durationMs":` + tc.timing + `}`))
+		if got == nil || got.Layer != "mcp_client" || got.Name != "get_work_item" || !got.Error || id != "call_1" {
 			t.Fatalf("%s: %+v %q", tc.timing, got, id)
 		}
 		if (got.Duration == nil) != (tc.want == nil) || got.Duration != nil && *got.Duration != *tc.want {

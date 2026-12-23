@@ -86,7 +86,7 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 		}
 	})
 	t.Run("SaveStoresTheTurnGrant", func(t *testing.T) {
-		for name, grant := range map[string][]string{"tools": {"get_issue", "complete_stage"}, "no tools": {}} {
+		for name, grant := range map[string][]string{"tools": {"get_work_item", "complete_stage"}, "no tools": {}} {
 			t.Run(name, func(t *testing.T) {
 				repositories := open(t)
 				item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
@@ -124,17 +124,17 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 			item.Projection.Projected--
 		}},
 		{"GrantOfAPendingActivation", withEventsAndEffects, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 		}},
 		{"EvidenceStateWithoutAGrant", activeAttempt, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":1}`)
 		}},
 		{"EvidenceStateThatIsNotJSON", activeAttempt, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
 			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`-`)
 		}},
 		{"ChangedGrant", grantedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].Capabilities = []string{"get_issue", "submit_review"}
+			item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item", "submit_review"}
 		}},
 		{"RemovedGrant", grantedActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[0].Capabilities = nil
@@ -174,7 +174,7 @@ func requestedProjection(repositories repository.Repositories, t *testing.T, ite
 // Turn grant and the provider's evidence state.
 func grantedActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
-	item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
+	item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
 	item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":7}`)
 	return saved(t, repositories, item)
 }

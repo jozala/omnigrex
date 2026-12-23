@@ -60,6 +60,10 @@ type humanEvent struct {
 	// input is the provider's record of what the trigger supplies to the
 	// inputs of the Stage it activates (integration.Trigger.Input), if any.
 	input json.RawMessage
+	// actor is the human who caused the event, and comment the comment that
+	// gave a command, for its entry in the conversation.
+	actor   repository.Person
+	comment int64
 }
 
 // trigger is the activation trigger a human event's request records.
@@ -93,7 +97,7 @@ func humanOf(trigger integration.Trigger) (humanEvent, error) {
 	human := humanEvent{
 		delivery: trigger.Delivery, permission: trigger.Permission, kind: trigger.Kind, value: trigger.Value, revision: trigger.Revision,
 		workItem: trigger.WorkItem, changeProposal: trigger.ChangeProposal, input: trigger.Input,
-		onChangeProposal: trigger.OnChangeProposal,
+		onChangeProposal: trigger.OnChangeProposal, actor: trigger.Actor, comment: trigger.Comment,
 	}
 	if len(human.input) != 0 && !json.Valid(human.input) {
 		return humanEvent{}, fmt.Errorf("%w: the %s trigger of delivery %s supplies an input that is not JSON", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
@@ -362,6 +366,9 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 		revision = head
 	}
 	next := item.Clone()
+	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, stage.Name()); err != nil {
+		return ignored, err
+	}
 	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head, now: coordinator.config.Now()}
 	outcome := changed
 	if _, admitted := changing.request(stage, event.trigger(), revision, event.delivery, event.input, event.onChangeProposal); admitted {
@@ -784,6 +791,9 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
 	starting.start(0)
+	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, stage.Name()); err != nil {
+		return ignored, err
+	}
 	if _, err := coordinator.saveChange(ctx, next); err != nil {
 		if errors.Is(err, repository.ErrStale) {
 			return ignored, err
@@ -960,8 +970,9 @@ func (coordinator *Coordinator) refuse(ctx context.Context, event humanEvent, it
 	if event.kind == triggerBinding {
 		refusal.Trigger = integration.TriggerBinding
 	}
-	if err := coordinator.config.Provider.Refuse(ctx, refusal); err != nil {
+	report, err := coordinator.config.Provider.Refuse(ctx, refusal)
+	if err != nil {
 		return ignored, fmt.Errorf("report the refused Attempt: %w", err)
 	}
-	return consumed, nil
+	return consumed, coordinator.recordRefusal(ctx, refusal, report)
 }

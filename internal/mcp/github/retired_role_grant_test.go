@@ -59,7 +59,7 @@ func TestRetiredRoleRecoveryGrantKeepsOnlySurvivingGitHubTools(t *testing.T) {
 	grant := mcpgithub.RecoveryGrant(role.BuiltinPolicyCatalog(), role.ID("RETIRED_DEVELOPER"))
 	for _, tool := range []string{
 		mcp.ToolSubmitReview, mcp.ToolRefreshDefaultBranch, mcp.ToolPublishChanges, mcp.ToolOpenPR,
-		mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest,
+		mcp.ToolPostMessage, mcp.ToolCommentOnPullRequest,
 	} {
 		if !slices.Contains(grant, tool) {
 			t.Errorf("retired-Role recovery grant %v lacks %s", grant, tool)

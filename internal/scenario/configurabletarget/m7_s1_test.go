@@ -10,7 +10,7 @@ package configurabletarget_test
 //
 //   - DISPATCHER is a Role of the built-in catalog. A Dispatcher Profile
 //     allows no edit or write; its Role Policy holds create_work_item, the
-//     Issue read tools, comment_on_issue, the clarification tools, and
+//     Issue read tools, post_message, the clarification tools, and
 //     complete_stage, and no repository write (M7-Q18, Q19). It may declare
 //     done, needs_human_input, and blocked, never plan_published (M7-Q21).
 //     Only the Dispatcher holds create_work_item (M7-Q11).
@@ -97,7 +97,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items of the plan that can start now.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
@@ -142,7 +142,7 @@ stages:
   ` + stage + `:
     profile: developer
     instructions: Implement the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

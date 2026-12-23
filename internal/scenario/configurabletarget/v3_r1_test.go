@@ -94,7 +94,7 @@ const budgetPendingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -106,7 +106,7 @@ const budgetPendingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   check:
     profile: reviewer
     instructions: Check the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: check.first
       - omnigrex_event: check.second
@@ -191,7 +191,7 @@ const budgetWhileActiveWorkflow = "version: 1\n" + formerDefaultStates + `stages
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - omnigrex_event: development.again
@@ -205,7 +205,7 @@ const budgetWhileActiveWorkflow = "version: 1\n" + formerDefaultStates + `stages
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     on_start:
       - omnigrex_event: development.again
@@ -392,7 +392,7 @@ const startReviewWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_start:
       - omnigrex_event: review.requested
     triggers:
@@ -403,7 +403,7 @@ const startReviewWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   review:
     profile: reviewer
     instructions: Review the Work Item's Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: review.requested
     outcomes:

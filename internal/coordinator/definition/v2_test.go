@@ -80,7 +80,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     on_start:
       - github_label_add: work:started
@@ -96,7 +96,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     triggers:
       - omnigrex_event: proposal.published
@@ -112,8 +112,8 @@ func TestParseReadsTheReviewChain(t *testing.T) {
 	if !found {
 		t.Fatal("Stage(review) not found")
 	}
-	if review.Profile() != "reviewer" || !equalNames(review.Inputs(), []string{"issue", "change_proposal", "event"}) {
-		t.Errorf("review Stage = profile %q inputs %q, want the reviewer with issue, change_proposal, and event", review.Profile(), review.Inputs())
+	if review.Profile() != "reviewer" || !equalNames(review.Inputs(), []string{"work_item", "change_proposal", "event"}) {
+		t.Errorf("review Stage = profile %q inputs %q, want the reviewer with work_item, change_proposal, and event", review.Profile(), review.Inputs())
 	}
 	if outcomes := review.Outcomes(); len(outcomes) != 1 || outcomes[0] != (definition.Outcome{Name: "approved", Kind: "review_approved", EndsAttempt: true}) {
 		t.Errorf("review outcomes = %+v, want approved of kind review_approved ending the Attempt", outcomes)
@@ -141,9 +141,9 @@ func TestParseAcceptsV2Constructs(t *testing.T) {
 		"a Stage status label": replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n"),
 		"an event emitted by an on_start hook": replace(replace(reviewChain,
 			"    on_start:\n      - github_label_add: work:started\n", "    on_start:\n      - omnigrex_event: development.started\n"),
-			"inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: proposal.published",
-			"inputs: [issue, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: development.started"),
-		"a review Stage without inputs": replace(reviewChain, "    inputs: [issue, change_proposal, event]\n", ""),
+			"inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: proposal.published",
+			"inputs: [work_item, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: development.started"),
+		"a review Stage without inputs": replace(reviewChain, "    inputs: [work_item, change_proposal, event]\n", ""),
 		"custom Stage, outcome, and event names": strings.NewReplacer(
 			"development:", "build:", "review:", "inspect:", "published:", "built:", "approved:", "accepted:", "proposal.published", "build.done",
 		).Replace(reviewChain),
@@ -162,7 +162,7 @@ func TestParseRejectsUnmetSubscriptionsAndInputs(t *testing.T) {
 		"the review event is never emitted": strings.Replace(reviewChain, "          - omnigrex_event: proposal.published\n", "          - omnigrex_event: proposal.ready\n", 1),
 		"the review event is emitted by no action at all": strings.Replace(reviewChain,
 			"          - github_comment: The Change Proposal is ready for review.\n          - omnigrex_event: proposal.published\n", "          - github_comment: The Change Proposal is ready for review.\n", 1),
-		"a Change Proposal input of workflow.started": strings.Replace(reviewChain, "    inputs: [issue]\n", "    inputs: [issue, change_proposal]\n", 1),
+		"a Change Proposal input of workflow.started": strings.Replace(reviewChain, "    inputs: [work_item]\n", "    inputs: [work_item, change_proposal]\n", 1),
 		"a Change Proposal input of an event an on_start hook emits": strings.Replace(strings.Replace(reviewChain,
 			"    on_start:\n      - github_label_add: work:started\n", "    on_start:\n      - omnigrex_event: development.started\n", 1),
 			"      - omnigrex_event: proposal.published\n    outcomes", "      - omnigrex_event: development.started\n    outcomes", 1),

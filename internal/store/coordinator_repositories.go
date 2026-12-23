@@ -33,7 +33,7 @@ import (
 func (store *Store) CoordinatorRepositories() repository.Repositories {
 	return repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
-		StartedWorkItems: coordinatorStarted{store: store},
+		StartedWorkItems: coordinatorStarted{store: store}, Conversation: coordinatorConversation{store: store},
 	}
 }
 
@@ -187,21 +187,14 @@ RETURNING number`,
 		projection.LastError, projection.Failed, created.Closed, created.Dormant).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
-	for position, text := range created.Texts {
-		if _, err := tx.Exec(ctx, `
-INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			created.ID, position, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At); err != nil {
-			return repository.WorkItem{}, fmt.Errorf("store the title and description of Work Item %s: %w", created.ID, err)
-		}
-	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
 		return repository.WorkItem{}, err
 	}
 	if err := commitCoordinatorTx(ctx, tx, "Work Item creation"); err != nil {
 		return repository.WorkItem{}, err
 	}
-	return created.Clone(), nil
+	created.Entries = nil
+	return created, nil
 }
 
 // linkIssueTx links issue to the Work Item workItem unless another Work Item
@@ -221,18 +214,23 @@ ON CONFLICT (issue_id) DO NOTHING`, workItem, issue.ID, issue.Number); err != ni
 }
 
 func (items coordinatorWorkItems) Linked(ctx context.Context, issue int64) (string, error) {
-	return items.find(ctx, `SELECT work_item_id FROM work_item_linked_issues WHERE issue_id = $1`, issue, fmt.Sprintf("the Work Item of the Issue %d", issue))
+	return items.find(ctx, fmt.Sprintf("the Work Item of the Issue %d", issue), `SELECT work_item_id FROM work_item_linked_issues WHERE issue_id = $1`, issue)
 }
 
 func (items coordinatorWorkItems) Numbered(ctx context.Context, number int64) (string, error) {
-	return items.find(ctx, `SELECT id FROM coordinator_work_items WHERE number = $1`, number, "Work Item "+repository.WorkItemName(number))
+	return items.find(ctx, "Work Item "+repository.WorkItemName(number), `SELECT id FROM coordinator_work_items WHERE number = $1`, number)
 }
 
-// find returns the Work Item ID that query selects by key; what names it in
+func (items coordinatorWorkItems) WithChangeProposal(ctx context.Context, repositoryID int64, members json.RawMessage) (string, error) {
+	return items.find(ctx, fmt.Sprintf("the Work Item of the Change Proposal %s", members),
+		`SELECT id FROM coordinator_work_items WHERE repository_id = $1 AND change_proposal @> $2 LIMIT 1`, repositoryID, members)
+}
+
+// find returns the Work Item ID that query selects by keys; what names it in
 // an error.
-func (items coordinatorWorkItems) find(ctx context.Context, query string, key int64, what string) (string, error) {
+func (items coordinatorWorkItems) find(ctx context.Context, what, query string, keys ...any) (string, error) {
 	var id string
-	err := items.store.pool.QueryRow(ctx, query, key).Scan(&id)
+	err := items.store.pool.QueryRow(ctx, query, keys...).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("%s: %w", what, repository.ErrNotFound)
 	}
@@ -305,7 +303,7 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 	if err := repository.Validate(&stored, item, snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
-	saved := item.Clone()
+	saved := item
 	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	projection := saved.Projection
 	if _, err := tx.Exec(ctx, `
@@ -325,7 +323,8 @@ WHERE id = $1`,
 	if err := commitCoordinatorTx(ctx, tx, "Work Item save"); err != nil {
 		return repository.WorkItem{}, err
 	}
-	return saved.Clone(), nil
+	saved.Entries = nil
+	return saved, nil
 }
 
 // snapshotsStoredTx reads which Definition snapshots item's Attempts name
@@ -359,7 +358,8 @@ func storedPrecision(item repository.WorkItem) repository.WorkItem {
 	item.Projection.NotBefore = item.Projection.NotBefore.Truncate(time.Microsecond)
 	item.Projection.ClaimedUntil = item.Projection.ClaimedUntil.Truncate(time.Microsecond)
 	for index := range item.Texts {
-		item.Texts[index].At = item.Texts[index].At.Truncate(time.Microsecond)
+		text := &item.Texts[index]
+		text.At, text.Updated = text.At.Truncate(time.Microsecond), text.Updated.Truncate(time.Microsecond)
 	}
 	for index := range item.Effects {
 		effect := &item.Effects[index]
@@ -406,11 +406,25 @@ func optionalBytes(value string) any {
 // repository.Validate accepted as a change of stored (nil when next is
 // new): new Participants, every Attempt with its current state and Human
 // Handoff record, every activation with its current state, declaration,
-// and Turn grant, new events, and new or changed effects.
+// and Turn grant, new events, new or changed effects, new revisions of its
+// title and description, and the entries the change adds to its conversation.
 func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem, next repository.WorkItem) error {
-	known := 0
+	known, knownTexts := 0, 0
 	if stored != nil {
-		known = len(stored.Participants)
+		known, knownTexts = len(stored.Participants), len(stored.Texts)
+	}
+	for index, text := range next.Texts[knownTexts:] {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at, source_updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			next.ID, knownTexts+index, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At, optionalTime(text.Updated)); err != nil {
+			return fmt.Errorf("store the title and description of Work Item %s: %w", next.ID, err)
+		}
+	}
+	for _, entry := range repository.EntriesOf(stored, next, time.Now()) {
+		if _, err := recordEntryTx(ctx, tx, next.ID, entry); err != nil {
+			return err
+		}
 	}
 	// A Participant retires or is superseded before its Profile's new one
 	// is inserted, so the Profile never has two current Participants.
@@ -633,14 +647,15 @@ WHERE item.id = $1`+lock, id).
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
 	rows, err := tx.Query(ctx, `
-SELECT title, description, author_kind, author_name, author_external_id, written_at FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
+SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the title and description of Work Item %s: %w", id, err)
 	}
 	item.Texts, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.TextRevision, error) {
 		var text repository.TextRevision
-		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At)
-		text.At = text.At.UTC()
+		var updated *time.Time
+		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At, &updated)
+		text.At, text.Updated = text.At.UTC(), timeOrZero(updated).UTC()
 		return text, err
 	})
 	if err != nil {

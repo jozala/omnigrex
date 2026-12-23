@@ -103,7 +103,7 @@ func newIssueWorkflow(options ...string) string {
   planning:
     profile: planner
     instructions: Investigate the Issue and write an implementation plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -671,7 +671,7 @@ func TestIssueCreatePublishesSummaryWithoutOutput(t *testing.T) {
   report:
     profile: developer
     instructions: Investigate the Issue and report what it needs.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

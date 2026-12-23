@@ -17,6 +17,25 @@ Entries written in Omnigrex never change; an edited or deleted GitHub comment up
 Agents use `get_work_item`, `list_conversation`, and `post_message` instead of the Issue tools, and the input source `issue` becomes `work_item`.
 Conversations are kept forever.
 
+## Amendment (2026-12-23)
+The implementation settled what the decision left open:
+A prompt inlines what people, bots, agents, and Omnigrex wrote, and names an outcome, a Stage output, a plan revision, and a Human Handoff in one line with the tool that reads its text; a Stage still takes the summary and output that started it through its `event` input.
+`list_conversation` returns the newest entries whose texts fit 64,000 characters and reads older ones by position.
+A comment on a pull request belongs to the conversation when that pull request is the Work Item's Change Proposal, or, while the Work Item has none, when an Omnigrex App opened it for one of the Work Item's agents.
+A comment that the conversation already holds stays in it: its edit or deletion on GitHub updates its entry, also when another pull request is the Change Proposal by then.
+Whatever in Omnigrex posts a comment for a Work Item records its entry, and a comment of an Omnigrex App with the Work Item's marker is never ingested.
+The entry of a Workflow action's comment is the action's own text, without the agent output and Human Handoff cause that the comment includes, since other entries reference those.
+What a human does through GitHub becomes an entry when it starts, resumes, closes, or reopens the work or asks for a Stage; a push and a Review do not, the latter until milestone M8 adds Reviews.
+An edit of the title or the description adds a revision of the Work Item's texts and no entry.
+An edit that is delivered after a newer one leaves no revision of its own.
+The author of the current description is whoever wrote the first of the latest stored revisions that hold it, also when an edit of the title came later.
+When an edit in between was not stored, an exact restoration of the earlier text therefore keeps that text's first author (accepted, UI-Q42).
+GitHub's times have whole seconds, so two edits within one second whose events arrive in reverse order leave the older text current until the next edit (accepted, UI-Q42).
+A Started Work Item's Issue is read again after the binding, and nothing in that read tells who edited it: the author of such an edit stays unknown when its event came before the Work Item existed, or when something else touched the Issue after it (accepted, UI-Q42).
+A comment that Omnigrex posted has no entry when what posted it gave up for good before it recorded the entry (accepted, UI-Q42).
+A comment written and deleted before its Work Item exists enters the conversation only when its creation webhook arrives after the binding, and its text is gone once the webhook of its deletion was handled.
+Commands in backfilled comments never act.
+
 ## Rationale
 One log of messages and state changes would record state twice, fill prompts with noise, and need filters for mirroring.
 Reading both GitHub and an Omnigrex store would give agents two versions of one discussion.

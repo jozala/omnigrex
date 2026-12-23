@@ -12,6 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
@@ -114,7 +115,7 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 			!identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the binding event of delivery %s lacks its sender, repository, or Issue identity", event.DeliveryID))
 		}
-		trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerBinding, Value: event.WorkflowBinding.Workflow}
+		trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerBinding, Value: event.WorkflowBinding.Workflow, Actor: humanActor(event.Sender)}
 		return intake.human(ctx, trigger, *event.Sender, repositoryOf(event), func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error) {
 			return issueWorkItem(event), true, nil
 		})
@@ -122,7 +123,7 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 		if !identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the %s event of delivery %s lacks its repository or Issue identity", event.Action, event.DeliveryID))
 		}
-		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: issueWorkItem(event)}, true, nil
+		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: issueWorkItem(event), Actor: humanActor(event.Sender)}, true, nil
 	case event.EventName == "issues" && event.Action == "unlabeled":
 		return intake.presentation(ctx, event)
 	}
@@ -199,7 +200,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 		if err != nil {
 			return integration.Trigger{}, false, err
 		}
-		trigger.Input = input
+		trigger.Input, trigger.Comment = input, event.Command.Comment
 		if !byIssue {
 			// A comment names its Pull Request only by its number.
 			proposal = &ChangeProposalReference{Repository: repository, Number: event.PullRequest.Number}
@@ -232,6 +233,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	if actor.Type != "User" {
 		return integration.Trigger{}, false, nil
 	}
+	trigger.Actor = humanActor(&actor)
 	if proposal != nil {
 		// A label, a command, or the resume label made on a Pull Request
 		// is made on the Change Proposal it may be.
@@ -258,6 +260,15 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 		}
 		return issueWorkItem(event), true, nil
 	})
+}
+
+// humanActor is the GitHub User actor as the author of an entry, or the zero
+// Person for any other actor.
+func humanActor(actor *webhook.Actor) repository.Person {
+	if actor == nil || actor.Type != "User" || actor.Login == "" {
+		return repository.Person{}
+	}
+	return repository.Person{Kind: repository.PersonGitHubUser, Name: actor.Login, ExternalID: strconv.FormatInt(actor.ID, 10)}
 }
 
 // issueWorkItem names the Work Item of an event's Issue by the Issue, which
@@ -290,7 +301,13 @@ func (intake *Intake) own(ctx context.Context, actor webhook.Actor) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, actor.Login) }), nil
+	return ownLogin(apps, actor.Login), nil
+}
+
+// ownLogin reports whether login is one of apps, the Omnigrex Apps' bot
+// logins.
+func ownLogin(apps []string, login string) bool {
+	return slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, login) })
 }
 
 // human completes the trigger of a human's occurrence: the occurrence of an

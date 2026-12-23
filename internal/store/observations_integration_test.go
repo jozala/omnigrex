@@ -114,7 +114,7 @@ func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
 	if err := database.OpenMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "observed-mutation", ToolName: "comment_on_issue", Request: json.RawMessage(`{"body":"test"}`), ExternalService: "github"})
+	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "observed-mutation", ToolName: "post_message", Request: json.RawMessage(`{"body":"test"}`), ExternalService: "github"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestDurableObservationsWaitForCleanupBeforeMutationRecovery(t *testing.T) {
 	if err := database.OpenMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "recovery-observation", ToolName: "comment_on_issue", Request: json.RawMessage(`{"body":"test"}`), ExternalService: "github"})
+	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "recovery-observation", ToolName: "post_message", Request: json.RawMessage(`{"body":"test"}`), ExternalService: "github"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ SELECT gen_random_uuid(), 'participant-retention', 'COLLECT_PARTICIPANTS', 'SUCC
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO tool_invocations (id, agent_turn_id, execution_epoch, invocation_number, tool_name, kind, state, finished_at)
-SELECT gen_random_uuid(), turn.id, turn.execution_epoch, item, 'comment_on_issue', 'MUTATION', 'SUCCEEDED', clock_timestamp()
+SELECT gen_random_uuid(), turn.id, turn.execution_epoch, item, 'post_message', 'MUTATION', 'SUCCEEDED', clock_timestamp()
 FROM generate_series(1, 20000) item CROSS JOIN agent_turns turn WHERE turn.id = $1`, turn.ID); err != nil {
 		t.Fatal(err)
 	}

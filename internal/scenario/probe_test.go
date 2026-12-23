@@ -19,7 +19,7 @@ package scenario_test
 // deduplicate deliveries itself, so a replay that reached it would change
 // the effects.
 //
-// The default probe grants only get_issue and comment_on_issue. The
+// The default probe grants only get_work_item and post_message. The
 // publishing probe also grants the Developer Role's publish_changes and
 // open_pr, binds OpenChangeProposal to both, and PublishChanges to
 // publish_changes.
@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -77,12 +78,13 @@ func tipRecordingProbeTarget() (scenario.TargetFactory, func() []string) {
 }
 
 func probeTargetOf(publishing bool, created **probeCoordinator) scenario.TargetFactory {
-	grant := []string{mcp.ToolGetIssue, mcp.ToolCommentOnIssue}
+	grant := []string{mcp.ToolGetWorkItem, mcp.ToolPostMessage}
 	if publishing {
 		grant = append(grant, mcp.ToolPublishChanges, mcp.ToolOpenPR)
 	}
 	return memorytarget.New(memorytarget.Config{
 		Routes: []turnexecution.ResultRoute{probeRoute}, Policies: role.BuiltinPolicyCatalog(),
+		Capabilities: func(provider *mcpgithub.Provider) ([]mcp.Capability, error) { return workitem.Capabilities(provider) },
 		Coordinator: func(ports memorytarget.Ports) (memorytarget.Coordinator, error) {
 			probe := &probeCoordinator{ports: ports, grant: grant, publishing: publishing, requests: map[string]probeIntent{}, sessions: map[int64]string{}}
 			if created != nil {
@@ -305,7 +307,7 @@ func (probe *probeCoordinator) Intents() scriptedagent.Binding {
 	return func(_ scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
 		case scriptedagent.KindComment:
-			return []scriptedagent.ToolCall{{Name: mcp.ToolCommentOnIssue, Arguments: map[string]any{
+			return []scriptedagent.ToolCall{{Name: mcp.ToolPostMessage, Arguments: map[string]any{
 				"operation_id": probeOperationID("comment", intent.Body), "body": intent.Body,
 			}}}, nil
 		case scriptedagent.KindOpenChangeProposal:
@@ -452,8 +454,9 @@ func (hooks *probeHooks) Materialize(_ context.Context, materialization turnexec
 }
 
 // probeTurnPorts are the registration ports the GitHub group needs for
-// publish_changes. The probe keeps no publication recovery state: it accepts
-// every proposed tip and only remembers it for assertions.
+// publish_changes and post_message. The probe keeps no publication recovery
+// state: it accepts every proposed tip and only remembers it for assertions.
+// It keeps no conversation either.
 type probeTurnPorts struct {
 	authority execution.TurnAuthority
 	probe     *probeCoordinator
@@ -467,3 +470,5 @@ func (ports probeTurnPorts) RecordProposedPublicationTip(_ context.Context, _ st
 	ports.probe.tips = append(ports.probe.tips, tip)
 	return nil
 }
+
+func (probeTurnPorts) RecordMessage(context.Context, string, string, int64) error { return nil }

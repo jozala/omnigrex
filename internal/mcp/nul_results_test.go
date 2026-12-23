@@ -37,7 +37,7 @@ func TestReadResultsWithNULMatchWhatTheLedgerRecordsAndTheAgentReceives(t *testi
 			mcptest.Initialize(t, gateway, registration)
 			for i := 0; i < 2; i++ {
 				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`))
 				var rpc struct {
 					Error  any
 					Result struct {
@@ -55,7 +55,7 @@ func TestReadResultsWithNULMatchWhatTheLedgerRecordsAndTheAgentReceives(t *testi
 					t.Fatalf("want one record and execution per invocation: reads=%d executions=%d", len(durable.Reads), backend.Count())
 				}
 				record := durable.Reads[i]
-				if record.ToolName != "get_issue" || string(record.Request) != "{}" || record.LastError != "" {
+				if record.ToolName != "get_work_item" || string(record.Request) != "{}" || record.LastError != "" {
 					t.Fatalf("unexpected read: %+v", record)
 				}
 				agent := decodeNULResult(t, []byte(rpc.Result.Content[0].Text))

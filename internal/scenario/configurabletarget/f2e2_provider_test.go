@@ -47,7 +47,7 @@ const providerTriggers = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -56,7 +56,7 @@ const providerTriggers = "version: 1\n" + formerDefaultStates + `stages:
   followup:
     profile: developer
     instructions: Follow up on what a maintainer asked for.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 10
     triggers:
       - github_label: work:notes
@@ -287,7 +287,7 @@ func TestTheProviderRunsActionsIdempotentlyUnderTheirKey(t *testing.T) {
 	reference := integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}
 	act := func(key, kind, value string) {
 		t.Helper()
-		if err := provider.Act(t.Context(), integration.ActionRequest{Key: key, WorkItem: reference, Kind: kind, Value: value}); err != nil {
+		if _, err := provider.Act(t.Context(), integration.ActionRequest{Key: key, WorkItem: reference, Kind: kind, Value: value}); err != nil {
 			t.Fatalf("Act(%s %s %q) error = %v", key, kind, value, err)
 		}
 	}

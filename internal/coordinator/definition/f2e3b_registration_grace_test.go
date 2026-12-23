@@ -87,7 +87,7 @@ func TestARegistrationGraceIsValidOnlyWithTheRequiredSelectionWithinTheDeadline(
 		}
 	}
 	// The setting belongs to a github_checks Stage only.
-	agent := strings.Replace(ciGate, "    inputs: [issue]\n", "    inputs: [issue]\n    registration_grace: 1m\n", 1)
+	agent := strings.Replace(ciGate, "    inputs: [work_item]\n", "    inputs: [work_item]\n    registration_grace: 1m\n", 1)
 	if _, err := definition.Parse(definitionX, []byte(agent)); err == nil || !strings.Contains(err.Error(), "development") || !strings.Contains(err.Error(), "registration_grace") {
 		t.Errorf("Parse() of an agent Stage with a registration grace error = %v, want it to name Stage development and registration_grace", err)
 	}
