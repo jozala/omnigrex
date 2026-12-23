@@ -50,11 +50,11 @@ package configurabletarget_test
 //   - Human Handoff is projected level-based on the Issue by the Developer
 //     App as the label that the Definition's states.human_handoff declares
 //     (V12; omnigrex:human-handoff here). It is exclusive with every Stage
-//     status label and with the COMPLETED label (Q12, Q19). Comments are
-//     one-off effects owned by hooks: the coordinator posts no comment of
-//     its own at Human Handoff (plan section 3.11), so a Workflow that wants
-//     one configures an on_handoff github_comment, as the legacy-equivalent
-//     template does (DIVERGENCES entry 11).
+//     status label and with the COMPLETED label (Q12, Q19). The
+//     mirroring posts the notice of the Human Handoff (UI-Q33), the
+//     counterpart of the legacy comment (DIVERGENCES entry 11), and a
+//     Workflow may add a comment of its own with an on_handoff
+//     github_comment.
 //   - review_fix and development, Stages of one Agent Profile, run in the
 //     one Agent Session of its Participant (Q22). A Turn chained into the
 //     Session of the Turn that just ended starts without waiting for a
@@ -96,8 +96,7 @@ const (
 	// Developer Profile with the Issue, the Change Proposal, and the review
 	// event; the published fix activates review again. review_fix may run
 	// twice per Attempt (DIVERGENCES entry 14), review three times. Its
-	// on_handoff comment is the legacy Human Handoff comment on the Issue
-	// (DIVERGENCES entry 11). review_fix has no status label: V2 rejected a
+	// on_handoff comment follows the mirrored notice (UI-Q33). review_fix has no status label: V2 rejected a
 	// status label of two Stages, so the legacy omnigrex:developing during
 	// a fix is out of V3's scope (v3_parity_test.go); since V12 fix round 1
 	// Stages may share one, as the template's Developer Stages do.

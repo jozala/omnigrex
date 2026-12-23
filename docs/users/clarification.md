@@ -4,7 +4,8 @@
 
 This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex amend`, and `/omnigrex steer`; [Commands and labels](commands.md) lists them with every other `/omnigrex` command and Omnigrex label.
 
-A Developer, Reviewer, Planner, or Dispatcher Turn can publish a clarification round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+A Developer, Reviewer, Planner, or Dispatcher Turn can publish a clarification round on the Work Item, which Omnigrex shows on its Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+The Issue may show `omnigrex:waiting-for-input` a moment before the comment with the questions appears.
 Only a Stage that defines such an outcome can ask; elsewhere the agent goes on without asking.
 The Stage then waits without a running Turn and continues in a new Turn of the same Agent Session, with the answer delivered, as soon as an answer is accepted.
 If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.

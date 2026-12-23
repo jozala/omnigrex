@@ -21,6 +21,21 @@ Mirroring runs beside the Workflow, and its failure never stops work.
 A Definition may always use GitHub collaboration kinds; they are skipped for a Work Item without a Linked Issue.
 The database starts from a new baseline, as in [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md).
 
+## Amendment (2026-12-23)
+The implementation of mirroring settled what the decision left open:
+Omnigrex always mirrors the notice of a Human Handoff with its cause and what the blocked agent reported, so the shipped Workflows no longer post it with a `github_comment` in `on_handoff`; a Definition may still add a comment that says something else.
+A title, a description, and a state are written as they are now and not as a queue of changes, and the last write wins for the title and for the description each, so an edit of one of them on GitHub keeps a waiting edit of the other.
+What Omnigrex adds to an Issue's body follows the description in a block between two hidden markers.
+Recording an entry is what posts a message or a question round: the agent's call succeeds then, the comment follows, and a waiting label may show before the comment with the questions.
+A temporary failure is tried eight times, one minute to about an hour apart, and holds back the later entries of its Work Item; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.
+Linking an existing Issue is the one operation that needs GitHub: an Issue that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
+A question round that shows a credential of its own Turn is refused, because it is posted when nobody holds that credential any more; a message is recorded without it.
+The following cases take the simple option (accepted, UI-Q42).
+An entry or a write that was given up is not caught up, though the next write of the title, description, and state carries the current ones.
+A comment that somebody writes or edits between the read of an existing Issue and its linking, or on a created Issue before Omnigrex recorded it, does not enter the conversation.
+A message that recovery records after a crash loses only the deployment's credentials, and not those of its ended Turn.
+A quoted original body that leaves no room under GitHub's limit is cut with a note.
+
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.
 A second provider beside GitHub would keep a Work Item in one place and rule out continuing it in the other.

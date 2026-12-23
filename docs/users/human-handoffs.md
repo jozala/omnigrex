@@ -40,19 +40,20 @@ Closing the Issue while such work is pending reports nothing.
 
 For ordinary agent questions, use [clarification](clarification.md), which keeps the current Workflow Attempt without `omnigrex:run`.
 A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.
-In the [development Workflow](../repository-owners/development-workflow.md) the Issue shows `omnigrex:needs-human` and gets a comment from the Workflow's `on_handoff` hook.
+In the [development Workflow](../repository-owners/development-workflow.md) the Issue shows `omnigrex:needs-human` and gets a notice from Omnigrex.
 
 ## Read the explanation
 
-The Handoff comment starts with the text that the Workflow Definition configures.
-In the development Workflow it then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
-A Workflow whose `on_handoff` comment does not set `include_handoff_cause` posts its text alone; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+The notice says how to resume, the same in every Workflow.
+It then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
+A Workflow can post a comment of its own beside the notice with its `on_handoff` hook.
+When GitHub does not take the notice, the `omnigrex:needs-human` label and the Work Item's record still show the Human Handoff; see [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
 The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
 The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, a publish Stage that could not publish or merge its plan or timed out, and a Pull Request that was closed, merged, or changed under the Workflow.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 Quoted agent text never mentions anyone or forms an `/omnigrex` command.
-When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the comment still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
-Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED]` unless the Workflow opts out.
+When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the notice still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
+Omnigrex replaces the deployment's credentials in the notice with `[REDACTED]`.
 
 ## Find the responsible person
 
