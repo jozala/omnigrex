@@ -2,7 +2,7 @@ package configurabletarget_test
 
 // M8 slice S3, scenarios of what its reviews found: closing while GitHub is
 // down, what a mirrored question shows, and a Linked Issue whose Work Item
-// nobody started.
+// nobody started; and what the Human Actions of slice S4 show on the Issue.
 
 import (
 	"encoding/json"
@@ -102,7 +102,8 @@ func TestAMirroredQuestionIsRedactedAndSigned(t *testing.T) {
 // a-work-item-that-nobody-started (UI-Q15): Ann linked her Work Item, which
 // runs no Workflow, to an Issue. A label, a command, an unknown command, an
 // answer, and omnigrex:run on it start nothing, and Omnigrex goes on. The
-// comments are entries like any other.
+// comments are entries like any other. In Omnigrex a comment is the one Human
+// Action, and resuming and steering are refused with the reason of the query.
 func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 	t.Parallel()
 	commands := []string{"/omnigrex polish\nMake it shine.", "/omnigrex nonsense", "/omnigrex answer R1\nIn Polish.", "/omnigrex amend\nIn Polish.", "/omnigrex steer\nIn Polish."}
@@ -129,6 +130,151 @@ func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 			if count := countEntries(run.conversation(), command); count != 1 {
 				t.Errorf("entries of %q = %d, want one", command, count)
 			}
+		}
+
+		actions, err := run.core.Available(t.Context(), "W-1")
+		run.must(err)
+		for _, action := range actions {
+			if action.Admissible != (action.Kind == configurabletarget.ActionComment) {
+				t.Errorf("the query returns %+v, want a comment alone admissible", action)
+			}
+			result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: action.Kind, Text: "Greet in Polish.", By: ann, Key: "key-1"})
+			if run.must(err); result.Accepted != action.Admissible || result.Reason != action.Reason {
+				t.Errorf("%s = %+v, want what the query says: %+v", action.Kind, result, action)
+			}
+		}
+		if len(actions) != 5 {
+			t.Errorf("the query returns %+v, want the five built-in actions", actions)
+		}
+		settle(run.Run)
+		wantComments(t, run.mirrored(number), saidBy(ann, "Greet in Polish.", ""))
+	})
+}
+
+// twice submits action, and then a person who is not its By submits the same
+// key with another text, which changes nothing and returns the first result.
+func (run *mirrorRun) twice(action configurabletarget.HumanAction) {
+	run.t.Helper()
+	first, repeated := action.By, action
+	repeated.By, repeated.Text = carl, "Never mind."
+	if first == carl {
+		repeated.By = ann
+	}
+	for _, submitted := range []configurabletarget.HumanAction{action, repeated} {
+		result, err := run.core.Act(run.t.Context(), "W-1", submitted)
+		if run.must(err); result != (configurabletarget.ActionResult{Accepted: true, By: first}) {
+			run.t.Errorf("%s by %s = %+v, want it accepted as an action of %s", submitted.Kind, submitted.By.Name, result, first.Name)
+		}
+	}
+}
+
+// keyOf is the key that the query returns for the action name of kind.
+func (run *mirrorRun) keyOf(kind configurabletarget.ActionKind, name string) string {
+	run.t.Helper()
+	actions, err := run.core.Available(run.t.Context(), "W-1")
+	run.must(err)
+	for _, action := range actions {
+		if action.Kind == kind && action.Name == name && action.Admissible {
+			return action.Key
+		}
+	}
+	run.t.Fatalf("the actions %+v hold no admissible %s %s", actions, kind, name)
+	return ""
+}
+
+// human-actions-appear-once (UI-Q10, Q12, Q17, Q33): Ann comments, answers the
+// agent's question, amends her answer, and steers, all under one key, and runs
+// a declared action; Carl resumes the Human Handoff with a note. Each submission
+// is repeated by the other of them at once, and again when it is on the Issue,
+// and GitHub loses the response to Ann's first comment. The Issue shows each
+// once, in the order of the conversation, under the name of who acted first.
+func TestHumanActionsAppearOnTheLinkedIssueOnce(t *testing.T) {
+	t.Parallel()
+	const (
+		remark, answer = "The greeting is for the website.", "In Polish."
+		amended, steer = "In Polish and in English.", "Keep it to one line."
+		polish, note   = "Make it shine.", "Call the file welcome.txt."
+		stopped        = "The wording needs a decision."
+	)
+	mirrorScenario(t, "human-actions-appear-once", actionFiles(), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+
+		messages := []configurabletarget.HumanAction{
+			{Kind: configurabletarget.ActionComment, Text: remark, By: ann, Key: "key-1"},
+			{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: answer, By: ann, Key: "key-1"},
+			{Kind: configurabletarget.ActionAmend, Target: "A1", Text: amended, By: ann, Key: "key-1"},
+			{Kind: configurabletarget.ActionSteer, Text: steer, By: ann, Key: "key-1"},
+		}
+		lost := run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodPost, Path: issuePathOf(number) + "/comments", Body: ann.Name, Status: http.StatusBadGateway, AfterApply: true, Times: 1,
+		})
+		run.Script(baseline.Developer, scriptedagent.AssessInput("Ann chose the languages."), scriptedagent.Finish("looked", "Looked at the greeting."))
+		for _, message := range messages {
+			run.twice(message)
+		}
+		settle(run.Run)
+		if lost() != 1 {
+			t.Errorf("GitHub lost the response to %d comments of Ann's, want one", lost())
+		}
+
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, stopped))
+		declared := configurabletarget.HumanAction{Kind: configurabletarget.ActionDeclared, Name: "polish", Text: polish, By: ann, Key: run.keyOf(configurabletarget.ActionDeclared, "polish")}
+		run.twice(declared)
+		settle(run.Run)
+		run.Script(baseline.Developer, scriptedagent.Finish("looked", "Polished the greeting."))
+		resume := configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, Text: note, By: carl, Key: run.keyOf(configurabletarget.ActionResume, "")}
+		run.twice(resume)
+		settle(run.Run)
+		for _, action := range append(messages, declared, resume) {
+			run.twice(action)
+		}
+		settle(run.Run)
+
+		wantComments(t, run.mirrored(number), holds("Which language?"),
+			saidBy(ann, remark, ""), saidBy(ann, answer, ""), saidBy(ann, amended, ""), saidBy(ann, steer, ""),
+			didBy(ann, "polish with the text:\n"+strings.ToLower(polish)), holds(stopped), didBy(carl, "resumed"), saidBy(carl, note, ""))
+		if stages := admittedStages(run.Run); len(stages) != 4 {
+			t.Errorf("the Turns ran the Stages %q, want look twice and polish twice", stages)
+		}
+	})
+}
+
+// human-actions-before-the-first-turn (UI-Q6, Q33): a comment of bob's opens the
+// Work Item's collaboration while its first Turn waits, and bob and Ann steer,
+// each on their side. The Issue shows the one answer to bob's steering, whose
+// comments are not posted again, and Ann's once, and each is one entry.
+func TestActionsBeforeTheFirstTurnAppearOnce(t *testing.T) {
+	t.Parallel()
+	const remark, byAnn, byBob = "I would like that too.", "Keep it to one line.", "/omnigrex steer\nMention the licence."
+	mirrorScenario(t, "human-actions-before-the-first-turn", waitsForItsFirstTurn(t), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: issuePathOf(number) + "/comments", Body: "Development starts.", Status: http.StatusBadGateway, Times: 1})
+		run.AddLabel(run.bob, number, bindingLabelX)
+		run.Step()
+		run.commented(run.bob, number, remark)
+		run.Step()
+		run.commented(run.bob, number, byBob)
+		run.Step()
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionSteer, Text: byAnn, By: ann, Key: "key-1"})
+		run.Step()
+		if turns := len(run.Effects().Admissions); turns != 0 {
+			t.Fatalf("%d Turns started before the retry, want none", turns)
+		}
+		run.Script(baseline.Developer, scriptedagent.AssessInput("They want one line with the licence."), scriptedagent.Finish("looked", "Looked at the greeting."))
+		settle(run.Run)
+
+		wantComments(t, run.mirrored(number), holds("queued as A1"), saidBy(ann, byAnn, ""), holds("Development starts."))
+		steerings := 0
+		for _, entry := range run.conversation() {
+			if entry.Kind == "steering" {
+				steerings++
+			}
+		}
+		if remarks := countEntries(run.conversation(), remark); steerings != 2 || remarks != 1 {
+			t.Errorf("the conversation holds %d steerings and bob's remark %d times, want Ann's and bob's, and one: %+v", steerings, remarks, run.conversation())
 		}
 	})
 }

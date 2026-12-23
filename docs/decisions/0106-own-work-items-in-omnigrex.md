@@ -39,6 +39,7 @@ A temporary failure is tried eight times, one minute to about an hour apart, and
 Linking an existing Issue is the one operation that needs GitHub: an Issue that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
 A question round that shows a credential of its own Turn is refused, because it is posted when nobody holds that credential any more; a message is recorded without it.
 The following cases take the simple option (accepted, UI-Q42).
+A person who runs an action on a Work Item in a state that an action before a restore of the database already found runs it under the same idempotency key, so the Issue keeps the comment from before the restore, and only the conversation shows the new action and its note.
 An entry or a write that was given up is not caught up, though the next write of the title, description, and state carries the current ones.
 A comment that somebody writes or edits between the read of an existing Issue and its linking, or on a created Issue before Omnigrex recorded it, does not enter the conversation.
 A message that recovery records after a crash loses only the deployment's credentials, and not those of its ended Turn.
