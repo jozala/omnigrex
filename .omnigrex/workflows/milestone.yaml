@@ -64,7 +64,8 @@ stages:
     max_activations_per_attempt: 10
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: redesign
+      - omnigrex_action: redesign
+        description: Write a new milestone plan that takes the feedback on this Work Item into account.
     outcomes:
       designed:
         kind: plan_published
@@ -97,7 +98,8 @@ stages:
     merge: {method: squash, deadline: 2h}
     status: {github_label: omnigrex:publishing}
     triggers:
-      - github_command: dispatch
+      - omnigrex_action: dispatch
+        description: Approve the milestone plan and start its delivery, with any guidance for the Dispatcher.
         reactivates: [completed]
       - omnigrex_event: plan.gaps_found
     outcomes:

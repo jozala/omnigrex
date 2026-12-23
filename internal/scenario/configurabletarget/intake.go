@@ -16,9 +16,11 @@ import (
 // is safe for concurrent use.
 type Intake struct {
 	mutex      sync.Mutex
+	operations Operations
 	failures   []PermanentFailure
 	logs       []LogRecord
-	operations Operations
+	// adapter is the target built over the Intake, for HumanActionsOf.
+	adapter *Adapter
 }
 
 // LogRecord is one record of the coordinator's log: its level, message,

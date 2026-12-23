@@ -62,7 +62,8 @@ stages:
     inputs: [work_item]
     status: {github_label: work:implementing}
     triggers:
-      - github_command: implement
+      - omnigrex_action: implement
+        description: Runs implement.
     outcomes:
       published:
         kind: change_proposal_published

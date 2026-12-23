@@ -46,7 +46,8 @@ const s8Commands = "version: 1\n" + formerDefaultStates + `stages:
     instructions: Add release notes to the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: changelog
+      - omnigrex_action: changelog
+        description: Runs changelog.
     outcomes:
       published:
         kind: change_proposal_published
@@ -56,8 +57,10 @@ const s8Commands = "version: 1\n" + formerDefaultStates + `stages:
     instructions: Polish the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: tidy
-      - github_command: lint-fix
+      - omnigrex_action: tidy
+        description: Runs tidy.
+      - omnigrex_action: lint-fix
+        description: Runs lint-fix.
     outcomes:
       published:
         kind: change_proposal_published
@@ -82,7 +85,8 @@ const s8Other = "version: 1\n" + formerDefaultStates + `stages:
     instructions: Deploy a preview of the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: deploy-preview
+      - omnigrex_action: deploy-preview
+        description: Runs deploy-preview.
     outcomes:
       published:
         kind: change_proposal_published

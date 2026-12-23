@@ -150,9 +150,9 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 	if inputs, _ := planning["inputs"].([]any); !slices.Contains(inputs, any("work_item")) {
 		t.Errorf("planning inputs = %v, want the work_item input", planning["inputs"])
 	}
-	wantTriggers := []any{map[string]any{"omnigrex_event": "workflow.started"}, map[string]any{"github_command": "replan"}}
+	wantTriggers := []any{map[string]any{"omnigrex_event": "workflow.started"}, map[string]any{"omnigrex_action": "replan", "description": "Write a new plan that takes the feedback on this Work Item into account."}}
 	if triggers, _ := planning["triggers"].([]any); !reflect.DeepEqual(triggers, wantTriggers) {
-		t.Errorf("planning triggers = %v, want workflow.started and the replan command with the default actor policy", planning["triggers"])
+		t.Errorf("planning triggers = %v, want workflow.started and the replan action with its description", planning["triggers"])
 	}
 
 	kinds := map[string]string{}
@@ -196,7 +196,7 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 // development, ci, ci_fix, review, and review_fix run as in
 // development.yaml (M6-Q16), with its states and on_handoff: the template
 // differs only in its idle state, its planning Stage, and development's
-// trigger, the implement command with the default actor policy (M6-Q2),
+// trigger, the implement action with its description (M6-Q2),
 // and instructions that name the plan in the Issue description (M6-Q13).
 // development.yaml stays the legacy-equivalent template, unchanged.
 func TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate(t *testing.T) {
@@ -207,8 +207,8 @@ func TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate(t *testing.T) {
 		}
 	}
 	got, want := member(t, planned, "stages.development"), member(t, development, "stages.development")
-	if triggers, _ := got["triggers"].([]any); !reflect.DeepEqual(triggers, []any{map[string]any{"github_command": "implement"}}) {
-		t.Errorf("development triggers = %v, want only the implement command with the default actor policy", got["triggers"])
+	if triggers, _ := got["triggers"].([]any); !reflect.DeepEqual(triggers, []any{map[string]any{"omnigrex_action": "implement", "description": "Start the implementation of the plan."}}) {
+		t.Errorf("development triggers = %v, want only the implement action with its description", got["triggers"])
 	}
 	instructions, _ := got["instructions"].(string)
 	if !regexp.MustCompile(`(?i)\bplan\b`).MatchString(instructions) || !strings.Contains(strings.ToLower(instructions), "description") {

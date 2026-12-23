@@ -49,7 +49,8 @@ var polishedSlice = strings.Replace(s2Slice, "      blocked:\n", "      idle:\n 
     instructions: Polish the Work Item.
     inputs: [work_item]
     triggers:
-      - github_command: polish
+      - omnigrex_action: polish
+        description: Runs polish.
     outcomes:
       implemented:
         kind: done

@@ -361,7 +361,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 		// A closed subject starts no work (Q12), as for every other human
 		// trigger (V7 r3 P2). The refused binding is not consumed, so it
 		// starts work only when it is made again (V7 r4 Q3).
-		_, err := coordinator.refuseClosed(ctx, restart, item)
+		_, err := coordinator.refuse(ctx, restart, item, closedRefusal(restart, item))
 		return err
 	}
 	if item.Closed {
@@ -375,7 +375,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 		}
 		if item.Closed {
 			// Its closing in Omnigrex is not on the Issue yet.
-			_, err := coordinator.refuseClosed(ctx, restart, item)
+			_, err := coordinator.refuse(ctx, restart, item, closedRefusal(restart, item))
 			return err
 		}
 	}
@@ -384,12 +384,16 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 			return coordinator.drain(ctx, item.ID)
 		}
 		latest := item.Attempts[len(item.Attempts)-1]
-		var outcome fired
-		if unfinishedTurn(latest) {
-			outcome, err = coordinator.refuse(ctx, restart, item, finishingRefusal(latest))
-		} else {
-			outcome, err = coordinator.newAttempt(ctx, reads, restart, item, "", nil)
+		admitted := refusing(finishingRefusal(latest))
+		if !unfinishedTurn(latest) {
+			if admitted, err = coordinator.newAttempt(ctx, reads, restart, item, "", nil); err != nil {
+				return err
+			}
+			if admitted.refusal != nil {
+				admitted.refusal.Workflow = event.workflow
+			}
 		}
+		outcome, err := coordinator.enact(ctx, restart, item, admitted)
 		if errors.Is(err, repository.ErrStale) {
 			if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
 				return fmt.Errorf("read Work Item %s: %w", item.ID, err)

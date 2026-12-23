@@ -330,7 +330,8 @@ stages:
     instructions: Polish the Work Item.
     inputs: [{input}]
     triggers:
-      - github_command: polish
+      - omnigrex_action: polish
+        description: Polish the Work Item.
     outcomes:
       looked:
         kind: done

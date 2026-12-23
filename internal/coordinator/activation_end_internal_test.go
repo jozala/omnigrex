@@ -29,7 +29,7 @@ func endingEngine(t *testing.T) (*engine, *repository.WorkItem) {
 	changed := newEngine(&item, sourceDefinition(t, "5", false))
 	changed.now = endingNow
 	stage, _ := changed.definition.Stage("dispatch")
-	if _, requested := changed.request(stage, "github_command:dispatch", "", "", nil, false); !requested {
+	if _, requested := changed.request(stage, "omnigrex_action:dispatch", "", "", nil, false); !requested {
 		t.Fatal("the request was refused")
 	}
 	return changed, &item
@@ -60,7 +60,7 @@ func TestEngineRecordsWhenEachActivationEnded(t *testing.T) {
 		changed := newEngine(&item, senderDefinition(t))
 		changed.now = endingNow
 		stage, _ := changed.definition.Stage("implement")
-		changed.activate(stage, "github_command:implement", "")
+		changed.activate(stage, "omnigrex_action:implement", "")
 		declaration := definition.Declaration{Outcome: "implemented", Kind: "done", EndsAttempt: true}
 		changed.end(0, &declaration, handoffEnding{})
 		wantEndedAt(t, &item, endedAtNow, 0, 1)
@@ -68,7 +68,7 @@ func TestEngineRecordsWhenEachActivationEnded(t *testing.T) {
 	t.Run("superseded by a newer request", func(t *testing.T) {
 		changed, item := endingEngine(t)
 		stage, _ := changed.definition.Stage("dispatch")
-		changed.request(stage, "github_command:dispatch", "", "", nil, false)
+		changed.request(stage, "omnigrex_action:dispatch", "", "", nil, false)
 		if dropped := item.Attempts[0].Activations[1].Dropped; dropped != repository.DropSuperseded {
 			t.Fatalf("the first request is dropped %q, want SUPERSEDED", dropped)
 		}

@@ -69,7 +69,8 @@ stages:
     triggers:
       - omnigrex_event: workflow.started
       - omnigrex_event: development.again
-      - github_command: again
+      - omnigrex_action: again
+        description: Runs again.
     on_limit_exhausted:
       - github_label_add: work:development-limit
       - omnigrex_event: development.exhausted

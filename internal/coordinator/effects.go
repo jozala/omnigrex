@@ -43,6 +43,10 @@ const (
 // effect FAILS at once, without its bounded retries.
 var errPermanent = errors.New("the failure is permanent")
 
+// errNothingSubmitted marks a Turn submission that submitted nothing, because
+// its activation ended first. That is no failure: its effect ends SKIPPED.
+var errNothingSubmitted = errors.New("the activation ended before its Turn was submitted")
+
 // ProcessEffects runs the effects and the projection job of at most one
 // Work Item that is due, then continues at most maxResumed Work Items
 // whose waiting activation was answered, and then completes the Started
@@ -205,6 +209,9 @@ func (coordinator *Coordinator) runNextEffect(ctx context.Context, workItem stri
 		})
 	}
 	err = coordinator.finishEffect(ctx, workItem, effect, failure)
+	if errors.Is(failure, errNothingSubmitted) {
+		failure = nil
+	}
 	finish(errors.Join(failure, err))
 	if err != nil {
 		return false, err
@@ -274,20 +281,19 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 	return none, repository.Effect{}, false, nil, nil
 }
 
-// finishEffect records the result of a claimed effect's try: DONE, a retry
-// with backoff, or FAILED once its tries are exhausted or its failure is
-// permanent (Q14). An effect that FAILED in an active Attempt moves the
-// Attempt to Human Handoff in the same write (Q12), unless its action
-// ignores its failure; in an Attempt that is already final, the escalation
-// already happened, so it causes no second handoff and the effects after it
-// still run in order, as they do after an ignored failure. A Participant
-// retention that a Turn of the Work Item keeps busy is retried after
-// firstEffectRetry for as long as it is busy: the Turn ends, so its retries
-// are never exhausted. Either way the
-// failure stays recorded and is logged. The
-// Attempt's completion completes the Attempt in the write that records it
-// DONE (Q28). A claim that another drain took over after its lease records
-// nothing.
+// finishEffect records the result of a claimed effect's try: DONE, SKIPPED for
+// a Turn submission that submitted nothing, a retry with backoff, or FAILED
+// once its tries are exhausted or its failure is permanent (Q14). An effect
+// that FAILED in an active Attempt moves the Attempt to Human Handoff in the
+// same write (Q12), unless its action ignores its failure; in an Attempt that
+// is already final, the escalation already happened, so it causes no second
+// handoff and the effects after it still run in order, as they do after an
+// ignored failure. A Participant retention that a Turn of the Work Item keeps
+// busy is retried after firstEffectRetry for as long as it is busy: the Turn
+// ends, so its retries are never exhausted. Either way the failure stays
+// recorded and is logged. The Attempt's completion completes the Attempt in the
+// write that records it DONE (Q28). A claim that another drain took over after
+// its lease records nothing.
 func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem string, claimed repository.Effect, failure error) error {
 	for range staleRetries {
 		stored, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
@@ -310,6 +316,8 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 				attempt.State = repository.AttemptCompleted
 				requestProjection(&item)
 			}
+		case errors.Is(failure, errNothingSubmitted):
+			effect.State = repository.EffectSkipped
 		case errors.Is(failure, ErrRetentionBusy):
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry), recordedError(failure)
 		case effect.Tries >= maxEffectTries || errors.Is(failure, errPermanent):
@@ -398,7 +406,11 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	if err == nil {
 		err = coordinator.submit(ctx, reads, item, effect)
 	}
-	finish(err)
+	if errors.Is(err, errNothingSubmitted) {
+		finish(nil)
+	} else {
+		finish(err)
+	}
 	return err
 }
 

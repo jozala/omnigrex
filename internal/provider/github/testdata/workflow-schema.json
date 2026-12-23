@@ -911,13 +911,8 @@
     },
     "trigger": {
       "additionalProperties": false,
-      "description": "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, or for an omnigrex_event trigger, from.",
+      "description": "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, for an omnigrex_event trigger, from, or for an omnigrex_action trigger, description and input.",
       "oneOf": [
-        {
-          "required": [
-            "github_command"
-          ]
-        },
         {
           "required": [
             "github_label"
@@ -931,6 +926,11 @@
         {
           "required": [
             "github_push"
+          ]
+        },
+        {
+          "required": [
+            "omnigrex_action"
           ]
         },
         {
@@ -949,17 +949,17 @@
           ],
           "type": "string"
         },
+        "description": {
+          "description": "What the omnigrex_action trigger's action does, for the person who chooses it (UI-Q11); every action needs one.",
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        },
         "from": {
           "description": "Where the omnigrex_event trigger's event comes from (M7-Q67): started subscribes to the event that a Work Item this Work Item started sends with to: source; without it, the event of this Work Item.",
           "enum": [
             "started"
           ],
-          "type": "string"
-        },
-        "github_command": {
-          "description": "The command whose comment /omnigrex \u003cname\u003e on the Issue, or on its Change Proposal with on: change_proposal, activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
-          "maxLength": 32,
-          "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
           "type": "string"
         },
         "github_label": {
@@ -983,6 +983,21 @@
           ],
           "type": "string"
         },
+        "input": {
+          "description": "Whether the omnigrex_action trigger's action takes a text from the person who runs it (UI-Q11); optional without it.",
+          "enum": [
+            "none",
+            "optional",
+            "required"
+          ],
+          "type": "string"
+        },
+        "omnigrex_action": {
+          "description": "The name of the action with which a person activates the Stage, also as /omnigrex \u003cname\u003e on GitHub: a lowercase word of letters, digits, and inner hyphens.",
+          "maxLength": 32,
+          "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+          "type": "string"
+        },
         "omnigrex_event": {
           "description": "The event that activates the Stage, such as the built-in workflow.started.",
           "maxLength": 128,
@@ -990,7 +1005,7 @@
           "type": "string"
         },
         "on": {
-          "description": "Where a github_label or github_command trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal.",
+          "description": "Where a github_label trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal.",
           "enum": [
             "issue",
             "change_proposal"

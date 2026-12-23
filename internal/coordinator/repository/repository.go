@@ -658,7 +658,8 @@ const (
 	// EffectSkipped is an effect that never ran because its Attempt moved
 	// to Human Handoff after an earlier effect FAILED: the handoff ends the
 	// effects queued after the FAILED one SKIPPED, so that the handoff's
-	// own effects, queued after them, run (Q12, Q14).
+	// own effects, queued after them, run (Q12, Q14). So is a Turn
+	// submission that submitted nothing, because its activation ended first.
 	EffectSkipped EffectState = "SKIPPED"
 )
 
@@ -668,12 +669,11 @@ const (
 // say what it does; Attempt and Activation, which part of the Workflow it
 // belongs to. Effects run strictly in queue order, so an effect never takes
 // effect before every earlier one ended, and never while an earlier effect
-// FAILED in an active Attempt (Blocking); only the effects SKIPPED by the
-// Human Handoff of a FAILED effect before them never take effect. Tries
-// counts the claims of the effect; a claim holds until ClaimedUntil, and a
-// retry is due at NotBefore. LastError is the cause of the latest failed
-// try, and FinishedAt the time the effect ended DONE or FAILED; a SKIPPED
-// effect never ran and has none. IgnoreFailure marks the effect of an action
+// FAILED in an active Attempt (Blocking); only the SKIPPED ones never take
+// effect (EffectSkipped). Tries counts the claims of the effect; a claim holds
+// until ClaimedUntil, and a retry is due at NotBefore. LastError is the cause of
+// the latest failed try, and FinishedAt the time the effect ended DONE or
+// FAILED; a SKIPPED effect has none. IgnoreFailure marks the effect of an action
 // with ignore_failure: once FAILED it blocks nothing and hands nothing off,
 // and its record stays (Q14). IncludeAgentOutput, IncludeHandoffCause, and
 // Unredacted are the options of the action (definition.Action), which the
@@ -1719,11 +1719,12 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 // validateEffects checks the effect queue: unique IDs, known states, strict
 // order, so no effect ends after one that is PENDING or blocks the queue
 // (Blocking), the effects SKIPPED only right after the FAILED effect of a
-// Human Handoff, in an Attempt that the closure of its Issue cancelled, or
-// as an action on a Change Proposal that the Work Item did not have when it
-// was queued, every other action on the Change Proposal with its
-// reference, and append-only effects of which an ended one never changes. Stops keep
-// the order of their own lane and are never SKIPPED (Effect).
+// Human Handoff, in an Attempt that the closure of its Issue cancelled, as a
+// Turn submission whose activation ended before its turn in the order, or as an
+// action on a Change Proposal that the Work Item did not have when it was
+// queued, every other action on the Change Proposal with its reference, and
+// append-only effects of which an ended one never changes. Stops keep the order
+// of their own lane and are never SKIPPED (Effect).
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
 	// open is an earlier effect that has not ended or blocks the queue;
@@ -1734,8 +1735,12 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 			return invalid("an effect needs a unique ID and a kind")
 		}
 		ids[effect.ID] = true
-		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 ||
-			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
+		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 {
+			return invalid("an effect names an activation of an Attempt of the Work Item")
+		}
+		attempt := next.Attempts[effect.Attempt-1]
+		index := slices.IndexFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == effect.Activation })
+		if index < 0 {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
 		}
 		if effect.Options != "" && !jsonObject(json.RawMessage(effect.Options)) {
@@ -1763,8 +1768,9 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		}
 		switch effect.State {
 		case EffectSkipped:
-			if !skippable && next.Attempts[effect.Attempt-1].State != AttemptCancelled && (!effect.OnChangeProposal || len(effect.ChangeProposal) != 0) {
-				return invalid("only the effects right after the FAILED effect of a Human Handoff, of a cancelled Attempt, or on a missing Change Proposal are skipped")
+			ended := effect.Kind == EffectKindSubmitTurn && attempt.Activations[index].State == ActivationEnded && !open
+			if !skippable && !ended && attempt.State != AttemptCancelled && (!effect.OnChangeProposal || len(effect.ChangeProposal) != 0) {
+				return invalid("only the effects right after the FAILED effect of a Human Handoff, of a cancelled Attempt, or on a missing Change Proposal, and the Turn submission of an ended activation are skipped")
 			}
 		case EffectDone, EffectFailed:
 			if open {

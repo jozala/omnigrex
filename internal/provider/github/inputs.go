@@ -12,37 +12,19 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-// The bounds of the text that a Turn's prompt inlines, in characters (Q17).
-// A text over its bound is cut from its end, and the prompt names the MCP
-// tool that reads the rest.
-const (
-	// MaxCommandText bounds the text after a command's line, which the
-	// trigger input freezes.
-	MaxCommandText = 4000
-	// MaxReview bounds the body of the review input with its inline
-	// comments.
-	MaxReview = 16000
-)
+// MaxReview bounds the body of the review input with its inline comments, as
+// a Turn's prompt inlines them, in characters (Q17). A text over its bound is
+// cut from its end, and the prompt names the MCP tool that reads the rest.
+const MaxReview = 16000
 
 // TriggerInput is the GitHub provider's record of what a trigger
 // occurrence supplies to the inputs of the Stage it activates
 // (integration.Trigger.Input), frozen with the activation's request: the
-// command of a github_command trigger, with the text after its line, or the
-// review of a github_pull_request_review trigger, which the prompt reads
-// with its inline comments.
+// core's own of an action, or the review of a github_pull_request_review
+// trigger, which the prompt reads with its inline comments.
 type TriggerInput struct {
-	Command *CommandInput `json:"command,omitempty"`
-	Review  *ReviewInput  `json:"review,omitempty"`
-}
-
-// CommandInput is a trigger command's comment: its ID, its author's login,
-// and the text after its command line, bounded to MaxCommandText
-// characters, with Truncated set when it was cut.
-type CommandInput struct {
-	Comment   int64  `json:"comment"`
-	Author    string `json:"author"`
-	Text      string `json:"text"`
-	Truncated bool   `json:"truncated,omitempty"`
+	integration.TriggerInput
+	Review *ReviewInput `json:"review,omitempty"`
 }
 
 // ReviewInput is a review that triggered a Stage, by its ID on the Pull
@@ -63,13 +45,6 @@ func DecodeTriggerInput(raw json.RawMessage) (TriggerInput, error) {
 		return TriggerInput{}, fmt.Errorf("decode the GitHub trigger input: %w", err)
 	}
 	return input, nil
-}
-
-// commandInput is the trigger input of a trigger command: the text after
-// its command line, bounded (Q17), and its author.
-func commandInput(command webhook.Command, author string) (json.RawMessage, error) {
-	text, truncated := truncate(command.Text, MaxCommandText)
-	return json.Marshal(TriggerInput{Command: &CommandInput{Comment: command.Comment, Author: author, Text: text, Truncated: truncated}})
 }
 
 // reviewInput is the trigger input of a submitted review.
@@ -116,17 +91,22 @@ func (reads *turnReads) token(ctx context.Context) (string, error) {
 	return credential, nil
 }
 
-// commandEntry renders the comment input: the text after the triggering
-// command's line, frozen and bounded at its request.
-func commandEntry(command CommandInput) string {
+// commandEntry renders the comment input: the text that a person gave the
+// triggering action, after the command line of a comment or in Omnigrex,
+// frozen and bounded at its request.
+func commandEntry(command integration.ActionInput) string {
+	none, given, whole := "The command comment of %s has no text after its command line.", "The text that %s wrote after the command line", fmt.Sprintf("the whole comment %d", command.Comment)
+	if command.Comment == 0 {
+		none, given, whole = "%s ran the action without a text.", "The text that %s gave the action", "the whole entry of the action"
+	}
 	var text strings.Builder
 	if strings.TrimSpace(command.Text) == "" {
-		fmt.Fprintf(&text, "- The command comment of %s has no text after its command line.\n", command.Author)
+		fmt.Fprintf(&text, "- "+none+"\n", command.Author)
 		return text.String()
 	}
-	fmt.Fprintf(&text, "- The text that %s wrote after the command line: %s\n", command.Author, strconv.Quote(command.Text))
+	fmt.Fprintf(&text, "- "+given+": %s\n", command.Author, strconv.Quote(command.Text))
 	if command.Truncated {
-		fmt.Fprintf(&text, "  The text was truncated to its first %d characters; read the whole comment %d with list_conversation.\n", MaxCommandText, command.Comment)
+		fmt.Fprintf(&text, "  The text was truncated to its first %d characters; read %s with list_conversation.\n", integration.MaxActionText, whole)
 	}
 	return text.String()
 }
