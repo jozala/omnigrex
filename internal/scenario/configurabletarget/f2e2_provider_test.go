@@ -61,7 +61,8 @@ const providerTriggers = "version: 1\n" + formerDefaultStates + `stages:
     max_activations_per_attempt: 10
     triggers:
       - github_label: work:notes
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
       - review: changes_requested
       - github_push: change_proposal
     outcomes:
@@ -244,8 +245,8 @@ func TestTheProviderDecodesHumanDeliveriesIntoNeutralTriggers(t *testing.T) {
 	settle(run)
 
 	wantTrigger(t, spy, "a maintainer's label", label, githubprovider.TriggerLabel, notesLabel, "write", "")
-	wantTrigger(t, spy, "a maintainer's command", command, githubprovider.TriggerCommand, "notes", "write", "")
-	wantTrigger(t, spy, "a reader's command", readerCommand, githubprovider.TriggerCommand, "notes", "read", "")
+	wantTrigger(t, spy, "a maintainer's command", command, definition.TriggerAction, "notes", "write", "")
+	wantTrigger(t, spy, "a reader's command", readerCommand, definition.TriggerAction, "notes", "read", "")
 	wantTrigger(t, spy, "a maintainer's review", review, definition.TriggerReview, definition.ReviewChangesRequested, "write", reviewed)
 	wantTrigger(t, spy, "a maintainer's push", push, githubprovider.TriggerPush, githubprovider.PushChangeProposal, "write", pushed)
 

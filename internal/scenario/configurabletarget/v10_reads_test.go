@@ -194,7 +194,7 @@ func TestPullRequestOccurrencesMatchingNoTriggerCostNoRead(t *testing.T) {
 // v10Fix is the V10 chain whose fix Stage reactivates on the label work:fix
 // and the command fix, on the Issue or, with on, on the Change Proposal.
 func v10Fix(on string) string {
-	return v9Chain(v10Stage("fix", "[work_item]", "      - github_label: work:fix\n"+on+"        reactivates: true\n      - github_command: fix\n"+on+"        reactivates: true\n"))
+	return v9Chain(v10Stage("fix", "[work_item]", "      - github_label: work:fix\n"+on+"        reactivates: true\n      - omnigrex_action: fix\n        description: Runs fix.\n        reactivates: true\n"))
 }
 
 const onChangeProposal = "        on: change_proposal\n"

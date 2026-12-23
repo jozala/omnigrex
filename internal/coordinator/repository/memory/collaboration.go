@@ -403,7 +403,7 @@ func (collaborations collaborations) AdmitHumanInput(_ context.Context, input co
 		receipt = stored.state.Accept("A"+id.String(), input.Command, collaboration.Admission{
 			SourceSequence: input.SourceSequence, Active: true,
 			ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true, Actor: input.Actor, Source: input.Source, At: input.At,
-			TriggerCommands: input.TriggerCommands,
+			TriggerCommands: input.TriggerCommands, Repeatable: input.Repeatable,
 		})
 		if receipt.ResponseID != "" {
 			item.Revision++

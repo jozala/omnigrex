@@ -830,8 +830,8 @@ const polishLabel = "work:polish"
 // v5LabelledPolish is v5Triggers whose polish also runs on the label
 // work:polish.
 var v5LabelledPolish = strings.Replace(v5Triggers,
-	"      - github_command: polish\n",
-	"      - github_command: polish\n      - github_label: work:polish\n", 1)
+	"      - omnigrex_action: polish\n        description: Runs polish.\n",
+	"      - omnigrex_action: polish\n        description: Runs polish.\n      - github_label: work:polish\n", 1)
 
 // deliverAsUser delivers the last labeled event of label again, under a new
 // delivery ID, with its sender reported as a User of the same identity.
@@ -879,7 +879,8 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
     instructions: Polish the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: polish
+      - omnigrex_action: polish
+        description: Runs polish.
     outcomes:
       published:
         kind: change_proposal_published

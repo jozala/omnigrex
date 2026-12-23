@@ -551,10 +551,12 @@ func (definition Definition) emitters() map[string][]emitter {
 // required inputs and those its kind needs (Q17): the Issue and a literal
 // every activation has; the Change Proposal only an event whose every
 // emitter is an outcome that verified its head, a human trigger that
-// carries a revision, or one that fires on the Work Item's current Change
-// Proposal (on: change_proposal); the triggering event only an event that a Stage
-// emits, which no human trigger is; and a provider's source only a trigger
-// of a kind that supplies it (TriggerKind.Inputs), such as a command's text.
+// carries a revision, one that fires on the Work Item's current Change
+// Proposal (on: change_proposal), or an action, which is only admissible with
+// a current Change Proposal then; the triggering event only an event that a Stage
+// emits, which no human trigger is; and any other source only a trigger
+// of a kind that supplies it (TriggerKind.Inputs), such as the text of an
+// action, unless the action takes none.
 // A trigger with from: started provides the event input and no other: its
 // event carries no Change Proposal of the Work Item (M7 plan section 3.5).
 // An optional input needs no trigger to supply it: a trigger that cannot
@@ -580,6 +582,9 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 			case trigger.fromStarted && input.Source == InputEvent:
 			case trigger.fromStarted:
 				return fmt.Errorf("the trigger %s with %s: %s cannot provide the %s input: an event from a Started Work Item provides only the event input; mark the input optional to activate the Stage without it", trigger.value, memberFrom, FromStarted, input.Source)
+			case trigger.kind == TriggerAction && input.Source == InputChangeProposal:
+			case trigger.kind == TriggerAction && input.Source == InputComment && trigger.input == ActionInputNone:
+				return fmt.Errorf("the action %s has %s: %s, so it cannot supply the %s input; mark the input optional to activate the Stage without it", trigger.value, memberInput, ActionInputNone, input.Source)
 			case kind.human && input.Source == InputChangeProposal && !kind.providesChangeProposal && !trigger.onChangeProposal:
 				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision, or one that fires on the Change Proposal, provides it; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
 			case kind.human && input.Source == InputEvent:

@@ -6,7 +6,7 @@ package configurabletarget_test
 //   - A label trigger made on a Pull Request is consumed from exactly that
 //     Pull Request, whatever the Work Item's Change Proposal is when its
 //     queued request is consumed (correctness, scenario B).
-//   - A github_label or github_command trigger on a Change Proposal that was
+//   - A github_label trigger or the command of an action on a Change Proposal that was
 //     closed without being merged is refused as a review
 //     on it is: as abandoned, with the same report, naming the trigger, and
 //     no Attempt starts (correctness, scenario A). Its label is consumed from
@@ -115,8 +115,8 @@ const v10ClosedTriggers = v10Resumable + `  pr_fix:
       - github_label: work:fix
         on: change_proposal
         reactivates: true
-      - github_command: notes
-        on: change_proposal
+      - omnigrex_action: notes
+        description: Runs notes.
         reactivates: true
     outcomes:
       published:
@@ -263,8 +263,8 @@ const v10UnadoptedTriggers = v5ResumeWorkflow + `  pr_fix:
       - github_label: work:fix
         on: change_proposal
         reactivates: true
-      - github_command: notes
-        on: change_proposal
+      - omnigrex_action: notes
+        description: Runs notes.
         reactivates: true
     outcomes:
       published:

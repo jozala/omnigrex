@@ -109,7 +109,8 @@ var replanWorkflow = "version: 1\n" + formerDefaultStates + `stages:
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: replan
+      - omnigrex_action: replan
+        description: Runs replan.
     outcomes:
       planned:
         kind: plan_published

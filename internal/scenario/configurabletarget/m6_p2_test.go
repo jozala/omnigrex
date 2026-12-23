@@ -205,7 +205,8 @@ stages:
     instructions: Polish the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: polish
+      - omnigrex_action: polish
+        description: Runs polish.
     outcomes:
       published:
         kind: change_proposal_published

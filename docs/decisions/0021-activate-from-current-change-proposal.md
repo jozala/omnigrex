@@ -7,6 +7,8 @@ decision-makers: [Mariusz]
 
 Originally numbered 0005 on `main`; renumbered 0021 when merging the independently numbered Pi decision records.
 
+[Decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) replaces the `github_command` trigger named below with `omnigrex_action`, whose command counts on the Issue and on the current Change Proposal without an `on` member.
+
 ## Context
 Supervising a Work Item from its Change Proposal required navigating back to the Work Item Issue to add `omnigrex:run`, because Pull Request label events were ignored.
 

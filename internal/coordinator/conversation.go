@@ -2,9 +2,11 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -15,6 +17,9 @@ import (
 // conversation of the Work Item it concerns (UI-Q6), unless Omnigrex posted it
 // for that Work Item. A comment that a conversation holds stays in it, so an
 // edit or a deletion reaches it whatever became of its Change Proposal.
+//
+// It opens the Work Item's collaboration first, so that a command in the
+// comment finds the Work Item also before its first Turn.
 func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.Comment) (repository.Entry, bool, error) {
 	holder, err := coordinator.config.Repositories.Conversation.WithComment(ctx, comment.Entry.CommentID)
 	if err == nil {
@@ -24,6 +29,9 @@ func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.
 	}
 	item, claims, found, err := coordinator.concernedBy(ctx, comment)
 	if err != nil || !found || !claims {
+		return repository.Entry{}, false, err
+	}
+	if err := coordinator.openCollaboration(ctx, item); err != nil {
 		return repository.Entry{}, false, err
 	}
 	entry, err := coordinator.config.Repositories.Conversation.Record(ctx, item.ID, comment.Entry)
@@ -37,10 +45,7 @@ func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.
 // may belong to it (integration.Provider.Claims).
 func (coordinator *Coordinator) concernedBy(ctx context.Context, comment integration.Comment) (item repository.WorkItem, claims, found bool, err error) {
 	if len(comment.ChangeProposal) != 0 {
-		associated, err := coordinator.config.Repositories.WorkItems.WithChangeProposal(ctx, comment.WorkItem.Repository.ID, comment.Associated)
-		if err == nil {
-			comment.WorkItem.ID = associated
-		} else if !errors.Is(err, repository.ErrNotFound) {
+		if comment.WorkItem, err = coordinator.associatedWith(ctx, comment.WorkItem, comment.Associated); err != nil {
 			return repository.WorkItem{}, false, false, err
 		}
 	}
@@ -90,6 +95,18 @@ func (coordinator *Coordinator) recordedReview(ctx context.Context, workItem, op
 		}
 	}
 	return nil, nil
+}
+
+// associatedWith names the Work Item whose association with a Change Proposal
+// of its repository has the members associated, or the Work Item as claimed
+// while no Work Item has one.
+func (coordinator *Coordinator) associatedWith(ctx context.Context, claimed integration.WorkItemReference, associated json.RawMessage) (integration.WorkItemReference, error) {
+	id, err := coordinator.config.Repositories.WorkItems.WithChangeProposal(ctx, claimed.Repository.ID, associated)
+	if errors.Is(err, repository.ErrNotFound) {
+		return claimed, nil
+	}
+	claimed.ID = id
+	return claimed, err
 }
 
 // backfilled are the entries of the comments that a new Work Item's
@@ -196,20 +213,44 @@ func (coordinator *Coordinator) humanAction(actor repository.Person, delivery, t
 	return []repository.Entry{{Kind: repository.EntryHumanAction, Author: actor, At: coordinator.config.Now(), Text: text, Operation: delivery}}
 }
 
+// withText stands between the action and the text that a person gave it, in the
+// entry of an action that ran in Omnigrex.
+const withText = " with the text:\n"
+
+// hasText reports whether entry has a text that its author wrote, and not only
+// tells what a human did: the comment of a command does, and in Omnigrex an
+// action that was given one.
+func hasText(entry repository.Entry) bool {
+	return entry.Kind != repository.EntryHumanAction || entry.CommentID != 0 || strings.Contains(entry.Text, withText)
+}
+
 // startAction is the entry of the human event that starts stage, or none for
 // a push, which is no entry of a conversation, and for a review on the Code
 // Host, which is recorded already. The comment of a command becomes the entry
-// of its action.
+// of its action, and the entry of an action that a person ran in Omnigrex,
+// which may wait in the queue, holds the text it was given, also when the
+// action takes none. The note of a resume is a message of its own, which the
+// resumed agent reads as any other (UI-Q40).
 func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem, stage string) ([]repository.Entry, error) {
 	switch {
 	case event.kind == triggerBinding:
 		return coordinator.humanAction(event.actor, event.delivery, startedText(event.value)), nil
 	case event.kind == triggerResume:
-		return coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Resumed the work at the Stage %s.", stage)), nil
+		entries := coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Resumed the work at the Stage %s.", stage))
+		if event.text != "" {
+			entries = append(entries, repository.Entry{Kind: repository.EntryMessage, Author: event.actor, At: coordinator.config.Now(), Text: event.text, Operation: event.delivery})
+		}
+		return entries, nil
 	case event.review != nil:
 		return []repository.Entry{*event.review}, nil
 	case definition.TriggerProvidesChangeProposal(event.kind):
 		return nil, nil
+	case event.kind == definition.TriggerAction && event.comment == 0:
+		text := fmt.Sprintf("Asked for the action %s.", event.value)
+		if event.text != "" {
+			text = "Asked for the action " + event.value + withText + event.text
+		}
+		return coordinator.humanAction(event.actor, event.delivery, text), nil
 	case event.comment == 0:
 		return coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Asked for the Stage %s with the %s %s.", stage, definition.TriggerNoun(event.kind), event.value)), nil
 	}

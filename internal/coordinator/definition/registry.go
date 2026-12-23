@@ -16,7 +16,8 @@ import (
 // providers (plan sections 3.14 and 6.5). Each kind registers itself from a file of its own,
 // named after the kind, so parallel slices add files instead of editing
 // shared switches. The core registers the agent Stage kind, the
-// omnigrex_event trigger and action, and the outcome kinds; a provider
+// omnigrex_event trigger and action, the omnigrex_action trigger, and the
+// outcome kinds; a provider
 // registers its own provider-prefixed kinds, such as github_label, when its
 // package is imported (Q29, Q30). The JSON Schema and the validator are both
 // derived from these registries; a construct no registry holds is rejected,
@@ -120,7 +121,7 @@ type StageKind struct {
 // such as the removal of a label whose addition fired (Q4). Noun names one
 // occurrence of the kind in what the coordinator reports, such as review.
 // Inputs are the input sources that an occurrence of the kind supplies to
-// the Stage it activates, such as the text of a command (Q17):
+// the Stage it activates, such as the text of an action (Q17):
 // a source that some registered trigger kind supplies is one a Stage may
 // take, and only the triggers of the kinds that supply it provide it.
 type TriggerKind struct {
@@ -334,8 +335,8 @@ type triggerKind struct {
 	// the Change Proposal revision it was made on, so it provides the
 	// change_proposal input at that revision (Q17).
 	providesChangeProposal bool
-	// inputs are the input sources that an occurrence of the kind
-	// supplies (TriggerKind.Inputs).
+	// inputs are the input sources that only an occurrence of a kind that
+	// lists them supplies (TriggerKind.Inputs).
 	inputs []string
 	// validate applies the kind's semantic rules to a structurally valid
 	// value, or is nil.
@@ -440,7 +441,7 @@ func registerTriggerKind(kind triggerKind) {
 	}
 	for _, source := range kind.inputs {
 		if !kindName.MatchString(source) || slices.Contains(coreInputSources, source) || source == InputLiteral {
-			panic(fmt.Sprintf("definition: trigger kind %s supplies the input source %q, which is no provider's source name", kind.name, source))
+			panic(fmt.Sprintf("definition: trigger kind %s supplies the input source %q, which is no name of its own source", kind.name, source))
 		}
 	}
 	register(triggerKinds, kind.name, kind)

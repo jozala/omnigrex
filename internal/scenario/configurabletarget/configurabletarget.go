@@ -366,7 +366,7 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // references nothing. A Turn resumed on a new Participant identity then
 // receives the Change Proposal and the Human Handoff record; then the
 // answers that a continued Turn's request delivers, by the answering Issue
-// comment.
+// comment, if any.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -381,7 +381,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission.ProfileSHA256 = provenance.ProfileSHA256
-	trigger, err := githubprovider.DecodeTriggerInput(turn.TriggerInput)
+	trigger, err := integration.DecodeTriggerInput(turn.TriggerInput)
 	if err != nil {
 		return scenario.Admission{}, err
 	}
@@ -411,18 +411,12 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 				admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
 			}
 		case definition.InputReview:
-			var trigger integration.TriggerInput
-			if len(turn.TriggerInput) != 0 {
-				if err := json.Unmarshal(turn.TriggerInput, &trigger); err != nil {
-					return scenario.Admission{}, err
-				}
-			}
 			if trigger.Review != "" {
 				// A Review that a person gave in Omnigrex has no GitHub ID.
 				id, _ := strconv.ParseInt(strings.TrimPrefix(trigger.Review, "github-review-"), 10, 64)
 				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(id))
 			}
-		case githubprovider.InputComment:
+		case definition.InputComment:
 			if trigger.Command != nil {
 				admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
 			}
@@ -443,9 +437,14 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))
 	}
 	for _, answer := range turn.Answers {
+		if answer.Source == "" {
+			return scenario.Admission{}, fmt.Errorf("the answer %s has no source", answer.Reference)
+		}
+		// An answer through the core has a source that is no comment, which
+		// the admission shows as the comment 0 (M8 S4).
 		comment, err := strconv.ParseInt(answer.Source, 10, 64)
 		if err != nil {
-			return scenario.Admission{}, fmt.Errorf("the answer %s has no Issue comment source: %w", answer.Reference, err)
+			comment = 0
 		}
 		admission.Inputs = append(admission.Inputs, scenario.AnswerInput(comment))
 	}

@@ -7,9 +7,9 @@ import (
 )
 
 // Input sources are the fixed, code-defined set of sources a Stage may
-// render into its Turn's prompt (Q17): those below, and those that trigger
-// kinds supply (TriggerKind.Inputs), the core's InputReview and a provider's
-// such as the text of a command. A Stage's inputs member lists them in prompt order, each a
+// render into its Turn's prompt (Q17): those that every activation can have,
+// and those that a trigger kind supplies (TriggerKind.Inputs), such as the
+// text of an action or a Review. A Stage's inputs member lists them in prompt order, each a
 // source by name, a source with its options, or a literal value. Anything
 // larger or more dynamic is retrieved by the agent through MCP tools. Every
 // trigger of a Stage must supply each of its required inputs, which the

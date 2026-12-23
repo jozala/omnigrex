@@ -289,7 +289,7 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("registered kind %s is not in the schema", name)
 		}
 	}
-	for _, name := range []string{"github_label", "github_command", "review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
+	for _, name := range []string{"github_label", "omnigrex_action", "review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
 		if members[name] && !slices.Contains(kinds, name) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}

@@ -6,41 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
-// Submission is what a person submits with a Human Action in Omnigrex
-// (UI-Q12, Q18, decision 0108). The core records By as who acted and checks no
-// role of theirs, which is the caller's decision. Key makes a repeated
-// submission act once.
-type Submission struct {
-	By   repository.Person
-	Key  string
-	Text string
-}
-
-// checked is the submission of the action with a text that every store can
-// hold, and the operation that its entry has. A submission without a key or a
-// person is ErrInvalid.
-func (submission Submission) checked(action string) (Submission, string, error) {
-	person := submission.By
-	if submission.Key == "" || strings.ContainsRune(submission.Key, 0) || person.Kind != repository.PersonOmnigrexUser || person.Name == "" || person.ExternalID == "" {
-		return Submission{}, "", fmt.Errorf("a Human Action needs its idempotency key and the Omnigrex user who acts: %w", repository.ErrInvalid)
-	}
-	if submission.Text = storable(submission.Text); strings.TrimSpace(submission.Text) == "" {
-		submission.Text = ""
-	}
-	return submission, action + ":" + submission.Key, nil
-}
-
-// storable is text as every store can hold it.
-func storable(text string) string {
-	return strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\x00", "")
-}
+// actionReview is the action of a Review in Omnigrex.
+const actionReview = "review"
 
 // SubmitReview records the Review that a person gives in Omnigrex (UI-Q26):
 // verdict, one of definition.ReviewApproved, ReviewChangesRequested, and
@@ -55,7 +28,7 @@ func storable(text string) string {
 // when it starts nothing, so of two submissions of a key at once the later one
 // is stale and finds the first.
 func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem string, submission Submission, verdict string, comments []repository.InlineComment) (repository.Entry, error) {
-	submission, operation, err := submission.checked("review")
+	submission, operation, err := submission.checked(actionReview)
 	if err != nil {
 		return repository.Entry{}, err
 	}
@@ -64,7 +37,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 	}
 	comments = slices.Clone(comments)
 	for index := range comments {
-		comments[index].Path, comments[index].Text = storable(comments[index].Path), storable(comments[index].Text)
+		comments[index].Path, comments[index].Text = storableText(comments[index].Path), storableText(comments[index].Text)
 	}
 	input, err := json.Marshal(integration.TriggerInput{Review: operation})
 	if err != nil {
@@ -86,28 +59,15 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 			Kind: repository.EntryReview, Author: submission.By, At: coordinator.config.Now(), Text: submission.Text, Operation: operation,
 			Review: &repository.Review{Verdict: verdict, Comments: comments},
 		}
-		reads, err := coordinator.reads(ctx, "", referenceOf(item))
-		if err != nil {
-			return repository.Entry{}, err
-		}
-		proposal, reference, err := coordinator.currentChangeProposal(ctx, reads, item)
-		if err != nil {
-			return repository.Entry{}, err
-		}
 		event := humanEvent{kind: definition.TriggerReview, value: verdict, delivery: operation, actor: submission.By, input: input, review: &entry}
-		outcome := ignored
-		if len(reference) != 0 {
-			entry.ChangeProposal, entry.Review.Commit = proposal.Number, proposal.Head
-			event.revision = proposal.Head
-			reviewed := item.Clone()
-			reviewed.ChangeProposal = reference
-			outcome, err = coordinator.fire(ctx, reads, event, reviewed)
+		admitted, err := coordinator.admitReview(ctx, event, item)
+		if err != nil {
+			return repository.Entry{}, err
 		}
-		if err == nil && outcome != changed && outcome != refused {
-			next := item.Clone()
-			next.Entries = []repository.Entry{entry}
-			_, err = coordinator.saveChange(ctx, next)
+		if !admitted.admits() {
+			admitted = admission{next: item.Clone()}
 		}
+		err = coordinator.commit(ctx, event, item, admitted)
 		if errors.Is(err, repository.ErrStale) || errors.Is(err, repository.ErrOutcomeUnknown) {
 			continue
 		}
@@ -126,21 +86,23 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 	return repository.Entry{}, fmt.Errorf("record the Review %s of Work Item %s: %w", operation, workItem, repository.ErrStale)
 }
 
-// currentChangeProposal reads the Work Item's Change Proposal with its
-// reference: its association, or, before an outcome recorded one, the one that
-// a resume would adopt (Q20). The reference is nil without one.
-func (coordinator *Coordinator) currentChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (integration.ChangeProposal, json.RawMessage, error) {
-	reference := item.ChangeProposal
-	if len(reference) == 0 {
-		branch, err := reads.Branch(ctx)
-		if err != nil || len(branch.Adoptable) == 0 {
-			return integration.ChangeProposal{}, nil, err
-		}
-		reference = branch.Adoptable
+// admitReview decides what the Review of event starts, by the rules of a
+// review on the Code Host, and completes its entry with the Change Proposal
+// and the head that it judges, if the Work Item has one that is not replaced.
+func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEvent, item repository.WorkItem) (admission, error) {
+	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	if err != nil {
+		return admission{}, err
+	}
+	reference, err := currentChangeProposal(ctx, reads, item)
+	if err != nil || len(reference) == 0 {
+		return admission{}, err
 	}
 	proposal, err := reads.ChangeProposal(ctx, reference)
 	if err != nil || proposal.State == integration.ChangeProposalReplaced {
-		return integration.ChangeProposal{}, nil, err
+		return admission{}, err
 	}
-	return proposal, reference, nil
+	event.review.ChangeProposal, event.review.Review.Commit, event.revision = proposal.Number, proposal.Head, proposal.Head
+	item.ChangeProposal = reference
+	return coordinator.admit(ctx, reads, event, item, nil)
 }

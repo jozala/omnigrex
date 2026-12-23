@@ -162,6 +162,22 @@ func runHandoff(t *testing.T, binding Binding) {
 			t.Errorf("NextEffect() found an effect after every effect ended")
 		}
 	})
+	t.Run("SaveSkipsTheTurnSubmissionOfAnEndedActivation", func(t *testing.T) {
+		repositories := open(t)
+		item := endedActivation(repositories, t, create(t, repositories, "work-item-1"))
+		item.Attempts[0].State = repository.AttemptHumanHandoff
+		item.Attempts[0].Handoff = &repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: "activation-1", Detail: "development reached 1 activation per Attempt."}
+		item.Effects = append(item.Effects, effect("submission", repository.EffectKindSubmitTurn, "", repository.EffectPending))
+		item = saved(t, repositories, item)
+		item.Effects[len(item.Effects)-1].State, item.Effects[len(item.Effects)-1].Tries = repository.EffectSkipped, 1
+		item = saved(t, repositories, item)
+		if skipped := item.Effects[len(item.Effects)-1]; skipped.State != repository.EffectSkipped || !skipped.FinishedAt.IsZero() {
+			t.Errorf("Save() stored the submission as %+v, want it SKIPPED without an end", skipped)
+		}
+		if _, found := item.NextEffect(); found {
+			t.Error("NextEffect() found an effect after every effect ended")
+		}
+	})
 	t.Run("SaveAcceptsANewAttemptAfterAHumanHandoff", func(t *testing.T) {
 		repositories := open(t)
 		item := handedOffAttempt(repositories, t, create(t, repositories, "work-item-1"))
@@ -252,6 +268,16 @@ func runHandoff(t *testing.T, binding Binding) {
 		// moved the Attempt to Human Handoff.
 		{"SkippedEffectOfAnActiveAttempt", withFailedEffect, func(item *repository.WorkItem) {
 			item.Effects[2].State = repository.EffectSkipped
+		}},
+		// A Turn submission is SKIPPED only in its order, once its activation
+		// ended.
+		{"SkippedTurnSubmissionOfAnActiveActivation", activeAttempt, func(item *repository.WorkItem) {
+			item.Effects = append(item.Effects, effect("submission", repository.EffectKindSubmitTurn, "", repository.EffectSkipped))
+		}},
+		{"SkippedTurnSubmissionBeforeAnEarlierEffect", withEventsAndEffects, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[0].State, item.Attempts[0].Activations[1].State = repository.ActivationEnded, repository.ActivationEnded
+			handOff(item, repository.HandoffNoOutcome)
+			item.Effects = append(item.Effects, effect("submission", repository.EffectKindSubmitTurn, "", repository.EffectSkipped))
 		}},
 		{"SkippedEffectWithoutAFailedOne", withEventsAndEffects, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].State = repository.ActivationEnded

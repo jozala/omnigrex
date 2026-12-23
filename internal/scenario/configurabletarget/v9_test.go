@@ -143,7 +143,7 @@ func notesStage(inputs, triggers string) string {
 `
 }
 
-const notesCommand = "      - github_command: notes\n"
+const notesCommand = "      - omnigrex_action: notes\n        description: Runs notes.\n"
 
 // humanFixStage addresses a maintainer's requested changes with inputs.
 func humanFixStage(inputs string) string {
@@ -653,7 +653,8 @@ var v9Redirect = v9Chain(notesStage("[comment]", notesCommand) + `  redo:
     instructions: Redo the Change Proposal from scratch.
     inputs: [comment, {literal: Start over from the default branch., prefix: "Redo rule:"}]
     triggers:
-      - github_command: redo
+      - omnigrex_action: redo
+        description: Runs redo.
         reactivates: true
     outcomes:
       published:

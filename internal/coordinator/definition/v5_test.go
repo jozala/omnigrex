@@ -1,7 +1,7 @@
 package definition_test
 
 // Phase-two slice V5 (plan sections 3.5, 3.6, 3.9, and 3.10; Q4, Q12, Q15,
-// Q16, Q17): the human trigger kinds github_label, github_command,
+// Q16, Q17): the human trigger kinds github_label, omnigrex_action,
 // review, and github_push, each in a registry file of its
 // own (plan section 6.5), with a per-trigger actor policy and the
 // reactivates flag. The tests are written from the plan before the
@@ -21,11 +21,12 @@ package definition_test
 //     (consumed). The label follows the label rules of V2: no label that
 //     Omnigrex owns (omnigrex:run, omnigrex:plan, and the binding labels)
 //     and no indicator the Definition declares (V12), in any case.
-//   - github_command: <name> activates the Stage on a new Issue comment whose
-//     first nonblank line is exactly "/omnigrex <name>". A name is a
-//     lowercase word, at most 32 characters, of letters, digits, and inner
-//     hyphens; answer, steer, and amend stay the clarification commands
-//     (decision 0062) and are rejected.
+//   - omnigrex_action: <name>, with its description, activates the Stage when
+//     a person runs the action, on GitHub with a new comment whose first
+//     nonblank line is exactly "/omnigrex <name>" (M8 slice S4, UI-Q11). A
+//     name is a lowercase word, at most 32 characters, of letters, digits,
+//     and inner hyphens; answer, steer, and amend stay the clarification
+//     commands (decision 0062) and are rejected.
 //   - review: approved | changes_requested activates the
 //     Stage when an actor submits a native review in that state on the Work
 //     Item's Change Proposal; the review's commit_id is the request's
@@ -116,7 +117,7 @@ stages:
     inputs: [work_item, change_proposal]
     triggers:
       - review: changes_requested
-        actor: write
+        actor: maintain
     outcomes:
       published:
         kind: change_proposal_published
@@ -126,8 +127,8 @@ stages:
     instructions: Write release notes for the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: release-notes
-        actor: maintain
+      - omnigrex_action: release-notes
+        description: Write the release notes.
         reactivates: true
     outcomes:
       published:
@@ -135,23 +136,26 @@ stages:
         ends_attempt: true
 `
 
+// notesAction declares the action of the notes Stage of humanTriggers.
+const notesAction = "      - omnigrex_action: release-notes\n        description: Write the release notes.\n"
+
 func TestParseAcceptsEveryHumanTriggerValue(t *testing.T) {
 	trigger := func(replacement string) string {
-		return strings.Replace(humanTriggers, "      - github_command: release-notes\n        actor: maintain\n        reactivates: true\n", replacement, 1)
+		return strings.Replace(humanTriggers, notesAction+"        reactivates: true\n", replacement, 1)
 	}
 	for name, content := range map[string]string{
 		"approved review":           trigger("      - review: approved\n"),
-		"admin policy":              trigger("      - github_command: release-notes\n        actor: admin\n"),
-		"write policy":              trigger("      - github_command: release-notes\n        actor: write\n"),
-		"reactivates false":         trigger("      - github_command: release-notes\n        reactivates: false\n"),
-		"one-letter command":        trigger("      - github_command: n\n"),
-		"command with digits":       trigger("      - github_command: notes2\n"),
-		"longest command":           trigger("      - github_command: " + strings.Repeat("n", 32) + "\n"),
+		"admin policy":              trigger("      - github_label: work:notes\n        actor: admin\n"),
+		"write policy":              trigger("      - github_label: work:notes\n        actor: write\n"),
+		"reactivates false":         trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        reactivates: false\n"),
+		"one-letter command":        trigger("      - omnigrex_action: n\n        description: Runs it.\n"),
+		"command with digits":       trigger("      - omnigrex_action: notes2\n        description: Runs it.\n"),
+		"longest command":           trigger("      - omnigrex_action: " + strings.Repeat("n", 32) + "\n        description: Runs it.\n"),
 		"reactivating label":        trigger("      - github_label: work:notes\n        reactivates: true\n"),
 		"flow-style trigger":        trigger("      - { github_label: work:notes, actor: maintain, reactivates: true }\n"),
 		"label with spaces":         trigger("      - github_label: \"needs release notes\"\n"),
 		"omnigrex-prefixed label":   trigger("      - github_label: omnigrex:notes\n"),
-		"one Stage, many triggers":  trigger("      - github_command: release-notes\n      - github_label: work:notes\n      - review: approved\n"),
+		"one Stage, many triggers":  trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n      - github_label: work:notes\n      - review: approved\n"),
 		"review and push of one CP": strings.Replace(humanTriggers, "      - review: changes_requested\n", "      - review: approved\n", 1),
 	} {
 		if _, err := definition.Parse(definitionX, []byte(content)); err != nil {
@@ -162,7 +166,7 @@ func TestParseAcceptsEveryHumanTriggerValue(t *testing.T) {
 
 func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 	trigger := func(replacement string) string {
-		return strings.Replace(humanTriggers, "      - github_command: release-notes\n        actor: maintain\n        reactivates: true\n", replacement, 1)
+		return strings.Replace(humanTriggers, notesAction+"        reactivates: true\n", replacement, 1)
 	}
 	for name, content := range map[string]string{
 		"empty label":                     trigger("      - github_label: \"\"\n"),
@@ -172,32 +176,32 @@ func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 		"binding label":                   trigger("      - github_label: omnigrex:workflow:y\n"),
 		"status label":                    trigger("      - github_label: omnigrex:reviewing\n"),
 		"status label in another case":    trigger("      - github_label: OMNIGREX:Developing\n"),
-		"empty command":                   trigger("      - github_command: \"\"\n"),
-		"uppercase command":               trigger("      - github_command: Notes\n"),
-		"command with a slash":            trigger("      - github_command: /notes\n"),
-		"command of two words":            trigger("      - github_command: release notes\n"),
-		"command with an underscore":      trigger("      - github_command: release_notes\n"),
-		"command ending in a hyphen":      trigger("      - github_command: notes-\n"),
-		"overlong command":                trigger("      - github_command: " + strings.Repeat("n", 33) + "\n"),
-		"answer command":                  trigger("      - github_command: answer\n"),
-		"steer command":                   trigger("      - github_command: steer\n"),
-		"amend command":                   trigger("      - github_command: amend\n"),
+		"empty command":                   trigger("      - omnigrex_action: \"\"\n        description: Runs it.\n"),
+		"uppercase command":               trigger("      - omnigrex_action: Notes\n        description: Runs it.\n"),
+		"command with a slash":            trigger("      - omnigrex_action: /notes\n        description: Runs it.\n"),
+		"command of two words":            trigger("      - omnigrex_action: release notes\n        description: Runs it.\n"),
+		"command with an underscore":      trigger("      - omnigrex_action: release_notes\n        description: Runs it.\n"),
+		"command ending in a hyphen":      trigger("      - omnigrex_action: notes-\n        description: Runs it.\n"),
+		"overlong command":                trigger("      - omnigrex_action: " + strings.Repeat("n", 33) + "\n        description: Runs it.\n"),
+		"answer command":                  trigger("      - omnigrex_action: answer\n        description: Runs it.\n"),
+		"steer command":                   trigger("      - omnigrex_action: steer\n        description: Runs it.\n"),
+		"amend command":                   trigger("      - omnigrex_action: amend\n        description: Runs it.\n"),
 		"commented review":                trigger("      - review: commented\n"),
 		"uppercase review state":          trigger("      - review: APPROVED\n"),
 		"push to the default branch":      trigger("      - github_push: main\n"),
-		"read policy":                     trigger("      - github_command: release-notes\n        actor: read\n"),
-		"triage policy":                   trigger("      - github_command: release-notes\n        actor: triage\n"),
-		"unknown policy":                  trigger("      - github_command: release-notes\n        actor: owner\n"),
-		"non-string policy":               trigger("      - github_command: release-notes\n        actor: [write]\n"),
-		"non-boolean reactivates":         trigger("      - github_command: release-notes\n        reactivates: \"yes\"\n"),
-		"unknown modifier":                trigger("      - github_command: release-notes\n        actors: maintain\n"),
+		"read policy":                     trigger("      - github_label: work:notes\n        actor: read\n"),
+		"triage policy":                   trigger("      - github_label: work:notes\n        actor: triage\n"),
+		"unknown policy":                  trigger("      - github_label: work:notes\n        actor: owner\n"),
+		"non-string policy":               trigger("      - github_label: work:notes\n        actor: [write]\n"),
+		"non-boolean reactivates":         trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        reactivates: \"yes\"\n"),
+		"unknown modifier":                trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        actors: maintain\n"),
 		"modifiers without a kind":        trigger("      - { actor: write, reactivates: true }\n"),
-		"two human kinds":                 trigger("      - { github_command: release-notes, github_label: work:notes }\n"),
+		"two human kinds":                 trigger("      - { omnigrex_action: release-notes, description: Runs it., github_label: work:notes }\n"),
 		"reactivating omnigrex_event":     strings.Replace(humanTriggers, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n        reactivates: true\n", 1),
 		"omnigrex_event with a policy":    strings.Replace(humanTriggers, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n        actor: write\n", 1),
 		"label of two Stages":             trigger("      - github_label: work:redo\n"),
 		"label of two Stages in any case": trigger("      - github_label: Work:Redo\n"),
-		"command of two Stages":           strings.Replace(humanTriggers, "      - github_label: work:redo\n", "      - github_command: release-notes\n", 1),
+		"command of two Stages":           strings.Replace(humanTriggers, "      - github_label: work:redo\n", "      - omnigrex_action: release-notes\n        description: Runs it.\n", 1),
 		"review state of two Stages":      trigger("      - review: changes_requested\n"),
 		"push of two Stages":              trigger("      - github_push: change_proposal\n"),
 	} {
@@ -207,12 +211,13 @@ func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 }
 
 // Q17: a human trigger provides the work_item input, and the change_proposal
-// input only when it carries a revision; no human trigger provides the event
+// input only when it carries a revision or is an action, whose Stage gets the
+// Work Item's current Change Proposal (UI-Q11); no human trigger provides the event
 // input. Every trigger of a Stage must provide each of its inputs.
 func TestHumanTriggersProvideTheirInputs(t *testing.T) {
 	stage := func(trigger, inputs string) string {
 		return strings.Replace(strings.Replace(humanTriggers,
-			"      - github_command: release-notes\n        actor: maintain\n        reactivates: true\n", trigger, 1),
+			notesAction+"        reactivates: true\n", trigger, 1),
 			"    instructions: Write release notes for the Change Proposal.\n    inputs: [work_item]\n",
 			"    instructions: Write release notes for the Change Proposal.\n    inputs: "+inputs+"\n", 1)
 	}
@@ -221,10 +226,10 @@ func TestHumanTriggersProvideTheirInputs(t *testing.T) {
 		valid   bool
 	}{
 		"label with the Issue":                  {stage("      - github_label: work:notes\n", "[work_item]"), true},
-		"command with the Issue":                {stage("      - github_command: release-notes\n", "[work_item]"), true},
+		"command with the Issue":                {stage("      - omnigrex_action: release-notes\n        description: Runs it.\n", "[work_item]"), true},
 		"review with the Change Proposal":       {stage("      - review: approved\n", "[work_item, change_proposal]"), true},
 		"label without a Change Proposal":       {stage("      - github_label: work:notes\n", "[work_item, change_proposal]"), false},
-		"command without a Change Proposal":     {stage("      - github_command: release-notes\n", "[change_proposal]"), false},
+		"command with the Change Proposal":      {stage("      - omnigrex_action: release-notes\n        description: Runs it.\n", "[change_proposal]"), true},
 		"label without an event":                {stage("      - github_label: work:notes\n", "[work_item, event]"), false},
 		"review without an event":               {stage("      - review: approved\n", "[event]"), false},
 		"push beside an event that provides it": {strings.Replace(humanTriggers, "    inputs: [work_item, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n", "    inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1), false},
@@ -293,7 +298,7 @@ func TestSnapshotsMakeTheTriggerDefaultsExplicit(t *testing.T) {
 // 6.5; TestEveryRegisteredKindHasItsOwnFile checks the files).
 func TestRegistriesHoldTheHumanTriggers(t *testing.T) {
 	triggers := definition.Registered().Triggers
-	for _, kind := range []string{"github_command", "github_label", "review", "github_push", "omnigrex_event"} {
+	for _, kind := range []string{"github_label", "github_push", "omnigrex_action", "omnigrex_event", "review"} {
 		if !slices.Contains(triggers, kind) {
 			t.Errorf("Registered().Triggers = %q, want %s", triggers, kind)
 		}
@@ -307,7 +312,7 @@ func TestRegistriesHoldTheHumanTriggers(t *testing.T) {
 func TestSchemaAndValidatorAgreeOnHumanTriggers(t *testing.T) {
 	schema := generatedSchema(t)
 	trigger := func(replacement string) string {
-		return strings.Replace(humanTriggers, "      - github_command: release-notes\n        actor: maintain\n        reactivates: true\n", replacement, 1)
+		return strings.Replace(humanTriggers, notesAction+"        reactivates: true\n", replacement, 1)
 	}
 	for name, tc := range map[string]schemaCase{
 		"every human trigger":     {content: humanTriggers, valid: true},
@@ -315,16 +320,16 @@ func TestSchemaAndValidatorAgreeOnHumanTriggers(t *testing.T) {
 		"flow-style modifiers":    {content: trigger("      - { github_label: work:notes, actor: admin, reactivates: false }\n"), valid: true},
 		"empty label":             {content: trigger("      - github_label: \"\"\n")},
 		"overlong label":          {content: trigger("      - github_label: " + strings.Repeat("l", 51) + "\n")},
-		"uppercase command":       {content: trigger("      - github_command: Notes\n")},
-		"overlong command":        {content: trigger("      - github_command: " + strings.Repeat("n", 33) + "\n")},
+		"uppercase command":       {content: trigger("      - omnigrex_action: Notes\n        description: Runs it.\n")},
+		"overlong command":        {content: trigger("      - omnigrex_action: " + strings.Repeat("n", 33) + "\n        description: Runs it.\n")},
 		"commented review":        {content: trigger("      - review: commented\n")},
 		"push to a branch":        {content: trigger("      - github_push: main\n")},
-		"read policy":             {content: trigger("      - github_command: release-notes\n        actor: read\n")},
-		"non-boolean reactivates": {content: trigger("      - github_command: release-notes\n        reactivates: 1\n")},
-		"unknown modifier":        {content: trigger("      - github_command: release-notes\n        when: always\n")},
+		"read policy":             {content: trigger("      - github_label: work:notes\n        actor: read\n")},
+		"non-boolean reactivates": {content: trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        reactivates: 1\n")},
+		"unknown modifier":        {content: trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        when: always\n")},
 		"modifiers alone":         {content: trigger("      - { actor: write }\n")},
-		"two kinds":               {content: trigger("      - { github_command: release-notes, github_push: change_proposal }\n")},
-		"reserved command":        {content: trigger("      - github_command: answer\n"), semantic: true},
+		"two kinds":               {content: trigger("      - { omnigrex_action: release-notes, description: Runs it., github_push: change_proposal }\n")},
+		"reserved command":        {content: trigger("      - omnigrex_action: answer\n        description: Runs it.\n"), semantic: true},
 		"Omnigrex's label":        {content: trigger("      - github_label: omnigrex:run\n"), semantic: true},
 		"status label":            {content: trigger("      - github_label: omnigrex:reviewing\n"), semantic: true},
 		"label of two Stages":     {content: trigger("      - github_label: work:redo\n"), semantic: true},

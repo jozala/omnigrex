@@ -2,7 +2,7 @@ package webhook_test
 
 // Phase-two slice V10 (plan section 3.5, Q16; decision 0021; orchestrator
 // decisions of 2026-12-11 on the V10 brief's open questions 5 and 7): a
-// github_label or github_command trigger may fire on the Work Item's Change
+// github_label or omnigrex_action trigger may fire on the Work Item's Change
 // Proposal, so Normalize passes every label added to a Pull Request, as it
 // passes every label added to an Issue, and a new comment on a Pull Request
 // whose first line is a trigger command. The tests are written from the
@@ -19,7 +19,7 @@ package webhook_test
 // edited or deleted comment there.
 //
 // These replace two merged assertions that contradict Q16 ("github_label:
-// label added on the Issue or PR"; "github_command: /omnigrex <name> on the
+// label added on the Issue or PR"; "omnigrex_action: /omnigrex <name> on the
 // first line of a new comment on the Issue or PR"): v5_normalize_test.go's
 // "command on a Pull Request", which the V10 plan row names, and
 // normalize_test.go's ignored pull_request.labeled delivery of the label

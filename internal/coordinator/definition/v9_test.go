@@ -19,7 +19,7 @@ package definition_test
 //
 //   - The sources are issue, change_proposal, and event, as before; comment,
 //     the text after the /omnigrex <name> line of the triggering command,
-//     which only github_command supplies; and review, the triggering review
+//     which only omnigrex_action supplies; and review, the triggering review
 //     with its inline comments, which only review
 //     supplies. literal is the core's input of a value written in the
 //     Definition, which every activation has.
@@ -103,7 +103,8 @@ stages:
     instructions: Write release notes for the Change Proposal.
     inputs: [work_item, comment]
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs it.
     outcomes:
       published:
         kind: change_proposal_published
@@ -113,7 +114,7 @@ stages:
 // Lines of v9Inputs that the tests replace.
 const (
 	notesInputs    = "    instructions: Write release notes for the Change Proposal.\n    inputs: [work_item, comment]\n"
-	notesTriggers  = "      - github_command: notes\n"
+	notesTriggers  = "      - omnigrex_action: notes\n        description: Runs it.\n"
 	fixInputs      = "    instructions: Address the changes a maintainer requested.\n    inputs: [work_item, change_proposal, review]\n"
 	fixTriggers    = "      - review: changes_requested\n"
 	reviewInputs   = "    instructions: Review the Change Proposal.\n    inputs: [work_item, change_proposal, event]\n"
@@ -174,7 +175,7 @@ func TestParseAcceptsEveryInputForm(t *testing.T) {
 		"an optional command text beside a label": withNotes("[work_item, {comment: {optional: true}}]",
 			notesTriggers+"      - github_label: work:notes\n"),
 		"an optional review beside a command": withFix("[work_item, {change_proposal: {optional: true}}, {review: {optional: true}}]",
-			fixTriggers+"      - github_command: fix\n"),
+			fixTriggers+"      - omnigrex_action: fix\n        description: Runs it.\n"),
 		"an optional event beside a push": strings.Replace(withReviewInputs("[work_item, change_proposal, {event: {optional: true}}]"),
 			"    triggers:\n      - omnigrex_event: proposal.published\n", "    triggers:\n      - omnigrex_event: proposal.published\n      - github_push: change_proposal\n", 1),
 		"a literal on a label-triggered Stage": withNotes(`[work_item, {literal: Write the notes in English., prefix: "Language:"}]`, "      - github_label: work:notes\n"),

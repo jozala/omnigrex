@@ -238,7 +238,8 @@ stages:
     on_limit_exhausted:
       - github_comment: The release notes reached their limit.
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
     outcomes:
       published:
         kind: change_proposal_published

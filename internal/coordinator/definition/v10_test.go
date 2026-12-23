@@ -8,7 +8,7 @@ package definition_test
 //
 // The Definition vocabulary these tests assume:
 //
-//   - A github_label or github_command trigger, and a github_label_add,
+//   - A github_label trigger, and a github_label_add,
 //     github_label_remove, or github_comment action, takes the optional
 //     member on, beside its kind as actor and ignore_failure are: issue, the
 //     Work Item's Issue, which is the default, or change_proposal, the Work
@@ -27,9 +27,11 @@ package definition_test
 //	          on: change_proposal
 //
 //   - The target is part of the occurrence a trigger subscribes to: the
-//     same label or command may activate one Stage on the Issue and another
+//     same label may activate one Stage on the Issue and another
 //     on the Change Proposal, while two Stages on the same target are
-//     rejected as before (one occurrence activates at most one Stage).
+//     rejected as before (one occurrence activates at most one Stage). An
+//     action has no target: it runs the same Stage wherever a person runs it
+//     (M8 slice S4, UI-Q11).
 //   - The label rules of V12 apply on both targets.
 //   - Parse reads the target into Trigger.OnChangeProposal and
 //     Action.OnChangeProposal, false for the Issue, so the Issue's triggers
@@ -57,9 +59,9 @@ import (
 const v10Commit = "1010101010101010101010101010101010101010"
 
 // v10Targets publishes a Change Proposal whose outcome acts on both targets,
-// and subscribes pr_fix to the label work:fix and the command fix on the
-// Change Proposal, and issue_fix to the same label and command on the
-// Issue, once implicitly and once explicitly.
+// and subscribes pr_fix to the label work:fix on the Change Proposal and to
+// the action fix, and issue_fix to the same label on the Issue and to the
+// action rework.
 const v10Targets = `version: 1
 stages:
   development:
@@ -100,9 +102,8 @@ stages:
     triggers:
       - github_label: work:fix
         on: change_proposal
-      - github_command: fix
-        on: change_proposal
-        actor: maintain
+      - omnigrex_action: fix
+        description: Fix the Change Proposal.
         reactivates: true
     outcomes:
       published:
@@ -114,8 +115,8 @@ stages:
     inputs: [work_item]
     triggers:
       - github_label: work:fix
-      - github_command: fix
-        on: issue
+      - omnigrex_action: rework
+        description: Rework the request.
     outcomes:
       published:
         kind: change_proposal_published
@@ -125,7 +126,8 @@ stages:
 // Lines of v10Targets that the tests replace.
 const (
 	prFixLabel     = "      - github_label: work:fix\n        on: change_proposal\n"
-	issueFixLabel  = "      - github_label: work:fix\n      - github_command: fix\n        on: issue\n"
+	reworkAction   = "      - omnigrex_action: rework\n        description: Rework the request.\n"
+	issueFixLabel  = "      - github_label: work:fix\n" + reworkAction
 	readyAction    = "          - github_label_add: work:ready\n            on: change_proposal\n"
 	publishedLabel = "          - github_label_add: work:published\n"
 )
@@ -158,9 +160,9 @@ func TestEveryActionPlaceTakesTheChangeProposalTarget(t *testing.T) {
 	}
 }
 
-// Only github_label and github_command triggers and the three label and
+// Only github_label triggers and the three label and
 // comment actions take a target; a target is issue or change_proposal.
-func TestATargetIsTakenOnlyByLabelAndCommandKinds(t *testing.T) {
+func TestATargetIsTakenOnlyByLabelAndCommentKinds(t *testing.T) {
 	for name, tc := range map[string]struct {
 		content string
 		names   []string
@@ -171,6 +173,7 @@ func TestATargetIsTakenOnlyByLabelAndCommandKinds(t *testing.T) {
 			[]string{"on", "review"}},
 		"a push trigger": {withV10(prFixLabel, prFixLabel+"      - github_push: change_proposal\n        on: issue\n"),
 			[]string{"on", "github_push"}},
+		"an action trigger": {withV10(reworkAction, reworkAction+"        on: issue\n"), []string{"on", "rework"}},
 		"an event action": {withV10("          - omnigrex_event: proposal.published\n",
 			"          - omnigrex_event: proposal.published\n            on: change_proposal\n"), []string{"on"}},
 		"an unknown trigger target": {withV10(prFixLabel, "      - github_label: work:fix\n        on: pull_request\n"), []string{"on"}},
@@ -187,20 +190,20 @@ func TestATargetIsTakenOnlyByLabelAndCommandKinds(t *testing.T) {
 }
 
 // Open question 4 of the V10 brief: the target is part of the occurrence.
-// One label or command may activate a Stage on the Issue and another on the
+// One label may activate a Stage on the Issue and another on the
 // Change Proposal; on one target, at most one Stage subscribes it, in any
 // case of the label, and on: issue is the target of a trigger without one.
 func TestTheTargetIsPartOfTheOccurrence(t *testing.T) {
-	wantAccepted(t, "the same label and command on the Issue and on the Change Proposal", v10Targets)
+	wantAccepted(t, "the same label on the Issue and on the Change Proposal", v10Targets)
 	for name, tc := range map[string]struct {
 		content string
 		names   []string
 	}{
-		"one label on the Change Proposal twice": {withV10(issueFixLabel, "      - github_label: work:fix\n        on: change_proposal\n      - github_command: fix\n        on: issue\n"),
+		"one label on the Change Proposal twice": {withV10(issueFixLabel, "      - github_label: work:fix\n        on: change_proposal\n"+reworkAction),
 			[]string{"pr_fix", "issue_fix", "work:fix"}},
-		"one label in two cases on the Change Proposal": {withV10(issueFixLabel, "      - github_label: Work:Fix\n        on: change_proposal\n      - github_command: fix\n        on: issue\n"),
+		"one label in two cases on the Change Proposal": {withV10(issueFixLabel, "      - github_label: Work:Fix\n        on: change_proposal\n"+reworkAction),
 			[]string{"pr_fix", "issue_fix"}},
-		"one command on the Change Proposal twice": {withV10(issueFixLabel, "      - github_label: work:fix\n      - github_command: fix\n        on: change_proposal\n"),
+		"one action twice": {withV10(reworkAction, "      - omnigrex_action: fix\n        description: Rework the request.\n"),
 			[]string{"pr_fix", "issue_fix", "fix"}},
 		"one label on the Issue, stated and implicit": {withV10(prFixLabel, "      - github_label: work:fix\n        on: issue\n"),
 			[]string{"pr_fix", "issue_fix", "work:fix"}},
@@ -242,7 +245,7 @@ func TestTheSnapshotWritesTheTargetExplicitly(t *testing.T) {
 		return snapshotOf(t, content, v10Commit).Hash
 	}
 	for name, pair := range map[string][2]string{
-		"a trigger on the Issue, stated": {v10Targets, withV10(issueFixLabel, "      - github_label: work:fix\n        on: issue\n      - github_command: fix\n")},
+		"a trigger on the Issue, stated": {v10Targets, withV10(issueFixLabel, "      - github_label: work:fix\n        on: issue\n"+reworkAction)},
 		"an action on the Issue, stated": {v10Targets, withV10(publishedLabel, "          - github_label_add: work:published\n            on: issue\n")},
 	} {
 		if hash(pair[0]) != hash(pair[1]) {
@@ -250,7 +253,7 @@ func TestTheSnapshotWritesTheTargetExplicitly(t *testing.T) {
 		}
 	}
 	for name, pair := range map[string][2]string{
-		"a trigger's target": {v10Targets, strings.Replace(withV10(prFixLabel, "      - github_label: work:fix\n"), issueFixLabel, "      - github_label: work:fix\n        on: change_proposal\n      - github_command: fix\n        on: issue\n", 1)},
+		"a trigger's target": {v10Targets, strings.Replace(withV10(prFixLabel, "      - github_label: work:fix\n"), issueFixLabel, "      - github_label: work:fix\n        on: change_proposal\n"+reworkAction, 1)},
 		"an action's target": {v10Targets, withV10(publishedLabel, "          - github_label_add: work:published\n            on: change_proposal\n")},
 	} {
 		if hash(pair[0]) == hash(pair[1]) {
@@ -266,8 +269,8 @@ func TestTheSnapshotWritesTheTargetExplicitly(t *testing.T) {
 	}
 	// The label trigger of issue_fix and the label action work:published,
 	// written without a target, are written with the Issue's.
-	if count := strings.Count(string(snapshot.Canonical), `"on":"issue"`); count != 4 {
-		t.Errorf("the snapshot %s writes on: issue %d times, want it for the two Issue triggers and the two Issue actions", snapshot.Canonical, count)
+	if count := strings.Count(string(snapshot.Canonical), `"on":"issue"`); count != 3 {
+		t.Errorf("the snapshot %s writes on: issue %d times, want it for the Issue trigger and the two Issue actions", snapshot.Canonical, count)
 	}
 	if plain := snapshotOf(t, walkingSkeleton, v10Commit); strings.Contains(string(plain.Canonical), `"on"`) {
 		t.Errorf("the walking skeleton's snapshot %s holds a target, want one only for a kind that takes it", plain.Canonical)
@@ -309,7 +312,7 @@ func TestSchemaAndValidatorAgreeOnTheTarget(t *testing.T) {
 		"a target on a push trigger": {content: withV10(prFixLabel, prFixLabel+"      - github_push: change_proposal\n        on: change_proposal\n"), semantic: true},
 		"a target on an event trigger": {content: strings.Replace(v10Targets, "      - omnigrex_event: workflow.started\n",
 			"      - omnigrex_event: workflow.started\n        on: issue\n", 1), semantic: true},
-		"one label on the Change Proposal twice": {content: withV10(issueFixLabel, "      - github_label: work:fix\n        on: change_proposal\n      - github_command: fix\n        on: issue\n"), semantic: true},
+		"one label on the Change Proposal twice": {content: withV10(issueFixLabel, "      - github_label: work:fix\n        on: change_proposal\n"+reworkAction), semantic: true},
 	} {
 		schemaErr := validateDocument(t, schema, tc.content)
 		_, parseErr := definition.Parse(definitionX, []byte(tc.content))

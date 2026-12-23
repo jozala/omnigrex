@@ -26,6 +26,7 @@ Every other review on the pull request is recorded when its submission is delive
 Its text and inline comments are those that GitHub returns at that moment, and its verdict and commit those of the event, so a dismissal that comes first loses neither.
 An edit on GitHub changes the text of the Review and marks it edited, and nothing else; a dismissal changes nothing.
 An inline comment is recorded on the lines and sides of the commit that its review judged, also when a push moved or outdated it since; a range may start on the other side of the diff.
+One on a whole file is recorded without a line, although GitHub reports line 1 for it.
 GitHub sends no subscribed event for an edited or deleted inline comment, so a Review keeps its inline comments as they were recorded, and `list_review_threads` shows the threads as they are (accepted, UI-Q42).
 An edit whose event overtakes the one of the submission is ignored, because the submission reads the current text.
 A Review that a person gives in Omnigrex judges the Change Proposal's head at that moment, so the operation fails and records nothing while GitHub cannot tell the head, and the person submits it again.
