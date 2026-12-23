@@ -804,6 +804,45 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 	}
 }
 
+// comments-of-an-earlier-proposal-change (UI-Q6): bob comments on the Work
+// Item's Change Proposal, which is closed, and the next Attempt opens another
+// one. A human removed the marker of the first one's body. Bob's edit and his
+// deletion there still reach the conversation, while a new comment there, and
+// an edit of a comment that was never in it, do not.
+func TestCommentsOnAnEarlierChangeProposalStillChange(t *testing.T) {
+	t.Parallel()
+	conversationScenario(t, "comments-of-an-earlier-proposal-change", workflowFile(kindsWorkflow), func(t *testing.T, run *conversationRun) {
+		number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
+		run.develop(run.GitHub(), number, "Add the greeting")
+		first := run.pullRequestsOf(run.GitHub(), scenario.Repository)[0].Number
+		changed := run.commented(run.bob, first, "Use the GPL licence.")
+		withdrawn := run.commented(run.bob, first, "The password is hunter2.")
+		run.Step()
+		run.must(run.GitHub().EditPullRequestBody(run.bob, first, "Closed in favour of another one."))
+		run.must(run.GitHub().ClosePullRequest(run.bob, first))
+		run.Step()
+		run.AdvanceClock(time.Minute)
+		run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Second try", "Again."), scriptedagent.Finish(baseline.OutcomeBlocked, "Again."))
+		run.AddLabel(run.alice, number, legacyStartLabel)
+		run.Step()
+		settle(run.Run)
+		if pulls := run.pullRequestsOf(run.GitHub(), scenario.Repository); len(pulls) != 2 {
+			t.Fatalf("pull requests = %+v, want the earlier and the current one", pulls)
+		}
+
+		late := run.commented(run.bob, first, "Too late.")
+		run.Step()
+		run.must(run.GitHub().EditComment(run.bob, late.ID, "Much too late."))
+		run.must(run.GitHub().EditComment(run.bob, changed.ID, "Use the MIT licence."))
+		run.must(run.GitHub().DeleteComment(run.bob, withdrawn.ID))
+		run.Step()
+
+		changed.Body = "Use the MIT licence."
+		human := configurabletarget.PersonGitHubUser
+		run.wantCommentEntries(wantedComment{changed, human, edited}, wantedComment{withdrawn, human, deleted})
+	})
+}
+
 // a-rename-before-the-retry (UI-Q5): Omnigrex writes a plan into the
 // description, GitHub loses the response, and bob renames the Issue before
 // Omnigrex tries again. The next prompt says that Omnigrex wrote the plan.

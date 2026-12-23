@@ -145,6 +145,21 @@ func RunConversation(t *testing.T, open Open) {
 			}
 		})
 	}
+	t.Run("ACommentFindsItsWorkItem", func(t *testing.T) {
+		repositories := open(t)
+		item := create(t, repositories, "work-item-1")
+		record(t, repositories, create(t, repositories, "work-item-2").ID, commentEntry(8, "Hello", 0))
+		record(t, repositories, item.ID, commentEntry(7, "Hello", 0),
+			repository.Entry{Kind: repository.EntryRefusal, Author: repository.OmnigrexPerson, At: writtenAt, Text: "Not started.", Operation: "refused-1"})
+		if id, err := repositories.Conversation.WithComment(t.Context(), 7); err != nil || id != item.ID {
+			t.Errorf("WithComment(7) = (%q, %v), want %q", id, err, item.ID)
+		}
+		for _, comment := range []int64{0, 9} {
+			if id, err := repositories.Conversation.WithComment(t.Context(), comment); !errors.Is(err, repository.ErrNotFound) {
+				t.Errorf("WithComment(%d) = (%q, %v), want ErrNotFound", comment, id, err)
+			}
+		}
+	})
 	t.Run("ACommentBecomesTheInputItGave", func(t *testing.T) {
 		repositories := open(t)
 		item := create(t, repositories, "work-item-1")

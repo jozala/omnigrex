@@ -43,7 +43,7 @@ CREATE TABLE public.work_item_conversation (
     CONSTRAINT work_item_conversation_deleted_check CHECK (((NOT deleted) OR (text = ''::text)))
 );
 
-CREATE UNIQUE INDEX work_item_conversation_comment_key ON public.work_item_conversation USING btree (work_item_id, comment_id) WHERE (comment_id <> 0);
+CREATE UNIQUE INDEX work_item_conversation_comment_key ON public.work_item_conversation USING btree (comment_id, work_item_id) WHERE (comment_id <> 0);
 
 CREATE UNIQUE INDEX work_item_conversation_operation_key ON public.work_item_conversation USING btree (work_item_id, kind, operation) WHERE (operation <> ''::text);
 

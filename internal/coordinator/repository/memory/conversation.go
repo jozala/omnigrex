@@ -52,6 +52,17 @@ func (conversations conversations) Record(_ context.Context, workItem string, en
 	return conversations.store.recordEntry(workItem, entry), nil
 }
 
+func (conversations conversations) WithComment(_ context.Context, comment int64) (string, error) {
+	conversations.store.mutex.Lock()
+	defer conversations.store.mutex.Unlock()
+	for workItem, entries := range conversations.store.conversations {
+		if slices.ContainsFunc(entries, func(entry repository.Entry) bool { return comment != 0 && entry.CommentID == comment }) {
+			return workItem, nil
+		}
+	}
+	return "", fmt.Errorf("the entry of the comment %d: %w", comment, repository.ErrNotFound)
+}
+
 func (conversations conversations) ShowTexts(_ context.Context, workItem, request string, revision int) (int, error) {
 	conversations.store.mutex.Lock()
 	defer conversations.store.mutex.Unlock()

@@ -91,6 +91,9 @@ type Conversation interface {
 	// List returns the entries of workItem in their order; a Work Item
 	// without entries, or an unknown one, has none.
 	List(ctx context.Context, workItem string) ([]Entry, error)
+	// WithComment returns the ID of the Work Item whose conversation holds
+	// an entry of the comment, or ErrNotFound.
+	WithComment(ctx context.Context, comment int64) (string, error)
 	// Record appends entry to the conversation of workItem, or applies it to
 	// the entry stored for the same comment, or the same kind and operation
 	// (MergeEntry), and returns the entry as stored. Unless the Work Item

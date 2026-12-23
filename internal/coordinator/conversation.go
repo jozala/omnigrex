@@ -13,10 +13,18 @@ import (
 
 // Ingest implements integration.Core: it records a comment in the
 // conversation of the Work Item it concerns (UI-Q6), unless Omnigrex posted it
-// for that Work Item. The Work Item of a comment on a Change Proposal is the
-// one that is associated with it, or, while none is, the one that the Change
-// Proposal claims and may belong to (integration.Provider.Claims).
+// for that Work Item. A comment that a conversation holds stays in it, so an
+// edit or a deletion reaches it whatever became of its Change Proposal. The
+// Work Item of any other comment on a Change Proposal is the one that is
+// associated with it, or, while none is, the one that the Change Proposal
+// claims and may belong to (integration.Provider.Claims).
 func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.Comment) (repository.Entry, bool, error) {
+	holder, err := coordinator.config.Repositories.Conversation.WithComment(ctx, comment.Entry.CommentID)
+	if err == nil {
+		comment.WorkItem, comment.ChangeProposal = integration.WorkItemReference{ID: holder, Repository: comment.WorkItem.Repository}, nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return repository.Entry{}, false, err
+	}
 	if len(comment.ChangeProposal) != 0 {
 		associated, err := coordinator.config.Repositories.WorkItems.WithChangeProposal(ctx, comment.WorkItem.Repository.ID, comment.Associated)
 		if err == nil {

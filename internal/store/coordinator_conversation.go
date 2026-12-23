@@ -43,6 +43,11 @@ func (conversation coordinatorConversation) List(ctx context.Context, workItem s
 	return entries, nil
 }
 
+func (conversation coordinatorConversation) WithComment(ctx context.Context, comment int64) (string, error) {
+	return coordinatorWorkItems{conversation.store}.find(ctx, fmt.Sprintf("the entry of the comment %d", comment),
+		`SELECT work_item_id FROM work_item_conversation WHERE comment_id = $1 AND comment_id <> 0 LIMIT 1`, comment)
+}
+
 func (conversation coordinatorConversation) Record(ctx context.Context, workItem string, entry repository.Entry) (repository.Entry, error) {
 	if err := repository.ValidateEntry(entry); err != nil {
 		return repository.Entry{}, err
