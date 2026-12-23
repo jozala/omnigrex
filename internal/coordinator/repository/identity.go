@@ -10,7 +10,8 @@ import (
 func WorkItemName(number int64) string { return fmt.Sprintf("W-%d", number) }
 
 // CodeRepository is a repository of the Code Host by its identity there and
-// its current owner and name.
+// its owner and name as last stored: every new Work Item in the repository
+// stores the ones its binding names, so a rename shows only then.
 type CodeRepository struct {
 	ID    int64  `json:"id"`
 	Owner string `json:"owner"`

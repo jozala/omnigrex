@@ -789,8 +789,8 @@ type application struct {
 	launch   *launchState
 }
 
-// workItem reads the Turn's Work Item as its provider references it now, in
-// its repository by the current owner and name.
+// workItem reads the Turn's Work Item as its provider references it, in its
+// repository by the owner and name last stored.
 func (application *application) workItem(ctx context.Context) (integration.WorkItemReference, error) {
 	item, err := application.coordinator.config.Repositories.WorkItems.Get(ctx, application.turn.WorkItem)
 	if err != nil {
@@ -800,8 +800,9 @@ func (application *application) workItem(ctx context.Context) (integration.WorkI
 }
 
 // launchState is what Launch resolved for the hooks of the launch: the Work
-// Item as its provider references it, the Agent Profile, its Role Policy, the Stage, and the head and base branches
-// of the Change Proposal the Turn works on, if any.
+// Item as its provider references it, the Agent Profile, its Role Policy, the
+// Stage, and the head and base branches of the Change Proposal the Turn works
+// on, if any.
 type launchState struct {
 	workItem         integration.WorkItemReference
 	profile          agentprofile.Profile

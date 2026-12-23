@@ -114,7 +114,7 @@ func (links started) Source(_ context.Context, workItem string) (repository.Star
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	for _, link := range links.store.started {
-		if link.WorkItem == workItem {
+		if link.Started() && link.WorkItem == workItem {
 			return cloneLink(link), nil
 		}
 	}

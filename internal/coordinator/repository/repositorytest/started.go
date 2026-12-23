@@ -98,6 +98,10 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, err := links.Start(t.Context(), "source-1", "S9", "started-9", issue); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Start() of an unknown key error = %v, want ErrNotFound", err)
 		}
+		// S2 is reserved and records no Work Item.
+		if got, err := links.Source(t.Context(), ""); !errors.Is(err, repository.ErrNotFound) {
+			t.Errorf("Source() of no Work Item = (%+v, %v), want ErrNotFound", got, err)
+		}
 		got, err := links.Source(t.Context(), "started-1")
 		if err != nil || got.Source != "source-1" || got.Key != "S1" || got.Workflow != "slice" || !got.Reserved.Equal(reserved) {
 			t.Errorf("Source() = (%+v, %v), want the link of S1", got, err)

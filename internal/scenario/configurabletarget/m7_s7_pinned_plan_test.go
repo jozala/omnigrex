@@ -16,7 +16,7 @@ import (
 
 // s7PinTask is a task Workflow that the slice starts: it plans its own
 // plan, then publishes its nearest Pinned plan, the slice's, under the
-// slice's Issue number with {source_work_item} (M7-Q43).
+// slice's reference with {source_work_item} (M7-Q43).
 const s7PinTask = `version: 1
 started_by:
   - workflow: slice
@@ -47,7 +47,7 @@ stages:
 
 // A task with a plan of its own that pins the slice's plan and, farther,
 // the milestone's publishes its nearest Pinned plan, the slice's, to the
-// path its {source_work_item} names, the slice's Issue (M7-Q43).
+// path its {source_work_item} names, the slice's reference (M7-Q43).
 func TestPublishOfThePinnedPlanWritesTheNearestPinUnderTheSourceIssue(t *testing.T) {
 	t.Parallel()
 	const taskPlanner = "task-planner"
