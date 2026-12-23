@@ -75,15 +75,15 @@ func TestACommentIsIngestedAsItsEntry(t *testing.T) {
 		comment githubapi.IssueComment
 		author  repository.PersonKind
 		text    string
-		origin  integration.Origin
+		origin  string
 	}{
-		"a human's, whose marker is only text": {"created", commentBy(human("alice"), "Look: "+operationMarker), repository.PersonGitHubUser, "Look: " + operationMarker, integration.Origin{}},
-		"another App's":                        {"created", commentBy(stranger, "Built.\n\n"+agentMarker), repository.PersonBot, "Built.\n\n" + agentMarker, integration.Origin{}},
+		"a human's, whose marker is only text": {"created", commentBy(human("alice"), "Look: "+operationMarker), repository.PersonGitHubUser, "Look: " + operationMarker, ""},
+		"another App's":                        {"created", commentBy(stranger, "Built.\n\n"+agentMarker), repository.PersonBot, "Built.\n\n" + agentMarker, ""},
 		"an agent's": {"created", commentBy(developer, "Done.\n\n"+agentMarker), repository.PersonOmnigrex, "Done.",
-			integration.Origin{WorkItem: "work-item-1", Operation: "call-1", Agent: true}},
+			"work-item-1"},
 		"a Workflow action's": {"edited", commentBy(developer, "Stage.\n\n"+operationMarker), repository.PersonOmnigrex, "Stage.",
-			integration.Origin{WorkItem: "work-item-1", Operation: "action-1"}},
-		"a deleted one": {"deleted", commentBy(human("alice"), "Withdrawn."), repository.PersonGitHubUser, "", integration.Origin{}},
+			"work-item-1"},
+		"a deleted one": {"deleted", commentBy(human("alice"), "Withdrawn."), repository.PersonGitHubUser, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			core := &conversationCore{}
@@ -95,16 +95,16 @@ func TestACommentIsIngestedAsItsEntry(t *testing.T) {
 			got := core.comments[0]
 			if got.Entry.Author.Kind != test.author || got.Entry.Text != test.text || got.Origin != test.origin ||
 				got.Entry.Edited != (test.action == "edited") || got.Entry.Deleted != (test.action == "deleted") || got.WorkItem.Issue != (Issue{ID: 30, Number: 3}) {
-				t.Errorf("ingested %+v, want %q by a %s with origin %+v", got, test.text, test.author, test.origin)
+				t.Errorf("ingested %+v, want %q by a %s of the Work Item %q", got, test.text, test.author, test.origin)
 			}
 		})
 	}
 }
 
-// Only a comment on a Pull Request that an agent opened with the Developer
-// App concerns a Work Item: anyone can write a marker into the body of a
-// Pull Request.
-func TestOnlyCommentsOnAnAgentsPullRequestAreIngested(t *testing.T) {
+// Only a Pull Request that an agent opened with the Developer App claims its
+// Work Item by its marker: anyone can write a marker into the body of a Pull
+// Request. The core finds any other one by the association of its Work Item.
+func TestOnlyAnAgentsPullRequestClaimsItsWorkItem(t *testing.T) {
 	for name, test := range map[string]struct {
 		opener githubapi.User
 		body   string
@@ -125,11 +125,15 @@ func TestOnlyCommentsOnAnAgentsPullRequestAreIngested(t *testing.T) {
 			}); err != nil || !acts {
 				t.Fatalf("IngestComment() = %t, %v, want true", acts, err)
 			}
-			if got := len(core.comments) == 1; got != test.want {
-				t.Fatalf("ingested %+v, want it ingested: %t", core.comments, test.want)
+			if len(core.comments) != 1 {
+				t.Fatalf("comments = %+v, want one", core.comments)
 			}
-			if test.want && (core.comments[0].WorkItem.ID != "work-item-1" || core.comments[0].Entry.ChangeProposal != 9 || len(core.comments[0].ChangeProposal) == 0) {
-				t.Errorf("ingested %+v, want an entry of Work Item work-item-1 on Change Proposal #9", core.comments[0])
+			got := core.comments[0]
+			if claims := got.WorkItem.ID == "work-item-1"; claims != test.want || !claims && got.WorkItem.ID != "" {
+				t.Errorf("the comment names the Work Item %q, want work-item-1: %t", got.WorkItem.ID, test.want)
+			}
+			if got.WorkItem.Repository != Repository(home) || got.Entry.ChangeProposal != 9 || len(got.ChangeProposal) == 0 || string(got.Associated) != `{"integration":"github","number":9}` {
+				t.Errorf("comment = %+v, want it on the Change Proposal #9 of the repository", got)
 			}
 		})
 	}
@@ -200,5 +204,32 @@ func TestAnInputIsRecordedAsWhatItWasAcceptedAs(t *testing.T) {
 	}
 	if refusal := core.recorded[1]; refusal.Text != "No round R9." || refusal.Author != repository.OmnigrexPerson || refusal.Operation != webhook.ReceiptOperation(rejected) {
 		t.Errorf("refusal = %+v, want the feedback by Omnigrex", refusal)
+	}
+}
+
+// A comment is of the time it was written, and its text and that of an Issue
+// have no NUL character, which no store takes.
+func TestACommentKeepsItsTimeAndNoNUL(t *testing.T) {
+	core := &conversationCore{}
+	comment := commentBy(human("alice"), "Say\x00 hello.")
+	comment.UpdatedAt = commentTime.Add(time.Hour)
+	unchanged := commentBy(human("alice"), "Hello.")
+	unchanged.UpdatedAt = time.Time{}
+	for _, comment := range []githubapi.IssueComment{comment, unchanged} {
+		if _, err := conversationIntake(core).IngestComment(t.Context(), webhook.CommentEvent{Repository: home, Action: "edited", Issue: githubapi.Issue{ID: 30, Number: 3}, Comment: comment}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entry := core.comments[0].Entry; entry.Text != "Say hello." || !entry.At.Equal(commentTime) || !entry.Updated.Equal(comment.UpdatedAt) {
+		t.Errorf("entry = %+v, want the text without its NUL, written at %s", entry, commentTime)
+	}
+	if entry := core.comments[1].Entry; !entry.Updated.Equal(commentTime) {
+		t.Errorf("entry = %+v, want it last changed when it was written", entry)
+	}
+	if err := conversationIntake(core).IngestEdit(t.Context(), webhook.IssueEdit{Repository: home, Issue: githubapi.Issue{ID: 30, Number: 3, Title: "Gr\x00eet", Body: "Say\x00 hello.", User: human("alice"), UpdatedAt: commentTime}, Editor: human("bob")}); err != nil {
+		t.Fatal(err)
+	}
+	if edit := core.edits[0]; edit.Title != "Greet" || edit.Description != "Say hello." {
+		t.Errorf("edit = %+v, want its texts without their NUL", edit)
 	}
 }

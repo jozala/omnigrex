@@ -57,6 +57,11 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
+	// The record comes before the state that says that the comment is posted,
+	// so a poll after a failure in between records it.
+	if err := coordinator.recordPosted(ctx, workItem, evaluation.MessageKey, evaluation.Message, 0); err != nil {
+		return true, err
+	}
 	if failure != nil {
 		coordinator.config.Logger.WarnContext(ctx, "a read of the checks of a Work Item failed; the next poll reads them again",
 			"work_item", workItem, "activation", claimed.ID, "error", failure.Error())

@@ -239,9 +239,12 @@ func (coordinator *Coordinator) reportOpenStarted(ctx context.Context, item repo
 	if len(open) == 0 {
 		return nil
 	}
-	err = coordinator.config.Provider.ReportOpenStarted(ctx, integration.OpenStartedReport{Key: effect.ID, Source: referenceOf(item), Open: open})
+	text, err := coordinator.config.Provider.ReportOpenStarted(ctx, integration.OpenStartedReport{Key: effect.ID, Source: referenceOf(item), Open: open})
 	if errors.Is(err, integration.ErrPermanent) {
 		return fmt.Errorf("%w: %w", errPermanent, err)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return coordinator.recordPosted(ctx, item.ID, effect.ID, text, 0)
 }

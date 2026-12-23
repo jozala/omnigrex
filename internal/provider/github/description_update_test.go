@@ -46,7 +46,7 @@ func TestDescriptionUpdateWritesOncePerAction(t *testing.T) {
 	ctx := context.Background()
 
 	first := descriptionUpdate(t, "plan-1", "## Plan\n\nThe first plan.")
-	if err := provider.Act(ctx, first); err != nil {
+	if _, err := provider.Act(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.updated) != 1 {
@@ -57,14 +57,14 @@ func TestDescriptionUpdateWritesOncePerAction(t *testing.T) {
 	issue.Body = "## Plan\n\nThe first plan, edited by alice.\n\n" + marker
 	fake.issues[3] = issue
 
-	if err := provider.Act(ctx, first); err != nil {
+	if _, err := provider.Act(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.updated) != 1 || fake.issues[3].Body != issue.Body {
 		t.Errorf("the retry wrote %q, want nothing and the human edit kept", fake.updated[1:])
 	}
 
-	if err := provider.Act(ctx, descriptionUpdate(t, "plan-2", "## Plan\n\nThe second plan.")); err != nil {
+	if _, err := provider.Act(ctx, descriptionUpdate(t, "plan-2", "## Plan\n\nThe second plan.")); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.updated) != 2 {

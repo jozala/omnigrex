@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -368,15 +367,12 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		if err != nil {
 			return err
 		}
-		if err := coordinator.config.Provider.Act(ctx, integration.ActionRequest{
+		return coordinator.perform(ctx, integration.ActionRequest{
 			Key: effect.ID, WorkItem: referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
 			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
 			Try: effect.Tries, FirstTry: effect.FirstTry,
-		}); err != nil || !definition.ActionWritesDescription(effect.Kind) {
-			return err
-		}
-		return coordinator.publishedTexts(ctx, item)
+		})
 	}
 	// The submission is one coordinator.submit_turn operation.
 	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)

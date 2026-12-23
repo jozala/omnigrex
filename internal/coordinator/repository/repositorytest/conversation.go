@@ -160,6 +160,17 @@ func RunConversation(t *testing.T, open Open) {
 			t.Errorf("entry of an edited answer = %+v, want its current text", got)
 		}
 	})
+	t.Run("ACommentEditedBeforeItsInputWasAcceptedKeepsItsCurrentText", func(t *testing.T) {
+		repositories := open(t)
+		item := create(t, repositories, "work-item-1")
+		answer := commentEntry(7, "", 0)
+		answer.Kind, answer.Input, answer.Operation = repository.EntryAnswer, "A1", "1"
+		record(t, repositories, item.ID, edited(commentEntry(7, "/omnigrex answer R1 Bye", 1)), commentEntry(7, "/omnigrex answer R1 Hello", 0), answer)
+		if entries := conversation(t, repositories, item.ID); len(entries) != 1 || entries[0].Kind != repository.EntryAnswer || entries[0].Input != "A1" ||
+			entries[0].Text != "/omnigrex answer R1 Bye" || !entries[0].Edited {
+			t.Errorf("List() = %+v, want one answer with the current text of its comment", entries)
+		}
+	})
 	t.Run("AWorkItemsWritesAppendTheirEntries", func(t *testing.T) {
 		repositories := open(t)
 		create(t, repositories, "work-item-0")

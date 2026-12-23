@@ -138,23 +138,32 @@ type Trigger struct {
 
 // Comment is a comment that was written, edited, or deleted (UI-Q6), as the
 // entry that ingests it: on the subject of WorkItem, or on the Change
-// Proposal of ChangeProposal, which names its Work Item only by the ID it
-// claims.
+// Proposal of ChangeProposal, whose WorkItem has the ID that the Change
+// Proposal claims, if any.
 type Comment struct {
 	WorkItem       WorkItemReference
 	ChangeProposal json.RawMessage
-	Entry          repository.Entry
-	// Origin tells where a comment of the provider's own comes from.
-	Origin Origin
+	// Associated holds the members that a Work Item's association with the
+	// Change Proposal has (repository.WorkItems.WithChangeProposal).
+	Associated json.RawMessage
+	Entry      repository.Entry
+	// Origin is the ID of the Work Item that Omnigrex posted the comment
+	// for, or "" for a comment that Omnigrex did not post for one. Whatever
+	// posts such a comment records what it says, so it is never ingested.
+	Origin string
 }
 
-// Origin is what a comment that Omnigrex posted says about itself: the Work
-// Item and the operation it was posted for, and whether an agent's tool call
-// posted it. It is zero for any other comment.
-type Origin struct {
-	WorkItem  string
-	Operation string
-	Agent     bool
+// Published is what an action published in Omnigrex's own words, for the
+// conversation and the texts of the Work Item.
+type Published struct {
+	// Message is what a comment says, without the texts of other records
+	// that it includes, or "" without a comment. ChangeProposal is the number
+	// of the Change Proposal it is on, or 0 for the subject.
+	Message        string
+	ChangeProposal int64
+	// Texts are the subject's title and description as the action wrote
+	// them, or nil when it wrote none or someone else changed them since.
+	Texts *repository.TextRevision
 }
 
 // Permission resolves an actor's permission level in today's
@@ -435,9 +444,8 @@ type Reads interface {
 	// it is, its title and description as the first revision of the Work
 	// Item's, by whoever opened the subject and when (UI-Q5, Q18).
 	Texts(ctx context.Context) (open bool, texts repository.TextRevision, err error)
-	// Comments reads the comments of the subject, oldest first, as the
-	// entries that a new Work Item's conversation starts with (UI-Q16).
-	Comments(ctx context.Context) ([]repository.Entry, error)
+	// Comments reads the comments of the subject, oldest first (UI-Q16).
+	Comments(ctx context.Context) ([]Comment, error)
 	// ChangeProposal reads the Change Proposal of the provider's
 	// reference now, such as the Work Item's association (Q20).
 	ChangeProposal(ctx context.Context, reference json.RawMessage) (ChangeProposal, error)
@@ -607,6 +615,9 @@ type Evaluation struct {
 	// activation; 0 otherwise. The revision of a Stage that publishes the
 	// Work Item's own plan becomes its current plan (M7-Q68).
 	Published int
+	// Message is the text of the comment that the evaluation or an earlier
+	// one posted once under MessageKey, or "" for none.
+	Message, MessageKey string
 }
 
 // Handoff is an evaluation that hands the Attempt off, with its cause and
@@ -622,8 +633,9 @@ type Provider interface {
 	// validates Definitions for it (Q29, Q33).
 	DefinitionProvider() definition.Provider
 	// Act runs one action request idempotently under its key (Q14). A
-	// failure that no retry can cure is ErrPermanent.
-	Act(ctx context.Context, request ActionRequest) error
+	// failure that no retry can cure is ErrPermanent. It returns what the
+	// action published, also when an earlier try published it.
+	Act(ctx context.Context, request ActionRequest) (Published, error)
 	// FitOutput checks, when a Turn declares an outcome with a Stage
 	// output, that the action requests that would run for the declaration,
 	// each with the output in its context, publish the output whole
@@ -729,15 +741,16 @@ type Provider interface {
 	// Work Item whose call ended before it recorded the subject.
 	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (issue repository.LinkedIssue, found bool, err error)
 	// LinkStartedWorkItem links the subject of a recorded Started Work Item
-	// from the Source Work Item's subject once. A failure that no retry
-	// cures, such as a Source Work Item's subject that is gone or that
-	// refuses comments, is ErrPermanent.
-	LinkStartedWorkItem(ctx context.Context, link StartedLink) error
+	// from the Source Work Item's subject once, and returns the text of the
+	// link. A failure that no retry cures, such as a Source Work Item's
+	// subject that is gone or that refuses comments, is ErrPermanent.
+	LinkStartedWorkItem(ctx context.Context, link StartedLink) (string, error)
 	// ReportOpenStarted comments on the subject of a Source Work Item that
 	// was closed, once under the report's key, with its Started Work Items
-	// that stay open (M7-Q72). A failure that no retry cures, such as a
-	// subject that refuses comments, is ErrPermanent.
-	ReportOpenStarted(ctx context.Context, report OpenStartedReport) error
+	// that stay open (M7-Q72), and returns the text of the comment. A
+	// failure that no retry cures, such as a subject that refuses comments,
+	// is ErrPermanent.
+	ReportOpenStarted(ctx context.Context, report OpenStartedReport) (string, error)
 	// NestStartedWorkItem shows the subject of a recorded Started Work
 	// Item under the Source Work Item's subject, as a GitHub sub-issue of
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
@@ -944,7 +957,7 @@ type Core interface {
 	Receive(ctx context.Context, trigger Trigger) error
 	// Ingest records a comment in the conversation of its Work Item and
 	// returns the entry as stored, or false for a comment that concerns no
-	// Work Item or that posts an entry of its own.
+	// Work Item or that Omnigrex posted for it (Comment.Origin).
 	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.

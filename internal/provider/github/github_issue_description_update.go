@@ -8,6 +8,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
@@ -27,9 +28,8 @@ const ActionDescriptionUpdate = "github_issue_description_update"
 // edit made since stays (replaceBody).
 func init() {
 	definition.RegisterActionKind(definition.ActionKind{
-		Name:              ActionDescriptionUpdate,
-		Ignorable:         true,
-		WritesDescription: true,
+		Name:      ActionDescriptionUpdate,
+		Ignorable: true,
 		Context: &definition.ContextForm{
 			Description:  "The new description of the Work Item's Issue, which replaces the whole body: its text, or its text, if any, with what of the action context it appends (M6-Q4, Q20).",
 			Object:       "The text of the description, if any, and what of the action context it appends; it must write something.",
@@ -58,46 +58,54 @@ func descriptionMarker(workItem, key string) githubapi.Marker {
 // description of request and its description marker (descriptionMarker).
 // A body that already carries that marker was written by an earlier try
 // whose response was lost, so nothing is written again and a human edit
-// made since stays. A description that renders empty, such as the agent
-// output of an on_handoff hook whose Human Handoff no declaration caused,
-// leaves the body as it is.
-func (issue issueOf) replaceBody(ctx context.Context, request integration.ActionRequest) error {
+// made since stays. It returns the title and description that it wrote, or
+// nil when it wrote none or the description says something else by now. A
+// description that renders empty, such as the agent output of an on_handoff
+// hook whose Human Handoff no declaration caused, leaves the body as it is.
+func (issue issueOf) replaceBody(ctx context.Context, request integration.ActionRequest) (*repository.TextRevision, error) {
 	identity := descriptionMarker(request.WorkItem.ID, request.Key)
 	marker, err := githubapi.RenderMarker(identity)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	repository, github := issue.repository, issue.provider.config.GitHub
-	current, err := github.GetIssue(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+	target, github := issue.repository, issue.provider.config.GitHub
+	current, err := github.GetIssue(ctx, issue.credential, target.Owner, target.Name, int(issue.number))
 	if err != nil {
-		return fmt.Errorf("read the %s: %w", issue.noun, err)
-	}
-	if slices.Contains(githubapi.ParseMarkers(current.Body), identity) {
-		return nil
+		return nil, fmt.Errorf("read the %s: %w", issue.noun, err)
 	}
 	// Only a Stage output keeps the mentions of the Issue's human
 	// participants (decision 0093); any other text mentions nobody.
 	var live mentionable
 	if request.IncludeAgentOutput && strings.TrimSpace(request.Context.Output) != "" {
-		comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+		comments, err := github.ListIssueComments(ctx, issue.credential, target.Owner, target.Name, int(issue.number))
 		if err != nil {
-			return fmt.Errorf("read the %s comments: %w", issue.noun, err)
+			return nil, fmt.Errorf("read the %s comments: %w", issue.noun, err)
 		}
 		if live, err = issue.participants(ctx, comments); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	body, err := renderComment(request, marker, live)
 	if err != nil {
 		// complete_stage refused an output that would not fit (M6-Q24), so
 		// no retry publishes it; it is never cut.
-		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+		return nil, fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 	}
 	if strings.TrimSpace(body) == "" {
-		return nil
+		return nil, nil
 	}
-	if _, err := github.UpdateIssueBody(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), githubapi.CommentRequest{Body: body, Marker: marker}); err != nil {
-		return fmt.Errorf("replace the %s description: %w", issue.noun, err)
+	if !slices.Contains(githubapi.ParseMarkers(current.Body), identity) {
+		current, err = github.UpdateIssueBody(ctx, issue.credential, target.Owner, target.Name, int(issue.number), githubapi.CommentRequest{Body: body, Marker: marker})
+		if err != nil {
+			return nil, fmt.Errorf("replace the %s description: %w", issue.noun, err)
+		}
+	} else if unmarked(current.Body) != body {
+		return nil, nil
 	}
-	return nil
+	written, err := issue.provider.texts(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	written.Author, written.At = repository.OmnigrexPerson, written.Updated
+	return &written, nil
 }

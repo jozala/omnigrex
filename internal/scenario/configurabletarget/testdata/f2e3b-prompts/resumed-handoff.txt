@@ -5,7 +5,7 @@ Inputs:
   Its conversation, oldest first:
   - alice (human) acted: "Started the Workflow x."
   - Omnigrex moved Attempt 1 to Human Handoff (NO_OUTCOME); list_conversation tells the detail.
-  - omnigrex-developer[bot] (Omnigrex) wrote: "A human needs to take over."
+  - Omnigrex wrote: "A human needs to take over."
   - alice (human) acted: "Resumed the work at the Stage development."
 
 This Stage resumes Attempt 1 of the Work Item, which moved to Human Handoff (NO_OUTCOME) with the reported detail "The Turn completed without an accepted outcome declaration.".

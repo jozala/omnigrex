@@ -84,12 +84,12 @@ import (
 
 // The method set the contracts pin; an implementation may add methods.
 var (
-	_ func(integration.Provider) definition.Provider                               = integration.Provider.DefinitionProvider
-	_ func(integration.Provider, context.Context, integration.ActionRequest) error = integration.Provider.Act
-	_ func(integration.Provider, context.Context, integration.Presentation) error  = integration.Provider.Present
-	_ func(integration.Core, context.Context, integration.Trigger) error           = integration.Core.Receive
-	_ func(integration.Core, context.Context, integration.Trigger) (bool, error)   = integration.Core.Concerns
-	_ func(integration.Permission, context.Context) (string, error)                = integration.Permission.Resolve
+	_ func(integration.Provider) definition.Provider                                                        = integration.Provider.DefinitionProvider
+	_ func(integration.Provider, context.Context, integration.ActionRequest) (integration.Published, error) = integration.Provider.Act
+	_ func(integration.Provider, context.Context, integration.Presentation) error                           = integration.Provider.Present
+	_ func(integration.Core, context.Context, integration.Trigger) error                                    = integration.Core.Receive
+	_ func(integration.Core, context.Context, integration.Trigger) (bool, error)                            = integration.Core.Concerns
+	_ func(integration.Permission, context.Context) (string, error)                                         = integration.Permission.Resolve
 	// F2e-3b: the provider names the collaboration channel of a Work Item's
 	// subject, which the core opens before the Work Item's first Turn
 	// (decision 0055); the core never derives it from the subject itself.

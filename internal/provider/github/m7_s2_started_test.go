@@ -104,7 +104,7 @@ func TestReportOpenStartedLinksTheOpenStartedWorkItemsOnce(t *testing.T) {
 		{Key: "S3", Workflow: "feature", Started: issueReference(t, 7004, 4)},
 	}}
 	for range 2 {
-		if err := provider.ReportOpenStarted(t.Context(), report); err != nil {
+		if _, err := provider.ReportOpenStarted(t.Context(), report); err != nil {
 			t.Fatalf("ReportOpenStarted() error = %v", err)
 		}
 	}
@@ -122,11 +122,11 @@ func TestReportOpenStartedLinksTheOpenStartedWorkItemsOnce(t *testing.T) {
 	}
 
 	refused := &startedGitHub{err: &githubapi.APIError{StatusCode: http.StatusUnprocessableEntity, Message: "Validation Failed"}}
-	if err := startedProvider(t, refused).ReportOpenStarted(t.Context(), report); !errors.Is(err, integration.ErrPermanent) {
+	if _, err := startedProvider(t, refused).ReportOpenStarted(t.Context(), report); !errors.Is(err, integration.ErrPermanent) {
 		t.Errorf("ReportOpenStarted() on a Source Issue that refuses comments error = %v, want ErrPermanent", err)
 	}
 	unavailable := &startedGitHub{err: &githubapi.APIError{StatusCode: http.StatusBadGateway, Message: "Bad Gateway"}}
-	if err := startedProvider(t, unavailable).ReportOpenStarted(t.Context(), report); err == nil || errors.Is(err, integration.ErrPermanent) {
+	if _, err := startedProvider(t, unavailable).ReportOpenStarted(t.Context(), report); err == nil || errors.Is(err, integration.ErrPermanent) {
 		t.Errorf("ReportOpenStarted() on an unavailable GitHub error = %v, want a failure that a retry may cure", err)
 	}
 }

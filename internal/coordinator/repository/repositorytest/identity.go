@@ -1,6 +1,7 @@
 package repositorytest
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -27,6 +28,32 @@ func runIdentity(t *testing.T, binding Binding) {
 		}
 		if _, err := repositories.WorkItems.Numbered(t.Context(), 99); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Numbered() of an unused number error = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("AChangeProposalFindsItsWorkItem", func(t *testing.T) {
+		repositories := open(t)
+		item := workItemOf("work-item-1", "x", 1)
+		item.ChangeProposal = json.RawMessage(`{"integration": "fake", "id": 70, "number": 7}`)
+		if _, err := repositories.WorkItems.Create(t.Context(), item); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repositories.WorkItems.Create(t.Context(), workItemOf("work-item-2", "x", 2)); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := repositories.WorkItems.WithChangeProposal(t.Context(), item.Repository.ID, json.RawMessage(`{"number": 7, "integration": "fake"}`)); err != nil || id != item.ID {
+			t.Errorf("WithChangeProposal() = (%q, %v), want %q", id, err, item.ID)
+		}
+		for name, search := range map[string]struct {
+			repository int64
+			members    string
+		}{
+			"another number":     {item.Repository.ID, `{"integration": "fake", "number": 8}`},
+			"an unknown member":  {item.Repository.ID, `{"number": 7, "head": "main"}`},
+			"another repository": {item.Repository.ID + 1, `{"integration": "fake", "number": 7}`},
+		} {
+			if id, err := repositories.WorkItems.WithChangeProposal(t.Context(), search.repository, json.RawMessage(search.members)); !errors.Is(err, repository.ErrNotFound) {
+				t.Errorf("WithChangeProposal() of %s = (%q, %v), want ErrNotFound", name, id, err)
+			}
 		}
 	})
 	t.Run("ALinkedIssueBelongsToOneWorkItem", func(t *testing.T) {

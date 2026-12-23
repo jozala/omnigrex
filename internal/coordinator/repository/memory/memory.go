@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -177,6 +179,32 @@ func (items workItems) Numbered(_ context.Context, number int64) (string, error)
 		}
 	}
 	return "", fmt.Errorf("Work Item %s: %w", repository.WorkItemName(number), repository.ErrNotFound)
+}
+
+func (items workItems) WithChangeProposal(_ context.Context, repositoryID int64, members json.RawMessage) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	for id, item := range items.store.workItems {
+		if item.Repository.ID == repositoryID && hasMembers(item.ChangeProposal, members) {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("the Work Item of the Change Proposal %s: %w", members, repository.ErrNotFound)
+}
+
+// hasMembers reports whether the JSON object object has every member of
+// members.
+func hasMembers(object, members json.RawMessage) bool {
+	var has, wanted map[string]any
+	if json.Unmarshal(object, &has) != nil || json.Unmarshal(members, &wanted) != nil {
+		return false
+	}
+	for name, value := range wanted {
+		if !reflect.DeepEqual(has[name], value) {
+			return false
+		}
+	}
+	return true
 }
 
 func (items workItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {

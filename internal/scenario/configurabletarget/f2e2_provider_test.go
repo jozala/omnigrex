@@ -287,7 +287,7 @@ func TestTheProviderRunsActionsIdempotentlyUnderTheirKey(t *testing.T) {
 	reference := integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}
 	act := func(key, kind, value string) {
 		t.Helper()
-		if err := provider.Act(t.Context(), integration.ActionRequest{Key: key, WorkItem: reference, Kind: kind, Value: value}); err != nil {
+		if _, err := provider.Act(t.Context(), integration.ActionRequest{Key: key, WorkItem: reference, Kind: kind, Value: value}); err != nil {
 			t.Fatalf("Act(%s %s %q) error = %v", key, kind, value, err)
 		}
 	}

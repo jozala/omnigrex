@@ -763,6 +763,10 @@ type WorkItems interface {
 	Linked(ctx context.Context, issue int64) (string, error)
 	// Numbered returns the ID of the Work Item of number, or ErrNotFound.
 	Numbered(ctx context.Context, number int64) (string, error)
+	// WithChangeProposal returns the ID of the Work Item of the repository
+	// of the identity repository whose ChangeProposal has every member of
+	// the JSON object members, or ErrNotFound.
+	WithChangeProposal(ctx context.Context, repository int64, members json.RawMessage) (string, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
 	// that breaks an invariant of the aggregate is ErrInvalid.

@@ -214,18 +214,23 @@ ON CONFLICT (issue_id) DO NOTHING`, workItem, issue.ID, issue.Number); err != ni
 }
 
 func (items coordinatorWorkItems) Linked(ctx context.Context, issue int64) (string, error) {
-	return items.find(ctx, `SELECT work_item_id FROM work_item_linked_issues WHERE issue_id = $1`, issue, fmt.Sprintf("the Work Item of the Issue %d", issue))
+	return items.find(ctx, fmt.Sprintf("the Work Item of the Issue %d", issue), `SELECT work_item_id FROM work_item_linked_issues WHERE issue_id = $1`, issue)
 }
 
 func (items coordinatorWorkItems) Numbered(ctx context.Context, number int64) (string, error) {
-	return items.find(ctx, `SELECT id FROM coordinator_work_items WHERE number = $1`, number, "Work Item "+repository.WorkItemName(number))
+	return items.find(ctx, "Work Item "+repository.WorkItemName(number), `SELECT id FROM coordinator_work_items WHERE number = $1`, number)
 }
 
-// find returns the Work Item ID that query selects by key; what names it in
+func (items coordinatorWorkItems) WithChangeProposal(ctx context.Context, repositoryID int64, members json.RawMessage) (string, error) {
+	return items.find(ctx, fmt.Sprintf("the Work Item of the Change Proposal %s", members),
+		`SELECT id FROM coordinator_work_items WHERE repository_id = $1 AND change_proposal @> $2 LIMIT 1`, repositoryID, members)
+}
+
+// find returns the Work Item ID that query selects by keys; what names it in
 // an error.
-func (items coordinatorWorkItems) find(ctx context.Context, query string, key int64, what string) (string, error) {
+func (items coordinatorWorkItems) find(ctx context.Context, what, query string, keys ...any) (string, error) {
 	var id string
-	err := items.store.pool.QueryRow(ctx, query, key).Scan(&id)
+	err := items.store.pool.QueryRow(ctx, query, keys...).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("%s: %w", what, repository.ErrNotFound)
 	}

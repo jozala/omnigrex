@@ -69,11 +69,11 @@ func (provider *Integration) texts(ctx context.Context, issue githubapi.Issue) (
 }
 
 // commentEntry is the entry that ingests comment, and, for a comment that an
-// Omnigrex App posted, what its marker says about it.
-func (provider *Integration) commentEntry(ctx context.Context, comment githubapi.IssueComment) (repository.Entry, integration.Origin, error) {
+// Omnigrex App posted, the Work Item that its marker names.
+func (provider *Integration) commentEntry(ctx context.Context, comment githubapi.IssueComment) (repository.Entry, string, error) {
 	author, err := provider.person(ctx, comment.User)
 	if err != nil {
-		return repository.Entry{}, integration.Origin{}, err
+		return repository.Entry{}, "", err
 	}
 	entry := repository.Entry{
 		Kind: repository.EntryMessage, Author: author, At: comment.CreatedAt, Text: stored(comment.Body),
@@ -83,34 +83,35 @@ func (provider *Integration) commentEntry(ctx context.Context, comment githubapi
 		entry.Updated = entry.At
 	}
 	if author.Kind != repository.PersonOmnigrex {
-		return entry, integration.Origin{}, nil
+		return entry, "", nil
 	}
-	var origin integration.Origin
+	origin := ""
 	if markers := githubapi.ParseMarkers(comment.Body); len(markers) == 1 {
-		origin = integration.Origin{WorkItem: markers[0].WorkflowID, Operation: markers[0].OperationID, Agent: markers[0].AgentParticipantID != ""}
+		origin = markers[0].WorkflowID
 	}
 	entry.Text = unmarked(entry.Text)
 	return entry, origin, nil
 }
 
 // IngestComment implements webhook.Conversation. A comment on a Pull Request
-// concerns the Work Item whose agent opened the Pull Request, which the
-// Developer App's marker names.
+// concerns the Work Item that is associated with it, or else the one whose
+// agent opened it, which the marker of an Omnigrex App names (claimedBy).
 func (intake *Intake) IngestComment(ctx context.Context, event webhook.CommentEvent) (bool, error) {
-	comment := integration.Comment{WorkItem: integration.WorkItemReference{Repository: Repository(event.Repository), Issue: Issue{ID: event.Issue.ID, Number: int64(event.Issue.Number)}}}
+	comment := integration.Comment{WorkItem: integration.WorkItemReference{Repository: Repository(event.Repository)}}
 	if event.OnPullRequest {
-		markers := githubapi.ParseMarkers(event.Issue.Body)
-		if humanAuthor(event.Issue.User) || len(markers) != 1 || markers[0].AgentParticipantID == "" {
-			return true, nil
-		}
-		if opener, err := intake.provider.person(ctx, event.Issue.User); err != nil || opener.Kind != repository.PersonOmnigrex {
-			return true, err
-		}
-		reference, err := json.Marshal(ChangeProposalReference{Repository: Repository(event.Repository), Number: int64(event.Issue.Number)})
+		claimed, err := intake.claimedBy(ctx, event.Issue)
 		if err != nil {
 			return false, err
 		}
-		comment.WorkItem, comment.ChangeProposal = integration.WorkItemReference{ID: markers[0].WorkflowID}, reference
+		comment.WorkItem.ID = claimed
+		if comment.ChangeProposal, err = json.Marshal(ChangeProposalReference{Repository: Repository(event.Repository), Number: int64(event.Issue.Number)}); err != nil {
+			return false, err
+		}
+		if comment.Associated, err = numberedPullRequest(int64(event.Issue.Number)); err != nil {
+			return false, err
+		}
+	} else {
+		comment.WorkItem.Issue = Issue{ID: event.Issue.ID, Number: int64(event.Issue.Number)}
 	}
 	entry, origin, err := intake.provider.commentEntry(ctx, event.Comment)
 	if err != nil {
@@ -131,6 +132,20 @@ func (intake *Intake) IngestComment(ctx context.Context, event webhook.CommentEv
 		return false, err
 	}
 	return !ingested || !recorded.Backfilled && !recorded.Deleted, nil
+}
+
+// claimedBy is the ID of the Work Item whose agent opened the Pull Request
+// that pullRequest is, by the marker of an Omnigrex App, or "".
+func (intake *Intake) claimedBy(ctx context.Context, pullRequest githubapi.Issue) (string, error) {
+	markers := githubapi.ParseMarkers(pullRequest.Body)
+	if humanAuthor(pullRequest.User) || len(markers) != 1 || markers[0].AgentParticipantID == "" {
+		return "", nil
+	}
+	opener, err := intake.provider.person(ctx, pullRequest.User)
+	if err != nil || opener.Kind != repository.PersonOmnigrex {
+		return "", err
+	}
+	return markers[0].WorkflowID, nil
 }
 
 // IngestEdit implements webhook.Conversation: the author of the revision is

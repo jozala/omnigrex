@@ -94,22 +94,21 @@ func (reads *reads) Texts(ctx context.Context) (bool, repository.TextRevision, e
 }
 
 // Comments implements integration.Reads.
-func (reads *reads) Comments(ctx context.Context) ([]repository.Entry, error) {
+func (reads *reads) Comments(ctx context.Context) ([]integration.Comment, error) {
 	repo, number := reads.subject.Repository, reads.subject.Issue.Number
 	comments, err := reads.github().ListIssueComments(ctx, reads.credential, repo.Owner, repo.Name, int(number))
 	if err != nil {
 		return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
 	}
-	entries := make([]repository.Entry, 0, len(comments))
+	written := make([]integration.Comment, 0, len(comments))
 	for _, comment := range comments {
-		entry, _, err := reads.provider.commentEntry(ctx, comment)
+		entry, origin, err := reads.provider.commentEntry(ctx, comment)
 		if err != nil {
 			return nil, err
 		}
-		entry.Backfilled = true
-		entries = append(entries, entry)
+		written = append(written, integration.Comment{Entry: entry, Origin: origin})
 	}
-	return entries, nil
+	return written, nil
 }
 
 // issue reads the Work Item's Issue; an Issue that is gone, or a number that

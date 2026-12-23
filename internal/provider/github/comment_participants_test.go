@@ -113,7 +113,7 @@ func TestCommentOnTheChangeProposalMentionsTheIssuesParticipants(t *testing.T) {
 			7: {{User: human("eve")}},
 		},
 	}
-	if err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice and @bob, not @eve or @mallory.", 7)); err != nil {
+	if _, err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice and @bob, not @eve or @mallory.", 7)); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.posted[7]) != 1 {
@@ -132,7 +132,7 @@ func TestCommentReadsParticipantsOnlyBeforePostingAndRetriesTheirReads(t *testin
 		t.Fatal(err)
 	}
 	posted := &participantsGitHub{comments: map[int][]githubapi.IssueComment{3: {{User: bot("developer[bot]"), Body: "The plan.\n\n" + marker}}}}
-	if err := participantsProvider(posted).Act(t.Context(), outputComment(t, "Thanks @alice.", 0)); err != nil {
+	if _, err := participantsProvider(posted).Act(t.Context(), outputComment(t, "Thanks @alice.", 0)); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"comments 3"}; !slices.Equal(posted.reads, want) || len(posted.posted) != 0 {
@@ -145,7 +145,7 @@ func TestCommentReadsParticipantsOnlyBeforePostingAndRetriesTheirReads(t *testin
 		"the Issue's comments beside #7": {failListing: map[int]error{3: unavailable}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice.", 7))
+			_, err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice.", 7))
 			if !errors.Is(err, unavailable) || errors.Is(err, integration.ErrPermanent) {
 				t.Errorf("Act() error = %v, want the read's failure, retryable", err)
 			}

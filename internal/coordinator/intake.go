@@ -213,7 +213,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if err != nil {
 		return err
 	}
-	item.Entries = append(comments, coordinator.humanAction(event.actor, event.deliveryID, startedText(event.workflow))...)
+	item.Entries = append(backfilled(comments), coordinator.humanAction(event.actor, event.deliveryID, startedText(event.workflow))...)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) || errors.Is(err, repository.ErrStale) {
 		// The subject got its Work Item since, or belongs to a Started Work
@@ -665,5 +665,5 @@ func (coordinator *Coordinator) reject(ctx context.Context, event bindingEvent, 
 // the core applies the trigger of delivery, or as an effect if delivery is
 // "".
 func (coordinator *Coordinator) act(ctx context.Context, delivery string, workItem integration.WorkItemReference, key, kind, value string) error {
-	return coordinator.config.Provider.Act(ctx, integration.ActionRequest{Key: key, WorkItem: workItem, Kind: kind, Value: value, Delivery: delivery})
+	return coordinator.perform(ctx, integration.ActionRequest{Key: key, WorkItem: workItem, Kind: kind, Value: value, Delivery: delivery})
 }

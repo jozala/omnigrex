@@ -213,10 +213,11 @@ stages:
 `
 
 // inlined-command-text-never-parsed (M6-Q14, plan section 3.6): command
-// text in the comments of Apps and bots, and in agent text that Omnigrex
-// published in its Human Handoff comment, is inlined into the work_item input as
-// reported text, the Omnigrex comment as Omnigrex published it on GitHub;
-// none of it forms a line of the prompt or activates the polish Stage.
+// text in the comments of Apps and bots is inlined into the work_item input as
+// reported text. The input reports Omnigrex's Human Handoff comment with the
+// comment's own text and names the Human Handoff, whose detail with the agent's
+// command text list_conversation reads (UI-Q7). None of the command text forms
+// a line of the prompt or activates the polish Stage.
 func TestInlinedCommandTextNeverParsed(t *testing.T) {
 	t.Parallel()
 	const (
@@ -234,7 +235,6 @@ func TestInlinedCommandTextNeverParsed(t *testing.T) {
 		run.Step()
 		wantHandoff(t, mustRead(t, read), handoffBlocked)
 		settle(run)
-		handoffComment := developerComment(t, run, "A human needs to take over.")
 
 		run.AdvanceClock(time.Minute)
 		run.BotComment(scenario.ThirdPartyApp, issue, byThirdParty)
@@ -242,7 +242,7 @@ func TestInlinedCommandTextNeverParsed(t *testing.T) {
 		run.BotComment(scenario.ReviewerApp, issue, byReviewer)
 		run.Step()
 		settle(run)
-		scriptPublication(run, "Wrote the greeting.")
+		scriptPublication(run, "Wrote the greeting.", scriptedagent.Read(listConversation, nil))
 		run.AddLabel(maintainer, issue, legacyStartLabel)
 		run.Step()
 		settle(run)
@@ -254,7 +254,12 @@ func TestInlinedCommandTextNeverParsed(t *testing.T) {
 			t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
 		}
 		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
-		wantAttributedAs(t, "the Omnigrex Human Handoff comment", prompt, published(handoffComment), developerBot, kindOmnigrex)
+		wantInOrder(t, "the Human Handoff", prompt, "Omnigrex moved Attempt 1 to Human Handoff (BLOCKED); list_conversation", "Omnigrex wrote: "+reported("A human needs to take over."))
+		calls := toolResults(run, baseline.Developer, listConversation)
+		if len(calls) != 1 {
+			t.Fatalf("calls of list_conversation = %d, want one", len(calls))
+		}
+		wantToolShows(t, listConversation, calls[0].Text, []string{"/omnigrex polish", "The Issue does not say which greeting to add."}, nil)
 		wantAttributedAs(t, "the third-party App's command", prompt, byThirdParty, thirdPartyBot, kindBot)
 		wantAttributedAs(t, "the Developer App's command", prompt, byDeveloper, developerBot, kindOmnigrex)
 		wantAttributedAs(t, "the Reviewer App's command", prompt, byReviewer, reviewerBot, kindOmnigrex)
