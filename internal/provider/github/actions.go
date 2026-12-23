@@ -145,7 +145,7 @@ func safetyReport(kind turnexecution.ExhaustedJobKind) string {
 // issue is the Issue of a Work Item, or its Pull Request of number
 // pullRequest if not 0, as the Developer App changes it.
 func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, pullRequest int64) (issueOf, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return issueOf{}, err
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -15,16 +14,20 @@ import (
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
-// branch is the Work Item's branch of the Issue of subject, the head branch
-// of the Change Proposal that its Turns open.
-func branch(subject Subject) string {
-	return BranchPrefix + strconv.FormatInt(subject.Issue.Number, 10)
+// branch is the branch of workItem, the head branch of the Change Proposal
+// that its Turns open: omnigrex/w-<number>.
+func branch(workItem integration.WorkItemReference) string {
+	return BranchPrefix + branchName(workItem.Number)
 }
+
+// branchName is how a branch, a path, or a commit message names the Work
+// Item of number (UI-Q32): its reference in lower case, such as w-12.
+func branchName(number int64) string { return strings.ToLower(repository.WorkItemName(number)) }
 
 // CollaborationChannel implements integration.Provider: a Work Item's
 // collaboration is on its Issue (decision 0055).
 func (provider *Integration) CollaborationChannel(_ context.Context, workItem integration.WorkItemReference) (repository.CollaborationChannel, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return repository.CollaborationChannel{}, err
 	}
@@ -36,7 +39,7 @@ func (provider *Integration) CollaborationChannel(_ context.Context, workItem in
 // its default branch at its current commit, and starts on the Work Item's
 // branch.
 func (provider *Integration) Repository(ctx context.Context, workItem integration.WorkItemReference, redact func(string)) (turnexecution.Repository, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return turnexecution.Repository{}, err
 	}
@@ -62,7 +65,7 @@ func (provider *Integration) Repository(ctx context.Context, workItem integratio
 // RepositoryCredential implements integration.Provider: the Developer App's
 // credential of the Issue's repository.
 func (provider *Integration) RepositoryCredential(ctx context.Context, workItem integration.WorkItemReference) (string, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +89,7 @@ func (provider *Integration) RepositoryCredential(ctx context.Context, workItem 
 // none of the read inputs and resumes no Human Handoff reads nothing. The
 // reads use the credential of the launch's reads, when the prompt has them.
 func (provider *Integration) TurnContent(ctx context.Context, opened integration.Reads, work integration.TurnWork) (integration.TurnContent, error) {
-	subject, err := DecodeSubject(work.WorkItem.Subject)
+	subject, err := linkedTo(work.WorkItem)
 	if err != nil {
 		return integration.TurnContent{}, err
 	}
@@ -166,7 +169,7 @@ func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]str
 func (provider *Integration) DescribeLoss(loss integration.ChangeProposalLoss) (string, error) {
 	switch {
 	case loss.Adopted:
-		subject, err := DecodeSubject(loss.WorkItem.Subject)
+		subject, err := linkedTo(loss.WorkItem)
 		if err != nil {
 			return "", err
 		}

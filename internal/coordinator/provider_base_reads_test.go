@@ -126,7 +126,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 		return issue
 	}
 	push := func(h *harness, _ int) (string, string) {
-		if _, err := h.github.PushBranch(h.maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello!\n"}); err != nil {
+		if _, err := h.github.PushBranch(h.maintainer, "omnigrex/w-1", map[string]string{"greeting.txt": "Hello!\n"}); err != nil {
 			h.t.Fatal(err)
 		}
 		return "push", ""
@@ -193,7 +193,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 		},
 		"a push without a Change Proposal": {
 			workflow: baseReadsPush, setup: bound, occur: push,
-			want:    reads([]string{credential, "GET /repos/acme/widgets/issues/1", "GET /repos/acme/widgets/pulls"}),
+			want:    reads([]string{credential, "GET /repos/acme/widgets/pulls"}),
 			lookups: []string{"apps", "developer login"},
 		},
 	} {

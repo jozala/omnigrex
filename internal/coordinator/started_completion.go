@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -212,7 +214,7 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 	if link.Started() && link.Settled == "" {
 		// A binding that stopped before it settled its link.
 		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
-			if link = coordinator.settleBound(ctx, link); link.Settled == "" {
+			if link = coordinator.settleBound(ctx, referenceOf(source), link); link.Settled == "" {
 				return false, nil
 			}
 		} else if !errors.Is(err, repository.ErrNotFound) {
@@ -246,19 +248,19 @@ func (coordinator *Coordinator) completeStart(ctx context.Context, link reposito
 	}
 	if !link.Started() {
 		start := integration.WorkItemStart{Source: referenceOf(source), Key: link.Key, Definition: target, Title: link.Title, Reserved: link.Reserved}
-		reference, found, err := coordinator.config.Provider.FindStartedWorkItem(ctx, start)
+		issue, found, err := coordinator.config.Provider.FindStartedWorkItem(ctx, start)
 		if err != nil {
 			return false, fmt.Errorf("find the subject of the Started Work Item %s: %w", link.Key, err)
 		}
 		if !found {
 			return coordinator.retireStart(ctx, logger, link), nil
 		}
-		if link, err = coordinator.config.Repositories.StartedWorkItems.Start(ctx, link.Source, link.Key, reference.ID, reference.Subject); err != nil {
+		if link, err = coordinator.config.Repositories.StartedWorkItems.Start(ctx, link.Source, link.Key, uuid.NewString(), issue); err != nil {
 			return false, fmt.Errorf("record the Started Work Item %s: %w", link.Key, err)
 		}
 	}
 	link, linkFailure := coordinator.linkStarted(ctx, referenceOf(source), link)
-	link, err = coordinator.bindStarted(ctx, set, target, link)
+	link, err = coordinator.bindStarted(ctx, set, target, referenceOf(source), link)
 	if errors.Is(err, errStartedGone) {
 		return coordinator.settleGone(ctx, logger, link, err), linkFailure
 	}

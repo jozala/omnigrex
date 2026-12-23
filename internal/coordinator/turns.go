@@ -33,7 +33,7 @@ import (
 )
 
 // Turn is the logical intent of one agent Stage Turn request: references to
-// the Work Item, its subject as its provider references it, its Attempt and
+// the Work Item, its repository and Linked Issue, its Attempt and
 // activation, the Stage with its Agent Profile and Role, the Stage's inputs
 // with what the activation's trigger supplied to them, the Change Proposal
 // and the triggering event the Turn works on, if any, the human answers that ended
@@ -47,8 +47,8 @@ import (
 // provider may report changed in the meantime, such as the branches of the
 // Change Proposal, is read at launch. Only a Change Proposal that the
 // request adopted is read again on a retry, at the frozen head
-// (freezeGrant). The intent names the Work Item's subject and its Change
-// Proposal only by the provider's opaque references (plan section 3.14).
+// (freezeGrant). The intent names the Work Item's Change Proposal only by
+// the provider's opaque reference (plan section 3.14).
 //
 // The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
 // TriggerInput, what the trigger supplied, such as a command's text, and
@@ -74,9 +74,11 @@ type Turn struct {
 	// Turn's runtime a credential.
 	ProviderAuthEntitled bool    `json:"provider_auth_entitled,omitempty"`
 	Role                 role.ID `json:"role"`
-	// Subject is the Work Item's subject as its provider references it
-	// (repository.WorkItem.Subject), byte for byte.
-	Subject json.RawMessage `json:"subject"`
+	// Number, Repository, and Issue name the Work Item (UI-Q2), its
+	// repository, and its Linked Issue there.
+	Number     int64                     `json:"number"`
+	Repository repository.CodeRepository `json:"repository"`
+	Issue      repository.LinkedIssue    `json:"issue"`
 	// Inputs are the Stage's inputs in their Definition order (Q17), with
 	// their options and literal texts.
 	Inputs []TurnInput `json:"inputs"`
@@ -201,7 +203,7 @@ func (turn Turn) requests(requestID string) bool {
 
 // workItem is the Work Item of the Turn as its provider references it.
 func (turn Turn) workItem() integration.WorkItemReference {
-	return integration.WorkItemReference{ID: turn.WorkItem, Subject: turn.Subject}
+	return integration.WorkItemReference{ID: turn.WorkItem, Number: turn.Number, Repository: turn.Repository, Issue: turn.Issue}
 }
 
 // activationState is an Attempt's Definition and one of its activations.
@@ -343,7 +345,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
 		ProviderAuthEntitled: profile.ProviderAuthEntitled(),
-		Subject:              slices.Clone(state.item.Subject), Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
+		Number:               state.item.Number, Repository: state.item.Repository, Issue: state.item.Issue,
+		Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	for _, wait := range state.item.Waits {
@@ -1569,7 +1572,7 @@ func (coordinator *Coordinator) fitOutput(state activationState, declaration def
 	if activation.OutcomeOutput == "" {
 		return nil
 	}
-	reference := integration.WorkItemReference{ID: state.item.ID, Subject: state.item.Subject}
+	reference := referenceOf(state.item)
 	actionContext := integration.ActionContext{
 		Event: activation.Trigger, Outcome: declaration.Outcome, OutcomeKind: declaration.Kind,
 		AgentOutput: activation.OutcomeSummary, RedactedAgentOutput: repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary),

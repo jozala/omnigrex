@@ -17,10 +17,9 @@
 //	// repositories, which the GitHub provider's configuration holds
 //	// (githubprovider.Config.RemoteBase).
 //
-//	// The Turn request's intent names the Work Item's subject only as the
-//	// provider's opaque reference, under "subject", byte for byte as the
-//	// provider delivered it, and carries no repository or Issue of a
-//	// provider (orchestrator decision 2 of the F2e split).
+//	// The Turn request's intent names the Work Item by its number, its
+//	// repository, and its Linked Issue, as the provider named them (M8
+//	// slice S1).
 //
 // Presentation (phase-two slice V12, plan section 3.11, Q31): a provider
 // registers its own indicator kinds against the core's neutral presentation
@@ -34,7 +33,6 @@ package neutralprovider_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"go/parser"
 	"go/token"
@@ -94,12 +92,15 @@ func init() {
 	})
 }
 
-// subject is the fake provider's opaque subject of the Work Item, which is
-// no GitHub Issue.
-var subject = json.RawMessage(`{"tracker":"fake","thread":7}`)
+// home and thread are the fake Code Host's repository and Issue of the Work
+// Item, which are none of GitHub's.
+var (
+	home   = repository.CodeRepository{ID: 3, Owner: "fake", Name: "home"}
+	thread = repository.LinkedIssue{ID: 70, Number: 7}
+)
 
 // channel is the collaboration channel the fake provider names for the
-// subject.
+// Issue.
 var channel = repository.CollaborationChannel{Provider: "fake", ID: "thread-7"}
 
 // level is a permission the fake provider knows up front.
@@ -157,7 +158,7 @@ func (provider *fakeProvider) CollaborationChannel(_ context.Context, workItem i
 	provider.mutex.Lock()
 	defer provider.mutex.Unlock()
 	provider.channels = append(provider.channels, workItem)
-	if string(workItem.Subject) != string(subject) {
+	if workItem.Repository != home || workItem.Issue != thread {
 		return repository.CollaborationChannel{}, errors.New("not the fake provider's subject")
 	}
 	return channel, nil
@@ -171,6 +172,13 @@ type fakeReads struct{ integration.Reads }
 var files = map[string]string{
 	".omnigrex/workflows/x.yaml":  workflow,
 	".omnigrex/team/developer.md": developerProfile,
+}
+
+func (fakeReads) Texts(context.Context) (bool, repository.TextRevision, error) {
+	return true, repository.TextRevision{
+		Title: "Greet", Description: "Say hello.", At: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
+		Author: repository.Person{Kind: repository.PersonBot, Name: "tracker"},
+	}, nil
 }
 
 func (fakeReads) DefaultBranchCommit(context.Context) (string, error) { return commit, nil }
@@ -246,10 +254,10 @@ func compose(provider integration.Provider, repositories repository.Repositories
 
 // A standalone neutral provider binds a Work Item, starts its Attempt on
 // the Workflow's Definition, whose indicators are the provider's own kind,
-// presents it, and has the Attempt's first Turn requested: the core opens the Work Item's
-// collaboration on the channel the provider names, and the Turn's intent
-// carries the provider's subject as it delivered it, and no repository or
-// Issue.
+// presents it, and has the Attempt's first Turn requested: the core opens
+// the Work Item's collaboration on the channel the provider names, and the
+// Turn's intent names the Work Item's repository and Issue as the provider
+// did.
 func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 	ctx := context.Background()
 	provider := &fakeProvider{}
@@ -259,7 +267,7 @@ func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose the core with a neutral provider: %v", err)
 	}
-	workItem := integration.WorkItemReference{ID: integration.WorkItemID("fake:thread:7"), Subject: subject}
+	workItem := integration.WorkItemReference{Repository: home, Issue: thread}
 	if err := core.Receive(ctx, integration.Trigger{
 		Delivery: "delivery-1", Kind: integration.TriggerBinding, Value: "x", Permission: level("write"), WorkItem: workItem,
 	}); err != nil {
@@ -275,12 +283,16 @@ func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 		}
 	}
 
-	item, err := repositories.WorkItems.Get(ctx, workItem.ID)
+	id, err := repositories.WorkItems.Linked(ctx, thread.ID)
+	if err != nil {
+		t.Fatalf("the binding linked no Work Item to the Issue: %v", err)
+	}
+	item, err := repositories.WorkItems.Get(ctx, id)
 	if err != nil {
 		t.Fatalf("the binding created no Work Item: %v", err)
 	}
-	if string(item.Subject) != string(subject) || item.Workflow != "x" {
-		t.Errorf("Work Item = subject %s, Workflow %q, want the fake subject bound to x", item.Subject, item.Workflow)
+	if item.Repository != home || item.Issue != thread || item.Workflow != "x" {
+		t.Errorf("Work Item = repository %+v, Issue %+v, Workflow %q, want the fake Issue bound to x", item.Repository, item.Issue, item.Workflow)
 	}
 	if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptActive {
 		t.Fatalf("Attempts = %+v, want Attempt 1 ACTIVE", item.Attempts)
@@ -302,24 +314,12 @@ func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 		}
 		t.Fatalf("Turn requests = %d, want the Attempt's first Turn requested once; effects %q", len(submissions), effects)
 	}
-	var intent map[string]json.RawMessage
-	if err := json.Unmarshal(submissions[0].Intent, &intent); err != nil {
-		t.Fatal(err)
-	}
-	if got := intent["subject"]; string(got) != string(subject) {
-		t.Errorf("the Turn intent's subject = %s, want the provider's subject %s byte for byte", got, subject)
-	}
-	for _, key := range []string{"repository", "issue"} {
-		if value, found := intent[key]; found {
-			t.Errorf("the Turn intent carries %q = %s; it names the Work Item only by the provider's opaque subject", key, value)
-		}
-	}
 	turn, err := coordinator.DecodeTurn(submissions[0].Intent)
-	if err != nil || turn.WorkItem != workItem.ID || turn.Stage != "development" || turn.Profile != "developer" || turn.ChangeProposal != nil {
+	if err != nil || turn.WorkItem != id || turn.Number != 1 || turn.Repository != home || turn.Issue != thread || turn.Stage != "development" || turn.Profile != "developer" || turn.ChangeProposal != nil {
 		t.Errorf("DecodeTurn() = %+v, %v, want the development Turn of the Work Item without a Change Proposal", turn, err)
 	}
 	opened, err := repositories.Collaboration.FindCollaborationWorkItem(ctx, channel)
-	if err != nil || opened != workItem.ID {
+	if err != nil || opened != id {
 		t.Errorf("FindCollaborationWorkItem(%+v) = %q, %v, want the Work Item's collaboration opened on the provider's channel", channel, opened, err)
 	}
 }

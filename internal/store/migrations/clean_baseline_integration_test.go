@@ -5,86 +5,55 @@ package migrations
 import (
 	"context"
 	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Phase-two plan sections 3.13 and 6.4 (F1b): a database whose migration
-// history comes from the legacy coordinator is rejected with an actionable
-// fresh-install error, and nothing is applied to it; a fresh database
-// migrates to the single clean baseline. See clean_baseline_test.go for the
-// assumed API.
+// A database whose migration history comes from an earlier baseline is
+// rejected with an actionable fresh-install error, and nothing is applied to
+// it; a fresh database migrates to the single clean baseline. See
+// clean_baseline_test.go.
 
-func TestRunRejectsCompleteLegacyMigrationHistory(t *testing.T) {
-	pool, _ := migrationPostgres(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	legacy := legacyHistoryFixture(t)
-	if err := run(ctx, pool, legacy); err != nil {
-		t.Fatalf("produce the legacy database with the legacy migrations: %v", err)
+func TestRunRejectsTheHistoryOfAnEarlierBaseline(t *testing.T) {
+	for name, files := range earlierBaselines {
+		t.Run(name, func(t *testing.T) {
+			pool, _ := migrationPostgres(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			if err := run(ctx, pool, files); err != nil {
+				t.Fatalf("produce the earlier database: %v", err)
+			}
+			applied, err := discover(files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLegacyHistoryRejected(t, ctx, pool, len(applied))
+		})
 	}
-	requireLegacyHistoryRejected(t, ctx, pool, 13)
 }
 
-// A database that stopped part-way through the legacy chain, or that holds
-// only the legacy baseline, is legacy history too: version 1 of the clean
-// baseline must not be mistaken for it or reported as a checksum mismatch.
-func TestRunRejectsPartialLegacyMigrationHistory(t *testing.T) {
-	pool, _ := migrationPostgres(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	baseline, err := fs.ReadFile(legacyHistoryFixture(t), "000001_baseline.sql")
-	if err != nil {
-		t.Fatal(err)
+// An earlier database whose recorded history was emptied, for example by an
+// operator who cleared schema_migrations to force a re-run, still holds its
+// schema. It gets the fresh-install error too, rather than a baseline that
+// fails part-way on relations that already exist.
+func TestRunRejectsAnEarlierSchemaWithEmptyMigrationHistory(t *testing.T) {
+	for _, name := range []string{"legacy coordinator", "configurable coordinator with opaque subjects"} {
+		t.Run(name, func(t *testing.T) {
+			pool, _ := migrationPostgres(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			if err := run(ctx, pool, earlierBaselines[name]); err != nil {
+				t.Fatalf("produce the earlier database: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations`); err != nil {
+				t.Fatalf("empty the earlier migration history: %v", err)
+			}
+			requireLegacyHistoryRejected(t, ctx, pool, 0)
+		})
 	}
-	if err := run(ctx, pool, fstest.MapFS{"000001_baseline.sql": {Data: baseline}}); err != nil {
-		t.Fatalf("produce the legacy baseline database: %v", err)
-	}
-	requireLegacyHistoryRejected(t, ctx, pool, 1)
-}
-
-// A database migrated before the legacy chain was squashed into its own
-// baseline holds a history such as 000001_bootstrap.sql beside the legacy
-// Workflow schema. It is legacy history too, whatever its versions and names,
-// and gets the fresh-install error rather than an unknown-migration or
-// changed-baseline report. testdata/pre-baseline holds that first legacy
-// migration byte-exact from before the squash in 57adfa2.
-func TestRunRejectsPreBaselineLegacyMigrationHistory(t *testing.T) {
-	pool, _ := migrationPostgres(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	bootstrap, err := os.ReadFile(filepath.Join("testdata", "pre-baseline", "000001_bootstrap.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := run(ctx, pool, fstest.MapFS{"000001_bootstrap.sql": {Data: bootstrap}}); err != nil {
-		t.Fatalf("produce the pre-baseline legacy database: %v", err)
-	}
-	requireLegacyHistoryRejected(t, ctx, pool, 1)
-}
-
-// A legacy database whose recorded history was emptied, for example by an
-// operator who cleared schema_migrations to force a re-run, still holds the
-// legacy Workflow schema. It is legacy too and gets the fresh-install error,
-// rather than a baseline that fails part-way on relations that already exist.
-func TestRunRejectsLegacySchemaWithEmptyMigrationHistory(t *testing.T) {
-	pool, _ := migrationPostgres(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	if err := run(ctx, pool, legacyHistoryFixture(t)); err != nil {
-		t.Fatalf("produce the legacy database with the legacy migrations: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations`); err != nil {
-		t.Fatalf("empty the legacy migration history: %v", err)
-	}
-	requireLegacyHistoryRejected(t, ctx, pool, 0)
 }
 
 func TestFreshDatabaseMigratesToTheCleanBaseline(t *testing.T) {

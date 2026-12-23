@@ -34,8 +34,8 @@ stages:
   publish_plan:
     kind: repository_publish
     document: plan
-    path: docs/plans/milestone-{issue}.md
-    message: "Add the plan for #{issue}"
+    path: docs/plans/milestone-{work_item}.md
+    message: "Add the plan for {work_item}"
 `
 	if merge {
 		definition += "    merge: {method: squash, deadline: 2h}\n"

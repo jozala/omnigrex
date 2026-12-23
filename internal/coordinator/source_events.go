@@ -49,11 +49,7 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 		}
 		payload.Reason = coordinator.redactedHandoffDetail(attempt)
 	}
-	name, err := coordinator.config.Provider.NameSubject(item.Subject)
-	if err != nil {
-		return fmt.Errorf("%w: name the subject of Work Item %s: %w", errPermanent, item.ID, err)
-	}
-	payload.Sender = &eventSender{Name: name, Workflow: item.Workflow}
+	payload.Sender = &eventSender{Name: coordinator.config.Provider.NameSubject(item.Issue), Workflow: item.Workflow}
 	stage := sent.SourceStage
 	if sent.Name == definition.EventWorkItemClosed {
 		// The closure comes from the Work Item, not from a Stage of it.
@@ -70,10 +66,7 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 // the event, so its link names the sender, and the event's ID is the
 // closure's, so a delivery made again receives nothing more.
 func (coordinator *Coordinator) deliverClosedStart(ctx context.Context, link repository.StartedWorkItem) error {
-	name, err := coordinator.config.Provider.NameSubject(link.Subject)
-	if err != nil {
-		return fmt.Errorf("name the subject of the Started Work Item %s: %w", link.Key, err)
-	}
+	name := coordinator.config.Provider.NameSubject(link.Issue)
 	payload := eventPayload{Reason: reasonClosed, Sender: &eventSender{Name: name, Workflow: link.Workflow}}
 	return coordinator.receive(ctx, link.Source, repository.Event{
 		ID: receivedEvent(link.WorkItem, "closed"), Name: definition.EventWorkItemClosed, Sender: link.WorkItem, Payload: encodePayload(payload),

@@ -25,8 +25,8 @@ var s7ToSourceMilestone = strings.Replace(s6Milestone,
 const s7ToSourceSlice = s6Slice + `  publish_plan:
     kind: repository_publish
     document: plan
-    path: docs/plans/slice-{issue}.md
-    message: "Add revision {revision} of the plan for #{issue}"
+    path: docs/plans/slice-{work_item}.md
+    message: "Add revision {revision} of the plan for {work_item}"
     triggers:
       - github_command: publish
     outcomes:
@@ -60,7 +60,7 @@ func TestPublishedOutcomeSendsItsEventToTheSource(t *testing.T) {
 
 		var opened bool
 		for _, pull := range run.GitHub().Projection().PullRequests {
-			opened = opened || pull.Head == "omnigrex/publish/issue-"+strconv.Itoa(slice)+"/"+publishStage
+			opened = opened || pull.Head == "omnigrex/publish/w-"+strconv.Itoa(slice)+"/"+publishStage
 		}
 		if !opened {
 			t.Fatalf("no Side Pull Request of the slice #%d; Omnigrex reported %q", slice, omnigrexCommentBodies(t, run))

@@ -35,7 +35,7 @@ func wantNoMergeOf(t *testing.T, run *scenario.Run, number int, path string) {
 }
 
 // publishedMessageOne is the Stage's commit message for P1 of #1.
-const publishedMessageOne = "Add revision 1 of the plan for #1"
+const publishedMessageOne = "Add revision 1 of the plan for w-1"
 
 // resetSideBranchToMain resets the Side Pull Request's branch to the
 // default branch's head, as a human may.
@@ -228,8 +228,8 @@ func TestResumedPublishRefusesARenameIntoThePlansPath(t *testing.T) {
 const publishCopy = `  publish_copy:
     kind: repository_publish
     document: plan
-    path: docs/plans/copy-{issue}.md
-    message: "Copy revision {revision} of the plan for #{issue}"
+    path: docs/plans/copy-{work_item}.md
+    message: "Copy revision {revision} of the plan for {work_item}"
     triggers:
       - github_command: copy
     outcomes:
@@ -260,7 +260,7 @@ func TestResumedPublishRefusesACommitOnAnotherStagesHead(t *testing.T) {
 		resume(run, maintainer)
 		passChecks(run, human)
 		latestHandoff(t, run, read, 2, repository.HandoffPublishRefused, untrustedHead)
-		wantNoMergeOf(t, run, side.Number, "docs/plans/copy-1.md")
+		wantNoMergeOf(t, run, side.Number, "docs/plans/copy-w-1.md")
 	})
 }
 

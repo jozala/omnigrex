@@ -233,6 +233,18 @@ var coordinatorSnapshot = func() repository.DefinitionSnapshot {
 	return repository.DefinitionSnapshot{Hash: sha256Hex(canonical), Canonical: []byte(canonical)}
 }()
 
+// storedRepository is the repository of the Work Items of these tests.
+var storedRepository = repository.CodeRepository{ID: 9123, Owner: "acme", Name: "widgets"}
+
+// storedTexts is the first revision of the title and description of a Work
+// Item of these tests.
+func storedTexts() []repository.TextRevision {
+	return []repository.TextRevision{{
+		Title: "Add a greeting", Description: "Greet new contributors.", At: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
+		Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"},
+	}}
+}
+
 // coordinatorWorkItem stores a Work Item bound to Workflow x with an active
 // Attempt whose development activation has not declared yet.
 func coordinatorWorkItem(t *testing.T, repositories repository.Repositories) repository.WorkItem {
@@ -241,7 +253,7 @@ func coordinatorWorkItem(t *testing.T, repositories repository.Repositories) rep
 		t.Fatalf("Put() error = %v", err)
 	}
 	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
-		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
+		ID: "work-item-1", Repository: storedRepository, Issue: repository.LinkedIssue{ID: 1001, Number: 1}, Texts: storedTexts(), Workflow: "x",
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: coordinatorSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
 			Activations: []repository.Activation{{

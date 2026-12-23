@@ -28,7 +28,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			const first = "1123456789abcdef0123456789abcdef01234567"
 			const final = "2123456789abcdef0123456789abcdef01234567"
 			publisher := &gatewayPublisher{results: []workspace.PublicationResult{{Head: first, Changed: true}, {Head: final, Changed: true}}}
-			api := &publicationReadGitHub{gatewayGitHub: &gatewayGitHub{head: base, branch: "omnigrex/issue-12", base: "main"}}
+			api := &publicationReadGitHub{gatewayGitHub: &gatewayGitHub{head: base, branch: "omnigrex/w-7", base: "main"}}
 			newBackend := func() *mcpgithub.Provider {
 				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {

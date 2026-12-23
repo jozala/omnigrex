@@ -10,6 +10,7 @@ package coordinator_test
 // (configurabletarget TestTheChangeProposalAndFinishingRefusalTextsAreTodays).
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,17 @@ import (
 // b06c474 published it: text, then its Omnigrex marker under operation.
 func published(text, operation string) string {
 	return text + "\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=" + operation + " -->"
+}
+
+// markedWorkItem is the Work Item that an Omnigrex marker names.
+var markedWorkItem = regexp.MustCompile(`workflow=[0-9a-f-]{36} `)
+
+// sameComments reports whether the comments got are want but for the Work
+// Item that their markers name, whose ID is random (M8 slice S1).
+func sameComments(got, want []string) bool {
+	return slices.EqualFunc(got, want, func(got, want string) bool {
+		return markedWorkItem.ReplaceAllString(got, "") == markedWorkItem.ReplaceAllString(want, "")
+	})
 }
 
 func TestTheRefusalTextsAreTodays(t *testing.T) {
@@ -94,7 +106,7 @@ func TestTheRefusalTextsAreTodays(t *testing.T) {
 			if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {
 				t.Fatalf("Complete() error = %v", err)
 			}
-			if got := h.developerComments(issue)[before:]; !slices.Equal(got, tc.want) {
+			if got := h.developerComments(issue)[before:]; !sameComments(got, tc.want) {
 				t.Errorf("published comments:\n  %s\nwant exactly b06c474's:\n  %s", strings.Join(quoted(got), "\n  "), strings.Join(quoted(tc.want), "\n  "))
 			}
 			if labels := h.issueLabelsOf(issue); slices.Contains(labels, tc.label) == tc.consumed {

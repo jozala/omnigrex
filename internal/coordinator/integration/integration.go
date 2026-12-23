@@ -42,18 +42,16 @@ import (
 // so that a retried occurrence derives the same ones.
 var Identities = uuid.MustParse("4f6d6e69-6772-4578-8000-636f6f726469")
 
-// WorkItemID is the neutral identity of the Work Item of a provider's
-// subject, by the subject's stable key, which names the provider and the
-// subject, such as github:<repository>:issue:<Issue>.
-func WorkItemID(subjectKey string) string {
-	return uuid.NewSHA1(Identities, []byte(subjectKey)).String()
-}
-
-// WorkItemReference is a Work Item as its provider references it: the
-// core's neutral identity and the provider's opaque subject (Q21).
+// WorkItemReference is a Work Item as the core and its provider name it to
+// each other: its ID and number, its repository, and its Linked Issue. The
+// provider's subject of a Work Item is its Linked Issue in its repository.
+// The core fills in what it knows: a Started Work Item that is not bound yet
+// has no Number. A Trigger names its Work Item by a part of it.
 type WorkItemReference struct {
-	ID      string
-	Subject json.RawMessage
+	ID         string
+	Number     int64
+	Repository repository.CodeRepository
+	Issue      repository.LinkedIssue
 }
 
 // The trigger kinds of the occurrences that are no Definition trigger. Every
@@ -103,9 +101,11 @@ type Trigger struct {
 	// after a subscription matched the trigger, or for a resume or a
 	// binding, so that an occurrence that matches nothing reads none.
 	Permission Permission
-	// WorkItem is the Work Item the occurrence concerns. A provider that
-	// knows only the Work Item's identity, such as the one a Change
-	// Proposal claims, leaves its Subject empty.
+	// WorkItem names the Work Item the occurrence concerns by what the
+	// occurrence tells: the Issue it is on, by which the core finds the
+	// Work Item linked to it (UI-Q15), the number that a branch carries,
+	// each with the repository as it is named now, or only the ID that a
+	// Change Proposal claims.
 	WorkItem WorkItemReference
 	// ChangeProposal is the provider's opaque reference of the Change
 	// Proposal the occurrence concerns, if any, such as the one a review is
@@ -404,6 +404,10 @@ type Reads interface {
 	// subject that no longer exists as the one referenced, deleted,
 	// transferred, or replaced, is ErrPermanent.
 	Open(ctx context.Context) (bool, error)
+	// Texts reads whether the subject is open now, as Open does, and, when
+	// it is, its title and description as the first revision of the Work
+	// Item's, by whoever opened the subject and when (UI-Q5, Q18).
+	Texts(ctx context.Context) (open bool, texts repository.TextRevision, err error)
 	// ChangeProposal reads the Change Proposal of the provider's
 	// reference now, such as the Work Item's association (Q20).
 	ChangeProposal(ctx context.Context, reference json.RawMessage) (ChangeProposal, error)
@@ -493,8 +497,8 @@ type EvaluationRequest struct {
 // Publication is the plan that a Stage which publishes one writes (M7-Q43,
 // Q54): the plan revision's number in its Work Item, counted from 1 (P1,
 // P2, and so on, M6-Q6), its text as the core holds it, without the
-// deployment's credentials (LL3), and the subject of the Source Work Item
-// of the Work Item the Stage runs for, or nil when no Dispatcher started it.
+// deployment's credentials (LL3), and the Source Work Item of the Work Item
+// the Stage runs for, or the zero value when no Dispatcher started it.
 //
 // Pushed are the heads that the Work Item's activations of the Stage
 // recorded, in any Attempt: the heads the Stage pushed. States are the
@@ -505,7 +509,7 @@ type EvaluationRequest struct {
 type Publication struct {
 	Revision int
 	Text     string
-	Source   json.RawMessage
+	Source   WorkItemReference
 	Pushed   []string
 	States   []json.RawMessage
 }
@@ -682,17 +686,18 @@ type Provider interface {
 	// its largest; "" when it would publish.
 	CheckStart(start WorkItemStart) string
 	// StartWorkItem creates the subject of a Started Work Item once, with
-	// the started Workflow's binding shown on it, and returns its
-	// reference; the core links it from the Source Work Item's subject once
-	// it recorded it (LinkStartedWorkItem). A start whose key an earlier
-	// call reserved first looks for the subject that call created, so a
-	// lost response never creates a second.
-	StartWorkItem(ctx context.Context, start WorkItemStart) (WorkItemReference, error)
+	// the started Workflow's binding shown on it, in the repository of its
+	// Source Work Item, and returns the Issue; the core links it from the
+	// Source Work Item's subject once it recorded it
+	// (LinkStartedWorkItem). A start whose key an earlier call reserved
+	// first looks for the subject that call created, so a lost response
+	// never creates a second.
+	StartWorkItem(ctx context.Context, start WorkItemStart) (repository.LinkedIssue, error)
 	// FindStartedWorkItem looks for the subject, open or closed, that an
-	// earlier call of the reserved start created, and returns its
-	// reference; it never creates or links one. The core completes with it
-	// a Started Work Item whose call ended before it recorded the subject.
-	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (reference WorkItemReference, found bool, err error)
+	// earlier call of the reserved start created, and returns the Issue;
+	// it never creates or links one. The core completes with it a Started
+	// Work Item whose call ended before it recorded the subject.
+	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (issue repository.LinkedIssue, found bool, err error)
 	// LinkStartedWorkItem links the subject of a recorded Started Work Item
 	// from the Source Work Item's subject once. A failure that no retry
 	// cures, such as a Source Work Item's subject that is gone or that
@@ -708,9 +713,9 @@ type Provider interface {
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
 	// failure and never retries it or hands off for it.
 	NestStartedWorkItem(ctx context.Context, link StartedLink) error
-	// NameSubject names a Work Item's subject as an agent reads it, such
-	// as Issue #12.
-	NameSubject(subject json.RawMessage) (string, error)
+	// NameSubject names the Linked Issue of a Work Item as an agent reads
+	// it, such as Issue #12.
+	NameSubject(issue repository.LinkedIssue) string
 }
 
 // WorkItemStart is a Started Work Item that a Dispatcher's Turn starts

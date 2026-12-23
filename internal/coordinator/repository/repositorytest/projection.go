@@ -53,7 +53,7 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 			{"work-item-projected", repository.Projection{Requested: 2, Projected: 2}},
 			{"work-item-exhausted", repository.Projection{Requested: 1, Tries: 8, Failed: true, LastError: "unavailable"}},
 		} {
-			item := createWithSubject(t, repositories, tc.id, index+1)
+			item := createWithIssue(t, repositories, tc.id, index+1)
 			item = withAttempt(repositories, t, item, repository.AttemptActive)
 			item.Projection = tc.projection
 			saved(t, repositories, item)
@@ -66,16 +66,16 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 	t.Run("DueEffectsOrdersADueProjectionWithDueEffects", func(t *testing.T) {
 		repositories := open(t)
 		now := effectsEpoch
-		projected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-projection", 1), repository.AttemptActive)
+		projected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-projection", 1), repository.AttemptActive)
 		projected.Projection = repository.Projection{Requested: 1, NotBefore: now.Add(-2 * time.Hour)}
 		saved(t, repositories, projected)
-		effected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-effect", 2), repository.AttemptActive)
+		effected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-effect", 2), repository.AttemptActive)
 		pending := effect("effect-1", "github_label_add", "work:started", repository.EffectPending)
 		pending.NotBefore = now.Add(-time.Hour)
 		effected.Effects = []repository.Effect{pending}
 		effected.Projection = repository.Projection{Requested: 1, NotBefore: now.Add(time.Hour)}
 		saved(t, repositories, effected)
-		both := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-both", 3), repository.AttemptActive)
+		both := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-both", 3), repository.AttemptActive)
 		pending.NotBefore = now.Add(-30 * time.Minute)
 		both.Effects = []repository.Effect{pending}
 		both.Projection = repository.Projection{Requested: 1, NotBefore: now.Add(-3 * time.Hour)}

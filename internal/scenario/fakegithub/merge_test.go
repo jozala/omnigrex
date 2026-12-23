@@ -44,7 +44,7 @@ func TestAnAppMergesAPullRequestAtItsExpectedHead(t *testing.T) {
 	if status, _ := fixture.call(http.MethodPut, merge, map[string]string{"sha": head, "merge_method": "squash"}, nil); status != http.StatusMethodNotAllowed {
 		t.Errorf("merge of a conflicting head = HTTP %d, want 405", status)
 	}
-	moved, err := fixture.fake.PushBranch(bob, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets // resolved\n"})
+	moved, err := fixture.fake.PushBranch(bob, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets // resolved\n"})
 	fixture.must(err)
 	state = mergeState{}
 	fixture.call(http.MethodGet, path("/pulls/2"), nil, &state)
@@ -92,16 +92,16 @@ func TestAnAppMergesAPullRequestAtItsExpectedHead(t *testing.T) {
 func TestAnAppDeletesABranch(t *testing.T) {
 	fixture := newFixture(t)
 	openPullRequest(fixture)
-	if status, _ := fixture.call(http.MethodDelete, path("/git/refs/heads/omnigrex/issue-1"), nil, nil); status != http.StatusNoContent {
+	if status, _ := fixture.call(http.MethodDelete, path("/git/refs/heads/omnigrex/w-1"), nil, nil); status != http.StatusNoContent {
 		t.Fatalf("branch deletion = HTTP %d, want 204", status)
 	}
-	if _, found := fixture.fake.Branch("omnigrex/issue-1"); found {
+	if _, found := fixture.fake.Branch("omnigrex/w-1"); found {
 		t.Error("the deleted branch still exists")
 	}
 	requireMutation(t, fixture.fake.Mutations(), semanticMutation{
-		actorRequest: actorRequest{developerBot, http.MethodDelete, path("/git/refs/heads/omnigrex/issue-1")}, details: map[string]string{"branch": "omnigrex/issue-1"},
+		actorRequest: actorRequest{developerBot, http.MethodDelete, path("/git/refs/heads/omnigrex/w-1")}, details: map[string]string{"branch": "omnigrex/w-1"},
 	})
-	if status, _ := fixture.call(http.MethodDelete, path("/git/refs/heads/omnigrex/issue-1"), nil, nil); status != http.StatusUnprocessableEntity {
+	if status, _ := fixture.call(http.MethodDelete, path("/git/refs/heads/omnigrex/w-1"), nil, nil); status != http.StatusUnprocessableEntity {
 		t.Errorf("deletion of a missing branch = HTTP %d, want 422", status)
 	}
 	if status, _ := fixture.call(http.MethodDelete, path("/git/refs/heads/main"), nil, nil); status != http.StatusUnprocessableEntity {

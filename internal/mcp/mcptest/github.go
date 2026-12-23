@@ -66,8 +66,9 @@ func ToolScope(roleID role.ID) mcpgithub.TurnScope {
 		Scope: mcpgithub.Scope{
 			WorkflowID: "workflow-1", Role: roleID, AgentProfileName: profile, RoleDisplayName: display,
 			Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+			WorkItem:   "W-7",
 			Issue:      mcpgithub.IssueScope{ID: 456, Number: 12}, PullRequest: &mcpgithub.PullRequestScope{ID: 654, Number: 23},
-			Branch: "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: HeadSHA,
+			Branch: "omnigrex/w-7", DefaultBranch: "main", HeadSHA: HeadSHA,
 			TurnCreatedAt: time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC),
 		},
 	}
@@ -143,7 +144,7 @@ func (api *GitHub) GetPullRequest(_ context.Context, credential, owner, reposito
 	if api.CurrentHead != "" {
 		head = api.CurrentHead
 	}
-	return githubapi.PullRequest{ID: 654, Number: number, State: "open", Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: head}, Base: githubapi.PullRequestBranch{Ref: "main"}}, nil
+	return githubapi.PullRequest{ID: 654, Number: number, State: "open", Head: githubapi.PullRequestBranch{Ref: "omnigrex/w-7", SHA: head}, Base: githubapi.PullRequestBranch{Ref: "main"}}, nil
 }
 
 func (api *GitHub) ListPullRequests(context.Context, string, string, string, githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error) {

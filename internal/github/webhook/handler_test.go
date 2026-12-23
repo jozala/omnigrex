@@ -407,8 +407,8 @@ func TestHandlerValidatesAndRecordsThePushRepository(t *testing.T) {
 		name, body string
 		status     int
 	}{
-		{"complete", `{"ref":"refs/heads/omnigrex/issue-12","repository":{"id":9123,"name":"repo","owner":{"login":"acme"}}}`, http.StatusAccepted},
-		{"without repository", `{"ref":"refs/heads/omnigrex/issue-12"}`, http.StatusBadRequest},
+		{"complete", `{"ref":"refs/heads/omnigrex/w-12","repository":{"id":9123,"name":"repo","owner":{"login":"acme"}}}`, http.StatusAccepted},
+		{"without repository", `{"ref":"refs/heads/omnigrex/w-12"}`, http.StatusBadRequest},
 	} {
 		inbox := &recordingInbox{inserted: true}
 		handler, err := webhook.NewHandler([]byte(secret), inbox, nil)

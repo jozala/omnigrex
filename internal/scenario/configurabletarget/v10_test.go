@@ -311,7 +311,7 @@ func TestRunOnChangeProposalResumes(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
 				onIssue, issueRun, _ := resumeFrom(t, target, tc.definition, tc.handOff, workItem)
 				onPull, pullRun, read := resumeFrom(t, target, tc.definition, tc.handOff, pullRequest)
-				if onPull.prompt != onIssue.prompt {
+				if stableIDs(onPull.prompt) != stableIDs(onIssue.prompt) {
 					t.Errorf("the prompt of the Turn resumed from the Change Proposal:\n%s\nwant the Issue resume's:\n%s", onPull.prompt, onIssue.prompt)
 				}
 				if !reflect.DeepEqual(onPull.admissions, onIssue.admissions) {

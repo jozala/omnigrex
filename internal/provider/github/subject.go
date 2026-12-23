@@ -5,56 +5,23 @@ import (
 	"fmt"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
-	"github.com/jozala/omnigrex/internal/provider/github/identity"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
 // Repository is a GitHub repository by identity and current name.
-type Repository struct {
-	ID    int64  `json:"id"`
-	Owner string `json:"owner"`
-	Name  string `json:"name"`
-}
+type Repository = repository.CodeRepository
 
-// Issue is the GitHub Issue of a Work Item.
-type Issue struct {
-	ID     int64 `json:"id"`
-	Number int64 `json:"number"`
-}
+// Issue is a GitHub Issue, as the Linked Issue of a Work Item.
+type Issue = repository.LinkedIssue
 
-// Subject is the GitHub provider's reference to a Work Item, its
-// integration.WorkItemReference.Subject (Q21): the Issue the Work Item is
-// for, in its repository.
-type Subject struct {
-	Integration string     `json:"integration"`
-	Repository  Repository `json:"repository"`
-	Issue       Issue      `json:"issue"`
-}
-
-// NewSubject is the subject of an Issue.
-func NewSubject(repository Repository, issue Issue) Subject {
-	return Subject{Integration: identity.Name, Repository: repository, Issue: issue}
-}
-
-// DecodeSubject decodes the subject of a Work Item of the GitHub provider.
-func DecodeSubject(raw json.RawMessage) (Subject, error) {
-	var decoded Subject
-	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Integration != identity.Name || decoded.Repository.ID <= 0 || decoded.Issue.Number <= 0 {
-		return Subject{}, fmt.Errorf("the Work Item subject %s is not a GitHub Issue", raw)
+// linkedTo checks that workItem names its GitHub repository and its Linked
+// Issue there, which every operation of the provider on a Work Item needs,
+// and returns it.
+func linkedTo(workItem integration.WorkItemReference) (integration.WorkItemReference, error) {
+	if workItem.Repository.ID <= 0 || workItem.Issue.ID <= 0 || workItem.Issue.Number <= 0 {
+		return integration.WorkItemReference{}, fmt.Errorf("the Work Item %s has no Linked Issue on GitHub", workItem.ID)
 	}
-	return decoded, nil
-}
-
-// Reference is the Work Item reference of the subject: its encoding and the
-// Work Item's neutral identity, which the Issue's repository and Issue
-// identities derive, so that a renamed repository or a transferred number
-// keeps it.
-func (subject Subject) Reference() (integration.WorkItemReference, error) {
-	encoded, err := json.Marshal(subject)
-	if err != nil {
-		return integration.WorkItemReference{}, err
-	}
-	key := fmt.Sprintf("%s:%d:issue:%d", identity.Name, subject.Repository.ID, subject.Issue.ID)
-	return integration.WorkItemReference{ID: integration.WorkItemID(key), Subject: encoded}, nil
+	return workItem, nil
 }
 
 // ChangeProposalReference is the provider's reference of the Change

@@ -152,7 +152,7 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 				activation.OutcomeSummary, activation.OutcomeOperation = "The selected checks passed.", "checks-"+activation.ID
 			}},
 		} {
-			item := checksActivation(repositories, t, createWithSubject(t, repositories, tc.id, index+1))
+			item := checksActivation(repositories, t, createWithIssue(t, repositories, tc.id, index+1))
 			tc.change(&item)
 			saved(t, repositories, item)
 		}
@@ -167,15 +167,15 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 	t.Run("DueEffectsOrdersADueChecksPollWithDueEffects", func(t *testing.T) {
 		repositories := open(t)
 		now := effectsEpoch.Add(30 * time.Minute)
-		polled := checksActivation(repositories, t, createWithSubject(t, repositories, "work-item-poll", 1))
+		polled := checksActivation(repositories, t, createWithIssue(t, repositories, "work-item-poll", 1))
 		pollAt(&polled, now.Add(-2*time.Hour), time.Time{})
 		saved(t, repositories, polled)
-		effected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-effect", 2), repository.AttemptActive)
+		effected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-effect", 2), repository.AttemptActive)
 		pending := effect("effect-1", "github_label_add", "work:started", repository.EffectPending)
 		pending.NotBefore = now.Add(-time.Hour)
 		effected.Effects = []repository.Effect{pending}
 		saved(t, repositories, effected)
-		both := checksActivation(repositories, t, createWithSubject(t, repositories, "work-item-both", 3))
+		both := checksActivation(repositories, t, createWithIssue(t, repositories, "work-item-both", 3))
 		pollAt(&both, now.Add(-30*time.Minute), time.Time{})
 		pending.NotBefore = now.Add(-3 * time.Hour)
 		both.Effects = []repository.Effect{pending}

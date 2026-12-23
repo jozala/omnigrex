@@ -44,7 +44,7 @@ func TestThePullRequestListHasTheSimpleShape(t *testing.T) {
 	opened, _ := openPullRequest(fixture)
 	listed := func() map[string]any {
 		t.Helper()
-		pulls := fixture.rawPullRequests("/pulls?state=all&head=" + owner + ":omnigrex/issue-1")
+		pulls := fixture.rawPullRequests("/pulls?state=all&head=" + owner + ":omnigrex/w-1")
 		if len(pulls) != 1 {
 			t.Fatalf("listed Pull Requests = %v, want one", pulls)
 		}

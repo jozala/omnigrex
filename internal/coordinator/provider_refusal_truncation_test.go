@@ -42,7 +42,7 @@ func TestALongRefusalReasonIsCutAsTodays(t *testing.T) {
 
 func wantComments(t *testing.T, got, want []string) {
 	t.Helper()
-	if strings.Join(got, "\x00") != strings.Join(want, "\x00") || len(got) != len(want) {
+	if !sameComments(got, want) {
 		t.Errorf("published comments:\n  %s\nwant exactly b06c474's:\n  %s", strings.Join(quoted(got), "\n  "), strings.Join(quoted(want), "\n  "))
 	}
 }

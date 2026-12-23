@@ -1505,7 +1505,7 @@ func TestAPIClientOpensLinkedPullRequestAndCreatesMarkedComments(t *testing.T) {
 				Base  string `json:"base"`
 			}
 			decodeRequestJSON(t, request, &body)
-			wantBody := "Implements API primitives.\n\nCloses #17\n\n" + marker
+			wantBody := "Implements API primitives.\n\nWork Item: W-5\n\nCloses #17\n\n" + marker
 			if body.Title != "Implement GitHub primitives" || body.Body != wantBody || body.Head != "feature/github-api" || body.Base != "main" {
 				t.Errorf("open Pull Request body = %#v", body)
 			}
@@ -1542,7 +1542,7 @@ func TestAPIClientOpensLinkedPullRequestAndCreatesMarkedComments(t *testing.T) {
 	}
 
 	pullRequest, err := client.OpenPullRequest(context.Background(), "installation-token", "acme", "widgets", githubapi.OpenPullRequestRequest{
-		Title: "Implement GitHub primitives", Body: "Implements API primitives.", Head: "feature/github-api", Base: "main", IssueNumber: 17, Marker: marker,
+		Title: "Implement GitHub primitives", Body: "Implements API primitives.", Head: "feature/github-api", Base: "main", WorkItem: "W-5", IssueNumber: 17, Marker: marker,
 	})
 	if err != nil || pullRequest.Number != 23 || pullRequest.Head.SHA != headSHA {
 		t.Fatalf("OpenPullRequest() = %#v, %v", pullRequest, err)

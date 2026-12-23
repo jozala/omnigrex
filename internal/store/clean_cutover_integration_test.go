@@ -10,8 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -141,7 +139,7 @@ func (coordinator inertCoordinator) Complete(ctx context.Context, claim webhook.
 }
 
 // The service refuses to start against a database whose migration history
-// comes from the legacy coordinator; it neither migrates nor reinterprets it.
+// comes from an earlier baseline; it neither migrates nor reinterprets it.
 func TestOpenRefusesLegacyMigrationHistory(t *testing.T) {
 	postgres := startPostgres(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -165,52 +163,25 @@ func TestOpenRefusesLegacyMigrationHistory(t *testing.T) {
 		t.Fatalf("store.Open(legacy database) error = %v, want migrations.ErrLegacyMigrationHistory naming the fresh-install cutover", err)
 	}
 	var recorded int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&recorded); err != nil || recorded != 13 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&recorded); err != nil || recorded != 1 {
 		t.Fatalf("legacy history = %d rows, %v; want it untouched", recorded, err)
 	}
 }
 
-// applyLegacyMigrationHistory produces a database exactly as the legacy
-// migrator left it: every legacy migration applied in order and recorded
-// with its version, name, and SHA-256 checksum.
+// applyLegacyMigrationHistory records the history of an earlier baseline
+// beside its Work Item table.
 func applyLegacyMigrationHistory(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	legacy := os.DirFS(filepath.Join("migrations", "testdata", "legacy"))
-	names, err := fs.Glob(legacy, "*.sql")
-	if err != nil || len(names) != 13 {
-		t.Fatalf("legacy migrations = %v, %v; want 13", names, err)
-	}
-	slices.Sort(names)
 	if _, err := pool.Exec(ctx, `
+CREATE TABLE coordinator_work_items (id text PRIMARY KEY, subject jsonb NOT NULL);
 CREATE TABLE schema_migrations (
     version BIGINT PRIMARY KEY CHECK (version > 0),
     name TEXT NOT NULL CHECK (name <> ''),
     checksum BYTEA NOT NULL CHECK (octet_length(checksum) = 32),
     applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
-)`); err != nil {
+);
+INSERT INTO schema_migrations (version, name, checksum) VALUES (1, 'baseline', sha256('an earlier baseline'::bytea))`); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range names {
-		contents, err := fs.ReadFile(legacy, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var version int64
-		var migration string
-		if _, err := fmt.Sscanf(name, "%06d_", &version); err != nil {
-			t.Fatal(err)
-		}
-		migration = strings.TrimSuffix(name[len("000000_"):], ".sql")
-		checksum := sha256.Sum256(contents)
-		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, string(contents)); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)`, version, migration, checksum[:])
-			return err
-		}); err != nil {
-			t.Fatalf("apply legacy migration %s: %v", name, err)
-		}
 	}
 }
 

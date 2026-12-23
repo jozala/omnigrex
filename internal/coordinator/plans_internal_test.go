@@ -2,7 +2,6 @@ package coordinator
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -44,22 +43,18 @@ func (store planLinks) Source(_ context.Context, workItem string) (repository.St
 	return link, nil
 }
 
-// subjectNames names a subject by its number member.
+// subjectNames names a Linked Issue by its number.
 type subjectNames struct{ integration.Provider }
 
-func (subjectNames) NameSubject(raw json.RawMessage) (string, error) {
-	var subject struct{ Number int }
-	if err := json.Unmarshal(raw, &subject); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Issue #%d", subject.Number), nil
+func (subjectNames) NameSubject(issue repository.LinkedIssue) string {
+	return fmt.Sprintf("Issue #%d", issue.Number)
 }
 
 // planned is a Work Item whose one activation recorded the plan revision
 // P1 with output.
 func planned(id string, number int, output string) repository.WorkItem {
 	return repository.WorkItem{
-		ID: id, Subject: json.RawMessage(fmt.Sprintf(`{"number":%d}`, number)),
+		ID: id, Issue: repository.LinkedIssue{ID: int64(7000 + number), Number: int64(number)},
 		Attempts: []repository.Attempt{{Activations: []repository.Activation{{
 			Stage: "planning", Outcome: "planned", OutcomeOutput: output, PlanRevision: 1, InvestigatedCommit: "commit-" + id,
 		}}}},

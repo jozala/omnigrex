@@ -41,7 +41,7 @@ var _ integration.Core = (*Coordinator)(nil)
 func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration.Trigger) error {
 	switch trigger.Kind {
 	case integration.TriggerBinding:
-		if err := namesSubject(trigger); err != nil {
+		if err := namesIssue(trigger); err != nil {
 			return err
 		}
 		if trigger.Permission == nil {
@@ -51,15 +51,23 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 			deliveryID: trigger.Delivery, workflow: trigger.Value, permission: trigger.Permission, workItem: trigger.WorkItem,
 		})
 	case integration.TriggerLifecycle:
-		if err := namesSubject(trigger); err != nil {
+		if err := namesIssue(trigger); err != nil {
 			return err
 		}
-		return coordinator.applyIssueState(ctx, trigger.WorkItem)
+		workItem, _, found, err := coordinator.find(ctx, trigger.WorkItem)
+		if err != nil || !found {
+			return err
+		}
+		return coordinator.applyIssueState(ctx, workItem)
 	case integration.TriggerPresentation:
-		if err := namesSubject(trigger); err != nil {
+		if err := namesIssue(trigger); err != nil {
 			return err
 		}
-		return coordinator.present(ctx, trigger.WorkItem.ID)
+		workItem, _, found, err := coordinator.find(ctx, trigger.WorkItem)
+		if err != nil || !found {
+			return err
+		}
+		return coordinator.present(ctx, workItem.ID)
 	}
 	human, err := humanOf(trigger)
 	if err != nil {
@@ -71,13 +79,60 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 	return coordinator.applyHuman(ctx, human)
 }
 
-// namesSubject checks that a trigger names the Work Item it concerns with
-// its subject.
-func namesSubject(trigger integration.Trigger) error {
-	if trigger.WorkItem.ID == "" || len(trigger.WorkItem.Subject) == 0 {
-		return fmt.Errorf("%w: the %s trigger of delivery %s concerns no Work Item", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
+// namesIssue checks that a trigger names the Issue it concerns, in its
+// repository.
+func namesIssue(trigger integration.Trigger) error {
+	if trigger.WorkItem.Repository.ID <= 0 || trigger.WorkItem.Issue.ID <= 0 || trigger.WorkItem.Issue.Number <= 0 {
+		return fmt.Errorf("%w: the %s trigger of delivery %s concerns no Issue", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
 	return nil
+}
+
+// find resolves the Work Item that a trigger names (integration.Trigger)
+// and returns its whole reference, with the repository as the trigger names
+// it now, if it names one: the Work Item linked to the trigger's Issue, the
+// one of its number in the trigger's repository, or the one of its ID. The
+// Issue of a Started Work Item that is not bound yet finds none, but its
+// reference has the ID that its binding creates the Work Item with.
+func (coordinator *Coordinator) find(ctx context.Context, named integration.WorkItemReference) (integration.WorkItemReference, repository.WorkItem, bool, error) {
+	workItems := coordinator.config.Repositories.WorkItems
+	id, err := named.ID, error(nil)
+	switch {
+	case named.Issue.ID != 0:
+		id, err = workItems.Linked(ctx, named.Issue.ID)
+	case named.Number != 0:
+		id, err = workItems.Numbered(ctx, named.Number)
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return named, repository.WorkItem{}, false, nil
+	}
+	if err != nil {
+		return named, repository.WorkItem{}, false, fmt.Errorf("find the Work Item of a trigger: %w", err)
+	}
+	named.ID = id
+	item, err := workItems.Get(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return named, repository.WorkItem{}, false, nil
+	}
+	if err != nil {
+		return named, repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
+	}
+	found := referenceOf(item)
+	if named.Repository.ID != 0 {
+		if named.Repository.ID != found.Repository.ID {
+			return named, repository.WorkItem{}, false, nil
+		}
+		found.Repository = named.Repository
+	}
+	return found, item, true, nil
+}
+
+// newWorkItem is a Work Item before its first Attempt: what workItem names,
+// with its title and description as intake read them, bound to workflow.
+func newWorkItem(workItem integration.WorkItemReference, texts repository.TextRevision, workflow string) repository.WorkItem {
+	return repository.WorkItem{
+		ID: workItem.ID, Repository: workItem.Repository, Issue: workItem.Issue, Texts: []repository.TextRevision{texts}, Workflow: workflow,
+	}
 }
 
 // applyBinding applies the binding label of a human with write permission or
@@ -90,6 +145,9 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 	if !integration.PermissionAtLeast(level, permissionWrite) {
 		return nil
 	}
+	if event.workItem, _, _, err = coordinator.find(ctx, event.workItem); err != nil {
+		return err
+	}
 	reads, err := coordinator.reads(ctx, event.deliveryID, event.workItem)
 	if err != nil {
 		return err
@@ -98,14 +156,15 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 }
 
 // bind binds the subject's Work Item to the binding's Workflow and starts
-// its first Attempt, or rejects the binding. A binding of a closed subject
-// starts nothing (Q12): the subject's state is read when the binding
-// applies, so a binding made while the subject is closed never starts a
-// Work Item; the binding is consumed and its rejection reported. The
-// Workflow's Definitions must load at the default branch (Q7). The Attempt
-// starts with the activation of the Stage of workflow.started, whose start
-// effects run at once. A Work Item bound to
-// the same Workflow resumes its due effects, so a repeated binding is
+// its first Attempt, or rejects the binding. A subject without a Work Item
+// gets one, with the subject's title and description as its first revision
+// (UI-Q5). A binding of a closed subject starts nothing (Q12): the
+// subject's state is read when the binding applies, so a binding made while
+// the subject is closed never starts a Work Item; the binding is consumed
+// and its rejection reported. The Workflow's Definitions must load at the
+// default branch (Q7). The Attempt starts with the activation of the Stage
+// of workflow.started, whose start effects run at once. A Work Item bound
+// to the same Workflow resumes its due effects, so a repeated binding is
 // idempotent; one bound to another Workflow keeps its binding.
 func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Reads, event bindingEvent) error {
 	id := event.workItem.ID
@@ -116,9 +175,11 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	case !errors.Is(err, repository.ErrNotFound):
 		return fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	if open, err := reads.Open(ctx); err != nil {
+	open, texts, err := reads.Texts(ctx)
+	if err != nil {
 		return err
-	} else if !open {
+	}
+	if !open {
 		// A closed subject starts no work (Q12), and reopening it starts
 		// none either, so the binding is rejected like any binding that
 		// does not bind.
@@ -131,18 +192,23 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 		}
 		return err
 	}
-	item = repository.WorkItem{ID: id, Subject: event.workItem.Subject, Workflow: event.workflow}
+	if event.workItem.ID == "" {
+		event.workItem.ID = uuid.NewString()
+	}
+	item = newWorkItem(event.workItem, texts, event.workflow)
 	started.begin(&item, coordinator.config.Now())
 	skipped, err := coordinator.settleTargets(ctx, &item)
 	if err != nil {
 		return err
 	}
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
-	if errors.Is(err, repository.ErrExists) {
-		return coordinator.rebind(ctx, reads, event, created)
+	if errors.Is(err, repository.ErrExists) || errors.Is(err, repository.ErrStale) {
+		// The subject got its Work Item since, or belongs to a Started Work
+		// Item since, so the binding applies to that one.
+		return coordinator.applyBinding(ctx, event)
 	}
 	if err != nil {
-		return fmt.Errorf("create Work Item %s: %w", id, err)
+		return fmt.Errorf("create Work Item %s: %w", item.ID, err)
 	}
 	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
@@ -268,7 +334,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 	}
 	restart := humanEvent{
 		delivery: event.deliveryID, kind: triggerBinding, value: event.workflow,
-		workItem: event.workItem.ID, subject: event.workItem.Subject, permission: event.permission,
+		workItem: event.workItem, permission: event.permission,
 	}
 	if !item.Closed && !item.Dormant {
 		return coordinator.drain(ctx, item.ID)
@@ -558,6 +624,11 @@ func workItemOfRequest(requestID string) string {
 // keys, so a retried delivery repeats neither.
 func (coordinator *Coordinator) reject(ctx context.Context, event bindingEvent, refusal integration.Refusal) error {
 	operation := "binding-rejected-" + event.deliveryID
+	if event.workItem.ID == "" {
+		// No Work Item exists, so the report's marker names one that only
+		// the delivery's retry names again.
+		event.workItem.ID = uuid.NewSHA1(integration.Identities, []byte(operation)).String()
+	}
 	if err := coordinator.act(ctx, event.deliveryID, event.workItem, operation+"-label", integration.ActionConsume, ""); err != nil {
 		return fmt.Errorf("consume the rejected binding: %w", err)
 	}

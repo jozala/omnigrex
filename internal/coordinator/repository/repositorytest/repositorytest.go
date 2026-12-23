@@ -37,13 +37,16 @@
 //	// WorkItem is the coordinator's aggregate of one Work Item and its
 //	// Workflow: the Workflow it is bound to (Q9), its Attempts with their
 //	// Definition snapshots (Q8) and activations (Q15), and its Participants
-//	// (Q22). ID is a provider-neutral identity the coordinator derives;
-//	// Subject is the integration's reference to the Work Item, a JSON object
-//	// the repository stores without interpreting (Q21). Revision is
-//	// assigned by the repository.
+//	// (Q22). Repository is the repository it belongs to, Issue its Linked
+//	// Issue, and Texts the revisions of its title and description, none of
+//	// which changes (M8 slice S1). Number, which starts at 1, and Revision
+//	// are assigned by the repository.
 //	type WorkItem struct {
 //		ID           string
-//		Subject      json.RawMessage
+//		Number       int64
+//		Repository   CodeRepository
+//		Issue        LinkedIssue
+//		Texts        []TextRevision
 //		Workflow     string
 //		Revision     int64
 //		Attempts     []Attempt
@@ -113,13 +116,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"reflect"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -259,7 +263,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 			t.Fatalf("Create() error = %v", err)
 		}
 		want := newWorkItem("work-item-1", "x")
-		want.Revision = 1
+		want.Revision, want.Number = 1, 1
 		wantWorkItem(t, "Create()", created, want)
 		got, err := repositories.WorkItems.Get(t.Context(), "work-item-1")
 		if err != nil {
@@ -280,7 +284,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 			t.Fatalf("Create() error = %v", err)
 		}
 		want := cloneWorkItem(initial)
-		want.Revision = 1
+		want.Revision, want.Number = 1, 1
 		wantWorkItem(t, "Create()", created, want)
 		got, err := repositories.WorkItems.Get(t.Context(), "work-item-1")
 		if err != nil {
@@ -295,12 +299,24 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	})
 	t.Run("CreateRejectsAnIncompleteWorkItem", func(t *testing.T) {
 		repositories := open(t)
+		with := func(change func(*repository.WorkItem)) repository.WorkItem {
+			item := newWorkItem("work-item-1", "x")
+			change(&item)
+			return item
+		}
 		for name, item := range map[string]repository.WorkItem{
-			"no ID":                           {Subject: subject(1), Workflow: "x"},
-			"no Workflow":                     {ID: "work-item-1", Subject: subject(1)},
-			"no Subject":                      {ID: "work-item-1", Workflow: "x"},
-			"non-object Subject":              {ID: "work-item-1", Subject: json.RawMessage(`[1]`), Workflow: "x"},
-			"invalid Subject":                 {ID: "work-item-1", Subject: json.RawMessage(`{`), Workflow: "x"},
+			"no ID":                           newWorkItem("", "x"),
+			"no Workflow":                     newWorkItem("work-item-1", ""),
+			"no repository":                   with(func(item *repository.WorkItem) { item.Repository = repository.CodeRepository{} }),
+			"unnamed repository":              with(func(item *repository.WorkItem) { item.Repository.Name = "" }),
+			"Linked Issue without a number":   with(func(item *repository.WorkItem) { item.Issue.Number = 0 }),
+			"Linked Issue without an ID":      with(func(item *repository.WorkItem) { item.Issue.ID = 0 }),
+			"no title and description":        with(func(item *repository.WorkItem) { item.Texts = nil }),
+			"no title":                        with(func(item *repository.WorkItem) { item.Texts[0].Title = "" }),
+			"no author":                       with(func(item *repository.WorkItem) { item.Texts[0].Author.Name = "" }),
+			"unknown kind of author":          with(func(item *repository.WorkItem) { item.Texts[0].Author.Kind = "ROBOT" }),
+			"no time":                         with(func(item *repository.WorkItem) { item.Texts[0].At = time.Time{} }),
+			"chosen number":                   with(func(item *repository.WorkItem) { item.Number = 1 }),
 			"Attempt of an unstored snapshot": withAttempt(repositories, t, newWorkItem("work-item-1", "x"), repository.AttemptActive),
 		} {
 			if _, err := repositories.WorkItems.Create(t.Context(), item); !errors.Is(err, repository.ErrInvalid) {
@@ -446,7 +462,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got.Subject[0] = ' '
+		got.Texts[0].Title = "changed"
 		got.Attempts[0].Activations[0].Stage = "changed"
 		got.Attempts[0].State = repository.AttemptCompleted
 		got.Participants[0].SessionID = "changed"
@@ -463,6 +479,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runWaits(t, binding)
 	runClosedWaits(t, binding)
 	runWorkItemInvariants(t, binding)
+	runIdentity(t, binding)
 	runSettling(t, binding)
 	runHandoff(t, binding)
 	runFailedEffectsAfterHandoff(t, binding)
@@ -488,12 +505,15 @@ func runWorkItemInvariants(t *testing.T, binding Binding) {
 		// (Q9, slice V11): it never changes while the Work Item is open,
 		// whatever its latest Attempt's state, nor while it is closed; only
 		// a rebinding of the dormant Work Item changes it (rebinding.go).
-		// The integration reference never changes (Q21).
+		// What the Work Item is never changes (UI-Q2, Q3, Q5, Q15).
 		{"WorkflowIsImmutableWhileOpen", nil, func(item *repository.WorkItem) { item.Workflow = "y" }},
 		{"WorkflowIsImmutableWhileAnAttemptIsActive", activeAttempt, func(item *repository.WorkItem) { item.Workflow = "y" }},
 		{"WorkflowIsImmutableAfterACompletedAttempt", completedAttempt, func(item *repository.WorkItem) { item.Workflow = "y" }},
 		{"WorkflowIsImmutableWhileClosed", closedWorkItem, func(item *repository.WorkItem) { item.Workflow = "y" }},
-		{"SubjectIsImmutable", nil, func(item *repository.WorkItem) { item.Subject = subject(2) }},
+		{"NumberIsImmutable", nil, func(item *repository.WorkItem) { item.Number++ }},
+		{"RepositoryIsImmutable", nil, func(item *repository.WorkItem) { item.Repository.ID++ }},
+		{"LinkedIssueIsImmutable", nil, func(item *repository.WorkItem) { item.Issue = issueOf(2) }},
+		{"TextsAreImmutable", nil, func(item *repository.WorkItem) { item.Texts[0].Title = "Another title" }},
 		// Attempts are numbered 1, 2, ... and never removed or renumbered.
 		{"AttemptsStartAtOne", nil, func(item *repository.WorkItem) {
 			item.Attempts = []repository.Attempt{attempt(2, testDefinition.Hash, repository.AttemptActive)}
@@ -655,12 +675,27 @@ func upper(value string) string {
 	return string(out)
 }
 
-func subject(issue int) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"integration":"github","issue_id":%d,"repository_id":9123}`, 1000+issue))
+// widgets is the repository of the suite's Work Items.
+var widgets = repository.CodeRepository{ID: 9123, Owner: "acme", Name: "widgets"}
+
+// issueOf is the Linked Issue numbered number of widgets.
+func issueOf(number int) repository.LinkedIssue {
+	return repository.LinkedIssue{ID: int64(1000 + number), Number: int64(number)}
 }
 
+// workItemOf is a new Work Item of the Issue numbered issue.
+func workItemOf(id, workflow string, issue int) repository.WorkItem {
+	return repository.WorkItem{ID: id, Repository: widgets, Issue: issueOf(issue), Workflow: workflow, Texts: []repository.TextRevision{{
+		Title: "Add a greeting", Description: "Greet new contributors.\n",
+		Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"},
+		At:     time.Date(2026, 9, 1, 12, 0, 0, 123456000, time.UTC),
+	}}}
+}
+
+// newWorkItem is a new Work Item of an Issue of its own, which its ID
+// chooses.
 func newWorkItem(id, workflow string) repository.WorkItem {
-	return repository.WorkItem{ID: id, Subject: subject(1), Workflow: workflow}
+	return workItemOf(id, workflow, 10000+int(crc32.ChecksumIEEE([]byte(id))%1000000))
 }
 
 func create(t *testing.T, repositories repository.Repositories, id string) repository.WorkItem {
@@ -760,7 +795,7 @@ func completedAttempt(repositories repository.Repositories, t *testing.T, item r
 }
 
 func cloneWorkItem(item repository.WorkItem) repository.WorkItem {
-	item.Subject = slices.Clone(item.Subject)
+	item.Texts = slices.Clone(item.Texts)
 	item.Attempts = slices.Clone(item.Attempts)
 	for index := range item.Attempts {
 		item.Attempts[index].Activations = slices.Clone(item.Attempts[index].Activations)
@@ -769,19 +804,16 @@ func cloneWorkItem(item repository.WorkItem) repository.WorkItem {
 	return item
 }
 
-// wantWorkItem compares Work Items field by field, Subject as JSON data, so
-// that an implementation may store it in a normalizing JSON column.
+// wantWorkItem compares Work Items field by field.
 func wantWorkItem(t *testing.T, what string, got, want repository.WorkItem) {
 	t.Helper()
-	var gotSubject, wantSubject any
-	if err := json.Unmarshal(got.Subject, &gotSubject); err != nil {
-		t.Errorf("%s: Subject %s is not JSON: %v", what, got.Subject, err)
+	if got.Number != want.Number || got.Repository != want.Repository || got.Issue != want.Issue {
+		t.Errorf("%s: (Number, Repository, Issue) = (%d, %+v, %+v), want (%d, %+v, %+v)", what, got.Number, got.Repository, got.Issue, want.Number, want.Repository, want.Issue)
 	}
-	if err := json.Unmarshal(want.Subject, &wantSubject); err != nil {
-		t.Fatalf("%s: wanted Subject %s is not JSON: %v", what, want.Subject, err)
-	}
-	if !reflect.DeepEqual(gotSubject, wantSubject) {
-		t.Errorf("%s: Subject = %s, want %s", what, got.Subject, want.Subject)
+	if !slices.EqualFunc(got.Texts, want.Texts, func(left, right repository.TextRevision) bool {
+		return left.At.Equal(right.At) && left.Title == right.Title && left.Description == right.Description && left.Author == right.Author
+	}) {
+		t.Errorf("%s: Texts = %+v, want %+v", what, got.Texts, want.Texts)
 	}
 	if got.ID != want.ID || got.Workflow != want.Workflow || got.Revision != want.Revision {
 		t.Errorf("%s: (ID, Workflow, Revision) = (%q, %q, %d), want (%q, %q, %d)", what, got.ID, got.Workflow, got.Revision, want.ID, want.Workflow, want.Revision)

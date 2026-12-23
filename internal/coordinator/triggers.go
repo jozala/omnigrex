@@ -45,13 +45,11 @@ type humanEvent struct {
 	kind       string
 	value      string
 	revision   string
-	// workItem is the Work Item the trigger concerns: the provider names
-	// it by its subject for a label, a command, or a push, and only by the
-	// Work Item's identity for a review, whose Change Proposal claims it.
-	workItem string
-	// subject is the trigger's own subject of the Work Item, if it named
-	// one.
-	subject json.RawMessage
+	// workItem names the Work Item the trigger concerns
+	// (integration.Trigger.WorkItem): by its Issue for a label or a
+	// command, by its number for a push, and only by its ID for an
+	// occurrence on a Change Proposal, which claims it.
+	workItem integration.WorkItemReference
 	// changeProposal is the provider's reference of the Change Proposal a
 	// review is on, or of the branch a push updated, or on which a label,
 	// a command, or the resume trigger was made.
@@ -94,13 +92,13 @@ func (event humanEvent) permits(ctx context.Context, minimum string) (bool, erro
 func humanOf(trigger integration.Trigger) (humanEvent, error) {
 	human := humanEvent{
 		delivery: trigger.Delivery, permission: trigger.Permission, kind: trigger.Kind, value: trigger.Value, revision: trigger.Revision,
-		workItem: trigger.WorkItem.ID, subject: trigger.WorkItem.Subject, changeProposal: trigger.ChangeProposal, input: trigger.Input,
+		workItem: trigger.WorkItem, changeProposal: trigger.ChangeProposal, input: trigger.Input,
 		onChangeProposal: trigger.OnChangeProposal,
 	}
 	if len(human.input) != 0 && !json.Valid(human.input) {
 		return humanEvent{}, fmt.Errorf("%w: the %s trigger of delivery %s supplies an input that is not JSON", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
-	if human.workItem == "" || len(human.subject) == 0 && len(human.changeProposal) == 0 ||
+	if human.workItem == (integration.WorkItemReference{}) || human.workItem.Issue.ID == 0 && len(human.changeProposal) == 0 ||
 		(definition.TriggerProvidesChangeProposal(human.kind) || human.onChangeProposal) && len(human.changeProposal) == 0 {
 		return humanEvent{}, fmt.Errorf("%w: the %s trigger of delivery %s lacks its Work Item or Change Proposal", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
@@ -122,10 +120,11 @@ func humanOf(trigger integration.Trigger) (humanEvent, error) {
 // the delivery (Provider.Reads), which the provider opens once for all of
 // it.
 func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent) error {
-	id, found, err := coordinator.humanWorkItem(ctx, event)
+	reference, _, found, err := coordinator.humanWorkItem(ctx, event)
 	if err != nil || !found {
 		return err
 	}
+	id := reference.ID
 	var reads integration.Reads
 	for attempt := range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
@@ -135,13 +134,8 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 		if err != nil {
 			return fmt.Errorf("read Work Item %s: %w", id, err)
 		}
-		// The trigger is applied on the subject as it names it now, such
-		// as in a renamed repository.
-		subject := event.subject
-		if len(subject) == 0 {
-			subject = item.Subject
-		}
-		reference := integration.WorkItemReference{ID: item.ID, Subject: subject}
+		// The trigger is applied in the repository as it names it now,
+		// such as a renamed one (find).
 		if attempt == 0 {
 			if reads, err = coordinator.reads(ctx, event.delivery, reference); err != nil {
 				return err
@@ -237,18 +231,8 @@ func (coordinator *Coordinator) concerned(ctx context.Context, trigger integrati
 	if err != nil {
 		return repository.WorkItem{}, false, err
 	}
-	id, found, err := coordinator.humanWorkItem(ctx, event)
-	if err != nil || !found {
-		return repository.WorkItem{}, false, err
-	}
-	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
-	if errors.Is(err, repository.ErrNotFound) {
-		return repository.WorkItem{}, false, nil
-	}
-	if err != nil {
-		return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
-	}
-	return item, true, nil
+	_, item, found, err := coordinator.humanWorkItem(ctx, event)
+	return item, found, err
 }
 
 // fired is what a human event did to its Work Item.
@@ -268,25 +252,16 @@ const (
 	refused
 )
 
-// humanWorkItem finds the Work Item a human event concerns: the one the
-// provider names by its subject for a label, a command, or a push; for a
-// review, which names it only by its identity, the one whose Change
-// Proposal the reviewed one may be (Provider.Claims).
-func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (string, bool, error) {
-	if len(event.subject) != 0 {
-		return event.workItem, true, nil
+// humanWorkItem finds the Work Item a human event concerns, as find does: by
+// the Issue of a label or a command, or by the number that a pushed branch
+// carries; for an occurrence on a Change Proposal, which names it only by
+// its ID, the one whose Change Proposal that one may be (Provider.Claims).
+func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
+	reference, item, found, err := coordinator.find(ctx, event.workItem)
+	if err != nil || !found || event.workItem.Issue.ID != 0 || event.workItem.Number != 0 {
+		return reference, item, found, err
 	}
-	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, event.workItem)
-	if errors.Is(err, repository.ErrNotFound) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("read Work Item %s: %w", event.workItem, err)
-	}
-	if !coordinator.config.Provider.Claims(referenceOf(item), item.ChangeProposal, event.changeProposal) {
-		return "", false, nil
-	}
-	return item.ID, true, nil
+	return reference, item, coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal), nil
 }
 
 // fire applies a human event to its Work Item as stored, and saves the
@@ -721,7 +696,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		if !restarts {
 			binding := bindingEvent{
 				deliveryID: event.delivery, workflow: event.value, permission: event.permission,
-				workItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject},
+				workItem: referenceOf(item),
 			}
 			return consumed, coordinator.reject(ctx, binding, integration.Refusal{Reason: noHumanBinding(item.Workflow)})
 		}

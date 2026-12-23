@@ -35,11 +35,14 @@ type PullRequestScope struct {
 // correlation and Role identity that markers, credential selection, and
 // signatures use.
 type Scope struct {
-	WorkflowID           string
-	Role                 role.ID
-	AgentProfileName     string
-	RoleDisplayName      string
-	Repository           RepositoryScope
+	WorkflowID       string
+	Role             role.ID
+	AgentProfileName string
+	RoleDisplayName  string
+	Repository       RepositoryScope
+	// WorkItem is the reference of the Work Item, such as W-12, by which
+	// its Pull Request names it.
+	WorkItem             string
 	Issue                IssueScope
 	PullRequest          *PullRequestScope
 	Branch               string

@@ -167,7 +167,7 @@ func invocation(ports *fakePorts) mcp.Invocation {
 				WorkflowID: "work-item-1", Role: role.Developer, AgentProfileName: "developer", RoleDisplayName: "Developer",
 				Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
 				Issue:      mcpgithub.IssueScope{ID: 2000001, Number: 1},
-				Branch:     "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: strings.Repeat("a", 40), TurnCreatedAt: time.Now(),
+				Branch:     "omnigrex/w-1", DefaultBranch: "main", HeadSHA: strings.Repeat("a", 40), TurnCreatedAt: time.Now(),
 			},
 		},
 		Ports: ports,

@@ -28,6 +28,7 @@ type RecoveredTurn struct {
 	OwnerID         string
 	Role            role.ID
 	Repository      mcpgithub.RepositoryScope
+	WorkItem        string
 	Issue           mcpgithub.IssueScope
 	ChangeProposal  *RecoveredChangeProposal
 	ReviewerActorID int64
@@ -119,7 +120,7 @@ func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub
 // through the gateway. It returns every gateway error unchanged.
 func (reconciler *Reconciler) Reconcile(ctx context.Context, turn RecoveredTurn, record mcpgithub.PublicationRecord) (mcp.MutationReconciliation, error) {
 	recovered := mcpgithub.Recovery{
-		WorkflowID: turn.OwnerID, Role: turn.Role, Repository: turn.Repository, Issue: turn.Issue,
+		WorkflowID: turn.OwnerID, Role: turn.Role, Repository: turn.Repository, WorkItem: turn.WorkItem, Issue: turn.Issue,
 		TurnChangeProposalID: turn.Turn.ChangeProposalID, ExpectedHeadSHA: turn.Turn.ExpectedHeadSHA, ReviewerActorID: turn.ReviewerActorID,
 	}
 	if proposal := turn.ChangeProposal; proposal != nil {
@@ -188,10 +189,11 @@ func ReconciliationContext() RecoveredTurn {
 	return RecoveredTurn{
 		OwnerID: "workflow-1", Role: role.Developer,
 		Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+		WorkItem:   "W-7",
 		Issue:      mcpgithub.IssueScope{ID: 456, Number: 12},
 		ChangeProposal: &RecoveredChangeProposal{
 			ID: "proposal-1", PullRequestID: 654, PullRequestNumber: 23, BaseRef: "main",
-			BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/issue-12", HeadSHA: HeadSHA,
+			BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/w-7", HeadSHA: HeadSHA,
 		},
 		Turn: RecoveredTurnPin{
 			ID: "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, ChangeProposalID: "proposal-1", ExpectedHeadSHA: HeadSHA,

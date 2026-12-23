@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"time"
 
@@ -19,7 +18,12 @@ import (
 // Work Items (repository.StartedWorkItems, M7-Q22).
 type coordinatorStarted struct{ store *Store }
 
-const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, work_item_id, subject, settled, settled_at, linked, plan_pins, reported`
+// startedColumns are the columns of a link, with the Linked Issue that the
+// row of work_item_linked_issues of its Started Work Item records.
+const startedColumns = `source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at, work_item_id,
+    COALESCE((SELECT issue_id FROM work_item_linked_issues AS issue WHERE issue.work_item_id = coordinator_started_work_items.work_item_id), 0),
+    COALESCE((SELECT issue_number FROM work_item_linked_issues AS issue WHERE issue.work_item_id = coordinator_started_work_items.work_item_id), 0),
+    settled, settled_at, linked, plan_pins, reported`
 
 // storedPin is the stored form of a Pinned plan in plan_pins.
 type storedPin struct {
@@ -52,10 +56,10 @@ func decodePins(raw []byte) ([]repository.PlanPin, error) {
 func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 	var link repository.StartedWorkItem
 	var workItem, settled, linked *string
-	var subject, pins []byte
+	var pins []byte
 	var settledAt *time.Time
 	if err := row.Scan(&link.Source, &link.Key, &link.Workflow, &link.Title, &link.Content, &link.DependsOn, &link.Reserved, &link.Called,
-		&workItem, &subject, &settled, &settledAt, &linked, &pins, &link.Reported); err != nil {
+		&workItem, &link.Issue.ID, &link.Issue.Number, &settled, &settledAt, &linked, &pins, &link.Reported); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
 	if len(link.DependsOn) == 0 {
@@ -71,7 +75,7 @@ func scanStarted(row pgx.Row) (repository.StartedWorkItem, error) {
 		link.Linked = repository.StartLink(*linked)
 	}
 	if workItem != nil {
-		link.WorkItem, link.Subject = *workItem, subject
+		link.WorkItem = *workItem
 	}
 	if settled != nil && settledAt != nil {
 		link.Settled, link.SettledAt = repository.StartSettlement(*settled), settledAt.UTC()
@@ -139,7 +143,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)`, link.Source, link.Key, link.Workfl
 	return link, true, nil
 }
 
-func (links coordinatorStarted) Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (repository.StartedWorkItem, error) {
+func (links coordinatorStarted) Start(ctx context.Context, source, key, workItem string, issue repository.LinkedIssue) (repository.StartedWorkItem, error) {
 	tx, err := links.store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return repository.StartedWorkItem{}, fmt.Errorf("begin the Started Work Item record: %w", err)
@@ -153,23 +157,26 @@ func (links coordinatorStarted) Start(ctx context.Context, source, key, workItem
 		return repository.StartedWorkItem{}, fmt.Errorf("read the Started Work Item %s of Work Item %s: %w", key, source, err)
 	}
 	if link.Started() {
-		if link.WorkItem != workItem || !sameSubject(link.Subject, subject) {
+		if link.Issue != issue {
 			return repository.StartedWorkItem{}, fmt.Errorf("%w: the Started Work Item %s of Work Item %s is recorded and never changes", repository.ErrInvalid, key, source)
 		}
 		return link, nil
 	}
-	link.WorkItem, link.Subject = workItem, subject
+	link.WorkItem, link.Issue = workItem, issue
 	link.Settled, link.SettledAt = "", time.Time{}
 	if err := repository.ValidateStartedWorkItem(link); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
+	if link.WorkItem, err = linkIssueTx(ctx, tx, workItem, issue); err != nil {
+		return repository.StartedWorkItem{}, err
+	}
 	if _, err := tx.Exec(ctx, `
-UPDATE coordinator_started_work_items SET work_item_id = $3, subject = $4, settled = NULL, settled_at = NULL
+UPDATE coordinator_started_work_items SET work_item_id = $3, settled = NULL, settled_at = NULL
 WHERE source_work_item_id = $1 AND key = $2`,
-		source, key, workItem, subject); err != nil {
+		source, key, link.WorkItem); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23505" {
-			return repository.StartedWorkItem{}, fmt.Errorf("%w: Work Item %s already has a source", repository.ErrInvalid, workItem)
+			return repository.StartedWorkItem{}, fmt.Errorf("%w: Work Item %s already has a source", repository.ErrInvalid, link.WorkItem)
 		}
 		return repository.StartedWorkItem{}, fmt.Errorf("record the Started Work Item %s of Work Item %s: %w", key, source, err)
 	}
@@ -353,12 +360,4 @@ func dependsOn(keys []string) []string {
 		return []string{}
 	}
 	return keys
-}
-
-// sameSubject reports whether two subjects are the same JSON value, since
-// PostgreSQL stores a subject as jsonb, which keeps neither member order nor
-// spacing.
-func sameSubject(stored, subject []byte) bool {
-	var left, right any
-	return json.Unmarshal(stored, &left) == nil && json.Unmarshal(subject, &right) == nil && reflect.DeepEqual(left, right)
 }

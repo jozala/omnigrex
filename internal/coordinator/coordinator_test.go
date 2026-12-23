@@ -789,13 +789,9 @@ func TestCompleteBindsAndCompletesTheDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subject, err := githubprovider.DecodeSubject(turn.Subject)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if turn.Workflow != "x" || turn.Stage != "development" || turn.Profile != "developer" || turn.Role != role.Developer ||
-		turn.Attempt != 1 || subject.Issue.Number != int64(issue) || subject.Repository.Owner != owner || subject.Repository.Name != name {
-		t.Errorf("submitted Turn = %+v, subject %+v", turn, subject)
+		turn.Attempt != 1 || turn.Number != 1 || turn.Issue.Number != int64(issue) || turn.Repository.Owner != owner || turn.Repository.Name != name {
+		t.Errorf("submitted Turn = %+v", turn)
 	}
 	if requests[0].Route != route || requests[0].SessionID == "" || h.sessions.participant(requests[0].SessionID) == "" {
 		t.Errorf("Turn request = %+v, want the coordinator's route and a provisioned Session", requests[0])

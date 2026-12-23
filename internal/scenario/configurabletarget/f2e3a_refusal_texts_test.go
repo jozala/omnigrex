@@ -11,6 +11,8 @@ package configurabletarget_test
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -29,10 +31,34 @@ func refusal(reason, operation string) string {
 		"\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=" + operation + " -->"
 }
 
-// wantRefusals requires that the Developer App's refusals are exactly want.
+// deliveredID matches the ID of a scenario's delivery, which is the same in
+// every run, and anyID every UUID.
+var (
+	deliveredID = regexp.MustCompile(`^d0000000-`)
+	anyID       = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+)
+
+// stableIDs is text with each UUID but a delivery's replaced by the order of
+// its first appearance. A Work Item's ID is random (M8 slice S1), and so are
+// the IDs derived from it, but the places of one ID in a text stay equal.
+func stableIDs(text string) string {
+	named := map[string]string{}
+	return anyID.ReplaceAllStringFunc(text, func(id string) string {
+		if deliveredID.MatchString(id) {
+			return id
+		}
+		if named[id] == "" {
+			named[id] = fmt.Sprintf("<id %d>", len(named)+1)
+		}
+		return named[id]
+	})
+}
+
+// wantRefusals requires that the Developer App's refusals are exactly want,
+// but for the Work Item's ID (stableIDs).
 func wantRefusals(t *testing.T, what string, got, want []string) {
 	t.Helper()
-	if !slices.Equal(got, want) {
+	if !slices.EqualFunc(got, want, func(got, want string) bool { return stableIDs(got) == stableIDs(want) }) {
 		t.Errorf("%s: Developer App refusals:\n  %s\nwant exactly b06c474's:\n  %s", what, strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }

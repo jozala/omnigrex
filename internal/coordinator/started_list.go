@@ -59,12 +59,8 @@ func (coordinator *Coordinator) listStarted(ctx context.Context, source string) 
 		if !link.Started() {
 			continue
 		}
-		name, err := coordinator.config.Provider.NameSubject(link.Subject)
-		if err != nil {
-			return nil, err
-		}
 		started := listworkitems.WorkItem{
-			Key: link.Key, WorkItem: name, Title: link.Title, Workflow: link.Workflow, DependsOn: append([]string{}, link.DependsOn...),
+			Key: link.Key, WorkItem: coordinator.config.Provider.NameSubject(link.Issue), Title: link.Title, Workflow: link.Workflow, DependsOn: append([]string{}, link.DependsOn...),
 			IssueState: listworkitems.IssueOpen,
 		}
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem)
@@ -237,7 +233,7 @@ func (coordinator *Coordinator) reportOpenStarted(ctx context.Context, item repo
 			workflow = started.Workflow
 		}
 		open = append(open, integration.StartedLink{
-			Source: referenceOf(item), Key: link.Key, Workflow: workflow, Started: integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject},
+			Source: referenceOf(item), Key: link.Key, Workflow: workflow, Started: startedReference(referenceOf(item), link),
 		})
 	}
 	if len(open) == 0 {

@@ -198,12 +198,26 @@ type CheckRun struct {
 }
 
 type OpenPullRequestRequest struct {
-	Title       string
-	Body        string
-	Head        string
-	Base        string
+	Title string
+	Body  string
+	Head  string
+	Base  string
+	// WorkItem is the reference of the Work Item that the Pull Request is
+	// for, such as W-12, and IssueNumber the Issue its merge closes.
+	WorkItem    string
 	IssueNumber int
 	Marker      string
+}
+
+// PublishedBody is the body that the Pull Request is opened with: the given
+// body, the lines that name its Work Item and close its Issue, and the
+// marker.
+func (request OpenPullRequestRequest) PublishedBody() string {
+	workItem := ""
+	if request.WorkItem != "" {
+		workItem = "Work Item: " + request.WorkItem
+	}
+	return JoinBodyParts(request.Body, workItem, fmt.Sprintf("Closes #%d", request.IssueNumber), request.Marker)
 }
 
 // ListPullRequestsRequest selects an exact same-repository head branch and an optional base branch.
@@ -1423,7 +1437,7 @@ func (client *APIClient) OpenPullRequest(ctx context.Context, installationToken,
 		return PullRequest{}, &ConfigurationError{Cause: ErrInvalidMarker}
 	}
 	return client.openPullRequest(ctx, installationToken, owner, repository, input.Title,
-		JoinBodyParts(input.Body, fmt.Sprintf("Closes #%d", input.IssueNumber), input.Marker), input.Head, input.Base)
+		input.PublishedBody(), input.Head, input.Base)
 }
 
 // SidePullRequestRequest is a Pull Request that references no Issue it

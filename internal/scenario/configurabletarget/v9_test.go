@@ -1026,7 +1026,7 @@ var issueInputReads = map[string]int{"/repos/acme/widgets/issues/1": 1, issueCom
 // V9, on the memory target with this test's harness.
 var walkingSkeletonBaseReads = map[string]int{
 	"/repos/acme/widgets":                                      2,
-	"/repos/acme/widgets/branches/omnigrex/issue-1":            1,
+	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 	"/repos/acme/widgets/collaborators/alice/permission":       1,
 	"/repos/acme/widgets/commits/main":                         2,
 	"/repos/acme/widgets/contents/.omnigrex":                   2,
@@ -1243,7 +1243,7 @@ var (
 	// Handoff whose Work Item has no Change Proposal.
 	resumeWithoutProposalBaseReads = map[string]int{
 		"/repos/acme/widgets":                                      2,
-		"/repos/acme/widgets/branches/omnigrex/issue-1":            1,
+		"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 		"/repos/acme/widgets/collaborators/alice/permission":       1,
 		"/repos/acme/widgets/commits/main":                         2,
 		"/repos/acme/widgets/contents/.omnigrex":                   2,

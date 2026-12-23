@@ -65,8 +65,8 @@ const v6ClarificationRoundTrip = `mutations:
   6. alice POST /repos/acme/widgets/issues/1/comments class="unmarked"
   7. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
   8. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:waiting-for-input labels="omnigrex:waiting-for-input"
-  9. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  10. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  9. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   11. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   12. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:completed"
 admissions:
@@ -78,7 +78,7 @@ issues:
     comment alice unmarked
     comment omnigrex-developer[bot] omnigrex
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-1 base=main labels=[]
 check runs:
   (none)
 `
@@ -94,8 +94,8 @@ const scopedClarificationRoundTrip = `mutations:
   6. alice POST /repos/acme/widgets/issues/1/comments class="unmarked"
   7. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
   8. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:waiting-for-input labels="omnigrex:waiting-for-input"
-  9. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  10. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  9. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   11. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
 admissions:
   1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]
@@ -106,7 +106,7 @@ issues:
     comment alice unmarked
     comment omnigrex-developer[bot] omnigrex
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-1 base=main labels=[]
 check runs:
   (none)
 `

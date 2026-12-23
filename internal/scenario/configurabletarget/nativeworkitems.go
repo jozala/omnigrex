@@ -2,6 +2,7 @@ package configurabletarget
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -51,13 +52,45 @@ const (
 	PersonBot          PersonKind = "bot"
 )
 
+// personKinds are the kinds of the acceptance scenarios by the stored kind.
+var personKinds = map[repository.PersonKind]PersonKind{
+	repository.PersonOmnigrexUser: PersonOmnigrexUser,
+	repository.PersonGitHubUser:   PersonGitHubUser,
+	repository.PersonOmnigrex:     PersonOmnigrex,
+	repository.PersonAgent:        PersonAgent,
+	repository.PersonBot:          PersonBot,
+}
+
+// maxNumberGap is how many numbers in a row NativeWorkItems takes for unused
+// before it ends: a binding whose write fails can use up a number.
+const maxNumberGap = 100
+
 // NativeWorkItems reads every stored Work Item of repositories, in the order
-// they were created. It is the one storage query of the M8 S1 acceptance
-// scenarios (m8_s1_test.go).
-//
-// Omnigrex stores no native Work Item yet, so it finds none. The
-// implementation of S1 supplies the query over its own repositories, for
-// the memory and the PostgreSQL binding alike.
-func NativeWorkItems(context.Context, repository.Repositories) ([]NativeWorkItem, error) {
-	return nil, nil
+// they were created, which is the order of their numbers. It is the one
+// storage query of the M8 S1 acceptance scenarios (m8_s1_test.go).
+func NativeWorkItems(ctx context.Context, repositories repository.Repositories) ([]NativeWorkItem, error) {
+	var items []NativeWorkItem
+	for number, last := int64(1), int64(0); number <= last+maxNumberGap; number++ {
+		id, err := repositories.WorkItems.Numbered(ctx, number)
+		if errors.Is(err, repository.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		stored, err := repositories.WorkItems.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		item := NativeWorkItem{
+			Reference: repository.WorkItemName(stored.Number), Repository: stored.Repository.Owner + "/" + stored.Repository.Name, LinkedIssue: int(stored.Issue.Number),
+		}
+		for _, text := range stored.Texts {
+			author := Person{Kind: personKinds[text.Author.Kind], Name: text.Author.Name, ExternalID: text.Author.ExternalID}
+			item.Titles = append(item.Titles, Revision{Text: text.Title, Author: author, At: text.At})
+			item.Descriptions = append(item.Descriptions, Revision{Text: text.Description, Author: author, At: text.At})
+		}
+		items, last = append(items, item), number
+	}
+	return items, nil
 }

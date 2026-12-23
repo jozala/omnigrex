@@ -57,9 +57,9 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 		}
 		return evaluation.wait(unread, nil)
 	}
-	subject, err := DecodeSubject(request.WorkItem.Subject)
+	subject, err := linkedTo(request.WorkItem)
 	if err != nil {
-		return evaluation.handOff(repository.HandoffMergeRefused, "The Subject of the Work Item is not a GitHub Issue.")
+		return evaluation.handOff(repository.HandoffMergeRefused, "The Work Item has no Linked Issue on GitHub.")
 	}
 	target := subject.Repository
 	credential, err := provider.credential(ctx, target)
@@ -88,7 +88,7 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 }
 
 // issueClosed reads whether the Issue of subject is closed.
-func (provider *Integration) issueClosed(ctx context.Context, credential string, subject Subject) (bool, error) {
+func (provider *Integration) issueClosed(ctx context.Context, credential string, subject integration.WorkItemReference) (bool, error) {
 	target := subject.Repository
 	issue, err := provider.config.GitHub.GetIssue(ctx, credential, target.Owner, target.Name, int(subject.Issue.Number))
 	if err == nil && issue.ID != subject.Issue.ID {
@@ -102,7 +102,7 @@ func (provider *Integration) issueClosed(ctx context.Context, credential string,
 // Request already merged at the approved head, deleting its head branch.
 // It reads the Issue again right before it merges, and merges nothing for
 // an Issue that closed since (Evaluation.SubjectClosed).
-func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, subject Subject, credential string) integration.Evaluation {
+func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, subject integration.WorkItemReference, credential string) integration.Evaluation {
 	request, stage, target := evaluation.request, evaluation.stage, subject.Repository
 	if request.Approved == "" {
 		return evaluation.handOff(repository.HandoffMergeRefused,

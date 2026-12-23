@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -43,7 +42,7 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 			return fmt.Sprintf("the label %s is the indicator label of %s in the Workflow `%s`, which Omnigrex presents", label, indicator.owner, start.Definition.Name())
 		}
 	}
-	subject, err := DecodeSubject(start.Source.Subject)
+	subject, err := linkedTo(start.Source)
 	if err != nil {
 		return "the Source Work Item is not a GitHub Issue"
 	}
@@ -69,10 +68,10 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 // mentions stay live only for the logins of live (M7-Q22, decision 0093).
 // The lines carry no marker and nothing GitHub mirrors, such as a
 // dependency of the Issue: depends_on is shown, not enforced (M7-Q64).
-func startedBody(source Subject, start integration.WorkItemStart, live mentionable) (string, error) {
+func startedBody(source integration.WorkItemReference, start integration.WorkItemStart, live mentionable) (string, error) {
 	lines := []string{fmt.Sprintf("Started from #%d.", source.Issue.Number)}
 	for _, dependency := range start.DependsOn {
-		subject, err := DecodeSubject(dependency.Subject)
+		subject, err := linkedTo(dependency)
 		if err != nil {
 			return "", fmt.Errorf("decode the Work Item %s that the Started Work Item %s depends on: %w", dependency.ID, start.Key, err)
 		}
@@ -94,52 +93,47 @@ func startedBody(source Subject, start integration.WorkItemStart, live mentionab
 // first looks for the Issue that call created among the repository's
 // newest Issues (createdIssue), as a retry of github_issue_create does, so
 // a lost response never creates a second.
-func (provider *Integration) StartWorkItem(ctx context.Context, start integration.WorkItemStart) (integration.WorkItemReference, error) {
-	subject, err := DecodeSubject(start.Source.Subject)
+func (provider *Integration) StartWorkItem(ctx context.Context, start integration.WorkItemStart) (Issue, error) {
+	subject, err := linkedTo(start.Source)
 	if err != nil {
-		return integration.WorkItemReference{}, err
+		return Issue{}, err
 	}
 	source, err := provider.issue(ctx, "", start.Source, 0)
 	if err != nil {
-		return integration.WorkItemReference{}, err
+		return Issue{}, err
 	}
 	operation := startOperation(start.Key)
 	created, found := githubapi.Issue{}, false
 	if !start.Reserved.IsZero() {
 		if created, found, err = source.createdIssue(ctx, string(start.Source.ID), operation, start.Reserved); err != nil {
-			return integration.WorkItemReference{}, err
+			return Issue{}, err
 		}
 	}
 	if !found {
 		if created, err = source.createStarted(ctx, subject, start, operation); err != nil {
-			return integration.WorkItemReference{}, err
+			return Issue{}, err
 		}
 	}
-	return startedReference(subject, created.ID, int64(created.Number))
+	return Issue{ID: created.ID, Number: int64(created.Number)}, nil
 }
 
 // FindStartedWorkItem implements integration.Provider: it looks for the
 // Issue of the reserved start among the repository's newest Issues back to
 // the reservation (createdIssue), as StartWorkItem does on a call again,
 // open or closed, and never creates or comments.
-func (provider *Integration) FindStartedWorkItem(ctx context.Context, start integration.WorkItemStart) (integration.WorkItemReference, bool, error) {
+func (provider *Integration) FindStartedWorkItem(ctx context.Context, start integration.WorkItemStart) (Issue, bool, error) {
 	if start.Reserved.IsZero() {
-		return integration.WorkItemReference{}, false, fmt.Errorf("find the Started Work Item %s: the start was never reserved", start.Key)
-	}
-	subject, err := DecodeSubject(start.Source.Subject)
-	if err != nil {
-		return integration.WorkItemReference{}, false, err
+		return Issue{}, false, fmt.Errorf("find the Started Work Item %s: the start was never reserved", start.Key)
 	}
 	source, err := provider.issue(ctx, "", start.Source, 0)
 	if err != nil {
-		return integration.WorkItemReference{}, false, err
+		return Issue{}, false, err
 	}
 	created, found, err := source.createdIssue(ctx, string(start.Source.ID), startOperation(start.Key), start.Reserved)
 	if err != nil || !found {
-		return integration.WorkItemReference{}, false, err
+		return Issue{}, false, err
 	}
-	reference, err := startedReference(subject, created.ID, int64(created.Number))
-	return reference, err == nil, err
+	return Issue{ID: created.ID, Number: int64(created.Number)}, true, nil
 }
 
 // LinkStartedWorkItem implements integration.Provider: it comments on the
@@ -152,7 +146,7 @@ func (provider *Integration) FindStartedWorkItem(ctx context.Context, start inte
 // comment on, or that refuses the comment as GitHub refuses one on a
 // locked conversation (422), is integration.ErrPermanent.
 func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start integration.StartedLink) error {
-	created, err := DecodeSubject(start.Started.Subject)
+	created, err := linkedTo(start.Started)
 	if err != nil {
 		return err
 	}
@@ -178,7 +172,7 @@ func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start inte
 func (provider *Integration) ReportOpenStarted(ctx context.Context, report integration.OpenStartedReport) error {
 	lines := []string{"This Issue was closed, but closing it closes none of the Work Items that Omnigrex started from it. These stay open and continue:", ""}
 	for _, open := range report.Open {
-		started, err := DecodeSubject(open.Started.Subject)
+		started, err := linkedTo(open.Started)
 		if err != nil {
 			return err
 		}
@@ -202,7 +196,7 @@ func (provider *Integration) ReportOpenStarted(ctx context.Context, report integ
 // links it, by the Issue's ID (M7-Q64). Only the link is mirrored: a
 // dependency is not, so no Issue dependency is created.
 func (provider *Integration) NestStartedWorkItem(ctx context.Context, start integration.StartedLink) error {
-	created, err := DecodeSubject(start.Started.Subject)
+	created, err := linkedTo(start.Started)
 	if err != nil {
 		return err
 	}
@@ -217,15 +211,9 @@ func (provider *Integration) NestStartedWorkItem(ctx context.Context, start inte
 	return nil
 }
 
-// startedReference is the reference of the Started Work Item whose Issue
-// is id and number in the Source Issue's repository.
-func startedReference(source Subject, id, number int64) (integration.WorkItemReference, error) {
-	return NewSubject(source.Repository, Issue{ID: id, Number: number}).Reference()
-}
-
 // createStarted creates the Issue of a Started Work Item, whose body
 // mentions only the human participants of the Source Issue.
-func (issue issueOf) createStarted(ctx context.Context, subject Subject, start integration.WorkItemStart, operation string) (githubapi.Issue, error) {
+func (issue issueOf) createStarted(ctx context.Context, subject integration.WorkItemReference, start integration.WorkItemStart, operation string) (githubapi.Issue, error) {
 	repository, github := issue.repository, issue.provider.config.GitHub
 	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
 	if err != nil {
@@ -253,12 +241,6 @@ func (issue issueOf) createStarted(ctx context.Context, subject Subject, start i
 	return created, nil
 }
 
-// NameSubject implements integration.Provider: a Work Item's Issue by its
-// number.
-func (*Integration) NameSubject(raw json.RawMessage) (string, error) {
-	subject, err := DecodeSubject(raw)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Issue #%d", subject.Issue.Number), nil
-}
+// NameSubject implements integration.Provider: a Work Item's Linked Issue by
+// its number.
+func (*Integration) NameSubject(issue Issue) string { return fmt.Sprintf("Issue #%d", issue.Number) }

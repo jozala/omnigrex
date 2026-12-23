@@ -11,6 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -178,13 +179,14 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 	if turn.Ports == nil {
 		return nil, nil, errors.New("the Turn's capabilities need the core's ports")
 	}
-	subject, err := DecodeSubject(turn.Work.WorkItem.Subject)
+	subject, err := linkedTo(turn.Work.WorkItem)
 	if err != nil {
 		return nil, nil, err
 	}
 	scope := mcpgithub.Scope{
 		WorkflowID: turn.Work.WorkItem.ID, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: turn.RoleDisplayName,
 		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
+		WorkItem:   repository.WorkItemName(subject.Number),
 		Issue:      mcpgithub.IssueScope{ID: subject.Issue.ID, Number: subject.Issue.Number},
 		Branch:     branch(subject), DefaultBranch: turn.DefaultBranch, HeadSHA: turn.Revision, TurnCreatedAt: turn.CreatedAt,
 	}

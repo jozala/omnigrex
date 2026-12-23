@@ -206,13 +206,13 @@ func TestAPIClientUpdatesABranchOnlyAsAFastForward(t *testing.T) {
 	client := contentsClient(t, func(writer http.ResponseWriter, request *http.Request, body map[string]any) {
 		bodies = append(bodies, body)
 		switch request.Method + " " + request.URL.EscapedPath() {
-		case "PATCH /repos/acme/widgets/git/refs/heads/omnigrex/publish/issue-1/publish_plan":
+		case "PATCH /repos/acme/widgets/git/refs/heads/omnigrex/publish/w-1/publish_plan":
 			if body["sha"] == contentsBase {
 				writer.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = fmt.Fprint(writer, `{"message":"Update is not a fast forward"}`)
 				return
 			}
-			_, _ = fmt.Fprintf(writer, `{"ref":"refs/heads/omnigrex/publish/issue-1/publish_plan","object":{"sha":%q}}`, body["sha"])
+			_, _ = fmt.Fprintf(writer, `{"ref":"refs/heads/omnigrex/publish/w-1/publish_plan","object":{"sha":%q}}`, body["sha"])
 		case "PATCH /repos/acme/widgets/git/refs/heads/ruled":
 			writer.WriteHeader(http.StatusConflict)
 			_, _ = fmt.Fprint(writer, `{"message":"Repository rule violations found"}`)
@@ -221,7 +221,7 @@ func TestAPIClientUpdatesABranchOnlyAsAFastForward(t *testing.T) {
 		}
 	})
 	ctx := context.Background()
-	branch := "omnigrex/publish/issue-1/publish_plan"
+	branch := "omnigrex/publish/w-1/publish_plan"
 	if err := client.UpdateBranch(ctx, "installation-token", "acme", "widgets", branch, contentsNext); err != nil {
 		t.Fatalf("UpdateBranch() error = %v", err)
 	}

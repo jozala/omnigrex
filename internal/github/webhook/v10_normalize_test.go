@@ -50,7 +50,7 @@ func pullRequestLabeled(label, body string) webhook.Delivery {
 		DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "labeled",
 		Payload: []byte(`{"action":"labeled",` + v10Repository + `,"sender":` + alice + `,"label":{"name":` + strconv.Quote(label) + `},` +
 			`"pull_request":{"id":654,"number":12,"node_id":"PR_node","body":` + strconv.Quote(body) +
-			`,"base":{"ref":"main","sha":"base123"},"head":{"ref":"omnigrex/issue-1","sha":"head456"}}}`),
+			`,"base":{"ref":"main","sha":"base123"},"head":{"ref":"omnigrex/w-1","sha":"head456"}}}`),
 	}
 }
 

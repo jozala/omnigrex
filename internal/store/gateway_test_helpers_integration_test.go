@@ -72,6 +72,7 @@ type gatewayScope struct {
 	Turn          gatewayTurn
 	Role          role.ID
 	Repository    mcpgithub.RepositoryScope
+	WorkItem      string
 	Issue         mcpgithub.IssueScope
 	PullRequest   *mcpgithub.PullRequestScope
 	Branch        string
@@ -86,8 +87,9 @@ func fixtureGatewayScope(turn gatewayTurn, head string) gatewayScope {
 	return gatewayScope{
 		Turn: turn, Role: role.Developer,
 		Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "owner", Name: "repo"},
+		WorkItem:   "W-7",
 		Issue:      mcpgithub.IssueScope{ID: 456, Number: 12},
-		Branch:     "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: head,
+		Branch:     "omnigrex/w-7", DefaultBranch: "main", HeadSHA: head,
 		ExpiresAt: turn.Lease.LeaseExpiresAt.Add(-time.Second),
 	}
 }
@@ -126,7 +128,7 @@ func openGateway(t *testing.T, backend *mcpgithub.Provider, scope gatewayScope) 
 		AllowedTools: mcptest.BuiltinRoleGrant(scope.Role), ExpiresAt: scope.ExpiresAt,
 		Correlation: mcptest.Correlation(ownerID, scope.Role),
 		Context: mcptest.Context{GitHub: mcpgithub.Scope{
-			WorkflowID: ownerID, Role: scope.Role, AgentProfileName: string(scope.Role), RoleDisplayName: displayName, Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
+			WorkflowID: ownerID, Role: scope.Role, AgentProfileName: string(scope.Role), RoleDisplayName: displayName, Repository: scope.Repository, WorkItem: scope.WorkItem, Issue: scope.Issue, PullRequest: pullRequest,
 			Branch: scope.Branch, DefaultBranch: scope.DefaultBranch, HeadSHA: scope.HeadSHA, TurnCreatedAt: createdAt,
 		}},
 	})
@@ -285,7 +287,7 @@ func (github *gatewayGitHub) OpenPullRequest(_ context.Context, _, _, _ string, 
 	defer github.mutex.Unlock()
 	github.openCalls++
 	github.title = request.Title
-	github.body = githubapi.JoinBodyParts(request.Body, fmt.Sprintf("Closes #%d", request.IssueNumber), request.Marker)
+	github.body = request.PublishedBody()
 	return github.pullRequest(), nil
 }
 func (*gatewayGitHub) CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error) {
@@ -341,7 +343,7 @@ func (recoveries *gatewayRecoveries) ReconcileMutation(ctx context.Context, reco
 	recoveries.mutex.Unlock()
 	return recoveries.reconciler.Reconcile(ctx, mcptest.RecoveredTurn{
 		OwnerID: ownerID, Role: recoveries.role,
-		Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "owner", Name: "repo"}, Issue: mcpgithub.IssueScope{ID: 456, Number: 12},
+		Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "owner", Name: "repo"}, WorkItem: "W-7", Issue: mcpgithub.IssueScope{ID: 456, Number: 12},
 		Turn: mcptest.RecoveredTurnPin{
 			ID: recovery.Scope.AgentTurnID, AgentParticipantID: recovery.Scope.AgentParticipantID,
 			AgentSessionID: recovery.Scope.AgentSessionID, ExecutionEpoch: recovery.Scope.ExecutionEpoch,

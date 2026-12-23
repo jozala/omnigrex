@@ -20,7 +20,7 @@ import (
 
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
-	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, collaborations: map[string]*workItemCollaboration{}, effects: map[string][]uint64{}}
+	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, effects: map[string][]uint64{}}
 	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}}
 }
 
@@ -28,6 +28,8 @@ type store struct {
 	mutex     sync.Mutex
 	snapshots map[string][]byte
 	workItems map[string]repository.WorkItem
+	// linked are the IDs of the Work Items by the ID of their Linked Issue.
+	linked map[int64]string
 	// collaborations are the Work Items' collaborations by Work Item.
 	collaborations map[string]*workItemCollaboration
 	// started are the links of Started Work Items, in reservation order.
@@ -117,9 +119,25 @@ func (items workItems) Create(_ context.Context, item repository.WorkItem) (repo
 	if err := repository.Validate(nil, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	if item.Issue.ID != 0 {
+		owner, linked := items.store.linked[item.Issue.ID]
+		if stored, found := items.store.workItems[owner]; found {
+			return stored.Clone(), fmt.Errorf("Work Item %s with the Linked Issue %d: %w", owner, item.Issue.ID, repository.ErrExists)
+		}
+		if linked && owner != item.ID {
+			return repository.WorkItem{}, fmt.Errorf("Work Item %s, whose Issue belongs to the Started Work Item %s: %w", item.ID, owner, repository.ErrStale)
+		}
+		items.store.linked[item.Issue.ID] = item.ID
+	}
 	created := item.Clone()
-	created.Revision = 1
+	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
+	for id, stored := range items.store.workItems {
+		if stored.Repository.ID == created.Repository.ID {
+			stored.Repository = created.Repository
+			items.store.workItems[id] = stored
+		}
+	}
 	items.store.record(created)
 	return created.Clone(), nil
 }
@@ -132,6 +150,27 @@ func (items workItems) Get(_ context.Context, id string) (repository.WorkItem, e
 		return repository.WorkItem{}, fmt.Errorf("Work Item %s: %w", id, repository.ErrNotFound)
 	}
 	return stored.Clone(), nil
+}
+
+func (items workItems) Linked(_ context.Context, issue int64) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	id, found := items.store.linked[issue]
+	if !found {
+		return "", fmt.Errorf("the Work Item of the Issue %d: %w", issue, repository.ErrNotFound)
+	}
+	return id, nil
+}
+
+func (items workItems) Numbered(_ context.Context, number int64) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	for id, item := range items.store.workItems {
+		if item.Number == number {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("Work Item %s: %w", repository.WorkItemName(number), repository.ErrNotFound)
 }
 
 func (items workItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
@@ -171,7 +210,7 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 		}
 	}
 	saved := item.Clone()
-	saved.Revision = stored.Revision + 1
+	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	items.store.workItems[saved.ID] = saved
 	items.store.record(saved)
 	return saved.Clone(), nil

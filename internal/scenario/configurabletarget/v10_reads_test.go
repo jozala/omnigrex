@@ -33,7 +33,7 @@ var v10IssueOnly = strings.Replace(v9Chain(v10Stage("issue_fix", "[issue]", "   
 // base of V10, on the memory target with this test's harness.
 var v10IssueOnlyReads = map[string]int{
 	"/repos/acme/widgets":                                      4,
-	"/repos/acme/widgets/branches/omnigrex/issue-1":            1,
+	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 	"/repos/acme/widgets/collaborators/alice/permission":       2,
 	"/repos/acme/widgets/commits/main":                         4,
 	"/repos/acme/widgets/contents/.omnigrex":                   5,

@@ -4,13 +4,12 @@ package configurabletarget_test
 // github_checks activation that can never succeed, besides the undecodable
 // Change Proposal reference TestAPermanentReadErrorHandsTheGateOffAtOnce
 // pins, hand the gate off at once with cause CHECKS_UNREADABLE. A Work
-// Item's Subject and an activation's Stage never change, so the tests
+// Item's Linked Issue and an activation's Stage never change, so the tests
 // distort what the coordinator reads of the Work Item instead, as a stored
 // Work Item that no longer decodes would read.
 
 import (
 	"context"
-	"encoding/json"
 	"sync"
 	"testing"
 
@@ -101,16 +100,16 @@ func wantUnreadable(t *testing.T, distorted distortion) {
 	}
 }
 
-// A Work Item Subject that is not a GitHub Issue names no repository whose
+// A Work Item without a Linked Issue names no GitHub Issue whose repository's
 // checks the coordinator could read.
-func TestAnUndecodableSubjectHandsTheGateOffAtOnce(t *testing.T) {
+func TestAWorkItemWithoutALinkedIssueHandsTheGateOffAtOnce(t *testing.T) {
 	t.Parallel()
-	var original json.RawMessage
+	var original repository.LinkedIssue
 	wantUnreadable(t, distortion{
 		distort: func(item *repository.WorkItem) {
-			original, item.Subject = item.Subject, json.RawMessage(`{"integration":"gitlab","project":7}`)
+			original, item.Issue = item.Issue, repository.LinkedIssue{}
 		},
-		undo: func(item *repository.WorkItem) { item.Subject = original },
+		undo: func(item *repository.WorkItem) { item.Issue = original },
 	})
 }
 

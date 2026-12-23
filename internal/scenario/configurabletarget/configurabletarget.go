@@ -379,10 +379,6 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission.ProfileSHA256 = provenance.ProfileSHA256
-	subject, err := githubprovider.DecodeSubject(turn.Subject)
-	if err != nil {
-		return scenario.Admission{}, err
-	}
 	trigger, err := githubprovider.DecodeTriggerInput(turn.TriggerInput)
 	if err != nil {
 		return scenario.Admission{}, err
@@ -402,7 +398,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 	for _, input := range turn.Inputs {
 		switch input.Source {
 		case definition.InputIssue:
-			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(subject.Issue.Number)))
+			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(turn.Issue.Number)))
 		case definition.InputChangeProposal:
 			takesChangeProposal = true
 			if turn.ChangeProposal != nil {

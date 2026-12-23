@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +108,11 @@ func parsed(t *testing.T, name, content string) definition.Definition {
 func activeItem(id, workflow, stage string) repository.WorkItem {
 	activation := activationIdentity(id, 1, 1)
 	item := repository.WorkItem{
-		ID: id, Subject: json.RawMessage(`{"number":1}`), Workflow: workflow,
+		ID: id, Repository: repository.CodeRepository{ID: 9123, Owner: "acme", Name: "widgets"}, Issue: repository.LinkedIssue{ID: 7001, Number: 1}, Workflow: workflow,
+		Texts: []repository.TextRevision{{
+			Title: "Add a greeting", At: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC),
+			Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"},
+		}},
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: strings.Repeat("a", 64), SourceCommit: strings.Repeat("b", 40), State: repository.AttemptActive,
 			Activations: []repository.Activation{{

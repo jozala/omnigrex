@@ -585,7 +585,7 @@ func TestProposedPublicationTipIsFencedAndDurableBeforePush(t *testing.T) {
 	const proposed = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	reservation, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
 		OperationID: "publish-exact-tip", ToolName: "publish_changes", Request: json.RawMessage(`{"operation_id":"publish-exact-tip"}`),
-		ExternalService: "git", ExternalResourceID: "39:omnigrex/issue-39", ExpectedSHA: oldHead,
+		ExternalService: "git", ExternalResourceID: "39:omnigrex/w-39", ExpectedSHA: oldHead,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -61,7 +61,7 @@ const (
 	developerBot = scenario.DeveloperApp + "[bot]"
 	workItem     = 1
 	pullRequest  = 2
-	branch       = "omnigrex/issue-1"
+	branch       = "omnigrex/w-1"
 
 	developerProfile = "---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: scripted/agent\npermissions:\n  read: allow\n  edit: allow\n  write: allow\n  bash: allow\n---\nAct as the Developer of the scenario repository.\n"
 	reviewerProfile  = "---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: scripted/agent\npermissions:\n  read: allow\n---\nAct as the Reviewer of the scenario repository.\n"

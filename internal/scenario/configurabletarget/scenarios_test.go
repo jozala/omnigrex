@@ -28,8 +28,8 @@ import (
 // rejected binding label, rendered by omnigrexMutations.
 var (
 	publication = []string{
-		"PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 branch=\"omnigrex/issue-1\"",
-		"POST /repos/acme/widgets/pulls base=\"main\" head=\"omnigrex/issue-1\"",
+		"PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 branch=\"omnigrex/w-1\"",
+		"POST /repos/acme/widgets/pulls base=\"main\" head=\"omnigrex/w-1\"",
 	}
 	completion = "POST /repos/acme/widgets/issues/1/labels labels=\"omnigrex:completed\""
 	report     = "POST /repos/acme/widgets/issues/1/comments class=\"omnigrex\""

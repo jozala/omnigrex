@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -100,10 +102,10 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 	}
 	if link.Started() {
 		if link.Settled != "" {
-			return coordinator.started(link)
+			return coordinator.started(link), nil
 		}
 		if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); err == nil {
-			return coordinator.started(coordinator.settleBound(ctx, link))
+			return coordinator.started(coordinator.settleBound(ctx, referenceOf(source), link)), nil
 		} else if !errors.Is(err, repository.ErrNotFound) {
 			return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
@@ -111,7 +113,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 	refuse := func(reason string) createworkitem.Refusal {
 		return createworkitem.Refusal{Reason: reason, Pending: reserved}
 	}
-	dependencies, reason, err := coordinator.dependencies(ctx, source.ID, request)
+	dependencies, reason, err := coordinator.dependencies(ctx, referenceOf(source), request)
 	if err != nil {
 		return createworkitem.Started{}, err
 	}
@@ -185,11 +187,11 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 			start.Reserved = link.Reserved
 		}
 		if !link.Started() {
-			reference, err := coordinator.config.Provider.StartWorkItem(ctx, start)
+			issue, err := coordinator.config.Provider.StartWorkItem(ctx, start)
 			if err != nil {
 				return createworkitem.Started{}, fmt.Errorf("start the Work Item %s: %w", request.Key, err)
 			}
-			if link, err = links.Start(ctx, source.ID, request.Key, reference.ID, reference.Subject); err != nil {
+			if link, err = links.Start(ctx, source.ID, request.Key, uuid.NewString(), issue); err != nil {
 				return createworkitem.Started{}, fmt.Errorf("record the Started Work Item %s: %w", request.Key, err)
 			}
 		}
@@ -200,7 +202,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 	} else {
 		link = linked
 	}
-	if link, err = coordinator.bindStarted(ctx, set, target, link); err != nil {
+	if link, err = coordinator.bindStarted(ctx, set, target, referenceOf(source), link); err != nil {
 		if errors.Is(err, errStartedGone) {
 			// GitHub can answer 404 for a moment right after it created
 			// the Issue, so only the effect worker gives up on it.
@@ -209,7 +211,7 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		}
 		return createworkitem.Started{}, err
 	}
-	return coordinator.started(link)
+	return coordinator.started(link), nil
 }
 
 // dependencies returns the references of the Started Work Items that the
@@ -218,13 +220,13 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 // it (M7-Q40). A key that names the call's own key, a key source never
 // reserved, as one another Source Work Item used, or a key whose Work Item
 // was not created yet is returned as the reason for a refusal.
-func (coordinator *Coordinator) dependencies(ctx context.Context, source string, request createworkitem.Request) ([]integration.WorkItemReference, string, error) {
+func (coordinator *Coordinator) dependencies(ctx context.Context, source integration.WorkItemReference, request createworkitem.Request) ([]integration.WorkItemReference, string, error) {
 	var references []integration.WorkItemReference
 	for _, key := range request.DependsOn {
 		if key == request.Key {
 			return nil, fmt.Sprintf("depends_on names `%s`, the key of this call: a Work Item cannot depend on itself", key), nil
 		}
-		link, err := coordinator.config.Repositories.StartedWorkItems.Get(ctx, source, key)
+		link, err := coordinator.config.Repositories.StartedWorkItems.Get(ctx, source.ID, key)
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, fmt.Sprintf("depends_on names `%s`, which no Work Item that this Work Item started has as its key; "+
 				"depends_on names only keys of Work Items that this Work Item already started", key), nil
@@ -236,7 +238,7 @@ func (coordinator *Coordinator) dependencies(ctx context.Context, source string,
 			return nil, fmt.Sprintf("depends_on names `%s`, whose Work Item was not created yet; "+
 				"call create_work_item for `%s` again until it returns its Work Item, then start this one", key, key), nil
 		}
-		references = append(references, integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject})
+		references = append(references, startedReference(source, link))
 	}
 	return references, "", nil
 }
@@ -298,21 +300,21 @@ func changedContent(link repository.StartedWorkItem) createworkitem.Refusal {
 // worker settles it CLOSED only after a second such answer (settleGone).
 // The state is read again once the Work Item exists, so a closure in
 // between ends it (applyIssueState). It returns the link.
-func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
+func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.Set, target definition.Definition, source integration.WorkItemReference, link repository.StartedWorkItem) (repository.StartedWorkItem, error) {
 	if link.Settled != "" {
 		return link, nil
 	}
 	workItems := coordinator.config.Repositories.WorkItems
 	if _, err := workItems.Get(ctx, link.WorkItem); err == nil {
-		return coordinator.settleBound(ctx, link), nil
+		return coordinator.settleBound(ctx, source, link), nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return link, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 	}
-	reads, err := coordinator.reads(ctx, "", integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject})
+	reads, err := coordinator.reads(ctx, "", startedReference(source, link))
 	if err != nil {
 		return link, err
 	}
-	open, err := reads.Open(ctx)
+	open, texts, err := reads.Texts(ctx)
 	if errors.Is(err, integration.ErrPermanent) {
 		return link, fmt.Errorf("%w: read whether the Started Work Item %s is open: %w", errStartedGone, link.Key, err)
 	}
@@ -328,7 +330,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	if err != nil {
 		return link, err
 	}
-	item := repository.WorkItem{ID: link.WorkItem, Subject: link.Subject, Workflow: target.Name()}
+	item := newWorkItem(startedReference(source, link), texts, target.Name())
 	start.begin(&item, coordinator.config.Now())
 	skipped, err := coordinator.settleTargets(ctx, &item)
 	if err != nil {
@@ -336,7 +338,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	}
 	created, err := workItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
-		return coordinator.settleBound(ctx, link), nil
+		return coordinator.settleBound(ctx, source, link), nil
 	}
 	if errors.Is(err, repository.ErrOutcomeUnknown) {
 		// The Work Item may have been created: the call stays unresolved
@@ -350,7 +352,7 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow, "plan_pins", describePins(link.Pins))
 	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
-	return coordinator.settleBound(ctx, link), nil
+	return coordinator.settleBound(ctx, source, link), nil
 }
 
 // settleBound settles BOUND the link of a Started Work Item whose Work Item
@@ -361,8 +363,8 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 // the effect worker reads the state again before it settles it
 // (completeStarted). A subject that is gone is settled BOUND as it is,
 // with a warning: its Work Item exists, and nothing is left to bind.
-func (coordinator *Coordinator) settleBound(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
-	reference := integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject}
+func (coordinator *Coordinator) settleBound(ctx context.Context, source integration.WorkItemReference, link repository.StartedWorkItem) repository.StartedWorkItem {
+	reference := startedReference(source, link)
 	err := func() error {
 		reads, err := coordinator.reads(ctx, "", reference)
 		if err != nil {
@@ -416,7 +418,7 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 	}
 	state := repository.StartLinked
 	err := coordinator.config.Provider.LinkStartedWorkItem(ctx, integration.StartedLink{
-		Source: source, Key: link.Key, Workflow: link.Workflow, Started: integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject},
+		Source: source, Key: link.Key, Workflow: link.Workflow, Started: startedReference(source, link),
 	})
 	if errors.Is(err, integration.ErrPermanent) {
 		coordinator.config.Logger.WarnContext(ctx, "a Started Work Item cannot be linked from its Source Work Item; the coordinator stops trying",
@@ -433,7 +435,7 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 		return recorded, nil
 	}
 	if err := coordinator.config.Provider.NestStartedWorkItem(ctx, integration.StartedLink{
-		Source: source, Key: link.Key, Workflow: link.Workflow, Started: integration.WorkItemReference{ID: link.WorkItem, Subject: link.Subject},
+		Source: source, Key: link.Key, Workflow: link.Workflow, Started: startedReference(source, link),
 	}); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "a Started Work Item was not shown as a sub-issue of its Source Work Item; the link stays recorded and nothing hands off",
 			"source_work_item", link.Source, "key", link.Key, "workflow", link.Workflow, "work_item", link.WorkItem, "error", err)
@@ -442,12 +444,14 @@ func (coordinator *Coordinator) linkStarted(ctx context.Context, source integrat
 }
 
 // started reports the Started Work Item of link.
-func (coordinator *Coordinator) started(link repository.StartedWorkItem) (createworkitem.Started, error) {
-	name, err := coordinator.config.Provider.NameSubject(link.Subject)
-	if err != nil {
-		return createworkitem.Started{}, err
-	}
-	return createworkitem.Started{Key: link.Key, Workflow: link.Workflow, WorkItem: name}, nil
+func (coordinator *Coordinator) started(link repository.StartedWorkItem) createworkitem.Started {
+	return createworkitem.Started{Key: link.Key, Workflow: link.Workflow, WorkItem: coordinator.config.Provider.NameSubject(link.Issue)}
+}
+
+// startedReference is the reference of the Started Work Item that link
+// records, in the repository of source, its Source Work Item (M7-Q12).
+func startedReference(source integration.WorkItemReference, link repository.StartedWorkItem) integration.WorkItemReference {
+	return integration.WorkItemReference{ID: link.WorkItem, Repository: source.Repository, Issue: link.Issue}
 }
 
 // startedWorkItem returns the Work Item that source started under the key
@@ -475,14 +479,12 @@ func (coordinator *Coordinator) startedWorkItem(ctx context.Context, source stri
 		return createworkitem.Started{}, false, nil
 	}
 	if link.Settled == repository.StartClosed {
-		started, err := coordinator.started(link)
-		return started, err == nil, err
+		return coordinator.started(link), true, nil
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem); errors.Is(err, repository.ErrNotFound) {
 		return createworkitem.Started{}, false, nil
 	} else if err != nil {
 		return createworkitem.Started{}, false, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 	}
-	started, err := coordinator.started(link)
-	return started, err == nil, err
+	return coordinator.started(link), true, nil
 }

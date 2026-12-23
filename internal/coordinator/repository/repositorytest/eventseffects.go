@@ -366,7 +366,7 @@ func runDueEffects(t *testing.T, binding Binding) {
 			{"work-item-no-effects", nil},
 		} {
 			issue++
-			item := activeAttempt(repositories, t, createWithSubject(t, repositories, queue.id, issue))
+			item := activeAttempt(repositories, t, createWithIssue(t, repositories, queue.id, issue))
 			for index, queued := range queue.effects {
 				queued.ID = fmt.Sprintf("%s-effect-%d", queue.id, index+1)
 				item.Effects = append(item.Effects, queued)
@@ -393,7 +393,7 @@ func runDueEffects(t *testing.T, binding Binding) {
 	t.Run("DueEffectsTiesByRecordingOrder", func(t *testing.T) {
 		repositories := binding.Open(t)
 		for index, id := range []string{"work-item-c", "work-item-a", "work-item-b"} {
-			item := activeAttempt(repositories, t, createWithSubject(t, repositories, id, index+1))
+			item := activeAttempt(repositories, t, createWithIssue(t, repositories, id, index+1))
 			due := effect(id+"-effect", "github_label_add", "work:started", repository.EffectPending)
 			due.NotBefore = effectsEpoch.Add(-time.Minute)
 			item.Effects = append(item.Effects, due)
@@ -414,16 +414,16 @@ func runDueEffects(t *testing.T, binding Binding) {
 	})
 }
 
-// createWithSubject creates the Work Item id of the Issue numbered issue,
-// so that Work Items of one test never share a Subject.
-func createWithSubject(t *testing.T, repositories repository.Repositories, id string, issue int) repository.WorkItem {
+// createWithIssue creates the Work Item id of the Issue numbered issue,
+// so that Work Items of one test never share a Linked Issue.
+func createWithIssue(t *testing.T, repositories repository.Repositories, id string, issue int) repository.WorkItem {
 	t.Helper()
 	for _, snapshot := range []repository.DefinitionSnapshot{testDefinition, otherDefinition} {
 		if err := repositories.Snapshots.Put(t.Context(), snapshot); err != nil {
 			t.Fatal(err)
 		}
 	}
-	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{ID: id, Subject: subject(issue), Workflow: "x"})
+	created, err := repositories.WorkItems.Create(t.Context(), workItemOf(id, "x", issue))
 	if err != nil {
 		t.Fatalf("Create(%s) error = %v", id, err)
 	}

@@ -12,7 +12,6 @@ package store_test
 // reads the links it has yet to finish through a partial index.
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -61,9 +60,8 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	wantRejected("settling a reserved key CLOSED", "coordinator_started_work_items_settled_check", update("S1", `settled = 'CLOSED', settled_at = now()`))
 	wantRejected("settling a reserved key without its time", "coordinator_started_work_items_settled_check", update("S1", `settled = 'RETIRED'`))
 	wantRejected("the time of a settlement without one", "coordinator_started_work_items_settled_check", update("S1", `settled_at = now()`))
-	wantRejected("a Started Work Item that is its own source", "coordinator_started_work_items_started_check", update("S2", `work_item_id = source_work_item_id, subject = '{}'`))
-	wantRejected("a Started Work Item without its subject", "coordinator_started_work_items_started_check", update("S2", `work_item_id = 'started-2'`))
-	wantRejected("a subject without its Started Work Item", "coordinator_started_work_items_started_check", update("S2", `subject = '{}'`))
+	wantRejected("a Started Work Item that is its own source", "coordinator_started_work_items_started_check", update("S2", `work_item_id = source_work_item_id`))
+	wantRejected("a Started Work Item without its Linked Issue", "coordinator_started_work_items_linked_issue_fkey", update("S2", `work_item_id = 'started-2'`))
 	wantRejected("a linking comment of a reserved key", "coordinator_started_work_items_linked_check", update("S2", `linked = 'POSTED'`))
 
 	if got, err := links.Settle(t.Context(), get("S1"), repository.StartRetired, reserved.Add(3*time.Hour)); err != nil || got.Settled != repository.StartRetired {
@@ -72,7 +70,7 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 	if got, err := links.Settle(t.Context(), get("S2"), repository.StartRetired, reserved.Add(3*time.Hour)); err != nil || got.Settled != repository.StartRetired {
 		t.Fatalf("Settle(RETIRED) of S2 = (%+v, %v)", got, err)
 	}
-	if got, err := links.Start(t.Context(), source.ID, "S2", "started-2", json.RawMessage(`{"issue":3}`)); err != nil || got.Settled != "" || !got.SettledAt.IsZero() {
+	if got, err := links.Start(t.Context(), source.ID, "S2", "started-2", repository.LinkedIssue{ID: 7003, Number: 3}); err != nil || got.Settled != "" || !got.SettledAt.IsZero() {
 		t.Fatalf("Start() of a retired key = (%+v, %v), want its record to end the retirement", got, err)
 	}
 	var settled *string
@@ -85,7 +83,7 @@ VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, res
 		t.Fatalf("Call() of a retired key = (%+v, %v), want its call to end the retirement", got, err)
 	}
 	wantRejected("moving a call back", changeTrigger, update("S1", `called_at = called_at - interval '1 second'`))
-	if _, err := links.Start(t.Context(), source.ID, "S1", "started-1", json.RawMessage(`{"issue":2}`)); err != nil {
+	if _, err := links.Start(t.Context(), source.ID, "S1", "started-1", repository.LinkedIssue{ID: 7002, Number: 2}); err != nil {
 		t.Fatal(err)
 	}
 	wantRejected("moving the call of a link that records its Started Work Item", changeTrigger, update("S1", `called_at = called_at + interval '1 second'`))

@@ -376,7 +376,7 @@ func TestAQueuedDefaultBranchChecksSurviveAMovedChangeProposalHead(t *testing.T)
 			t.Fatalf("main_checks activations = %+v, want one waiting in the queue behind ci", checks)
 		}
 
-		moved := run.PushBranch(maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
+		moved := run.PushBranch(maintainer, "omnigrex/w-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
 		run.SetCheckRun(moved, "ci", "completed", "success")
 		head := run.GitHub().DefaultBranchHead()
 		run.SetCheckSuite(head, "CI", "completed", "success")
@@ -473,7 +473,7 @@ func queueReviewBehindDefaultBranchChecks(t *testing.T, run *scenario.Run, maint
 // pushToTheChangeProposal pushes a maintainer's commit to the Change
 // Proposal and returns the new head.
 func pushToTheChangeProposal(run *scenario.Run, maintainer fakegithub.User) string {
-	return run.PushBranch(maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
+	return run.PushBranch(maintainer, "omnigrex/w-1", map[string]string{"greeting.txt": "Hello, and a maintainer's welcome!\n"})
 }
 
 // review waits in the queue behind main_checks at the head that the

@@ -91,13 +91,18 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // WorkItem is the coordinator's aggregate of one Work Item and its Workflow:
 // the Workflow it is bound to (Q9), its Attempts with their Definition
 // snapshots (Q8) and activations (Q15), and its Participants (Q22). ID is a
-// provider-neutral identity the coordinator derives; Subject is the
-// integration's reference to the Work Item, a JSON object the repository
-// stores without interpreting (Q21). Revision is assigned by the repository.
+// random identity; Number is the n of its reference W-<n> (WorkItemName),
+// from one sequence of the installation, which the repository assigns when
+// it creates the Work Item (UI-Q2). Repository is the one repository it
+// belongs to (UI-Q3), and Issue its Linked Issue there, which belongs to no
+// other Work Item (UI-Q15, Q27). Texts are the revisions of its title and
+// description, the oldest first (UI-Q5). None of these ever changes, but
+// the repository's name, which the latest creation in it sets. Revision is
+// assigned by the repository.
 //
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
-// interpreting, like Subject; nil before the Work Item has one. Only its
+// interpreting; nil before the Work Item has one. Only its
 // members head_ref, base_ref, and base_repository_id, the refs the
 // Change Proposal was published with (decision D2), are checked: once
 // recorded, they never change and are never dropped while the association
@@ -115,7 +120,10 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // neither is open.
 type WorkItem struct {
 	ID             string
-	Subject        json.RawMessage
+	Number         int64
+	Repository     CodeRepository
+	Issue          LinkedIssue
+	Texts          []TextRevision
 	Workflow       string
 	Revision       int64
 	Closed         bool
@@ -212,7 +220,7 @@ const (
 	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
 	// HandoffChecksUnreadable hands off a github_checks activation whose
 	// checks the coordinator can never read: its Stage is missing from the
-	// Attempt's Definition snapshot, or the Work Item's Subject or Change
+	// Attempt's Definition snapshot, or the Work Item's Change
 	// Proposal reference does not decode (Q10). An evaluated activation of
 	// any kind, github_merge included, whose Stage is missing from the
 	// snapshot hands off with it.
@@ -224,7 +232,7 @@ const (
 	// merge or denied the Developer App permission, the comparison of the
 	// base branch with the approved head, or the branch policy of a base
 	// that head is behind, can never be read, or the merge can never be
-	// tried, because the Work Item's Subject or Change Proposal reference
+	// tried, because the Work Item's Change Proposal reference
 	// does not decode. A Stage missing from the Attempt's Definition
 	// snapshot hands off with CHECKS_UNREADABLE, as for github_checks.
 	HandoffMergeRefused HandoffCause = "MERGE_REFUSED"
@@ -733,12 +741,22 @@ func (projection Projection) Due(now time.Time) bool {
 
 // WorkItems stores Work Item aggregates under optimistic revisions.
 type WorkItems interface {
-	// Create stores a new Work Item at revision 1 and returns it. A Work
-	// Item with the same ID is ErrExists, returned unchanged, so a second
-	// binding never replaces the first (Q9).
+	// Create stores a new Work Item at revision 1 under the next number of
+	// the installation, linked to its Issue, and returns it. A Work Item
+	// with the same ID, or one with the same Linked Issue, is ErrExists,
+	// returned unchanged, so a second binding never replaces the first (Q9)
+	// and an Issue belongs to one Work Item (UI-Q27). An Issue that belongs
+	// to a Started Work Item which is not stored yet
+	// (StartedWorkItems.Start) is ErrStale: Linked returns its ID.
 	Create(ctx context.Context, item WorkItem) (WorkItem, error)
 	// Get returns the Work Item, or ErrNotFound.
 	Get(ctx context.Context, id string) (WorkItem, error)
+	// Linked returns the ID of the Work Item that the Issue of the identity
+	// issue (LinkedIssue.ID) belongs to, or ErrNotFound. It may be a
+	// Started Work Item that is not stored yet (StartedWorkItems.Start).
+	Linked(ctx context.Context, issue int64) (string, error)
+	// Numbered returns the ID of the Work Item of number, or ErrNotFound.
+	Numbered(ctx context.Context, number int64) (string, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
 	// that breaks an invariant of the aggregate is ErrInvalid.
@@ -1051,7 +1069,7 @@ func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 
 // Clone returns a deep copy of item.
 func (item WorkItem) Clone() WorkItem {
-	item.Subject = bytes.Clone(item.Subject)
+	item.Texts = slices.Clone(item.Texts)
 	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
 	item.Events = slices.Clone(item.Events)
 	for index := range item.Events {
@@ -1098,11 +1116,8 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if next.ID == "" || next.Workflow == "" {
 		return invalid("a Work Item needs an ID and a Workflow")
 	}
-	if !jsonObject(next.Subject) {
-		return invalid("the Work Item Subject is not a JSON object")
-	}
-	if stored != nil && !sameJSON(next.Subject, stored.Subject) {
-		return invalid("the Subject of a Work Item never changes")
+	if err := validateIdentity(stored, next); err != nil {
+		return err
 	}
 	// A binding ends with its Workflow when the Issue closes (Q9, Q12): only
 	// a dormant Work Item is bound again, to any Workflow, in the write that
@@ -1141,6 +1156,36 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 		return err
 	}
 	return validateProjection(stored, next)
+}
+
+// validateIdentity checks what a Work Item is, which never changes once it
+// is stored: its number, repository, Linked Issue, and texts.
+func validateIdentity(stored *WorkItem, next WorkItem) error {
+	if next.Repository.ID <= 0 || next.Repository.Owner == "" || next.Repository.Name == "" {
+		return invalid("a Work Item belongs to one repository, with its ID, owner, and name")
+	}
+	if next.Issue != (LinkedIssue{}) && !next.Issue.valid() {
+		return invalid("the Linked Issue of a Work Item has an ID and a number")
+	}
+	if len(next.Texts) == 0 {
+		return invalid("a Work Item has a first revision of its title and description")
+	}
+	for _, text := range next.Texts {
+		if text.Title == "" || !slices.Contains(personKinds, text.Author.Kind) || text.Author.Name == "" || text.At.IsZero() {
+			return invalid("a revision of a title and description has a title, an author with a known kind and a name, and a time")
+		}
+	}
+	if stored == nil {
+		if next.Number != 0 {
+			return invalid("the repository numbers a new Work Item")
+		}
+		return nil
+	}
+	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || next.Issue != stored.Issue ||
+		!slices.EqualFunc(next.Texts, stored.Texts, sameText) {
+		return invalid("the number, repository, Linked Issue, and texts of a Work Item never change")
+	}
+	return nil
 }
 
 func validateParticipants(stored *WorkItem, next WorkItem) error {

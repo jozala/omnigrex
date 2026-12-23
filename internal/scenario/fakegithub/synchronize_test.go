@@ -16,18 +16,18 @@ func TestPushToAnOpenPullRequestHeadSynchronizesIt(t *testing.T) {
 	alice := fixture.fake.AddUser("alice", fakegithub.Write)
 	issue, err := fixture.fake.CreateIssue(alice, "Add widgets", "Please add widgets.")
 	fixture.must(err)
-	first, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n"})
+	first, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n"})
 	fixture.must(err)
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: "70000000-0000-4000-8000-000000000001"})
 	fixture.must(err)
 	opened, err := fixture.client.OpenPullRequest(context.Background(), fixture.token, owner, repository, githubapi.OpenPullRequestRequest{
-		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/issue-1", Base: "main", IssueNumber: issue, Marker: marker,
+		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/w-1", Base: "main", IssueNumber: issue, Marker: marker,
 	})
 	fixture.must(err)
 
-	second, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n\nconst Count = 2\n"})
+	second, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n\nconst Count = 2\n"})
 	fixture.must(err)
-	if _, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n\nconst Count = 2\n"}); err == nil {
+	if _, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n\nconst Count = 2\n"}); err == nil {
 		t.Fatal("PushBranch() accepted a commit that changes nothing")
 	}
 

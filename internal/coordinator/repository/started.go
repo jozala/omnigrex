@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -64,11 +63,11 @@ const (
 // of the same source that it depends on, distinct and never its own, nil
 // for none: recorded with the link and never acted on in M7 (M7-Q40).
 // Reserved is when the key was reserved, on the
-// coordinator's clock, before the Work Item's subject was created, and
-// Called when the latest call that may create the subject began, Reserved
-// until a call again. WorkItem and Subject are the Started Work Item and
-// the integration's reference to it once its subject exists, empty until
-// then. Settled and SettledAt are why and when the link stopped needing a
+// coordinator's clock, before the Work Item's Issue was created, and
+// Called when the latest call that may create the Issue began, Reserved
+// until a call again. WorkItem and Issue are the Started Work Item and its
+// Linked Issue, in its source's repository (M7-Q12), once the Issue exists,
+// empty until then. Settled and SettledAt are why and when the link stopped needing a
 // binding, and Linked the state of its linking comment, empty until then.
 // Pins are the Pinned plans of the Started Work Item, nearest source first,
 // nil for none (M7-Q34, Q42): those of the latest call that may create its
@@ -86,7 +85,7 @@ type StartedWorkItem struct {
 	DependsOn                             []string
 	Reserved, Called                      time.Time
 	WorkItem                              string
-	Subject                               json.RawMessage
+	Issue                                 LinkedIssue
 	Settled                               StartSettlement
 	SettledAt                             time.Time
 	Linked                                StartLink
@@ -139,12 +138,16 @@ type StartedWorkItems interface {
 	// source holds fewer than limit links into the link's Workflow;
 	// otherwise it is ErrStartLimit. An invalid link is ErrInvalid.
 	Reserve(ctx context.Context, link StartedWorkItem, limit int) (stored StartedWorkItem, reserved bool, err error)
-	// Start records the Started Work Item and its subject on the source's
-	// link of key, which ends its retirement, and returns the link.
-	// Recording the same ones again changes nothing; a link that records
-	// another Work Item, a Work Item that another link records, or an
-	// unknown link is ErrInvalid or ErrNotFound.
-	Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (StartedWorkItem, error)
+	// Start records issue as the Issue of the Started Work Item on the
+	// source's link of key, which ends its retirement, and returns the
+	// link. The Started Work Item is the one that issue is linked to
+	// already, such as one that a human bound meanwhile, or else workItem,
+	// a new ID, to which this links issue in the same write
+	// (WorkItems.Linked), before the Work Item itself exists. Recording the
+	// same Issue again changes nothing; a link that records another Issue,
+	// a Work Item that another link records, or an unknown link is
+	// ErrInvalid or ErrNotFound.
+	Start(ctx context.Context, source, key, workItem string, issue LinkedIssue) (StartedWorkItem, error)
 	// Call records at, unless it is earlier, as the latest call of the
 	// source's link of key that may create its subject, with pins as the
 	// link's Pins, and ends the link's retirement, in one write, before the
@@ -203,8 +206,8 @@ func ValidateStartedWorkItem(link StartedWorkItem) error {
 		return invalid(fmt.Sprintf("a Started Work Item link depends on at most %d distinct keys of at most 64 bytes, never its own", MaxDependsOn))
 	case link.Reserved.IsZero() || link.Called.Before(link.Reserved):
 		return invalid("a Started Work Item link needs the time its key was reserved, and its latest call began no earlier")
-	case (link.WorkItem == "") != (len(link.Subject) == 0) || len(link.Subject) != 0 && !jsonObject(link.Subject) || link.WorkItem == link.Source:
-		return invalid("a Started Work Item link records its Started Work Item with its subject, a JSON object, and never its source")
+	case (link.WorkItem == "") != (link.Issue == LinkedIssue{}) || link.Started() && !link.Issue.valid() || link.WorkItem == link.Source:
+		return invalid("a Started Work Item link records its Started Work Item with its Linked Issue, and never its source")
 	case (link.Settled == "") != link.SettledAt.IsZero() || link.Settled != "" && !link.Fits(link.Settled):
 		return invalid("a Started Work Item link records when it was settled, BOUND or CLOSED with its Started Work Item, RETIRED without it")
 	case link.Linked != "" && (link.Linked != StartLinked && link.Linked != StartUnlinkable || !link.Started()):

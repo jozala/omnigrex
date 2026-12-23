@@ -62,7 +62,7 @@ func evidenceBackend(t *testing.T) (*mcpgithub.Provider, mcp.ToolScope, *atomic.
 					head = evidenceBase
 				}
 			}
-			fmt.Fprintf(w, `{"id":%d,"node_id":"PR_23","number":23,"title":"Changes","state":"open","html_url":"https://github.test/acme/widgets/pull/23","head":{"sha":%q,"ref":"omnigrex/issue-12"},"base":{"sha":%q,"ref":"main","repo":{"id":%d,"full_name":"acme/widgets"}},"mergeable":%s,"merge_commit_sha":%q}`, prID, head, evidenceBase, repo, mergeable, merge)
+			fmt.Fprintf(w, `{"id":%d,"node_id":"PR_23","number":23,"title":"Changes","state":"open","html_url":"https://github.test/acme/widgets/pull/23","head":{"sha":%q,"ref":"omnigrex/w-7"},"base":{"sha":%q,"ref":"main","repo":{"id":%d,"full_name":"acme/widgets"}},"mergeable":%s,"merge_commit_sha":%q}`, prID, head, evidenceBase, repo, mergeable, merge)
 		case r.URL.Path == root+"/branches/main":
 			base := evidenceBase
 			if mode.Load() == 2 {
@@ -183,7 +183,7 @@ func TestExistingCIToolsExposePolicyStatusesAndVerifiedTestMerge(t *testing.T) {
 		t.Fatal("review authority changed")
 	}
 	raw = ciExecute(t, backend, scope, mcp.ToolGetPullRequest, `{}`)
-	if strings.Contains(string(raw), `"head":{"label":"","ref":"omnigrex/issue-12","sha":"`+evidenceMerge) {
+	if strings.Contains(string(raw), `"head":{"label":"","ref":"omnigrex/w-7","sha":"`+evidenceMerge) {
 		t.Fatal("merge target leaked into PR metadata")
 	}
 }

@@ -1,7 +1,6 @@
 package repositorytest
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -31,7 +30,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			Source: source, Key: key, Workflow: workflow, Title: "Slice " + key, Content: strings.Repeat("a", 64), Reserved: reserved, Called: reserved,
 		}
 	}
-	subject := json.RawMessage(`{"issue":2}`)
+	issue := issueOf(2)
 	t.Run("ReserveRecordsAKeyOncePerSource", func(t *testing.T) {
 		repositories := open(t)
 		create(t, repositories, "source-1")
@@ -83,20 +82,20 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			}
 		}
 		want := linkOf("source-1", "S1", "slice")
-		want.WorkItem, want.Subject = "started-1", subject
+		want.WorkItem, want.Issue = "started-1", issue
 		for range 2 {
-			got, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject)
-			if err != nil || got.WorkItem != want.WorkItem || !sameJSONValue(got.Subject, subject) {
+			got, err := links.Start(t.Context(), "source-1", "S1", "started-1", issue)
+			if err != nil || got.WorkItem != want.WorkItem || got.Issue != issue {
 				t.Fatalf("Start() = (%+v, %v), want %+v", got, err, want)
 			}
 		}
-		if _, err := links.Start(t.Context(), "source-1", "S1", "started-2", subject); !errors.Is(err, repository.ErrInvalid) {
-			t.Errorf("Start() of another Work Item error = %v, want ErrInvalid: a link never changes", err)
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-2", issueOf(9)); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Start() of another Issue error = %v, want ErrInvalid: a link never changes", err)
 		}
-		if _, err := links.Start(t.Context(), "source-1", "S2", "started-1", subject); !errors.Is(err, repository.ErrInvalid) {
+		if _, err := links.Start(t.Context(), "source-1", "S2", "started-1", issue); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Start() of a Work Item another link records error = %v, want ErrInvalid: a Work Item has at most one source", err)
 		}
-		if _, err := links.Start(t.Context(), "source-1", "S9", "started-9", subject); !errors.Is(err, repository.ErrNotFound) {
+		if _, err := links.Start(t.Context(), "source-1", "S9", "started-9", issue); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Start() of an unknown key error = %v, want ErrNotFound", err)
 		}
 		got, err := links.Source(t.Context(), "started-1")
@@ -105,6 +104,35 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		if _, err := links.Source(t.Context(), "started-2"); !errors.Is(err, repository.ErrNotFound) {
 			t.Errorf("Source() of a Work Item without a source error = %v, want ErrNotFound", err)
+		}
+	})
+	// The Issue of a Started Work Item is linked before its Work Item is
+	// stored, so a human's binding of it uses the same Work Item; an Issue
+	// that a human bound first keeps its Work Item.
+	t.Run("AStartedWorkItemHoldsItsIssue", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		links := repositories.StartedWorkItems
+		for _, key := range []string{"S1", "S2"} {
+			if _, _, err := links.Reserve(t.Context(), linkOf("source-1", key, "slice"), 5); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", issueOf(1)); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := repositories.WorkItems.Linked(t.Context(), issueOf(1).ID); err != nil || id != "started-1" {
+			t.Errorf("Linked() of the started Issue = (%q, %v), want started-1", id, err)
+		}
+		if _, err := repositories.WorkItems.Create(t.Context(), workItemOf("work-item-1", "x", 1)); !errors.Is(err, repository.ErrStale) {
+			t.Errorf("Create() of another Work Item of the started Issue error = %v, want ErrStale", err)
+		}
+		if _, err := repositories.WorkItems.Create(t.Context(), workItemOf("started-1", "x", 1)); err != nil {
+			t.Errorf("Create() of the Started Work Item error = %v", err)
+		}
+		createWithIssue(t, repositories, "work-item-2", 2)
+		if got, err := links.Start(t.Context(), "source-1", "S2", "started-2", issueOf(2)); err != nil || got.WorkItem != "work-item-2" {
+			t.Errorf("Start() of a bound Issue = (%+v, %v), want its Work Item work-item-2", got, err)
 		}
 	})
 	t.Run("UnfinishedListsTheLinksToFinish", func(t *testing.T) {
@@ -126,7 +154,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			}
 		}
 		for index, key := range []string{"bound", "unbound", "unlinked"} {
-			if _, err := links.Start(t.Context(), "source-1", key, "started-"+key, json.RawMessage(fmt.Sprintf(`{"issue":%d}`, index+2))); err != nil {
+			if _, err := links.Start(t.Context(), "source-1", key, "started-"+key, issueOf(index+2)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -165,7 +193,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if want := []string{"old", "unbound", "unlinked"}; err != nil || !reflect.DeepEqual(keys(got), want) {
 			t.Errorf("Unfinished() = (%q, %v), want %q: an unsettled reserved key last called before the cutoff, an unsettled link that records its Started Work Item, and a settled one without its linking comment, oldest first", keys(got), err, want)
 		}
-		if len(got) == 3 && (got[1].WorkItem != "started-unbound" || !sameJSONValue(got[1].Subject, json.RawMessage(`{"issue":3}`))) {
+		if len(got) == 3 && (got[1].WorkItem != "started-unbound" || got[1].Issue != issueOf(3)) {
 			t.Errorf("Unfinished() link = %+v, want it to record its Started Work Item", got[1])
 		}
 		if got, err := links.Unfinished(t.Context(), reserved.Add(time.Hour), 1); err != nil || !reflect.DeepEqual(keys(got), []string{"old"}) {
@@ -183,7 +211,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 			if _, _, err := links.Reserve(t.Context(), linkOf("source-1", key, "slice"), 5); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := links.Start(t.Context(), "source-1", key, "started-"+key, json.RawMessage(fmt.Sprintf(`{"issue":%d}`, index+2))); err != nil {
+			if _, err := links.Start(t.Context(), "source-1", key, "started-"+key, issueOf(index+2)); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := links.Link(t.Context(), "source-1", key, repository.StartLinked); err != nil {
@@ -236,7 +264,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 				t.Fatal(err)
 			}
 		}
-		s1, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject)
+		s1, err := links.Start(t.Context(), "source-1", "S1", "started-1", issue)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +313,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(3*time.Hour), nil); err != nil || !got.Called.Equal(calledAgain) {
 			t.Errorf("Call() at an earlier time = (%+v, %v), want its latest call kept", got, err)
 		}
-		if got, err := links.Start(t.Context(), "source-1", "S2", "started-2", json.RawMessage(`{"issue":3}`)); err != nil || got.Settled != "" {
+		if got, err := links.Start(t.Context(), "source-1", "S2", "started-2", issueOf(3)); err != nil || got.Settled != "" {
 			t.Fatalf("Start() of the called key = (%+v, %v), want it recorded and not settled", got, err)
 		}
 		if got, err := links.Call(t.Context(), "source-1", "S2", reserved.Add(5*time.Hour), nil); err != nil || !got.Called.Equal(calledAgain) {
@@ -302,7 +330,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if got, err := links.Settle(t.Context(), s3, repository.StartRetired, settledAt); err != nil || got.Settled != repository.StartRetired {
 			t.Fatalf("Settle(RETIRED) of S3 = (%+v, %v), want it RETIRED", got, err)
 		}
-		if got, err := links.Start(t.Context(), "source-1", "S3", "started-3", json.RawMessage(`{"issue":4}`)); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || got.WorkItem != "started-3" {
+		if got, err := links.Start(t.Context(), "source-1", "S3", "started-3", issueOf(4)); err != nil || got.Settled != "" || !got.SettledAt.IsZero() || got.WorkItem != "started-3" {
 			t.Errorf("Start() of a retired key = (%+v, %v), want it recorded and no longer settled", got, err)
 		}
 		if got, err := links.Get(t.Context(), "source-1", "S3"); err != nil || got.Settled != "" || got.WorkItem != "started-3" {
@@ -332,7 +360,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if got, wrote, err := links.Link(t.Context(), "source-1", "S2", repository.StartLinked); err != nil || got.Linked != "" || wrote {
 			t.Errorf("Link() of a reserved key = (%+v, %v), want it unchanged", got, err)
 		}
-		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", issue); err != nil {
 			t.Fatal(err)
 		}
 		if got, wrote, err := links.Link(t.Context(), "source-1", "S1", repository.StartUnlinkable); err != nil || got.Linked != repository.StartUnlinkable || !wrote {
@@ -379,7 +407,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if _, err := links.Call(t.Context(), "source-1", "S1", calledAgain.Add(time.Minute), repinned); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", issue); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := links.Call(t.Context(), "source-1", "S1", calledAgain.Add(time.Hour), pinned.Pins); err != nil || !reflect.DeepEqual(got.Pins, repinned) {
@@ -465,7 +493,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if got, err := links.Get(t.Context(), "source-1", "S1"); err != nil || got.DependsOn != nil {
 			t.Errorf("Get() of a link without dependencies = (%+v, %v), want depends_on nil", got, err)
 		}
-		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", subject); err != nil {
+		if _, err := links.Start(t.Context(), "source-1", "S1", "started-1", issue); err != nil {
 			t.Fatal(err)
 		}
 		listed, err := links.List(t.Context(), "source-1")
@@ -479,7 +507,7 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		if want := []string{"S3", "S2", "S1"}; !reflect.DeepEqual(keys, want) {
 			t.Fatalf("List() keys = %q, want %q", keys, want)
 		}
-		if !reflect.DeepEqual(listed[0], dependent) || listed[2].WorkItem != "started-1" || !sameJSONValue(listed[2].Subject, subject) {
+		if !reflect.DeepEqual(listed[0], dependent) || listed[2].WorkItem != "started-1" || listed[2].Issue != issue {
 			t.Errorf("List() = %+v, want the stored links", listed)
 		}
 	})

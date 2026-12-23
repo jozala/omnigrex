@@ -128,10 +128,10 @@ func TestRunDrivesDefinitionCommitsPushesReviewsAndCheckRuns(t *testing.T) {
 	if got := run.GitHub().DefaultBranchHead(); got != definition {
 		t.Fatalf("default-branch head = %s, want the Definition commit %s", got, definition)
 	}
-	head := run.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n"})
+	head := run.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n"})
 	client, token := developerClient(t, run)
 	opened, err := client.OpenPullRequest(context.Background(), token, scenario.Owner, scenario.Repository, githubapi.OpenPullRequestRequest{
-		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/issue-1", Base: "main", IssueNumber: issue,
+		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/w-1", Base: "main", IssueNumber: issue,
 	})
 	if err != nil {
 		t.Fatalf("OpenPullRequest() error = %v", err)

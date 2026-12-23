@@ -1,20 +1,22 @@
 package coordinator_test
 
 // Phase-two slice F2e-3b (orchestrator decision 2 of the F2e split): a
-// Turn's intent carries only opaque provider references, the Work Item's
-// subject and the Change Proposal's reference, never a provider's
-// repository, Issue, or Pull Request fields. The provider renders the Issue
-// and repository text of the prompt as input content, and tests read the
-// references through the provider's decode helpers
-// (githubprovider.DecodeSubject, githubprovider.DecodePullRequest).
+// Turn's intent names the Change Proposal only by its provider's opaque
+// reference, never by a provider's Pull Request fields, and the Work Item by
+// the core's own number, repository, and Linked Issue (M8 slice S1). The
+// provider renders the Issue and repository text of the prompt as input
+// content, and tests read the reference through the provider's decode helper
+// (githubprovider.DecodePullRequest).
 //
 // Expected API, written before it exists:
 //
 //	type Turn struct {
 //		...
-//		// Subject is the Work Item's subject as its provider references it
-//		// (repository.WorkItem.Subject), byte for byte.
-//		Subject json.RawMessage `json:"subject"`
+//		// Number, Repository, and Issue name the Work Item, its
+//		// repository, and its Linked Issue.
+//		Number     int64                     `json:"number"`
+//		Repository repository.CodeRepository `json:"repository"`
+//		Issue      repository.LinkedIssue    `json:"issue"`
 //		...
 //	}
 //
@@ -40,18 +42,22 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
-func TestTheTurnIntentCarriesOnlyOpaqueProviderReferences(t *testing.T) {
+func TestTheTurnIntentNamesItsWorkItemAndAnOpaqueChangeProposal(t *testing.T) {
 	turn := reflect.TypeFor[coordinator.Turn]()
-	for _, removed := range []string{"Repository", "Issue"} {
-		if _, found := turn.FieldByName(removed); found {
-			t.Errorf("coordinator.Turn has the field %s; the intent names the Work Item only by its provider's opaque subject", removed)
+	for name, want := range map[string]struct {
+		typ reflect.Type
+		tag string
+	}{
+		"Number":     {reflect.TypeFor[int64](), "number"},
+		"Repository": {reflect.TypeFor[repository.CodeRepository](), "repository"},
+		"Issue":      {reflect.TypeFor[repository.LinkedIssue](), "issue"},
+	} {
+		if field, found := turn.FieldByName(name); !found || field.Type != want.typ || field.Tag.Get("json") != want.tag {
+			t.Errorf("coordinator.Turn.%s = %v, want %s under %q", name, field, want.typ, want.tag)
 		}
-	}
-	subject, found := turn.FieldByName("Subject")
-	if !found || subject.Type != reflect.TypeFor[json.RawMessage]() || subject.Tag.Get("json") != "subject" {
-		t.Errorf("coordinator.Turn.Subject = %v, want the opaque subject json.RawMessage under \"subject\"", subject)
 	}
 	proposal := reflect.TypeFor[coordinator.TurnChangeProposal]()
 	want := map[string]struct {

@@ -478,7 +478,7 @@ var errNotFound = errors.New("not found")
 
 // refConflict is the existing branch that git cannot hold beside a new
 // branch name, since one names a directory of the other, as
-// omnigrex/issue-1 and omnigrex/issue-1/notes do, or "" for none. Callers
+// omnigrex/w-1 and omnigrex/w-1/notes do, or "" for none. Callers
 // hold the mutex.
 func (server *Server) refConflict(name string) string {
 	for existing := range server.branches {

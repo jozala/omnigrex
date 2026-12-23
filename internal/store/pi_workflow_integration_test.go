@@ -973,7 +973,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 	if err := os.WriteFile(f.git, []byte("#!/bin/sh\nexec /usr/bin/git -c 'url.file://"+bare+".insteadOf=https://github.com/owner/repo.git' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	f.github = &workflowQualificationGitHub{GitHub: &mcptest.GitHub{}, workflowQualificationProfiles: workflowQualificationProfiles{head: f.head}, bare: bare, base: f.head, branch: fmt.Sprintf("omnigrex/issue-%d", issueNumber), issueID: issueID, issueNumber: issueNumber, loseReviewResponse: mode == "lost-terminal-mutation-response"}
+	f.github = &workflowQualificationGitHub{GitHub: &mcptest.GitHub{}, workflowQualificationProfiles: workflowQualificationProfiles{head: f.head}, bare: bare, base: f.head, branch: "omnigrex/w-1", issueID: issueID, issueNumber: issueNumber, loseReviewResponse: mode == "lost-terminal-mutation-response"}
 	f.attach(t)
 	server := &http.Server{Handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if fault.mode == "concurrent-turns" && request.URL.Path == "/qualification" {
@@ -1357,7 +1357,10 @@ func (g *workflowQualificationGitHub) GetIssue(_ context.Context, credential, _,
 	if credential != "developer-token" {
 		return githubapi.Issue{}, errors.New("wrong read authority")
 	}
-	return githubapi.Issue{ID: g.issueID + int64(number) - g.issueNumber, Number: number, Title: "Scoped controlled Work Item", State: "open"}, nil
+	return githubapi.Issue{
+		ID: g.issueID + int64(number) - g.issueNumber, Number: number, Title: "Scoped controlled Work Item", State: "open",
+		User: githubapi.User{ID: piGateMaintainerID, Login: piGateMaintainer, Type: "User"}, CreatedAt: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
+	}, nil
 }
 
 func (g *workflowQualificationGitHub) ListPullRequests(context.Context, string, string, string, githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error) {
@@ -1377,7 +1380,7 @@ func (g *workflowQualificationGitHub) OpenPullRequest(_ context.Context, credent
 	defer g.mutex.Unlock()
 	g.openCalls++
 	g.title = request.Title
-	g.body = githubapi.JoinBodyParts(request.Body, fmt.Sprintf("Closes #%d", request.IssueNumber), request.Marker)
+	g.body = request.PublishedBody()
 	return g.pull(), nil
 }
 

@@ -165,7 +165,7 @@ func issueTitle(prefix, source string) string {
 // them (renderComment): a Stage output whole or not at all, with a
 // definition.OutputTooLargeError when it would not fit beside the marker.
 func renderIssueBody(request integration.ActionRequest, marker string, live mentionable) (string, error) {
-	subject, err := DecodeSubject(request.WorkItem.Subject)
+	subject, err := linkedTo(request.WorkItem)
 	if err != nil {
 		return "", err
 	}
