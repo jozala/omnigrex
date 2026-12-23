@@ -1378,8 +1378,22 @@ func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.
 // The clarification group's ports record and read the Work Item's
 // collaboration, every record fenced by the execution's authority.
 
+// RequestClarification refuses a round that shows a credential of the Turn,
+// since the round is mirrored later, when nobody knows them any more.
 func (ports turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, questions, preflight)
+	secrets := ports.turnSecrets()
+	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, questions, func(round collaboration.Round) error {
+		texts := []string{round.Introduction}
+		for _, question := range round.Questions {
+			texts = append(texts, question.Body)
+		}
+		for _, text := range texts {
+			if slices.ContainsFunc(secrets, func(secret string) bool { return secret != "" && strings.Contains(text, secret) }) {
+				return fmt.Errorf("%w: a clarification round shows a credential of its Turn", collaboration.ErrInvalid)
+			}
+		}
+		return preflight(round)
+	})
 }
 
 func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {

@@ -1,0 +1,429 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+)
+
+const (
+	blockOpens  = "<!-- omnigrex:v1 workflow=work-item-1 operation=added -->"
+	blockCloses = "<!-- omnigrex:v1 workflow=work-item-1 operation=added:end -->"
+	mirrorUI    = "https://ui.example"
+)
+
+// linkedGitHub holds the Linked Issue #3 and records every write.
+type linkedGitHub struct {
+	*issuesGitHub
+	updates []githubapi.IssueUpdate
+	created []githubapi.CreateIssueRequest
+	posted  []githubapi.CommentRequest
+	err     error
+}
+
+func (fake *linkedGitHub) UpdateIssue(_ context.Context, _, _, _ string, number int, update githubapi.IssueUpdate) (githubapi.Issue, error) {
+	fake.updates = append(fake.updates, update)
+	if fake.err != nil {
+		return githubapi.Issue{}, fake.err
+	}
+	issue := fake.issues[number]
+	if update.Title != nil {
+		issue.Title = *update.Title
+	}
+	if update.Body != nil {
+		issue.Body = *update.Body
+	}
+	if update.State != nil {
+		issue.State = *update.State
+	}
+	issue.UpdatedAt = issue.UpdatedAt.Add(time.Minute)
+	fake.issues[number] = issue
+	return issue, nil
+}
+
+func (fake *linkedGitHub) CreateIssue(_ context.Context, _, _, _ string, request githubapi.CreateIssueRequest) (githubapi.Issue, error) {
+	fake.created = append(fake.created, request)
+	issue := githubapi.Issue{ID: 40, Number: 4, State: "open", Title: request.Title, Body: githubapi.JoinBodyParts(request.Body, request.Marker), User: developer, UpdatedAt: commentTime, CreatedAt: commentTime}
+	fake.newest = append([]githubapi.Issue{issue}, fake.newest...)
+	return issue, nil
+}
+
+func (fake *linkedGitHub) CreateIssueComment(_ context.Context, _, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
+	if fake.err != nil {
+		return githubapi.IssueComment{}, fake.err
+	}
+	fake.posted = append(fake.posted, request)
+	comment := githubapi.IssueComment{Body: githubapi.JoinBodyParts(request.Body, request.Marker), User: developer}
+	fake.comments[number] = append(fake.comments[number], comment)
+	return comment, nil
+}
+
+// linkedIssue is a provider with the open Linked Issue #3 of body, and with an
+// address of the UI unless address is "".
+func linkedIssue(body, address string) (*Integration, *linkedGitHub) {
+	fake := &linkedGitHub{issuesGitHub: &issuesGitHub{participantsGitHub: &participantsGitHub{
+		issues:   map[int]githubapi.Issue{3: {ID: 30, Number: 3, State: "open", Title: "Greet", Body: body, User: human("alice"), UpdatedAt: commentTime}},
+		comments: map[int][]githubapi.IssueComment{},
+	}}}
+	provider := participantsProvider(fake.participantsGitHub).withGitHub(fake)
+	provider.config.UIAddress = address
+	provider.config.Apps = func(context.Context) ([]string, error) { return []string{"developer[bot]", "reviewer[bot]"}, nil }
+	return provider, fake
+}
+
+func linkedWorkItem() integration.WorkItemReference {
+	return integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: Repository{ID: 1, Owner: "acme", Name: "app"}, Issue: Issue{ID: 30, Number: 3}}
+}
+
+func textsOf(pairs ...string) []repository.TextRevision {
+	var revisions []repository.TextRevision
+	for index := 0; index < len(pairs); index += 2 {
+		revisions = append(revisions, repository.TextRevision{Title: pairs[index], Description: pairs[index+1]})
+	}
+	return revisions
+}
+
+// post posts entry and returns the text of the comment that GitHub got.
+func post(t *testing.T, address string, entry integration.MirroredEntry) string {
+	t.Helper()
+	provider, fake := linkedIssue("Hello", address)
+	entry.Key, entry.WorkItem = "entry-5", linkedWorkItem()
+	if err := provider.PostEntry(t.Context(), entry); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.posted) != 1 || fake.posted[0].Marker != "<!-- omnigrex:v1 workflow=work-item-1 operation=entry-5 -->" {
+		t.Fatalf("comments = %+v, want one with the entry's marker", fake.posted)
+	}
+	return fake.posted[0].Body
+}
+
+func said(name, text string) integration.MirroredEntry {
+	return integration.MirroredEntry{Kind: repository.EntryMessage, Author: repository.Person{Kind: repository.PersonOmnigrexUser, Name: name, ExternalID: "ann@corp.example"}, Text: text}
+}
+
+// A person's text appears as it was written, and nothing in the text or in the
+// name reads as Omnigrex's marker, forms Markdown around the name, or mentions
+// anybody through the name (UI-Q17, Q43).
+func TestAPersonsEntryIsMirroredAsWritten(t *testing.T) {
+	for name, test := range map[string]struct {
+		address, person, text, want string
+	}{
+		"plain":               {"", "Ann", "Hello **all**, @alice.\n\n- one", "**Ann** in Omnigrex:\n\nHello **all**, @alice.\n\n- one"},
+		"with an address":     {mirrorUI + "/", "Ann", "Hello.", "**Ann** in Omnigrex:\n\nHello.\n\n[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)"},
+		"a marker in a text":  {"", "Ann", "Look: " + operationMarker + " there", "**Ann** in Omnigrex:\n\nLook:  there"},
+		"an unclosed fence":   {mirrorUI, "Ann", "```\ncode", "**Ann** in Omnigrex:\n\n```\ncode\n```\n\n[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)"},
+		"a name of two lines": {"", "Ann\n\nNowak\x07", "Hello.", "**Ann Nowak** in Omnigrex:\n\nHello."},
+	} {
+		if got := post(t, test.address, said(test.person, test.text)); got != test.want {
+			t.Errorf("%s: comment = %q, want %q", name, got, test.want)
+		}
+	}
+	for _, person := range []string{"@alice", "**@alice**", "x** @acme/team", "<!-- omnigrex:v1 workflow=work-item-1 operation=x -->", "[a](https://b)"} {
+		body := post(t, "", said(person, "Hello."))
+		name, _, _ := strings.Cut(body, " in Omnigrex:")
+		inner := strings.TrimSuffix(strings.TrimPrefix(name, "**"), "**")
+		if strings.Contains(strings.ReplaceAll(inner, `\*`, ""), "*") || strings.Contains(body, "<!--") || strings.Contains(body, "@alice") || strings.Contains(body, "@acme") || strings.Contains(body, "[a](") {
+			t.Errorf("name %q: comment = %q, want the name as plain text", person, body)
+		}
+		if inspection := githubapi.InspectMarkers(body); inspection.Untrusted || len(inspection.Markers) != 0 {
+			t.Errorf("name %q: comment = %q, want no marker", person, body)
+		}
+	}
+}
+
+// A text over GitHub's limit is cut, and the link stays.
+func TestALongEntryKeepsItsLink(t *testing.T) {
+	body := post(t, mirrorUI, said("Ann", strings.Repeat("ż", githubapi.MaxPostedBodyLength)))
+	if !strings.HasPrefix(body, "**Ann** in Omnigrex:\n\nżżż") || !strings.HasSuffix(body, "]("+mirrorUI+"/work-items/W-1)") || !strings.Contains(body, "truncated") {
+		t.Errorf("comment = %.60q ... %q, want the start of the text, a note, and the link", body, body[len(body)-120:])
+	}
+	if !strings.Contains(strings.ToValidUTF8(body, "?"), "ż") || strings.Contains(strings.ToValidUTF8(body, "?"), "?") {
+		t.Error("the cut broke a character")
+	}
+}
+
+// What an agent says, and the questions that it asks, are signed by it, and the
+// questions tell how to answer (UI-Q33).
+func TestAnAgentsEntryIsSigned(t *testing.T) {
+	agent := repository.Person{Kind: repository.PersonAgent, Name: "developer"}
+	message := integration.MirroredEntry{Kind: repository.EntryMessage, Author: agent, RoleDisplayName: "Developer", Text: "Done."}
+	if got, want := post(t, mirrorUI, message), "Done.\n\n_By Omnigrex: `developer` [Developer]_"; got != want {
+		t.Errorf("message = %q, want %q", got, want)
+	}
+	questions := integration.MirroredEntry{Kind: repository.EntryQuestions, Author: agent, RoleDisplayName: "Developer", Round: collaboration.Round{Reference: "R2", Questions: []collaboration.Question{{Body: "Which language?"}}}}
+	got := post(t, mirrorUI, questions)
+	if !strings.HasPrefix(got, "## Questions · R2\n\n1. Which language?") || !strings.Contains(got, "`/omnigrex answer R2`") || !strings.HasSuffix(got, "_By Omnigrex: `developer` [Developer]_") {
+		t.Errorf("questions = %q, want the question, how to answer it, and the signature", got)
+	}
+}
+
+// The notice of a Human Handoff tells the cause with its detail, what the agent
+// reported, and how to resume. An output that does not fit gives way to its
+// summary (UI-Q33).
+func TestTheHandoffNoticeTellsWhatHappened(t *testing.T) {
+	handoff := integration.MirroredEntry{Kind: repository.EntryHandoff, Author: repository.OmnigrexPerson, Handoff: integration.ActionContext{
+		HandoffCause: repository.HandoffBlocked, RedactedHandoffDetail: "Stage development declared blocked: The licence is unclear.",
+		RedactedAgentOutput: "The licence is unclear.", RedactedOutput: "# Report\n\nTwo licences apply.",
+	}}
+	body := post(t, mirrorUI, handoff)
+	for _, want := range []string{handoffText, "The licence is unclear.", "Two licences apply.", "`omnigrex:run`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("notice = %q, want %q", body, want)
+		}
+	}
+	handoff.Handoff.RedactedOutput = strings.Repeat("x", githubapi.MaxPostedBodyLength)
+	if body := post(t, mirrorUI, handoff); !strings.Contains(body, "The licence is unclear.") || strings.Contains(body, "xxx") {
+		t.Errorf("notice = %.300q, want the summary instead of the output", body)
+	}
+}
+
+// A comment whose response was lost is found by its marker, and only a comment
+// of Omnigrex's own counts (UI-Q41).
+func TestAnEntryIsPostedOnce(t *testing.T) {
+	provider, fake := linkedIssue("Hello", "")
+	entry := said("Ann", "Hello.")
+	entry.Key, entry.WorkItem = "entry-5", linkedWorkItem()
+	fake.comments[3] = []githubapi.IssueComment{{Body: "Mine. <!-- omnigrex:v1 workflow=work-item-1 operation=entry-5 -->", User: human("mallory")}}
+	for range 2 {
+		if err := provider.PostEntry(t.Context(), entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(fake.posted) != 1 {
+		t.Errorf("comments = %+v, want one", fake.posted)
+	}
+}
+
+// Only what no retry can cure is permanent.
+func TestWhichFailuresOfMirroringArePermanent(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusUnprocessableEntity: true, http.StatusNotFound: true, http.StatusGone: true, http.StatusForbidden: true,
+		http.StatusBadGateway: false, http.StatusInternalServerError: false,
+	} {
+		provider, fake := linkedIssue("Hello", "")
+		fake.err = &githubapi.APIError{StatusCode: status, Message: "no"}
+		if status == http.StatusForbidden {
+			fake.err = &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: status, Message: "no"}}
+		}
+		entry := said("Ann", "Hello.")
+		entry.Key, entry.WorkItem = "entry-5", linkedWorkItem()
+		_, written := provider.WriteIssue(t.Context(), integration.IssueWrite{WorkItem: linkedWorkItem(), Texts: textsOf("Greet", "Hello", "Greet", "Hello all")})
+		for what, err := range map[string]error{"PostEntry": provider.PostEntry(t.Context(), entry), "WriteIssue": written} {
+			if err == nil || errors.Is(err, integration.ErrPermanent) != want {
+				t.Errorf("%s after status %d = %v, want it permanent: %t", what, status, err, want)
+			}
+		}
+	}
+}
+
+// A write changes what differs in one request and keeps what Omnigrex added to
+// the body and its other markers. A try after one that GitHub applied writes
+// nothing (UI-Q5).
+func TestAWriteKeepsWhatOmnigrexAdded(t *testing.T) {
+	const added = blockOpens + "\n\nStarted from #1.\n\n" + blockCloses
+	provider, fake := linkedIssue("Hello\n\n"+added+"\n\n"+operationMarker, "")
+	closed := true
+	write := integration.IssueWrite{WorkItem: linkedWorkItem(), Texts: textsOf("Greet", "Hello", "Greet all", "Hello all "+operationMarker), Unseen: commentTime, Closed: &closed}
+	for range 2 {
+		written, err := provider.WriteIssue(t.Context(), write)
+		if err != nil || written.Edited != nil || !written.Closed || !written.Updated.Equal(commentTime.Add(time.Minute)) {
+			t.Fatalf("WriteIssue() = %+v, %v, want it closed and updated by the write", written, err)
+		}
+	}
+	if len(fake.updates) != 1 {
+		t.Fatalf("updates = %+v, want one", fake.updates)
+	}
+	if issue := fake.issues[3]; issue.Title != "Greet all" || issue.Body != "Hello all\n\n"+added+"\n\n"+operationMarker || issue.State != "closed" {
+		t.Errorf("Issue = %+v, want the new texts before what Omnigrex added", issue)
+	}
+	open := false
+	if _, err := provider.WriteIssue(t.Context(), integration.IssueWrite{WorkItem: linkedWorkItem(), Closed: &open}); err != nil {
+		t.Fatal(err)
+	}
+	if last := fake.updates[len(fake.updates)-1]; len(fake.updates) != 2 || last.Title != nil || last.Body != nil || *last.State != "open" {
+		t.Errorf("last update = %+v, want the state alone", last)
+	}
+}
+
+// An edit that Omnigrex has not heard of is not overwritten but told, unless
+// it is older than the revision to write (UI-Q5).
+func TestAWriteTellsOfAnUnknownEdit(t *testing.T) {
+	for name, test := range map[string]struct {
+		unseen time.Time
+		edited bool
+	}{"a later one": {commentTime, true}, "an older one": {commentTime.Add(time.Second), false}} {
+		provider, fake := linkedIssue("Hello in Polish\n\n"+operationMarker, "")
+		written, err := provider.WriteIssue(t.Context(), integration.IssueWrite{WorkItem: linkedWorkItem(), Texts: textsOf("Greet", "Hello", "Greet", "Hello all"), Unseen: test.unseen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.edited {
+			if written.Edited == nil || written.Edited.Description != "Hello in Polish" || !written.Edited.Updated.Equal(commentTime) || len(fake.updates) != 0 {
+				t.Errorf("%s: written = %+v with the updates %+v, want the edit told and nothing written", name, written, fake.updates)
+			}
+		} else if written.Edited != nil || len(fake.updates) != 1 {
+			t.Errorf("%s: written = %+v with the updates %+v, want it overwritten", name, written, fake.updates)
+		}
+	}
+}
+
+// Linking an existing Issue keeps its body as a quote in a collapsed section
+// once, also when the response is lost, and later writes keep the section
+// (UI-Q16).
+func TestATakeoverKeepsTheOriginalBody(t *testing.T) {
+	provider, fake := linkedIssue("Old one.\n\n</details> <!-- omnigrex:v1 workflow=other operation=added -->", "")
+	write := integration.IssueWrite{WorkItem: linkedWorkItem(), Texts: textsOf("Greet all", "Hello"), Takeover: true}
+	want := "Hello\n\n" + blockOpens + "\n\n<details>\n<summary>Original description of this Issue</summary>\n\n> Old one.\n>\n> &lt;/details>\n\n</details>\n\n" + blockCloses
+	for range 2 {
+		if written, err := provider.WriteIssue(t.Context(), write); err != nil || written.Edited != nil {
+			t.Fatalf("WriteIssue() = %+v, %v", written, err)
+		}
+	}
+	if len(fake.updates) != 1 || !strings.HasPrefix(fake.issues[3].Body, want) {
+		t.Fatalf("updates = %d and body = %q, want one and %q", len(fake.updates), fake.issues[3].Body, want)
+	}
+	if got := description(fake.issues[3].Body); got != "Hello" {
+		t.Errorf("description = %q, want no part of the section", got)
+	}
+	write.Takeover, write.Texts = false, textsOf("Greet all", "Hello", "Greet all", "Hello again")
+	if _, err := provider.WriteIssue(t.Context(), write); err != nil {
+		t.Fatal(err)
+	}
+	if body := fake.issues[3].Body; !strings.HasPrefix(body, "Hello again\n\n"+blockOpens) || !strings.Contains(body, "> Old one.") {
+		t.Errorf("body after an edit = %q, want the section kept", body)
+	}
+
+	// An Issue without a body has nothing to keep, and is taken over once too.
+	provider, fake = linkedIssue("", "")
+	write.Takeover, write.Texts = true, textsOf("Greet all", "")
+	for range 2 {
+		if _, err := provider.WriteIssue(t.Context(), write); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(fake.updates) != 1 || strings.Contains(fake.issues[3].Body, "<details>") {
+		t.Errorf("updates = %d and body = %q, want one and no section", len(fake.updates), fake.issues[3].Body)
+	}
+}
+
+// A quoted original that leaves no room is cut, now and after a later edit,
+// and a description that alone is too long is refused for good.
+func TestABodyFitsGitHubsLimit(t *testing.T) {
+	provider, fake := linkedIssue(strings.Repeat("ż", 30000), "")
+	write := integration.IssueWrite{WorkItem: linkedWorkItem(), Texts: textsOf("Greet", strings.Repeat("a", 10000)), Takeover: true}
+	if _, err := provider.WriteIssue(t.Context(), write); err != nil {
+		t.Fatal(err)
+	}
+	for _, length := range []int{10000, 60000, 64000} {
+		write.Takeover, write.Texts = false, append(write.Texts, textsOf("Greet", strings.Repeat("a", length))...)
+		if _, err := provider.WriteIssue(t.Context(), write); err != nil {
+			t.Fatal(err)
+		}
+		body := fake.issues[3].Body
+		if len(body) > githubapi.MaxPostedBodyLength || !strings.Contains(body, "Omnigrex cut this text") || strings.Count(body, "Omnigrex cut this text") != 1 ||
+			!strings.HasSuffix(body, "</details>\n\n"+blockCloses) || strings.ToValidUTF8(body, "") != body || description(body) != strings.Repeat("a", length) {
+			t.Errorf("a description of %d bytes: body of %d bytes ends %q, want the original cut once inside its section", length, len(body), body[len(body)-150:])
+		}
+	}
+	write.Texts = append(write.Texts, textsOf("Greet", strings.Repeat("a", githubapi.MaxPostedBodyLength))...)
+	if _, err := provider.WriteIssue(t.Context(), write); !errors.Is(err, integration.ErrPermanent) {
+		t.Errorf("WriteIssue() of a description over the limit = %v, want it refused for good", err)
+	}
+}
+
+// A created Issue holds the description and, with an address, the link. An
+// earlier try's Issue is found and what people changed there is told (UI-Q16).
+func TestAnIssueIsCreatedForItsWorkItemOnce(t *testing.T) {
+	workItem := linkedWorkItem()
+	workItem.Issue = Issue{}
+	creation := integration.IssueCreation{WorkItem: workItem, Texts: textsOf("Greet", "Hello"), Asked: commentTime}
+	for address, want := range map[string]string{
+		"":       "Hello",
+		mirrorUI: "Hello\n\n" + blockOpens + "\n\n[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)\n\n" + blockCloses,
+	} {
+		provider, fake := linkedIssue("", address)
+		first, err := provider.CreateIssue(t.Context(), creation)
+		if err != nil || first.Issue != (Issue{ID: 40, Number: 4}) || first.Earlier || first.Closed {
+			t.Fatalf("CreateIssue() = %+v, %v, want the new Issue #4", first, err)
+		}
+		again, err := provider.CreateIssue(t.Context(), creation)
+		if err != nil || again.Issue != first.Issue || !again.Earlier || again.Edited != nil {
+			t.Errorf("CreateIssue() again = %+v, %v, want the earlier Issue", again, err)
+		}
+		if len(fake.created) != 1 || fake.created[0].Body != want || fake.created[0].Title != "Greet" {
+			t.Errorf("creations = %+v, want one of the body %q", fake.created, want)
+		}
+		fake.newest[0].Body = strings.Replace(fake.newest[0].Body, "Hello", "Hello in Polish", 1)
+		fake.newest[0].State = "closed"
+		if edited, err := provider.CreateIssue(t.Context(), creation); err != nil || edited.Edited == nil || edited.Edited.Description != "Hello in Polish" || !edited.Closed {
+			t.Errorf("CreateIssue() after an edit = %+v, %v, want the edit told and the Issue closed", edited, err)
+		}
+	}
+}
+
+// Only an open Issue that can be read is linked (UI-Q15).
+func TestWhichIssuesCanBeLinked(t *testing.T) {
+	workItem := linkedWorkItem()
+	for name, test := range map[string]struct {
+		change func(issue *githubapi.Issue)
+		fail   error
+		number int64
+		reason string
+	}{
+		"an open Issue":   {number: 3},
+		"a closed Issue":  {change: func(issue *githubapi.Issue) { issue.State = "closed" }, number: 3, reason: "the Issue #3 is closed"},
+		"a Pull Request":  {change: func(issue *githubapi.Issue) { issue.PullRequest = &struct{}{} }, number: 3, reason: "#3 is a Pull Request"},
+		"no number":       {number: 0, reason: "positive number"},
+		"a missing Issue": {fail: &githubapi.APIError{StatusCode: http.StatusNotFound, Message: "Not Found"}, number: 3, reason: "read Issue #3"},
+	} {
+		provider, fake := linkedIssue("Hello", "")
+		if test.change != nil {
+			issue := fake.issues[3]
+			test.change(&issue)
+			fake.issues[3] = issue
+		}
+		fake.failIssue = test.fail
+		fake.comments[3] = []githubapi.IssueComment{commentBy(human("bob"), "An old comment.")}
+		existing, err := provider.ReadIssue(t.Context(), workItem.Repository, test.number)
+		if test.reason != "" {
+			if err == nil || !strings.Contains(err.Error(), test.reason) {
+				t.Errorf("%s: ReadIssue() = %v, want a refusal because %q", name, err, test.reason)
+			}
+			continue
+		}
+		if err != nil || existing.Issue != workItem.Issue || !existing.Updated.Equal(commentTime) ||
+			!slices.EqualFunc(existing.Comments, []string{"An old comment."}, func(comment integration.Comment, text string) bool { return comment.Entry.Text == text }) {
+			t.Errorf("%s: ReadIssue() = %+v, %v, want the Issue with its comment", name, existing, err)
+		}
+	}
+}
+
+// A description that an action publishes replaces the description alone, and
+// leaves what Omnigrex added to the body after it (M8 plan section 2.3).
+func TestAPublishedDescriptionKeepsWhatOmnigrexAdded(t *testing.T) {
+	const added = blockOpens + "\n\nStarted from #1.\n\n" + blockCloses
+	fake := &descriptionGitHub{participantsGitHub: participantsGitHub{
+		issues: map[int]githubapi.Issue{3: {Number: 3, Body: "Hello\n\n" + added + "\n\n" + operationMarker, User: human("alice")}},
+	}}
+	provider := participantsProvider(&fake.participantsGitHub)
+	provider.config.GitHub = fake
+	for _, key := range []string{"plan-1", "plan-2"} {
+		published, err := provider.Act(t.Context(), descriptionUpdate(t, key, "The plan."))
+		if err != nil || published.Texts == nil || published.Texts.Description != "The plan." {
+			t.Fatalf("Act() = %+v, %v, want the plan as the description", published, err)
+		}
+		marker, _ := githubapi.RenderMarker(descriptionMarker("work-item-1", key))
+		if want := "The plan.\n\n" + added + "\n\n" + operationMarker + "\n\n" + marker; fake.issues[3].Body != want {
+			t.Errorf("body = %q, want %q", fake.issues[3].Body, want)
+		}
+	}
+}

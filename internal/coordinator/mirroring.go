@@ -334,6 +334,17 @@ func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts
 	if unedited(texts.Description, held.Description) {
 		next.Description = latest.Description
 	}
+	if mirror.Texts < len(item.Texts) && next.Title == latest.Title && next.Description == latest.Description {
+		// It undid another edit, whose webhook is older than its own, or it
+		// says what waits to be written.
+		if texts.Updated.After(mirror.Updated) {
+			mirror.Updated = texts.Updated
+		}
+		if texts.Title == latest.Title && texts.Description == latest.Description {
+			mirror.Texts = len(item.Texts)
+		}
+		return true
+	}
 	if restates(latest, next) {
 		return false
 	}
