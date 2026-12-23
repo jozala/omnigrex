@@ -104,3 +104,67 @@ func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 		}
 	})
 }
+
+// a-merge-closes-both-sides (UI-Q41): the merge of a github_merge Stage closes
+// the Issue, which its poll reads. Bob reopens the Issue, and the Work Item is
+// reopened with it, so Omnigrex knew that the Issue was closed.
+func TestAnIssueThatAMergeClosedCanBeReopened(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "a-merge-closes-both-sides", workflowFile(mergeWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
+		scriptProposal(run.Run)
+		run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "The greeting matches the Issue."))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		if state := run.issue(number).State; state != "closed" || !run.item(1).Closed {
+			t.Fatalf("after the merge the Issue is %s and W-1 closed: %t, want both closed", state, run.item(1).Closed)
+		}
+		run.ReopenIssue(run.bob, number)
+		run.Step()
+		settle(run.Run)
+		if state := run.issue(number).State; state != "open" || run.item(1).Closed {
+			t.Errorf("after bob's reopening the Issue is %s and W-1 closed: %t, want both open", state, run.item(1).Closed)
+		}
+		if states := run.setStates(number); len(states) != 0 {
+			t.Errorf("Omnigrex set the Issue to %q, want it to leave the state to GitHub", states)
+		}
+	})
+}
+
+// each-handoff-tells-its-own-cause (UI-Q33, Q41): the Developer stops for a
+// human twice while GitHub takes no comment. When it is back, the Issue shows
+// one notice for each Human Handoff, with its own cause.
+func TestEachHandoffNoticeTellsItsOwnCause(t *testing.T) {
+	t.Parallel()
+	causes := []string{"The licence needs a decision.", "The language needs a decision."}
+	mirrorScenario(t, "each-handoff-tells-its-own-cause", workflowFile(kindsWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodPost, Path: issuePathOf(number) + "/comments", Status: http.StatusServiceUnavailable})
+		for index, cause := range causes {
+			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, cause))
+			label := bindingLabelX
+			if index != 0 {
+				label = legacyStartLabel
+			}
+			run.AddLabel(run.alice, number, label)
+			run.Step()
+		}
+		if attempts := run.item(1).Attempts; len(attempts) != len(causes) {
+			t.Fatalf("Attempts = %d, want %d", len(attempts), len(causes))
+		}
+		end()
+		run.AdvanceClock(time.Hour)
+		run.Step()
+		settle(run.Run)
+		var notices []string
+		for _, comment := range run.mirrored(number) {
+			if strings.Contains(comment, "needs a human") {
+				notices = append(notices, comment)
+			}
+		}
+		wantComments(t, notices, holds(causes[0]), holds(causes[1]))
+		if len(notices) == len(causes) && (strings.Contains(notices[0], causes[1]) || strings.Contains(notices[1], causes[0])) {
+			t.Errorf("notices = %q, want each with its own cause alone", notices)
+		}
+	})
+}
