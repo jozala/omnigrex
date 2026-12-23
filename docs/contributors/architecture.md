@@ -44,7 +44,7 @@ Every later edit of the Issue, and every description that a Workflow action writ
 Its conversation is one ordered list of entries in `work_item_conversation`, which the prompts, the context of a resumed Turn, `get_work_item`, and `list_conversation` read instead of GitHub ([decision 0107](../decisions/0107-store-the-work-item-conversation.md)).
 Intake writes the Issue's existing comments with the Work Item, webhooks add, edit, and delete the entries of comments, the save of the aggregate that records a declaration or a Human Handoff adds their entries, and a question round, an answer, an outcome, a Stage output, and a Human Handoff reference their record instead of copying its text.
 An entry has one identity, its comment or its kind and operation, so a redelivered or reordered webhook changes nothing that a newer one wrote.
-A comment that an Omnigrex App posted names in its marker what it belongs to, so it is not ingested beside an entry that the conversation already holds.
+A comment by an Omnigrex App with the Work Item's marker is never ingested, so whatever posts such a comment records its entry itself (`recordPosted`, `recordRefusal`).
 Its Linked Issue is a row of its own, `work_item_linked_issues`, unique by Work Item and by Issue; a provider names an event's Issue, or the number that a pushed branch carries, and the core finds the Work Item by it.
 A Started Work Item's Linked Issue is recorded with its link, before its Work Item exists, so a human's binding of that Issue creates the same Work Item.
 The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.
@@ -175,7 +175,7 @@ The target advances after each durable publication and can include the PR opened
 Acknowledged ancestor replays contribute ordered evidence unless publication recovery has already bound a verified starting head.
 Each publication is validated against its own expected head; only a matching predecessor advances the read target.
 Other fully validated historical rows leave the target unchanged, including older publications replayed after verified preparation repaired an existing Change Proposal to a later head.
-Reviewer reads, Issue reads, handoff lookup, and mutation actions retain their original targeting rules.
+Reviewer reads, handoff lookup, and mutation actions retain their original targeting rules.
 See [decision 0038](../decisions/0038-derive-publication-read-targets-from-the-turn-ledger.md) for the authority boundary.
 
 Collection responses identify the queried commit even when empty: `get_check_runs` retains `{head_sha, check_runs}` and extends it with bounded [required-CI evidence and target provenance](../reference/ci-evidence.md), `list_pull_request_reviews` returns `{head_sha, reviews}`, and `list_review_threads` returns `{head_sha, threads}`.

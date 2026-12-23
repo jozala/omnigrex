@@ -426,7 +426,7 @@ A source appears at most once in a Stage's inputs.
 Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
 A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `list_conversation` for an entry of the conversation and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
 The description has no bound of its own: it is inlined whole, up to GitHub's maximum of 65,536 bytes.
-A description is by whoever wrote its current text: when that is not the opener, a line says who last wrote it, or that Omnigrex did, through a Workflow action such as a published plan.
+A description is by whoever wrote its current text, and the text that the Issue has at the binding counts as its opener's, whoever edited it before: when that is not the opener, a line says who last wrote it, or that Omnigrex did, through a Workflow action such as a published plan.
 The Role guidance on Omnigrex-authored text then applies, so a Stage whose agent should follow such a description names it as the requirement in its instructions.
 A description that a human edited after Omnigrex wrote it is that human's description.
 The older entries that do not fit their bound are left out whole, and a line says how many and names `list_conversation`.
@@ -455,6 +455,7 @@ The conversation holds:
 
 Reviews are not in it yet; a Stage reads them with the `review` input or the review tools.
 An edited comment shows its current text, and the text of a deleted comment is gone from the prompt and the tools.
+That also holds for a comment on an earlier Change Proposal, while a new comment there stays out.
 A command in a comment that is older than the Work Item starts nothing.
 
 The entry of a `github_comment` action's comment is its `text` alone: the agent output and the Human Handoff's cause that the comment includes are in the entries of the outcome, the Stage output, and the Human Handoff.
@@ -600,7 +601,7 @@ The binding label of the Workflow that a Dispatcher started a dormant Started Wo
 A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
-The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and the comments that GitHub Users wrote on the Issue and on the Change Proposal that the Turn works on after the Work Item moved to Human Handoff: the newest whole comments that fit in 16000 characters, oldest first, each quoted and attributed to its author, without the comments of Apps and bots, Omnigrex's own included.
+The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and what humans wrote in the [conversation](#the-conversation-of-a-work-item) since the Work Item moved to Human Handoff: the newest whole texts that fit in 16000 characters, oldest first, each quoted and attributed to its author, without what agents, Apps and bots, and Omnigrex itself wrote.
 A reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.
 On a new Agent Participant, that Turn's prompt also names the Change Proposal that the interrupted work left, since its Session holds no memory of it.
 
