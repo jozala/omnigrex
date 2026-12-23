@@ -2,7 +2,9 @@ package configurabletarget
 
 import (
 	"context"
-	"errors"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator"
 )
 
 // RoundAnswer is one submission of a person that answers a question round, as
@@ -42,7 +44,7 @@ type AnswerResult struct {
 // AnswerRound answers a question round of the Work Item workItem, such as
 // W-1, through the core operation that the M9 API will call, on the target
 // that records its intake in observed. It is the one operation of the M8 S8
-// acceptance scenarios (m8_s8_test.go), and until S8 is implemented it fails.
+// acceptance scenarios (m8_s8_test.go).
 //
 // It must admit the submission as one answer of its person to the round, so
 // that the waiting Stage continues with it as with an answer from GitHub. An
@@ -51,11 +53,16 @@ type AnswerResult struct {
 // the round does not have, or an option which its question does not have, is
 // refused with a reason and changes nothing. An error is a failure of
 // Omnigrex, never a refusal.
-func AnswerRound(_ context.Context, observed *Intake, _ string, _ RoundAnswer) (AnswerResult, error) {
-	observed.mutex.Lock()
-	defer observed.mutex.Unlock()
-	if observed.adapter == nil {
-		return AnswerResult{}, errors.New("the target is not built")
+func AnswerRound(ctx context.Context, observed *Intake, workItem string, answer RoundAnswer) (AnswerResult, error) {
+	actions := HumanActionsOf(observed)
+	id, err := actions.find(ctx, workItem)
+	if err != nil {
+		return AnswerResult{}, err
 	}
-	return AnswerResult{}, errors.New("the core has no operation that answers a question round")
+	submission := submissionOf(answer.By, answer.Key, answer.Text)
+	for _, question := range answer.Questions {
+		submission.Answers = append(submission.Answers, collaboration.QuestionAnswer{QuestionID: question.Question, Option: question.Option, Text: question.Text})
+	}
+	result, err := actions.adapter.coordinator.GiveInput(ctx, id, coordinator.ActionAnswer, answer.Round, submission)
+	return AnswerResult{Accepted: result.Accepted, Reason: result.Reason}, err
 }
