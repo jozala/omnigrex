@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -375,8 +377,8 @@ func TestAWorkflowCommentIsRecordedWithoutTheTextItIncludes(t *testing.T) {
 		run.again(number, againLabel)
 		settle(run.Run)
 
-		if lost() != 1 || len(run.commentsOn(number)) != 2 {
-			t.Fatalf("lost responses = %d and comments = %+v, want one and the two of the Workflow", lost(), run.commentsOn(number))
+		if comments, notices := omnigrexCommentsOn(t, run.Run, number), len(mirroredEntries(t, omnigrexCommentsOn(t, run.Run, number))); lost() != 1 || len(comments) != 3 || notices != 1 {
+			t.Fatalf("lost responses = %d and comments = %q, want one, and the two of the Workflow and the mirrored Human Handoff notice", lost(), comments)
 		}
 		entries := run.conversation()
 		for _, text := range []string{plannedText, handoffText} {
@@ -829,7 +831,7 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": "version: 1\n\"first line\\nsecond line\\n\\nlast line\": 1\n"})
 			run.AddLabel(maintainer, issue, legacyStartLabel)
 			through(t, run)
-			if comments := omnigrexCommentsOn(t, run, issue); len(comments) != 1 || !strings.Contains(comments[0], "first line\nsecond line\n\nlast line") {
+			if comments := slices.DeleteFunc(omnigrexCommentsOn(t, run, issue), mirroredComment.MatchString); len(comments) != 1 || !strings.Contains(comments[0], "first line\nsecond line\n\nlast line") {
 				t.Fatalf("Omnigrex's comments = %q, want one refusal with several lines", comments)
 			}
 			return run
@@ -871,6 +873,17 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// What Omnigrex mirrors is an entry before it is a comment, which
+				// names the entry: here the one notice of a Human Handoff.
+				for _, position := range mirroredEntries(t, comments) {
+					if position > len(entries) || entries[position-1].Kind != "Human Handoff notice" {
+						t.Errorf("a mirrored comment names the entry %d of %+v, want the Human Handoff notice", position, entries)
+					}
+				}
+				if notices := len(mirroredEntries(t, comments)); notices != countKind(entries, "Human Handoff notice") {
+					t.Errorf("mirrored comments = %d, want one for each Human Handoff notice of %+v", notices, entries)
+				}
+				comments = slices.DeleteFunc(comments, mirroredComment.MatchString)
 				if len(comments) != test.want {
 					t.Errorf("Omnigrex's comments = %q, want %d", comments, test.want)
 				}
@@ -894,6 +907,37 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			})
 		}
 	}
+}
+
+// mirroredComment matches the marker of a mirrored entry, which holds the
+// entry's position.
+var mirroredComment = regexp.MustCompile(`operation=entry-(\d+) -->`)
+
+// mirroredEntries are the positions of the entries that comments mirror, each
+// of which may be mirrored once.
+func mirroredEntries(t *testing.T, comments []string) []int {
+	t.Helper()
+	var positions []int
+	for _, comment := range comments {
+		if match := mirroredComment.FindStringSubmatch(comment); match != nil {
+			position, err := strconv.Atoi(match[1])
+			if err != nil || slices.Contains(positions, position) {
+				t.Errorf("the entry %s is mirrored more than once in %q", match[1], comments)
+			}
+			positions = append(positions, position)
+		}
+	}
+	return positions
+}
+
+func countKind(entries []configurabletarget.ConversationEntry, kind configurabletarget.EntryKind) int {
+	count := 0
+	for _, entry := range entries {
+		if entry.Kind == kind {
+			count++
+		}
+	}
+	return count
 }
 
 // errRecord is the failure of a failingRecord.

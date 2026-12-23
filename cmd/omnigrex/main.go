@@ -316,7 +316,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
 		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
-		Deliveries:         githubServices.inbox, RemoteBase: remoteBase,
+		Deliveries:         githubServices.inbox, RemoteBase: remoteBase, UIAddress: settings.UIURL,
 	}))
 	if err != nil {
 		return fmt.Errorf("configure the GitHub provider: %w", err)
@@ -515,6 +515,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		}),
 		consumeResults(configurable.ReportExhaustions, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "publish safety report", "error", err)
+		}),
+		consumeResults(configurable.Mirror, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "mirror to the Linked Issue", "error", err)
 		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,

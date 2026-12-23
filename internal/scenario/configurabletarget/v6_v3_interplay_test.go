@@ -308,8 +308,8 @@ func TestHumanInputDuringHumanHandoffIsIgnoredSilently(t *testing.T) {
 		run.Step()
 		settle(run)
 		wantHandoff(t, mustRead(t, read), repository.HandoffTurnFailed)
-		if bodies := omnigrexCommentBodies(t, run); len(bodies) != 1 || !strings.Contains(bodies[0], "R1") {
-			t.Fatalf("Omnigrex comments = %q, want the one question R1", bodies)
+		if bodies := omnigrexCommentBodies(t, run); len(bodies) != 2 || !strings.HasPrefix(bodies[0], "## Questions · R1") || !strings.HasPrefix(bodies[1], handoffNotice) {
+			t.Fatalf("Omnigrex comments = %q, want the one question R1 and the notice of the Human Handoff", bodies)
 		}
 		handedOff := omnigrexMutations(run.Effects())
 

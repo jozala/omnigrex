@@ -67,9 +67,8 @@ func (coordinator *Coordinator) Record(ctx context.Context, workItem string, ent
 }
 
 // EditTexts implements integration.Core: it appends the title and
-// description of an edit as a revision (UI-Q5). The last write wins: an edit
-// that is older than the latest revision appends nothing. A newer edit that
-// leaves both texts as they are recorded undid one that was not delivered
+// description of an edit as a revision (UI-Q5, applyIssueTexts). A newer edit
+// that leaves both texts as they are recorded undid one that was not delivered
 // yet, so it appends them again with its time, which that one is older than.
 func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integration.WorkItemReference, texts repository.TextRevision) error {
 	reference, _, found, err := coordinator.find(ctx, workItem)
@@ -83,24 +82,13 @@ func (coordinator *Coordinator) appendTexts(ctx context.Context, id string, text
 	if texts.At.IsZero() {
 		texts.At = coordinator.config.Now()
 	}
-	for range staleRetries {
-		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
-		if err != nil {
-			return fmt.Errorf("read Work Item %s: %w", id, err)
+	_, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+		if !coordinator.applyIssueTexts(item, texts) {
+			return errUnchanged
 		}
-		latest := item.Texts[len(item.Texts)-1]
-		if !texts.Updated.IsZero() && texts.Updated.Before(latest.Updated) || restates(latest, texts) {
-			return nil
-		}
-		item.Texts = append(item.Texts, texts)
-		if _, err = coordinator.config.Repositories.WorkItems.Save(ctx, item); !errors.Is(err, repository.ErrStale) {
-			if err != nil {
-				return fmt.Errorf("store the title and description of Work Item %s: %w", id, err)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("store the title and description of Work Item %s: %w", id, repository.ErrStale)
+		return nil
+	})
+	return err
 }
 
 // restates reports whether texts say nothing that latest does not: the same

@@ -159,24 +159,45 @@ func TestABackfilledOrDeletedCommandNeverActs(t *testing.T) {
 }
 
 // An edit is by who edited the Issue, not by who opened it, and leaves out
-// what Omnigrex adds: the marker always, and the lines that link the Source
-// only on an Issue that Omnigrex opened (UI-Q5).
+// what Omnigrex adds: its markers and its block, also one whose end somebody
+// deleted, but no text of a person that only looks like it (UI-Q5). An edit by
+// Omnigrex is a revision only when an action described the Issue.
 func TestAnEditIsByItsEditorWithoutOmnigrexsAdditions(t *testing.T) {
-	const task = "Started from #7.\nDepends on #8.\n\nWrite it.\n\n" + operationMarker
+	const (
+		start     = "<!-- omnigrex:v1 workflow=work-item-1 operation=added -->"
+		end       = "<!-- omnigrex:v1 workflow=work-item-1 operation=added:end -->"
+		described = "<!-- omnigrex:v1 workflow=work-item-1 operation=description:planned -->"
+		links     = "Started from #7.\nDepends on #8."
+	)
+	bob, before := human("bob"), "Before."
 	for name, test := range map[string]struct {
-		opener githubapi.User
-		want   string
+		body   string
+		editor githubapi.User
+		want   []string
 	}{
-		"on Omnigrex's Issue": {developer, "Write it."},
-		"on a human's Issue":  {human("alice"), "Started from #7.\nDepends on #8.\n\nWrite it."},
+		"with the block":              {"Write it.\n\n" + start + "\n\n" + links + "\n\n" + end + "\n\n" + operationMarker, bob, []string{"Write it."}},
+		"with text after the block":   {"Write it.\n\n" + start + "\n\n" + links + "\n\n" + end + "\n\nAnd test it.", bob, []string{"Write it.\n\nAnd test it."}},
+		"with a block without an end": {"Write it.\n\n" + start + "\n\n" + links, bob, []string{"Write it."}},
+		"with the same words":         {links + "\n\nWrite it.\n\n" + operationMarker, bob, []string{links + "\n\nWrite it."}},
+		"by Omnigrex, which mirrored": {"Write it.\n\n" + start + "\n\n" + links + "\n\n" + end, developer, nil},
+		"by Omnigrex, for an action":  {"Write it.\n\n" + described, developer, []string{"Write it."}},
 	} {
 		core := &conversationCore{}
 		intake := conversationIntake(core)
-		if err := intake.IngestEdit(t.Context(), webhook.IssueEdit{Repository: home, Issue: githubapi.Issue{ID: 30, Number: 3, Title: "Greet", Body: task, User: test.opener, UpdatedAt: commentTime}, Editor: human("bob")}); err != nil {
+		if err := intake.IngestEdit(t.Context(), webhook.IssueEdit{
+			Repository: home, Issue: githubapi.Issue{ID: 30, Number: 3, Title: "Greet", Body: test.body, User: developer, UpdatedAt: commentTime}, Editor: test.editor, BodyBefore: &before,
+		}); err != nil {
 			t.Fatal(err)
 		}
-		if len(core.edits) != 1 || core.edits[0].Author.Name != "bob" || core.edits[0].Description != test.want || !core.edits[0].Updated.Equal(commentTime) {
-			t.Errorf("%s: edits = %+v, want %q by bob", name, core.edits, test.want)
+		var got []string
+		for _, edit := range core.edits {
+			got = append(got, edit.Description)
+			if (test.editor.Login == bob.Login) != (edit.Author.Name == "bob") || !edit.Updated.Equal(commentTime) {
+				t.Errorf("%s: edit = %+v, want it by %s", name, edit, test.editor.Login)
+			}
+		}
+		if !slices.Equal(got, test.want) {
+			t.Errorf("%s: descriptions = %q, want %q", name, got, test.want)
 		}
 	}
 }

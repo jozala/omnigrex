@@ -131,10 +131,12 @@ func (coordinator *Coordinator) find(ctx context.Context, named integration.Work
 }
 
 // newWorkItem is a Work Item before its first Attempt: what workItem names,
-// with its title and description as intake read them, bound to workflow.
+// with its title and description as intake read them from its open Linked
+// Issue, bound to workflow.
 func newWorkItem(workItem integration.WorkItemReference, texts repository.TextRevision, workflow string) repository.WorkItem {
 	return repository.WorkItem{
 		ID: workItem.ID, Repository: workItem.Repository, Issue: workItem.Issue, Texts: []repository.TextRevision{texts}, Workflow: workflow,
+		Mirror: repository.Mirror{Texts: 1, Updated: texts.Updated},
 	}
 }
 
@@ -374,6 +376,11 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 		if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
 			return fmt.Errorf("read Work Item %s: %w", item.ID, err)
 		}
+		if item.Closed {
+			// Its closing in Omnigrex is not on the Issue yet.
+			_, err := coordinator.refuseClosed(ctx, restart, item)
+			return err
+		}
 	}
 	for range staleRetries {
 		if !item.Dormant {
@@ -433,6 +440,8 @@ func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
 // state to be applied again (effectApplyIssueState).
 // The reopening leaves the closed Work Item dormant: nothing runs until a
 // binding (rebind) or a human trigger (fire) starts its next Attempt.
+// A state that the Issue has because Omnigrex did not write the Work Item's
+// there yet, or because it did, is no closure or reopening (UI-Q41).
 // The Work Item's effects then run (drain).
 func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem integration.WorkItemReference, cause integration.Trigger) error {
 	found, err := coordinator.recordIssueState(ctx, workItem, cause)
@@ -472,17 +481,32 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		}
 		next := item.Clone()
 		deferred := false
+		waiting := item.Mirror.Closed != item.Closed
 		switch {
-		case !open && !item.Closed:
+		case open != item.Closed:
+			// The two agree, as after a write of Omnigrex's own.
+			if !waiting {
+				return true, nil
+			}
+			next.Mirror.Closed = item.Closed
+			if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); errors.Is(err, repository.ErrStale) {
+				continue
+			} else if err != nil {
+				return true, fmt.Errorf("record the Issue state of Work Item %s: %w", id, err)
+			}
+			return true, nil
+		case waiting:
+			return true, nil
+		case !open:
 			if deferred, err = coordinator.close(ctx, &next, true); err != nil {
 				return true, err
 			}
+			next.Mirror.Closed = next.Closed
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
-		case open && item.Closed:
-			next.Closed, next.Dormant = false, true
-			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Reopened the Linked Issue.")
 		default:
-			return true, nil
+			reopen(&next)
+			next.Mirror.Closed = false
+			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Reopened the Linked Issue.")
 		}
 		saved, err := coordinator.saveChange(ctx, next)
 		if errors.Is(err, repository.ErrStale) {
@@ -496,14 +520,30 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		case deferred:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while an evaluated Stage that may close it polls; the end of its Work Item waits for its next poll", "work_item", id)
 		case saved.Closed:
-			cancelled := len(saved.Attempts) > 0 && saved.Attempts[len(saved.Attempts)-1].State == repository.AttemptCancelled && item.Attempts[len(item.Attempts)-1].State == repository.AttemptActive
-			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", "work_item", id, "attempt", saved.Attempts[len(saved.Attempts)-1].Number, "cancelled", cancelled)
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", append([]any{"work_item", id}, endedAttempt(item, saved)...)...)
 		default:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was reopened; its Work Item is dormant until a binding or a human trigger starts its next Attempt", "work_item", id)
 		}
 		return true, nil
 	}
 	return true, fmt.Errorf("record the Issue state of Work Item %s: %w", id, repository.ErrStale)
+}
+
+// endedAttempt are the log attributes of the latest Attempt of a Work Item
+// that was closed, none when nobody started it.
+func endedAttempt(before, closed repository.WorkItem) []any {
+	latest := len(closed.Attempts) - 1
+	if latest < 0 {
+		return nil
+	}
+	cancelled := closed.Attempts[latest].State == repository.AttemptCancelled && before.Attempts[latest].State == repository.AttemptActive
+	return []any{"attempt", closed.Attempts[latest].Number, "cancelled", cancelled}
+}
+
+// reopen leaves a closed Work Item dormant, or, when nobody ever started it,
+// as it was before it was closed.
+func reopen(item *repository.WorkItem) {
+	item.Closed, item.Dormant = false, len(item.Attempts) != 0
 }
 
 // close ends the Work Item of a closed Issue (Q12): its ACTIVE Attempt, if
@@ -524,6 +564,11 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 // ends the Work Item.
 func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool) (bool, error) {
 	latest := len(item.Attempts) - 1
+	if latest < 0 {
+		// Nobody started it, so nothing ends with it.
+		item.Closed = true
+		return false, nil
+	}
 	restored, err := coordinator.restore(ctx, item.Attempts[latest].Definition)
 	if err != nil {
 		return false, err

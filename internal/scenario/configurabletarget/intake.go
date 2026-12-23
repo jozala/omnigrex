@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
@@ -16,10 +15,10 @@ import (
 // and the log of their coordinator. Its zero value is ready to use, and it
 // is safe for concurrent use.
 type Intake struct {
-	mutex    sync.Mutex
-	failures []PermanentFailure
-	logs     []LogRecord
-	core     *coordinator.Coordinator
+	mutex      sync.Mutex
+	failures   []PermanentFailure
+	logs       []LogRecord
+	operations Operations
 }
 
 // LogRecord is one record of the coordinator's log: its level, message,

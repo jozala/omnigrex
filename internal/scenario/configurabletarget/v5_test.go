@@ -209,7 +209,7 @@ func v5Setup(definition string) baseline.Setup {
 		Files: map[string]string{
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
-			".omnigrex/workflows/x.yaml":  withStates(definition, legacyStates),
+			".omnigrex/workflows/x.yaml":  withStates(noticeOnly(definition), legacyStates),
 		},
 	}
 }

@@ -276,7 +276,7 @@ func TestExhaustedBudgetRoutesToStageOncePerAttempt(t *testing.T) {
 		if attempt.Handoff.Stage != "development" {
 			t.Errorf("Handoff = %+v, want it to name development, whose second exhaustion hands off", attempt.Handoff)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, developmentLimitLabel}), 1)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, developmentLimitLabel}), 2)
 	})
 }
 
@@ -316,7 +316,7 @@ stages:
 		if attempt.Handoff.Stage != "development" {
 			t.Errorf("Handoff = %+v, want it to name development", attempt.Handoff)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, developmentLimitLabel}), 1)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, developmentLimitLabel}), 2)
 	})
 }
 
@@ -342,6 +342,6 @@ func TestHandlerExhaustionHandsOff(t *testing.T) {
 		if attempt.Handoff.Stage != "rescue" {
 			t.Errorf("Handoff = %+v, want it to name rescue, the handling Stage whose own budget is used up", attempt.Handoff)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, developmentLimitLabel, rescueLimitLabel}), 1)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, developmentLimitLabel, rescueLimitLabel}), 2)
 	})
 }

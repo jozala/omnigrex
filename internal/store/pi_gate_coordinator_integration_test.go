@@ -607,6 +607,11 @@ func (g *workflowQualificationGitHub) UpdateIssueBody(context.Context, string, s
 	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue description updates")
 }
 
+// UpdateIssue is not modeled: nobody edits the gate's Work Item in Omnigrex.
+func (g *workflowQualificationGitHub) UpdateIssue(context.Context, string, string, string, int, githubapi.IssueUpdate) (githubapi.Issue, error) {
+	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue updates")
+}
+
 // MergePullRequest and DeleteBranch are not modeled: the Pi gate's
 // Definitions merge no Change Proposal.
 func (g *workflowQualificationGitHub) MergePullRequest(context.Context, string, string, string, int, string, string) (string, error) {

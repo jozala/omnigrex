@@ -366,7 +366,7 @@ func TestDuplicateAnswerDeliveryIsIdempotent(t *testing.T) {
 
 // needs-human-input-without-request-refused: a needs_human_input
 // declaration without a durable clarification request of the activation is
-// refused (Q18): complete_stage reports a tool error, nothing is published
+// refused (Q18): complete_stage reports a tool error, no question is published
 // on the Issue, the Issue never shows the waiting projection, and an answer
 // to the question that was never asked starts no Turn. The outcome is named
 // waiting, no portable verdict, so the binding declares it with
@@ -380,9 +380,12 @@ func TestNeedsHumanInputWithoutAClarificationRequestIsRefused(t *testing.T) {
 		run.Step()
 		wantCalls(t, run, scriptedagent.Call{Profile: baseline.Developer, Tool: "complete_stage", Status: scriptedagent.ToolError})
 		for _, mutation := range omnigrexMutations(run.Effects()) {
-			if strings.Contains(mutation, "/comments") || strings.Contains(mutation, waitingLabel) {
-				t.Errorf("Omnigrex mutation %s after a refused needs_human_input, want no question and no waiting projection", mutation)
+			if strings.Contains(mutation, waitingLabel) {
+				t.Errorf("Omnigrex mutation %s after a refused needs_human_input, want no waiting projection", mutation)
 			}
+		}
+		if bodies := omnigrexCommentBodies(t, run); len(bodies) != 1 || !strings.HasPrefix(bodies[0], handoffNotice) {
+			t.Errorf("Omnigrex comments after a refused needs_human_input = %q, want no question, only the notice of the Human Handoff", bodies)
 		}
 
 		run.Comment(maintainer, issue, baseline.Answer)

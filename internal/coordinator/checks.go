@@ -201,6 +201,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if _, err := coordinator.close(ctx, &item, false); err != nil {
 				return err
 			}
+			item.Mirror.Closed = true
 		}
 		_, err = coordinator.saveChange(ctx, item)
 		if errors.Is(err, repository.ErrStale) {

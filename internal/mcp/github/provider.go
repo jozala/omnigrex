@@ -54,7 +54,6 @@ type GitHubAPI interface {
 	GetCIJobLogExcerpt(context.Context, string, string, string, githubapi.JobScope, string, int, int64) (githubapi.CILogExcerpt, error)
 	SearchCIJobLogs(context.Context, string, string, string, githubapi.JobScope, string, int, string, int64) (githubapi.CILogSearchResult, error)
 	OpenPullRequest(context.Context, string, string, string, githubapi.OpenPullRequestRequest) (githubapi.PullRequest, error)
-	CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 	CreatePullRequestComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 	SubmitReview(context.Context, string, string, string, int, githubapi.ReviewRequest) (githubapi.Review, error)
 }
@@ -214,6 +213,8 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 		return provider.getCIJobLogs(ctx, invocation)
 	case mcp.ToolSearchCIJobLogs:
 		return provider.searchCIJobLogs(ctx, invocation)
+	case mcp.ToolPostMessage:
+		return provider.postMessage(ctx, invocation)
 	}
 	credential, err := provider.credential(ctx, tool.Name, scope.Role, scope.Repository)
 	if err != nil {
@@ -275,8 +276,6 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 		return provider.publishChanges(ctx, invocation, credential, bound.recordProposedTip)
 	case mcp.ToolOpenPR:
 		return provider.openPullRequest(ctx, invocation, credential)
-	case mcp.ToolPostMessage:
-		return provider.postMessage(ctx, invocation, credential)
 	case mcp.ToolCommentOnPullRequest:
 		return provider.commentOnPullRequest(ctx, invocation, credential)
 	case mcp.ToolSubmitReview:
@@ -471,71 +470,75 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	return result, nil
 }
 
-func (provider *Provider) postMessage(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
-	return provider.createIssueComment(ctx, invocation, credential, false)
-}
-
-func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
-	if TurnScopeOf(invocation.Scope).PullRequest == nil {
-		return nil, mcp.ErrInvalidInvocation
-	}
-	return provider.createIssueComment(ctx, invocation, credential, true)
-}
-
-// ConversationPorts record the message of a posted comment in the
-// conversation of the Turn's Work Item, once per operation: on the Pull
-// Request of the number pullRequest, or on the Work Item itself for 0.
-type ConversationPorts interface {
-	RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error
-}
-
-// createIssueComment publishes one signed comment to the scoped Issue or,
-// for pullRequest, to the scoped Pull Request conversation. Both surfaces
-// share footer selection, marker creation, signing, and length checks so
-// they cannot drift apart.
-func (provider *Provider) createIssueComment(ctx context.Context, invocation mcp.Invocation, credential string, pullRequest bool) (json.RawMessage, error) {
-	scope := TurnScopeOf(invocation.Scope)
-	var arguments struct {
-		Body string `json:"body"`
-	}
-	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
-		return nil, mcp.ErrInvalidInvocation
-	}
-	if !markerFree(arguments.Body) {
-		return nil, mcp.ErrInvalidInvocation
-	}
-	footer, err := provider.reservedFooter(scope, invocation.Arguments)
+// postMessage records a message in the conversation of the Turn's Work Item.
+// The coordinator mirrors it to the Linked Issue on its own, so no failure of
+// GitHub reaches the agent (UI-Q41).
+func (provider *Provider) postMessage(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	body, _, _, err := provider.signedComment(invocation)
 	if err != nil {
-		return nil, err
-	}
-	marker, err := operationMarker(invocation)
-	if err != nil {
-		return nil, err
-	}
-	signed := githubapi.AppendSignature(arguments.Body, footer)
-	if err := checkSignedBodyLength(signed, marker); err != nil {
 		return nil, err
 	}
 	conversation, ok := invocation.Ports.(ConversationPorts)
 	if !ok {
 		return nil, mcp.ErrToolDependency
 	}
-	number, changeProposal := int(scope.Issue.Number), int64(0)
-	if pullRequest {
-		number, changeProposal = int(scope.PullRequest.Number), scope.PullRequest.Number
+	if err := conversation.RecordMessage(ctx, invocation.OperationID, body, 0); err != nil {
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
-	var comment githubapi.IssueComment
-	if pullRequest {
-		comment, err = provider.github.CreatePullRequestComment(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
-			number, githubapi.CommentRequest{Body: signed, Marker: marker})
-	} else {
-		comment, err = provider.github.CreateIssueComment(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
-			number, githubapi.CommentRequest{Body: signed, Marker: marker})
+	return postedMessage, nil
+}
+
+// postedMessage is the result of a recorded message.
+var postedMessage = json.RawMessage(`{"posted":true}`)
+
+// ConversationPorts record what the Turn's agent said in the conversation of
+// its Work Item, once per operation: in a comment on the Pull Request of the
+// number pullRequest, or on the Work Item itself for 0.
+type ConversationPorts interface {
+	RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error
+}
+
+// signedComment is the text of the invocation, as the agent wrote it and as a
+// signed comment, with the marker of the comment. A text that forges a marker,
+// or does not fit a comment with both, is an error.
+func (provider *Provider) signedComment(invocation mcp.Invocation) (body, signed, marker string, err error) {
+	var arguments struct {
+		Body string `json:"body"`
 	}
+	if json.Unmarshal(invocation.Arguments, &arguments) != nil || !markerFree(arguments.Body) {
+		return "", "", "", mcp.ErrInvalidInvocation
+	}
+	footer, err := provider.reservedFooter(TurnScopeOf(invocation.Scope), invocation.Arguments)
+	if err != nil {
+		return "", "", "", err
+	}
+	if marker, err = operationMarker(invocation); err != nil {
+		return "", "", "", err
+	}
+	signed = githubapi.AppendSignature(arguments.Body, footer)
+	return arguments.Body, signed, marker, checkSignedBodyLength(signed, marker)
+}
+
+// commentOnPullRequest publishes one signed comment on the scoped Pull Request.
+func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
+	scope := TurnScopeOf(invocation.Scope)
+	if scope.PullRequest == nil {
+		return nil, mcp.ErrInvalidInvocation
+	}
+	body, signed, marker, err := provider.signedComment(invocation)
+	if err != nil {
+		return nil, err
+	}
+	conversation, ok := invocation.Ports.(ConversationPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	comment, err := provider.github.CreatePullRequestComment(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
+		int(scope.PullRequest.Number), githubapi.CommentRequest{Body: signed, Marker: marker})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
 	}
-	if err := conversation.RecordMessage(ctx, invocation.OperationID, arguments.Body, changeProposal); err != nil {
+	if err := conversation.RecordMessage(ctx, invocation.OperationID, body, scope.PullRequest.Number); err != nil {
 		// The comment is posted, so reconciliation finds it and records the
 		// message.
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
@@ -1109,6 +1112,12 @@ func mutationReplayFingerprint(source PublicationRecord) [sha256.Size]byte {
 	return sha256.Sum256(encoded)
 }
 
+// conversationMetadata is the resource that a message is posted to: the
+// conversation of the Work Item, which Omnigrex holds itself.
+func conversationMetadata(workItem string) mcp.MutationMetadata {
+	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: workItem}
+}
+
 func replayMetadataForScope(tool string, scope TurnScope) mcp.MutationMetadata {
 	metadata := mcp.MutationMetadata{ExternalService: "github"}
 	switch tool {
@@ -1125,7 +1134,7 @@ func replayMetadataForScope(tool string, scope TurnScope) mcp.MutationMetadata {
 		}
 		metadata.ExpectedSHA = scope.HeadSHA
 	case mcp.ToolPostMessage:
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
+		metadata = conversationMetadata(scope.WorkflowID)
 	}
 	return metadata
 }

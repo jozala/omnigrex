@@ -70,6 +70,9 @@ type Issue struct {
 	CreatedAt time.Time `json:"created_at"`
 	// UpdatedAt is when GitHub last changed the Issue.
 	UpdatedAt time.Time `json:"updated_at"`
+	// PullRequest is set when the Issue is a Pull Request, which GitHub also
+	// serves as an Issue.
+	PullRequest *struct{} `json:"pull_request,omitempty"`
 }
 
 type IssueComment struct {
@@ -2154,6 +2157,38 @@ func (client *APIClient) UpdateIssueBody(ctx context.Context, token, owner, repo
 		return Issue{}, err
 	}
 	if issue.Number != number || issue.Body != body {
+		return Issue{}, fmt.Errorf("%w: updated Issue response is incomplete or does not match request", ErrInvalidAPIResponse)
+	}
+	return issue, nil
+}
+
+// IssueUpdate is what UpdateIssue changes of an Issue; it leaves what is nil
+// as it is. State is open or closed.
+type IssueUpdate struct {
+	Title *string `json:"title,omitempty"`
+	Body  *string `json:"body,omitempty"`
+	State *string `json:"state,omitempty"`
+}
+
+// UpdateIssue changes the title, the body, and the state of an Issue in one
+// request.
+func (client *APIClient) UpdateIssue(ctx context.Context, token, owner, repository string, number int, update IssueUpdate) (Issue, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return Issue{}, err
+	}
+	if number <= 0 {
+		return Issue{}, &ConfigurationError{Cause: ErrInvalidIssueNumber}
+	}
+	if update == (IssueUpdate{}) || update.Title != nil && strings.TrimSpace(*update.Title) == "" ||
+		update.State != nil && *update.State != "open" && *update.State != "closed" {
+		return Issue{}, &ConfigurationError{Cause: ErrInvalidIssue}
+	}
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), number)
+	var issue Issue
+	if err := client.doJSON(ctx, http.MethodPatch, path, token, update, &issue); err != nil {
+		return Issue{}, err
+	}
+	if issue.ID <= 0 || issue.Number != number || issue.UpdatedAt.IsZero() || update.State != nil && issue.State != *update.State {
 		return Issue{}, fmt.Errorf("%w: updated Issue response is incomplete or does not match request", ErrInvalidAPIResponse)
 	}
 	return issue, nil

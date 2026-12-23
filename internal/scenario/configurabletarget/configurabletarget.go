@@ -247,8 +247,10 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	inbox := &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}
+	provider := ProviderConfig(platform.GitHub, platform.Credential, inbox)
+	provider.UIAddress = platform.Deployment.UIAddress
 	composed, err := Compose(Composition{
-		Provider: ProviderConfig(platform.GitHub, platform.Credential, inbox),
+		Provider: provider,
 		Core: coordinator.Config{
 			Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions:  platform.Sessions,
@@ -265,7 +267,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	built := composed.Coordinator
-	observed.compose(built)
+	observed.compose(built, platform.Repositories)
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 		Coordinator: composed.Webhooks, Collaboration: collaborationOf(platform, composed.Webhooks),
 		ClaimOwner:    "scenario-webhook-processor",
@@ -312,12 +314,12 @@ func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution
 	return adapter.coordinator.BindTurn(claimed)
 }
 
-// Workers are the webhook Processor, the coordinator's result consumer, and
-// its effect worker.
+// Workers are the webhook Processor and the coordinator's workers, as
+// cmd/omnigrex runs them.
 func (adapter *Adapter) Workers() []scenario.Worker {
 	return []scenario.Worker{
 		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), scenario.WorkerFunc(adapter.coordinator.ProcessEffects),
-		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions),
+		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions), scenario.WorkerFunc(adapter.coordinator.Mirror),
 	}
 }
 

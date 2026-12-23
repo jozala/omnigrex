@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -22,43 +21,21 @@ func TestConversationPresentationUsesShortTargetsAndCompleteExpandablePair(t *te
 	}
 }
 
-type exactConversationAPI struct {
-	comments []IssueComment
-	posts    int
-}
-
-func (a *exactConversationAPI) CreateIssueComment(_ context.Context, _ string, _, _ string, _ int, r CommentRequest) (IssueComment, error) {
-	a.posts++
-	a.comments = append(a.comments, IssueComment{ID: 71, NodeID: "IC71", HTMLURL: "https://example.test/comment", Body: JoinBodyParts(r.Body, r.Marker)})
-	return IssueComment{}, context.DeadlineExceeded
-}
-func (a *exactConversationAPI) ListIssueComments(context.Context, string, string, string, int) ([]IssueComment, error) {
-	return a.comments, nil
-}
-
-func TestFrozenPayloadReconcilesWithoutRendererOrSignatureRegeneration(t *testing.T) {
-	api := &exactConversationAPI{}
-	p := ClarificationPublisher{API: api, Credential: func(context.Context) (string, error) { return "fixture", nil }, Marker: Marker{WorkflowID: "workflow", OperationID: "operation"}}
-	original := collaboration.PublicationMessage{WorkflowID: "workflow", Round: collaboration.Round{Reference: "R1", Introduction: "Original context.", Questions: []collaboration.Question{{Body: "Original question?"}}}, Signature: "Original signature"}
-	artifact, err := p.Render(original)
-	if err != nil {
-		t.Fatal(err)
+// Nothing outside Omnigrex holds a round, so publishing it always succeeds and
+// recovery always finds it, under the round's own ID.
+func TestARoundIsPublishedInOmnigrex(t *testing.T) {
+	publisher := ClarificationPublisher{Marker: Marker{WorkflowID: "workflow", OperationID: "operation"}}
+	message := collaboration.PublicationMessage{WorkflowID: "workflow", Round: collaboration.Round{ID: "round-1", Reference: "R1", Questions: []collaboration.Question{{Body: "Question?"}}}}
+	want := collaboration.Source{Channel: "omnigrex", ID: "round-1"}
+	if source, err := publisher.Publish(t.Context(), message); err != nil || source != want {
+		t.Errorf("Publish() = %+v, %v, want %+v", source, err, want)
 	}
-	original.Artifact = &artifact
-	if _, err = p.Publish(t.Context(), original); err == nil {
-		t.Fatal("fixture should lose acknowledgment")
+	if source, found, err := publisher.Reconcile(t.Context(), message); err != nil || !found || source != want {
+		t.Errorf("Reconcile() = %+v, %t, %v, want %+v", source, found, err, want)
 	}
-	// Simulate a restart with a changed renderer input and display identity.
-	recovered := original
-	recovered.Signature = "Different signature"
-	recovered.Round = collaboration.Round{Reference: "R99", Introduction: "Different context."}
-	_, found, err := p.Reconcile(t.Context(), recovered)
-	if err != nil || !found || api.posts != 1 {
-		t.Fatal("exact frozen artifact not recovered", found, err, api.posts)
-	}
-	api.comments[0].Body += "tampered"
-	if _, found, err = p.Reconcile(t.Context(), recovered); err != nil || found {
-		t.Fatal("non-exact artifact accepted", found, err)
+	message.WorkflowID = "another"
+	if err := publisher.Validate(message); !errors.Is(err, collaboration.ErrInvalid) {
+		t.Errorf("Validate() of another Work Item's round = %v, want it refused", err)
 	}
 }
 
@@ -66,19 +43,19 @@ func TestCompletePayloadLimitIncludesUnicodeSignatureAndMarker(t *testing.T) {
 	p := ClarificationPublisher{Marker: Marker{WorkflowID: "workflow", OperationID: "operation"}}
 	round := collaboration.Round{Reference: "R2", Questions: []collaboration.Question{{ID: "question", Body: "界"}}}
 	m := collaboration.PublicationMessage{Round: round, Signature: "Developer signature"}
-	artifact, err := p.Render(m)
+	marker, err := RenderMarker(p.Marker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	overhead := len(artifact.Body) - len(round.Questions[0].Body)
+	overhead := len(JoinBodyParts(RenderClarification(round, m.Signature), marker)) - len(round.Questions[0].Body)
 	round.Questions[0].Body = strings.Repeat("x", MaxPostedBodyLength-overhead-3) + "界"
 	m.Round = round
-	if err = p.Validate(m); err != nil {
+	if err := p.Validate(m); err != nil {
 		t.Fatal("exact Unicode payload boundary rejected", err)
 	}
 	round.Questions[0].Body += "x"
 	m.Round = round
-	if err = p.Validate(m); !errors.Is(err, collaboration.ErrPublicationTooLarge) {
+	if err := p.Validate(m); !errors.Is(err, collaboration.ErrPublicationTooLarge) {
 		t.Fatal("complete payload overflow not actionable", err)
 	}
 }

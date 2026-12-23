@@ -75,11 +75,13 @@ type CommentEvent struct {
 	Comment       githubapi.IssueComment
 }
 
-// IssueEdit is an issues.edited event: the Issue as Editor left it.
+// IssueEdit is an issues.edited event: the Issue as Editor left it, and its
+// body before, or nil when only its title was edited.
 type IssueEdit struct {
 	Repository Repository
 	Issue      githubapi.Issue
 	Editor     githubapi.User
+	BodyBefore *string
 }
 
 // ReceiptOperation is the operation of the marker of the comment that
@@ -287,13 +289,22 @@ func (adapter *IssueCollaboration) ingestEdit(ctx context.Context, claim Claim) 
 		return nil
 	}
 	var payload struct {
-		Issue  githubapi.Issue `json:"issue"`
-		Sender githubapi.User  `json:"sender"`
+		Issue   githubapi.Issue `json:"issue"`
+		Sender  githubapi.User  `json:"sender"`
+		Changes struct {
+			Body *struct {
+				From string `json:"from"`
+			} `json:"body"`
+		} `json:"changes"`
 	}
 	if json.Unmarshal(claim.Payload, &payload) != nil || payload.Issue.ID != claim.IssueID || int64(payload.Issue.Number) != claim.IssueNumber || payload.Issue.ID <= 0 {
 		return ErrMalformedPayload
 	}
-	return adapter.Conversation.IngestEdit(ctx, IssueEdit{Repository: repositoryOf(claim), Issue: payload.Issue, Editor: payload.Sender})
+	edit := IssueEdit{Repository: repositoryOf(claim), Issue: payload.Issue, Editor: payload.Sender}
+	if payload.Changes.Body != nil {
+		edit.BodyBefore = &payload.Changes.Body.From
+	}
+	return adapter.Conversation.IngestEdit(ctx, edit)
 }
 
 // PublishReceipt publishes the exact reserved acknowledgment of one human

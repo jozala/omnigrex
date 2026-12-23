@@ -26,6 +26,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -756,9 +757,92 @@ type Provider interface {
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
 	// failure and never retries it or hands off for it.
 	NestStartedWorkItem(ctx context.Context, link StartedLink) error
+	// PostEntry posts an entry of a conversation on the Linked Issue, once
+	// under its key (UI-Q17, Q33). A failure that no retry cures, such as an
+	// Issue that refuses comments, is ErrPermanent, as for every method of
+	// mirroring.
+	PostEntry(ctx context.Context, entry MirroredEntry) error
+	// WriteIssue brings what write names of the Linked Issue to the state of
+	// the Work Item and leaves the rest of the Issue as it is.
+	WriteIssue(ctx context.Context, write IssueWrite) (WrittenIssue, error)
+	// CreateIssue creates the Linked Issue of a Work Item that has none, once,
+	// with its title and description and, if it can, a link to the Work Item
+	// (UI-Q16). It first looks for one that an earlier try created.
+	CreateIssue(ctx context.Context, creation IssueCreation) (WrittenIssue, error)
+	// ReadIssue reads the open Issue of number in the repository with its
+	// comments, to link it to a Work Item (UI-Q16). An Issue that cannot be
+	// linked, such as a closed one or a Change Proposal, is an error that says
+	// why.
+	ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (ExistingIssue, error)
 	// NameSubject names the Linked Issue of a Work Item as an agent reads
 	// it, such as Issue #12.
 	NameSubject(issue repository.LinkedIssue) string
+}
+
+// MirroredEntry is an entry of the conversation that the provider posts on
+// the Linked Issue of WorkItem in its own words (Provider.PostEntry).
+type MirroredEntry struct {
+	// Key is the core's deterministic key, under which the entry is posted
+	// once.
+	Key      string
+	WorkItem WorkItemReference
+	Kind     repository.EntryKind
+	// Author wrote the entry; RoleDisplayName is the display name of the Role
+	// of an agent, or "". Only the Name of a person may be published (UI-Q43).
+	Author          repository.Person
+	RoleDisplayName string
+	// Text is what the entry says, without the deployment's secrets. Round is
+	// the question round of a QUESTIONS entry, and Handoff the context of the
+	// Human Handoff of a HANDOFF entry, both without them too.
+	Text    string
+	Round   collaboration.Round
+	Handoff ActionContext
+}
+
+// IssueWrite is what the Linked Issue of WorkItem has to take over
+// (Provider.WriteIssue). Texts are revisions of the title and description, or
+// none when the Issue holds the latest: the last is the one to write, and the
+// others are those that the Issue may hold, as far as the core knows. If it
+// holds something else that is not older than Unseen, somebody edited it since,
+// and nothing is written (WrittenIssue.Edited). With Takeover, the Issue has
+// its own body from before it was linked, which stays quoted after the
+// description (UI-Q16), unless an earlier try did that. Closed is whether to
+// close or to open the Issue, or nil for neither.
+type IssueWrite struct {
+	WorkItem WorkItemReference
+	Texts    []repository.TextRevision
+	Unseen   time.Time
+	Takeover bool
+	Closed   *bool
+}
+
+// IssueCreation is the Issue to create for WorkItem with the last revision of
+// Texts (Provider.CreateIssue), which was first asked for at Asked. An earlier
+// try may have created it with one of the others.
+type IssueCreation struct {
+	WorkItem WorkItemReference
+	Texts    []repository.TextRevision
+	Asked    time.Time
+}
+
+// WrittenIssue is an Issue after the provider wrote it, or found it written,
+// when it last changed, and whether it is closed. Earlier tells that an earlier
+// try created it, with any of the revisions. Edited is, unless nil, the title and description that
+// somebody gave it since, which the core did not hear of.
+type WrittenIssue struct {
+	Issue   repository.LinkedIssue
+	Updated time.Time
+	Closed  bool
+	Earlier bool
+	Edited  *repository.TextRevision
+}
+
+// ExistingIssue is an Issue that a Work Item can be linked to, with its
+// comments, oldest first, and when it last changed.
+type ExistingIssue struct {
+	Issue    repository.LinkedIssue
+	Comments []Comment
+	Updated  time.Time
 }
 
 // WorkItemStart is a Started Work Item that a Dispatcher's Turn starts

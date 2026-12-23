@@ -195,7 +195,10 @@ func TestWhatOmnigrexAddsToAnIssueIsNoDescription(t *testing.T) {
 	conversationScenario(t, "what-omnigrex-adds-is-no-description", conversationFiles(), func(t *testing.T, run *conversationRun) {
 		client, token := developerClient(t, run.Run)
 		_, err := client.CreateIssue(t.Context(), token, scenario.Owner, scenario.Repository, githubapi.CreateIssueRequest{
-			Title: "Greeting", Body: "Started from #7.\nDepends on #8.\n\n" + task +
+			Title: "Greeting", Body: task +
+				"\n\n<!-- omnigrex:v1 workflow=70000000-0000-4000-8000-000000000001 operation=added -->" +
+				"\n\nStarted from #7.\nDepends on #8." +
+				"\n\n<!-- omnigrex:v1 workflow=70000000-0000-4000-8000-000000000001 operation=added:end -->" +
 				"\n\n<!-- omnigrex:v1 workflow=70000000-0000-4000-8000-000000000001 operation=start-greeting -->",
 		})
 		run.must(err)

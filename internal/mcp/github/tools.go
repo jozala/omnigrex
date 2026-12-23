@@ -249,7 +249,7 @@ func gitHubMutationMetadata(tool string, scope TurnScope) mcp.MutationMetadata {
 		}
 		metadata.ExpectedSHA = scope.HeadSHA
 	case mcp.ToolPostMessage:
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
+		metadata = conversationMetadata(scope.WorkflowID)
 	}
 	return metadata
 }
@@ -429,7 +429,7 @@ var toolCatalog = []mcp.ToolDefinition{
 			}, "path", "line", "side", "body"),
 		},
 	}, "operation_id", "event"), Class: mcp.MutationTool},
-	{Name: mcp.ToolPostMessage, Description: "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and on the Linked Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
+	{Name: mcp.ToolPostMessage, Description: "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and, a moment later, on the Linked Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "body": publicationBodySchema(1),
 	}, "operation_id", "body"), Class: mcp.MutationTool},
 	{Name: mcp.ToolCommentOnPullRequest, Description: "Add an idempotent comment to the scoped Pull Request.", InputSchema: mcp.ObjectSchema(map[string]any{

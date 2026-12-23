@@ -142,7 +142,7 @@ var v4Setup = baseline.Setup{
 	Files: map[string]string{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
-		".omnigrex/workflows/x.yaml":  withStates(v4Workflow, legacyStates),
+		".omnigrex/workflows/x.yaml":  withStates(noticeOnly(v4Workflow), legacyStates),
 	},
 }
 

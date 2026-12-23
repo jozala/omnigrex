@@ -32,8 +32,11 @@ type GitHub interface {
 	// UpdateIssueBody replaces the body of an Issue with the body and the
 	// marker of description (M6-Q4).
 	UpdateIssueBody(ctx context.Context, credential, owner, repository string, issue int, description githubapi.CommentRequest) (githubapi.Issue, error)
-	// CreateIssue and VisitNewestIssues create an Issue and find the one a
-	// github_issue_create action created (createIssue).
+	// UpdateIssue writes the title, description, and state of a Work Item to
+	// its Linked Issue (WriteIssue).
+	UpdateIssue(ctx context.Context, credential, owner, repository string, issue int, update githubapi.IssueUpdate) (githubapi.Issue, error)
+	// CreateIssue and VisitNewestIssues create an Issue and find the one that
+	// an earlier try created (createdIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
 	// AddSubIssue adds the Issue of ID subIssue as a sub-issue of the Issue
@@ -135,6 +138,9 @@ type Config struct {
 	// RemoteBase is the Git remote of the repositories a Turn clones and
 	// publishes to.
 	RemoteBase gitremote.BaseURL
+	// UIAddress is the address of the Omnigrex UI, which what is mirrored to
+	// an Issue links to, or "" for no links (UI-Q43).
+	UIAddress string
 }
 
 // Integration is the GitHub provider composed for the coordinator core: an

@@ -1,0 +1,350 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+)
+
+// The body of a Linked Issue is the description of its Work Item and, after
+// it, what Omnigrex adds: a block between two markers, and the markers by which
+// Omnigrex finds the Issue or its own earlier write. None of that is part of
+// the description, and every write keeps what is there.
+const (
+	blockStart = "added"
+	blockEnd   = "added:end"
+	// createdOperation is the operation of the marker of an Issue that was
+	// created for its Work Item.
+	createdOperation = "issue"
+	// maxAdded is how much of a body, in bytes, is left for what Omnigrex adds
+	// when a Stage output becomes the description.
+	maxAdded = 4096
+
+	collapsedStart = "<details>\n<summary>Original description of this Issue</summary>"
+	collapsedEnd   = "</details>"
+	collapsedCut   = "\n\n_Omnigrex cut this text to fit GitHub's limit._\n\n"
+)
+
+// addedBlock is the block with the blank lines before it, up to the end of the
+// body when somebody removed its closing marker.
+var addedBlock = regexp.MustCompile(`(?s)\s*<!-- omnigrex:v1 workflow=([^ >]+) operation=` + blockStart + ` -->.*?(?:<!-- omnigrex:v1 workflow=[^ >]+ operation=` + blockEnd + ` -->|\z)`)
+
+// description is body without what Omnigrex adds to it.
+func description(body string) string { return unmarked(addedBlock.ReplaceAllString(body, "")) }
+
+// block renders the block of the Work Item workItem with parts, or "" without
+// any.
+func block(workItem string, parts ...string) (string, error) {
+	content := githubapi.JoinBodyParts(parts...)
+	if content == "" {
+		return "", nil
+	}
+	return markedBlock(workItem, content)
+}
+
+func markedBlock(workItem, content string) (string, error) {
+	start, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: blockStart})
+	if err != nil {
+		return "", err
+	}
+	end, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: blockEnd})
+	if err != nil {
+		return "", err
+	}
+	return githubapi.JoinBodyParts(start, content, end), nil
+}
+
+// addedTo is what Omnigrex added to body, to follow another description: its
+// block and its other markers.
+func addedTo(body string) (added string, markers []string) {
+	added = strings.TrimSpace(addedBlock.FindString(body))
+	for _, marker := range omnigrexMarker.FindAllString(addedBlock.ReplaceAllString(body, ""), -1) {
+		markers = append(markers, strings.TrimSpace(marker))
+	}
+	return added, markers
+}
+
+// joinedBody is text followed by what Omnigrex adds to it. When that is over
+// GitHub's limit, the quoted original description is cut as far as needed.
+func joinedBody(text, added string, markers ...string) string {
+	join := func(added string) string {
+		return githubapi.JoinBodyParts(append([]string{text, added}, markers...)...)
+	}
+	body := join(added)
+	excess := len(body) - githubapi.MaxPostedBodyLength
+	start, end := strings.Index(added, collapsedStart)+len(collapsedStart), strings.LastIndex(added, collapsedEnd)
+	if excess <= 0 || end < start {
+		return body
+	}
+	quote := strings.TrimSuffix(added[start:end], collapsedCut)
+	quote = strings.ToValidUTF8(quote[:max(0, len(quote)-excess-len(collapsedCut))], "")
+	return join(added[:start] + quote + collapsedCut + added[end:])
+}
+
+// roomForAdded is marker with what stands in for the most that Omnigrex adds to
+// a body, which a description has to leave room for.
+func roomForAdded(marker string) string {
+	return githubapi.JoinBodyParts(marker, strings.Repeat("-", maxAdded))
+}
+
+// writtenTitle and writtenDescription are a title and a description as Omnigrex
+// writes them to an Issue. They are the person's own words, but nothing in them
+// may read as an Omnigrex marker.
+func writtenTitle(title string) string {
+	return issueTitle("", strings.TrimSpace(withoutMarkers(withoutControlCharacters(title))))
+}
+
+func writtenDescription(description string) string {
+	return strings.TrimSpace(withoutMarkers(description))
+}
+
+// known reports whether the title and the description of live are each one that
+// Omnigrex knows from revisions, so that nobody edited them since.
+func known(revisions []repository.TextRevision, live githubapi.Issue) bool {
+	title, text := writtenTitle(stored(live.Title)), writtenDescription(description(stored(live.Body)))
+	return slices.ContainsFunc(revisions, func(revision repository.TextRevision) bool { return writtenTitle(revision.Title) == title }) &&
+		slices.ContainsFunc(revisions, func(revision repository.TextRevision) bool { return writtenDescription(revision.Description) == text })
+}
+
+// lasting marks a failure of mirroring that no retry can cure as
+// integration.ErrPermanent (permanent), such as a comment on a locked Issue,
+// which GitHub refuses as unprocessable.
+func lasting(err error) error {
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	return permanent(err)
+}
+
+// WriteIssue implements integration.Provider: it reads the Issue and changes
+// what differs in one request, so a try after one whose response was lost
+// changes nothing.
+func (provider *Integration) WriteIssue(ctx context.Context, write integration.IssueWrite) (integration.WrittenIssue, error) {
+	written, err := provider.writeIssue(ctx, write)
+	return written, lasting(err)
+}
+
+func (provider *Integration) writeIssue(ctx context.Context, write integration.IssueWrite) (integration.WrittenIssue, error) {
+	issue, err := provider.issue(ctx, "", write.WorkItem, 0)
+	if err != nil {
+		return integration.WrittenIssue{}, err
+	}
+	live, err := (&reads{provider: provider, credential: issue.credential, subject: write.WorkItem}).issue(ctx)
+	if err != nil {
+		return integration.WrittenIssue{}, err
+	}
+	var update githubapi.IssueUpdate
+	if len(write.Texts) != 0 {
+		workItem, latest := write.WorkItem.ID, write.Texts[len(write.Texts)-1]
+		existing := addedBlock.FindStringSubmatch(live.Body)
+		takeover := write.Takeover && (existing == nil || existing[1] != workItem)
+		if !takeover && !known(write.Texts, live) && !live.UpdatedAt.Before(write.Unseen) {
+			edited, err := provider.texts(ctx, live)
+			return integration.WrittenIssue{Issue: write.WorkItem.Issue, Updated: live.UpdatedAt, Edited: &edited}, err
+		}
+		if title := writtenTitle(latest.Title); title != live.Title {
+			update.Title = &title
+		}
+		text := writtenDescription(latest.Description)
+		if takeover || text != strings.TrimSpace(description(live.Body)) {
+			added, markers := addedTo(live.Body)
+			if takeover {
+				if added, err = markedBlock(workItem, collapsedOriginal(description(stored(live.Body)))); err != nil {
+					return integration.WrittenIssue{}, err
+				}
+			}
+			body := joinedBody(text, added, markers...)
+			if len(body) > githubapi.MaxPostedBodyLength {
+				return integration.WrittenIssue{}, fmt.Errorf("%w: the description takes %d bytes in the body of the Issue, over GitHub's limit of %d", integration.ErrPermanent, len(body), githubapi.MaxPostedBodyLength)
+			}
+			update.Body = &body
+		}
+	}
+	if closed := live.State == "closed"; write.Closed != nil && closed != *write.Closed {
+		state := "open"
+		if *write.Closed {
+			state = "closed"
+		}
+		update.State = &state
+	}
+	if update != (githubapi.IssueUpdate{}) {
+		target := issue.repository
+		if live, err = provider.config.GitHub.UpdateIssue(ctx, issue.credential, target.Owner, target.Name, int(issue.number), update); err != nil {
+			return integration.WrittenIssue{}, fmt.Errorf("update Issue #%d: %w", issue.number, err)
+		}
+	}
+	return integration.WrittenIssue{Issue: write.WorkItem.Issue, Updated: live.UpdatedAt, Closed: live.State == "closed"}, nil
+}
+
+// collapsedOriginal quotes the body that an Issue had before it was linked in a
+// collapsed section (UI-Q16).
+func collapsedOriginal(original string) string {
+	if strings.TrimSpace(original) == "" {
+		return ""
+	}
+	return collapsedStart + "\n\n" + quoted(original) + "\n\n" + collapsedEnd
+}
+
+// CreateIssue implements integration.Provider: the Issue that an earlier try
+// created is found by its marker (createdIssue).
+func (provider *Integration) CreateIssue(ctx context.Context, creation integration.IssueCreation) (integration.WrittenIssue, error) {
+	written, err := provider.createLinkedIssue(ctx, creation)
+	return written, lasting(err)
+}
+
+func (provider *Integration) createLinkedIssue(ctx context.Context, creation integration.IssueCreation) (integration.WrittenIssue, error) {
+	workItem := creation.WorkItem
+	credential, err := provider.credential(ctx, workItem.Repository)
+	if err != nil {
+		return integration.WrittenIssue{}, err
+	}
+	target := issueOf{provider: provider, credential: credential, repository: workItem.Repository, noun: "Issue"}
+	created, found, err := target.createdIssue(ctx, workItem.ID, createdOperation, creation.Asked)
+	if err != nil {
+		return integration.WrittenIssue{}, err
+	}
+	var edited *repository.TextRevision
+	if !found {
+		latest := creation.Texts[len(creation.Texts)-1]
+		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem.ID, OperationID: createdOperation})
+		if err != nil {
+			return integration.WrittenIssue{}, err
+		}
+		added, err := block(workItem.ID, provider.link(workItem))
+		if err != nil {
+			return integration.WrittenIssue{}, err
+		}
+		created, err = provider.config.GitHub.CreateIssue(ctx, credential, workItem.Repository.Owner, workItem.Repository.Name, githubapi.CreateIssueRequest{
+			Title: writtenTitle(latest.Title), Body: githubapi.JoinBodyParts(writtenDescription(latest.Description), added), Marker: marker,
+		})
+		if err != nil {
+			return integration.WrittenIssue{}, fmt.Errorf("create the Issue: %w", err)
+		}
+	} else if !known(creation.Texts, created) {
+		texts, err := provider.texts(ctx, created)
+		if err != nil {
+			return integration.WrittenIssue{}, err
+		}
+		edited = &texts
+	}
+	return integration.WrittenIssue{
+		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Updated: created.UpdatedAt, Closed: created.State == "closed", Earlier: found, Edited: edited,
+	}, nil
+}
+
+// ReadIssue implements integration.Provider.
+func (provider *Integration) ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (integration.ExistingIssue, error) {
+	if number <= 0 {
+		return integration.ExistingIssue{}, errors.New("an Issue has a positive number")
+	}
+	credential, err := provider.credential(ctx, repository)
+	if err != nil {
+		return integration.ExistingIssue{}, err
+	}
+	read, err := provider.config.GitHub.GetIssue(ctx, credential, repository.Owner, repository.Name, int(number))
+	switch {
+	case err != nil:
+		return integration.ExistingIssue{}, fmt.Errorf("read Issue #%d: %w", number, err)
+	case read.PullRequest != nil:
+		return integration.ExistingIssue{}, fmt.Errorf("#%d is a Pull Request", number)
+	case read.State != "open":
+		return integration.ExistingIssue{}, fmt.Errorf("the Issue #%d is closed", number)
+	}
+	issue := Issue{ID: read.ID, Number: number}
+	comments, err := (&reads{provider: provider, credential: credential, subject: integration.WorkItemReference{Repository: repository, Issue: issue}}).Comments(ctx)
+	return integration.ExistingIssue{Issue: issue, Comments: comments, Updated: read.UpdatedAt}, err
+}
+
+// PostEntry implements integration.Provider: the Developer App comments on the
+// Issue, once under the entry's key (comment).
+func (provider *Integration) PostEntry(ctx context.Context, entry integration.MirroredEntry) error {
+	issue, err := provider.issue(ctx, "", entry.WorkItem, 0)
+	if err != nil {
+		return lasting(err)
+	}
+	_, err = issue.comment(ctx, entry.WorkItem.ID, entry.Key, func(comments []githubapi.IssueComment) (string, error) {
+		return issue.mirroredText(ctx, entry, comments)
+	})
+	return lasting(err)
+}
+
+// mirroredText is the text of the comment that mirrors entry: a question round
+// or what an agent said, signed by the agent; the notice of a Human Handoff; or
+// what a person said or did in Omnigrex (UI-Q17).
+func (issue issueOf) mirroredText(ctx context.Context, entry integration.MirroredEntry, comments []githubapi.IssueComment) (string, error) {
+	marker, err := longestMarker(entry.WorkItem.ID)
+	if err != nil {
+		return "", err
+	}
+	signature := githubapi.RenderSignature(entry.Author.Name, entry.RoleDisplayName)
+	switch {
+	case entry.Kind == repository.EntryHandoff:
+		return issue.handoffNotice(ctx, entry, marker, comments)
+	case entry.Kind == repository.EntryQuestions:
+		return boundedText(githubapi.RenderClarification(entry.Round, ""), signature, marker), nil
+	case entry.Author.Kind == repository.PersonAgent:
+		return boundedText(withoutMarkers(entry.Text), signature, marker), nil
+	}
+	text := closeFence(strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(entry.Text))))))
+	text = githubapi.JoinBodyParts("**"+displayName(entry.Author.Name)+"** in Omnigrex:", text)
+	return boundedText(text, issue.provider.link(entry.WorkItem), marker), nil
+}
+
+// boundedText is text and then footer, with text truncated visibly when they
+// would not fit GitHub's limit beside the marker.
+func boundedText(text, footer, marker string) string {
+	return githubapi.JoinBodyParts(boundedComment(text, githubapi.JoinBodyParts(footer, marker)), footer)
+}
+
+// displayName renders the display name of a person as plain text on one line,
+// which forms no Markdown and mentions nobody (UI-Q43).
+func displayName(name string) string {
+	return breakMentions(githubapi.EscapeSignatureDisplayName(strings.Join(strings.Fields(withoutControlCharacters(name)), " ")), nil)
+}
+
+// link links the Work Item in the Omnigrex UI, or is "" when the UI has no
+// address (UI-Q43).
+func (provider *Integration) link(workItem integration.WorkItemReference) string {
+	if provider.config.UIAddress == "" {
+		return ""
+	}
+	name := repository.WorkItemName(workItem.Number)
+	return fmt.Sprintf("[%s in Omnigrex](%s/work-items/%s)", name, strings.TrimRight(provider.config.UIAddress, "/"), name)
+}
+
+// handoffText starts the notice of a Human Handoff.
+const handoffText = "Omnigrex stopped working on this Issue and needs a human. Resolve the cause, then add the label `" + resumeLabel + "` to resume."
+
+// handoffNotice is the notice of a Human Handoff with its cause and what the
+// agent that caused it reported, rendered as a github_comment renders them
+// (renderComment). An output that does not fit gives way to its summary.
+func (issue issueOf) handoffNotice(ctx context.Context, entry integration.MirroredEntry, marker string, comments []githubapi.IssueComment) (string, error) {
+	request := integration.ActionRequest{
+		Kind: ActionComment, WorkItem: entry.WorkItem, Value: handoffText, IncludeHandoffCause: true, IncludeAgentOutput: true, Context: entry.Handoff,
+	}
+	var live mentionable
+	if strings.TrimSpace(entry.Handoff.RedactedOutput) != "" {
+		participants, err := issue.participants(ctx, comments)
+		if err != nil {
+			return "", err
+		}
+		live = participants
+	}
+	notice, err := renderComment(request, marker, live)
+	var tooLarge definition.OutputTooLargeError
+	if errors.As(err, &tooLarge) {
+		request.Context.RedactedOutput = ""
+		return renderComment(request, marker, nil)
+	}
+	return notice, err
+}

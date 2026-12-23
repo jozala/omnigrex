@@ -87,6 +87,9 @@ const (
 	needsHumanLabel = "omnigrex:needs-human"
 	// handoffComment is the on_handoff comment of v3Workflow.
 	handoffComment = "A human needs to take over."
+	// handoffNotice starts the notice of a Human Handoff that Omnigrex mirrors
+	// to the Issue, whatever the Workflow says (UI-Q33).
+	handoffNotice = "Omnigrex stopped working on this Issue and needs a human."
 
 	// v3Workflow is the change loop of plan section 4 without the CI Stage
 	// (V4): review requests changes, which activates review_fix on the
@@ -162,8 +165,14 @@ var v3Setup = baseline.Setup{
 		".omnigrex/team/reviewer.md":  reviewerProfile,
 		// The legacy labels, so the baseline transcripts compare with the
 		// legacy goldens exactly.
-		".omnigrex/workflows/x.yaml": withStates(v3Workflow, legacyStates),
+		".omnigrex/workflows/x.yaml": withStates(noticeOnly(v3Workflow), legacyStates),
 	},
+}
+
+// noticeOnly is definition without its on_handoff comment, so that the mirrored
+// notice of a Human Handoff (UI-Q33) is the one that the legacy goldens hold.
+func noticeOnly(definition string) string {
+	return strings.Replace(definition, "on_handoff:\n  - github_comment: A human needs to take over.\n", "", 1)
 }
 
 // v3Files presents definition with the legacy labels.
@@ -396,7 +405,7 @@ func TestTheReviewLimitHandsOff(t *testing.T) {
 		if event := item.Events[refused]; event.Name != "review.changes_requested" || event.Refusal != repository.RefusalBudgetExhausted || event.Activation != "" || event.SourceActivation != last.ID {
 			t.Errorf("refused event = %+v, want review.changes_requested of the third review, refused BUDGET_EXHAUSTED", event)
 		}
-		wantIssue(t, run, []string{needsHumanLabel, bindingLabelX}, 1)
+		wantIssue(t, run, []string{needsHumanLabel, bindingLabelX}, 2)
 		if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 			t.Errorf("on_handoff comments = %q, want one", bodies)
 		}
@@ -426,7 +435,7 @@ func TestABudgetBoundsAStageThatRetriggersItself(t *testing.T) {
 		if len(item.Events) != 2 || item.Events[0].Activation != attempt.Activations[1].ID || item.Events[1].Refusal != repository.RefusalBudgetExhausted || attempt.Handoff.Event != item.Events[1].ID {
 			t.Errorf("events = %+v, Handoff %+v, want the first work.again activating the second development and the second refused, named by the Handoff", item.Events, attempt.Handoff)
 		}
-		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 0)
+		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 1)
 	})
 }
 
@@ -466,7 +475,7 @@ func TestHandoffHooksRunOnce(t *testing.T) {
 			if first > second {
 				t.Errorf("the on_handoff comment precedes the on_limit_exhausted comment, want on_limit_exhausted first")
 			}
-			wantIssue(t, run, []string{needsHumanLabel, bindingLabelX, "work:handed-off", "work:review-limit"}, 2)
+			wantIssue(t, run, []string{needsHumanLabel, bindingLabelX, "work:handed-off", "work:review-limit"}, 3)
 		})
 	})
 	t.Run("a failed Turn", func(t *testing.T) {
@@ -486,7 +495,7 @@ func TestHandoffHooksRunOnce(t *testing.T) {
 			if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 				t.Errorf("on_handoff comments = %q, want one", bodies)
 			}
-			wantIssue(t, run, []string{needsHumanLabel, bindingLabelX, "work:handed-off"}, 1)
+			wantIssue(t, run, []string{needsHumanLabel, bindingLabelX, "work:handed-off"}, 2)
 		})
 	})
 }
@@ -546,7 +555,7 @@ func TestAnActivationWithoutAnOutcomeHandsOff(t *testing.T) {
 				if admissions := run.Effects().Admissions; len(admissions) != 1 {
 					t.Errorf("admissions = %+v, want the one development Turn, never retried", admissions)
 				}
-				wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 0)
+				wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 1)
 
 				run.RemoveLabel(maintainer, issue, bindingLabelX)
 				run.AddLabel(maintainer, issue, bindingLabelX)
@@ -644,7 +653,7 @@ func TestEffectFailureExhaustedHandoff(t *testing.T) {
 		if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
 			t.Errorf("admitted Stages = %q, want development only", stages)
 		}
-		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX, "work:handed-off"}, 1)
+		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX, "work:handed-off"}, 2)
 		if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 			t.Errorf("on_handoff comments = %q, want one", bodies)
 		}
@@ -687,7 +696,7 @@ func TestAFailedActionOfTheCompletingOutcomeHandsOff(t *testing.T) {
 				t.Errorf("Omnigrex mutation %s: the Attempt was projected COMPLETED", line)
 			}
 		}
-		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 0)
+		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 1)
 	})
 }
 
@@ -727,7 +736,7 @@ func TestAFailingHandoffHookDoesNotLoop(t *testing.T) {
 		if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 			t.Errorf("on_handoff comments = %q, want the one after the failing action", bodies)
 		}
-		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 1)
+		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 2)
 	})
 }
 
@@ -773,7 +782,7 @@ func TestReviewEvidenceFromBeforeTheActivationIsRefused(t *testing.T) {
 					t.Errorf("admitted Stages = %q, want development and review only", stages)
 				}
 				wantHandoff(t, mustRead(t, read), repository.HandoffNoOutcome)
-				wantIssue(t, run, []string{needsHumanLabel, bindingLabelX}, 1)
+				wantIssue(t, run, []string{needsHumanLabel, bindingLabelX}, 2)
 			})
 		})
 	}
@@ -804,5 +813,5 @@ func TestAReplacedChangeProposalAtSubmissionHandsOffAtOnce(t *testing.T) {
 		t.Errorf("effects = %+v, Handoff %+v, want the review Turn's submission FAILED after one try", item.Effects, attempt.Handoff)
 	}
 	wantNoReviewNorCompletion(t, run)
-	wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 0)
+	wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 1)
 }

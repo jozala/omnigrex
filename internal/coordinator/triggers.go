@@ -259,9 +259,13 @@ const (
 // humanWorkItem finds the Work Item a human event concerns, as find does: by
 // the Issue of a label or a command, or by the number that a pushed branch
 // carries; for an occurrence on a Change Proposal, which names it only by
-// its ID, the one whose Change Proposal that one may be (Provider.Claims).
+// its ID, the one whose Change Proposal that one may be (Provider.Claims). No
+// event concerns a Work Item that nobody started, which runs no Workflow.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
 	reference, item, found, err := coordinator.find(ctx, event.workItem)
+	if found && len(item.Attempts) == 0 {
+		return reference, item, false, err
+	}
 	if err != nil || !found || event.workItem.Issue.ID != 0 || event.workItem.Number != 0 {
 		return reference, item, found, err
 	}
@@ -455,6 +459,9 @@ func (coordinator *Coordinator) Subscriptions(ctx context.Context, workItemID, k
 	if err != nil {
 		return nil, fmt.Errorf("read Work Item %s: %w", workItemID, err)
 	}
+	if len(item.Attempts) == 0 {
+		return nil, nil
+	}
 	restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
 	if err != nil {
 		return nil, err
@@ -497,6 +504,9 @@ type subscribed struct {
 // reactivating trigger there is refused with the reason (V5 r2, D10 nit),
 // and anything else subscribes nothing.
 func (coordinator *Coordinator) subscription(ctx context.Context, reads integration.Reads, item repository.WorkItem, kind, value string, onChangeProposal bool) (subscribed, bool, error) {
+	if len(item.Attempts) == 0 {
+		return subscribed{}, false, nil
+	}
 	latest := item.Attempts[len(item.Attempts)-1]
 	if latest.State == repository.AttemptActive {
 		restored, err := coordinator.restore(ctx, latest.Definition)
