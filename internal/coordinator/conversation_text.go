@@ -169,7 +169,7 @@ func workItemInput(item repository.WorkItem, conversation []said) string {
 	} else {
 		fmt.Fprintf(&text, ", with the description %s.\n", strconv.Quote(latest.Description))
 	}
-	switch author := descriptionAuthor(item.Texts); {
+	switch author := describedBy(item.Texts).Author; {
 	case author == opener:
 	case author.Kind == repository.PersonOmnigrex:
 		text.WriteString("  Omnigrex, not necessarily the Work Item's opener, last wrote this description through a Workflow action, such as a published plan.\n")
@@ -186,14 +186,15 @@ func workItemInput(item repository.WorkItem, conversation []said) string {
 	return text.String()
 }
 
-// descriptionAuthor is who wrote the current description: the author of the
-// earliest revision since which it is the same.
-func descriptionAuthor(texts []repository.TextRevision) repository.Person {
+// describedBy is the revision that wrote the current description: the latest
+// one that changed more than the title. One that changed neither restored the
+// description after an edit that no revision holds (Coordinator.EditTexts).
+func describedBy(texts []repository.TextRevision) repository.TextRevision {
 	index := len(texts) - 1
-	for index > 0 && texts[index-1].Description == texts[index].Description {
+	for index > 0 && texts[index-1].Description == texts[index].Description && texts[index-1].Title != texts[index].Title {
 		index--
 	}
-	return texts[index].Author
+	return texts[index]
 }
 
 // resumeContext renders what humans wrote since the Human Handoff at since,
@@ -214,7 +215,9 @@ func resumeContext(conversation []said, since time.Time) string {
 // renderConversation renders the newest of entries, oldest first, whose texts
 // fit MaxConversationText together, each on a line that names its author,
 // with the lines that say what the bound cut or left out and the tool that
-// reads it.
+// reads it. The newest text is cut to what is left of the bound instead of
+// left out, also when entries that quote no text or only tell what a human did
+// follow it.
 func renderConversation(text *strings.Builder, entries []said) {
 	quoted := func(entry said) string {
 		if entry.read != "" {
@@ -227,11 +230,13 @@ func renderConversation(text *strings.Builder, entries []said) {
 		first--
 		used += utf8.RuneCountInString(quoted(entries[first]))
 	}
-	cut := first == len(entries)
+	cut := first > 0 && !slices.ContainsFunc(entries[first:], func(entry said) bool {
+		return entry.read == "" && (entry.Kind != repository.EntryHumanAction || entry.CommentID != 0)
+	})
 	if cut {
 		first--
 	}
-	for _, entry := range entries[first:] {
+	for index, entry := range entries[first:] {
 		where, body := "", quoted(entry)
 		if entry.ChangeProposal != 0 {
 			where = fmt.Sprintf(" on Change Proposal #%d", entry.ChangeProposal)
@@ -239,8 +244,8 @@ func renderConversation(text *strings.Builder, entries []said) {
 		if entry.Edited {
 			where += ", as edited since"
 		}
-		if cut {
-			body = string([]rune(body)[:MaxConversationText])
+		if cut && index == 0 {
+			body = string([]rune(body)[:MaxConversationText-used])
 		}
 		if entry.read != "" {
 			fmt.Fprintf(text, "  - %s %s; %s.\n", authorText(entry.Author), entry.did, entry.read)
@@ -249,7 +254,7 @@ func renderConversation(text *strings.Builder, entries []said) {
 		fmt.Fprintf(text, "  - %s %s%s: %s\n", authorText(entry.Author), entry.did, where, strconv.Quote(body))
 	}
 	if cut {
-		fmt.Fprintf(text, "  The newest entry was truncated to its first %d characters; read it whole with %s.\n", MaxConversationText, mcp.ToolListConversation)
+		fmt.Fprintf(text, "  The text of the first entry here was truncated to its first %d characters; read it whole with %s.\n", MaxConversationText-used, mcp.ToolListConversation)
 	}
 	if first > 0 {
 		fmt.Fprintf(text, "  %d older entries were truncated from this list to keep it within %d characters; read them with %s.\n", first, MaxConversationText, mcp.ToolListConversation)
@@ -263,7 +268,7 @@ func descriptionNotice(texts []repository.TextRevision, before int) string {
 		return ""
 	}
 	return fmt.Sprintf("\nThe description of the Work Item was changed since the Turn before this one, last by %s; %s reads it as it is now.\n",
-		authorText(descriptionAuthor(texts)), mcp.ToolGetWorkItem)
+		authorText(describedBy(texts).Author), mcp.ToolGetWorkItem)
 }
 
 // WorkItem returns the Turn's Work Item (get_work_item).
@@ -272,11 +277,11 @@ func (ports turnPorts) WorkItem(ctx context.Context) (workitem.WorkItem, error) 
 	if err != nil {
 		return workitem.WorkItem{}, fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
 	}
-	latest := item.Texts[len(item.Texts)-1]
+	latest, described := item.Texts[len(item.Texts)-1], describedBy(item.Texts)
 	return workitem.WorkItem{
 		Reference: repository.WorkItemName(item.Number), Repository: item.Repository.Owner + "/" + item.Repository.Name, Workflow: item.Workflow,
 		LinkedIssue: item.Issue.Number, Title: latest.Title, Description: latest.Description,
-		WrittenBy: authorText(latest.Author), WrittenAt: latest.At, Revision: len(item.Texts),
+		WrittenBy: authorText(described.Author), WrittenAt: described.At, Revision: len(item.Texts),
 	}, nil
 }
 

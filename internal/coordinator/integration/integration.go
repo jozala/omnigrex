@@ -67,8 +67,8 @@ const (
 	// cancelled (Q12).
 	TriggerResume = "resume"
 	// TriggerLifecycle reports that the Work Item's subject was closed or
-	// reopened; the core reads its current state, since the state is
-	// level-based (Q12).
+	// reopened, as its Value says with that word; the core reads its current
+	// state, since the state is level-based (Q12).
 	TriggerLifecycle = "lifecycle"
 	// TriggerPresentation reports that someone other than the provider
 	// changed what presents the Work Item's states, such as removed an

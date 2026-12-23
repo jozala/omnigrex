@@ -458,6 +458,11 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 	if err != nil {
 		return true, err
 	}
+	// A replayed or reordered delivery did not cause the state it applies, so
+	// its actor did not either.
+	if open != (cause.Value == "reopened") {
+		cause.Actor = repository.Person{}
+	}
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 		if err != nil {
