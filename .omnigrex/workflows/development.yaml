@@ -24,8 +24,8 @@
 # while a Stage waits for an answer to its question.
 #
 # Every agent outcome describes when to declare it; the agent's prompt lists
-# the descriptions. The on_handoff comment explains why the Work Item moved
-# to Human Handoff and, for a blocked Stage, quotes the agent's summary,
+# the descriptions. Omnigrex itself comments on the Issue why the Work Item
+# moved to Human Handoff and, for a blocked Stage, what the agent said,
 # without the deployment's credentials.
 version: 1
 
@@ -33,14 +33,6 @@ states:
   completed: {github_label: omnigrex:pr-ready}
   human_handoff: {github_label: omnigrex:needs-human}
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
-
-on_handoff:
-  - github_comment:
-      text: >-
-        Omnigrex stopped working on this Issue and needs a human.
-        Resolve the cause, then add the label omnigrex:run to resume.
-      include_handoff_cause: true
-      include_agent_output: true
 
 stages:
   development:
