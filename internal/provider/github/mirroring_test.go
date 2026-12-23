@@ -57,7 +57,8 @@ func (fake *linkedGitHub) UpdateIssue(_ context.Context, _, _, _ string, number 
 
 func (fake *linkedGitHub) CreateIssue(_ context.Context, _, _, _ string, request githubapi.CreateIssueRequest) (githubapi.Issue, error) {
 	fake.created = append(fake.created, request)
-	issue := githubapi.Issue{ID: 40, Number: 4, State: "open", Title: request.Title, Body: githubapi.JoinBodyParts(request.Body, request.Marker), User: developer, UpdatedAt: commentTime, CreatedAt: commentTime}
+	number := 3 + len(fake.created)
+	issue := githubapi.Issue{ID: int64(10 * number), Number: number, State: "open", Title: request.Title, Body: githubapi.JoinBodyParts(request.Body, request.Marker), User: developer, UpdatedAt: commentTime, CreatedAt: commentTime}
 	fake.newest = append([]githubapi.Issue{issue}, fake.newest...)
 	return issue, nil
 }
@@ -122,6 +123,7 @@ func TestAPersonsEntryIsMirroredAsWritten(t *testing.T) {
 		"plain":               {"", "Ann", "Hello **all**, @alice.\n\n- one", "**Ann** in Omnigrex:\n\nHello **all**, @alice.\n\n- one"},
 		"with an address":     {mirrorUI + "/", "Ann", "Hello.", "**Ann** in Omnigrex:\n\nHello.\n\n[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)"},
 		"a marker in a text":  {"", "Ann", "Look: " + operationMarker + " there", "**Ann** in Omnigrex:\n\nLook:  there"},
+		"a marker in code":    {"", "Ann", "```\n" + operationMarker + "\n```", "**Ann** in Omnigrex:\n\n```\n\n```"},
 		"an unclosed fence":   {mirrorUI, "Ann", "```\ncode", "**Ann** in Omnigrex:\n\n```\ncode\n```\n\n[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)"},
 		"a name of two lines": {"", "Ann\n\nNowak\x07", "Hello.", "**Ann Nowak** in Omnigrex:\n\nHello."},
 	} {
@@ -150,6 +152,26 @@ func TestALongEntryKeepsItsLink(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToValidUTF8(body, "?"), "ż") || strings.Contains(strings.ToValidUTF8(body, "?"), "?") {
 		t.Error("the cut broke a character")
+	}
+}
+
+// A code block that is open where a long text is cut ends there, so the note, the
+// link, and the signature are no part of it, and the comment still fits.
+func TestALongCodeBlockEndsBeforeWhatFollowsIt(t *testing.T) {
+	code := "````go\n" + strings.Repeat("x := 1 // ż\n", githubapi.MaxPostedBodyLength/10)
+	agent := integration.MirroredEntry{Kind: repository.EntryMessage, Author: repository.Person{Kind: repository.PersonAgent, Name: "developer"}, RoleDisplayName: "Developer", Text: code}
+	for name, body := range map[string]string{"a person's": post(t, mirrorUI, said("Ann", code)), "an agent's": post(t, mirrorUI, agent)} {
+		_, after, closed := strings.Cut(strings.TrimPrefix(body[strings.Index(body, "````go"):], "````go"), "\n````\n")
+		if !closed || !strings.Contains(after, "truncated") || strings.Contains(after, "x := 1") {
+			t.Errorf("%s comment ends %q, want its code block closed before the note", name, body[len(body)-200:])
+		}
+		if marker, err := longestMarker("work-item-1"); err != nil || len(githubapi.JoinBodyParts(body, marker)) > githubapi.MaxPostedBodyLength {
+			t.Errorf("%s comment has %d bytes, want it to fit with its marker", name, len(body))
+		}
+	}
+	agent.Text = "```\nopen"
+	if got, want := post(t, "", agent), "```\nopen\n```\n\n_By Omnigrex: `developer` [Developer]_"; got != want {
+		t.Errorf("comment = %q, want %q", got, want)
 	}
 }
 
@@ -394,6 +416,40 @@ func TestAnIssueIsCreatedForItsWorkItemOnce(t *testing.T) {
 	}
 }
 
+// Two Work Items that each ask for an Issue get one each, also when the response
+// to each creation was lost and the next try looks for it.
+func TestEachWorkItemGetsItsOwnIssue(t *testing.T) {
+	provider, fake := linkedIssue("", "")
+	issues := map[string]Issue{}
+	for try := range 2 {
+		for _, id := range []string{"work-item-1", "work-item-2"} {
+			workItem := linkedWorkItem()
+			workItem.ID, workItem.Issue = id, Issue{}
+			written, err := provider.CreateIssue(t.Context(), integration.IssueCreation{WorkItem: workItem, Titles: []string{"Greet"}, Descriptions: []string{"Hello"}, Asked: commentTime})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if try != 0 && written.Issue != issues[id] {
+				t.Errorf("the second try for %s found %+v, want %+v", id, written.Issue, issues[id])
+			}
+			issues[id] = written.Issue
+		}
+	}
+	if len(fake.created) != 2 || issues["work-item-1"] == issues["work-item-2"] {
+		t.Errorf("Issues = %+v after %d creations, want one for each Work Item", issues, len(fake.created))
+	}
+}
+
+// A title of which nothing would be written is told before it is one.
+func TestWhichTitlesAnIssueCanShow(t *testing.T) {
+	provider, _ := linkedIssue("", "")
+	for title, want := range map[string]bool{"Greet": true, "Greet " + operationMarker: true, operationMarker: false, "\x07\x1b": false} {
+		if got := provider.ShowsTitle(title); got != want {
+			t.Errorf("ShowsTitle(%q) = %t, want %t", title, got, want)
+		}
+	}
+}
+
 // Only an open Issue that can be read is linked (UI-Q15).
 func TestWhichIssuesCanBeLinked(t *testing.T) {
 	workItem := linkedWorkItem()
@@ -448,6 +504,19 @@ func TestAPublishedDescriptionKeepsWhatOmnigrexAdded(t *testing.T) {
 		marker, _ := githubapi.RenderMarker(descriptionMarker("work-item-1", key))
 		if want := "The plan.\n\n" + added + "\n\n" + operationMarker + "\n\n" + marker; fake.issues[3].Body != want {
 			t.Errorf("body = %q, want %q", fake.issues[3].Body, want)
+		}
+	}
+}
+
+// A published description leaves the room that what Omnigrex adds may take, now
+// or later, so an output that fills the body alone is refused.
+func TestAPublishedDescriptionLeavesRoomForWhatOmnigrexAdds(t *testing.T) {
+	for length, fits := range map[int]bool{githubapi.MaxPostedBodyLength - maxAdded - 1000: true, githubapi.MaxPostedBodyLength - maxAdded: false} {
+		fake := &descriptionGitHub{participantsGitHub: participantsGitHub{issues: map[int]githubapi.Issue{3: {Number: 3, Body: "Hello", User: human("alice")}}}}
+		provider := participantsProvider(&fake.participantsGitHub)
+		provider.config.GitHub = fake
+		if _, err := provider.Act(t.Context(), descriptionUpdate(t, "plan-1", strings.Repeat("x", length))); (err == nil) != fits {
+			t.Errorf("Act() with an output of %d bytes = %v, want it to fit: %t", length, err, fits)
 		}
 	}
 }

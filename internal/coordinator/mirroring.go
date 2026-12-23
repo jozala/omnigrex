@@ -37,7 +37,7 @@ func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 	} else if err != nil {
 		return true, err
 	}
-	// handled is what the try was about, also when it failed.
+	// handled is what the try was about, also when the Code Host failed it.
 	var handled int64
 	written := false
 	failure := coordinator.tryClaimed(ctx, "the mirroring", claimed.ClaimedUntil, func(ctx context.Context) (err error) {
@@ -49,9 +49,14 @@ func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 		}
 		return err
 	})
-	if failure != nil && handled == 0 {
-		// Nothing was tried, since the Work Item could not be read. The lane is
-		// due again when the claim ends.
+	if unstored := (repositoryFailure{}); failure != nil && handled == 0 || errors.As(failure, &unstored) {
+		// That is no try of the Code Host. The lane is due again when the claim
+		// ends.
+		released := claimed
+		released.Tries--
+		if err := mirroring.Save(ctx, claimed, released); err != nil && !errors.Is(err, repository.ErrStale) {
+			failure = errors.Join(failure, err)
+		}
 		return true, failure
 	}
 	next := claimed
@@ -81,6 +86,11 @@ func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// repositoryFailure is a failure to read or to store what is mirrored.
+type repositoryFailure struct{ error }
+
+func (failure repositoryFailure) Unwrap() error { return failure.error }
+
 // MirroringFailures are the lanes of the Work Item whose last failure still
 // shows: mirroring did not work since (UI-Q41).
 func (coordinator *Coordinator) MirroringFailures(ctx context.Context, workItem string) ([]repository.MirrorJob, error) {
@@ -108,11 +118,11 @@ func mirrored(entry repository.Entry) bool {
 
 // mirrorConversation posts the first entry after the ones that lane handled
 // that is mirrored. It returns the position up to which the conversation is
-// handled then, or 0 when it could not be read, and whether it posted an entry.
+// handled then, and whether it posted an entry.
 func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane repository.MirrorJob) (int64, bool, error) {
 	item, conversation, err := coordinator.conversation(ctx, lane.WorkItem)
 	if err != nil {
-		return 0, false, err
+		return 0, false, repositoryFailure{err}
 	}
 	handled := lane.Handled
 	for _, entry := range conversation[min(int(lane.Handled), len(conversation)):] {
@@ -173,7 +183,7 @@ func (coordinator *Coordinator) roleOf(item repository.WorkItem, activation stri
 func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem, id string) (collaboration.Round, error) {
 	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)
 	if err != nil {
-		return collaboration.Round{}, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
+		return collaboration.Round{}, repositoryFailure{fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)}
 	}
 	index := slices.IndexFunc(state.Rounds, func(round collaboration.Round) bool { return round.ID == id })
 	if index < 0 {
@@ -190,11 +200,11 @@ func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem, id 
 
 // mirrorIssue brings the Linked Issue to the Work Item's title, description,
 // and state as they are now, or creates it, and returns the number of the last
-// change that this handles, or 0 when the Work Item could not be read.
+// change that this handles.
 func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string) (int64, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
-		return 0, fmt.Errorf("read Work Item %s: %w", workItem, err)
+		return 0, repositoryFailure{fmt.Errorf("read Work Item %s: %w", workItem, err)}
 	}
 	handled, provider := item.Mirror.Changes, coordinator.config.Provider
 	titles, descriptions := coordinator.mirroredTexts(item, titleText), coordinator.mirroredTexts(item, descriptionText)
@@ -265,7 +275,10 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 	if errors.Is(err, repository.ErrExists) {
 		return fmt.Errorf("%w: the created %s belongs to another Work Item by now", integration.ErrPermanent, coordinator.config.Provider.NameSubject(written.Issue))
 	}
-	return err
+	if err != nil {
+		return repositoryFailure{err}
+	}
+	return nil
 }
 
 // errUnchanged ends a change that has nothing to store.

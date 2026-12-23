@@ -49,6 +49,8 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem strin
 	switch {
 	case title == "" || utf8.RuneCountInString(title) > MaxTitle || strings.ContainsAny(title, "\x00\r\n"):
 		return refusal("a title has 1 to %d characters on one line", MaxTitle)
+	case !coordinator.config.Provider.ShowsTitle(title):
+		return refusal("nothing of the title is left without Omnigrex's own marks and control characters")
 	case len(description) > MaxDescription || strings.ContainsRune(description, 0):
 		return refusal("a description has at most %d bytes, without NUL characters", MaxDescription)
 	}

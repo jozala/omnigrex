@@ -3,6 +3,8 @@ package coordinator
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,6 +37,7 @@ type mirroringProvider struct {
 	integration.Provider
 	fail    func(what string) error
 	posted  []integration.MirroredEntry
+	posts   int
 	writes  []integration.IssueWrite
 	created []integration.IssueCreation
 	// issue is the Linked Issue, and now the time of its writes.
@@ -65,11 +68,17 @@ func (provider *mirroringProvider) PostEntry(_ context.Context, entry integratio
 	if err := provider.failure(entry.Text); err != nil {
 		return err
 	}
+	provider.posts++
 	if !slices.ContainsFunc(provider.posted, func(posted integration.MirroredEntry) bool { return posted.Key == entry.Key }) {
 		provider.posted = append(provider.posted, entry)
 	}
 	return nil
 }
+
+func (*mirroringProvider) ShowsTitle(title string) bool { return title != ownMark }
+
+// ownMark is a title of which nothing is left on the Issue.
+const ownMark = "<!-- omnigrex -->"
 
 // shownOf is which of texts live is.
 func shownOf(texts []string, live string) integration.ShownText {
@@ -146,10 +155,12 @@ func (*mirroringProvider) NameSubject(issue repository.LinkedIssue) string {
 // clock the test moves.
 type mirroringRun struct {
 	*Coordinator
-	t         *testing.T
-	provider  *mirroringProvider
-	now       time.Time
-	log       bytes.Buffer
+	t        *testing.T
+	provider *mirroringProvider
+	now      time.Time
+	log      bytes.Buffer
+	// altered, if set, runs after alter.
+	altered   func()
 	reference integration.WorkItemReference
 }
 
@@ -178,6 +189,19 @@ func mirroringOf(t *testing.T, linked bool) *mirroringRun {
 		t.Fatal(err)
 	}
 	return run
+}
+
+// alter stores a change of the Work Item that no operation makes.
+func (run *mirroringRun) alter(change func(item *repository.WorkItem)) {
+	run.t.Helper()
+	_, err := run.change(run.t.Context(), run.reference.ID, func(item *repository.WorkItem) error {
+		change(item)
+		return nil
+	})
+	run.must(err)
+	if run.altered != nil {
+		run.altered()
+	}
 }
 
 func (run *mirroringRun) must(err error) {
@@ -426,6 +450,93 @@ func TestAClaimedLaneIsLeftToItsWorker(t *testing.T) {
 	run.now = run.now.Add(effectLease)
 	run.drain()
 	run.wantPosted("Once.", "Crashed.")
+}
+
+// staleDue returns the lanes that are due, and lets another worker handle them
+// before it does.
+type staleDue struct {
+	repository.Mirroring
+	meanwhile func()
+}
+
+func (stale *staleDue) Due(ctx context.Context, now time.Time, limit int) ([]repository.MirrorJob, error) {
+	due, err := stale.Mirroring.Due(ctx, now, limit)
+	if meanwhile := stale.meanwhile; meanwhile != nil {
+		stale.meanwhile = nil
+		meanwhile()
+	}
+	return due, err
+}
+
+// Two workers read the same lane as due, and one of them posts the entry.
+func TestTwoWorkersThatFindTheSameLanePostOnce(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.say("Once.")
+	run.config.Repositories.Mirroring = &staleDue{Mirroring: run.config.Repositories.Mirroring, meanwhile: func() { run.drain() }}
+	run.drain()
+	if run.wantPosted("Once."); run.provider.posts != 1 {
+		t.Errorf("posts = %d, want one", run.provider.posts)
+	}
+}
+
+// failingReads fails to read the conversation or the Work Item, and failingSave
+// (conversation_internal_test.go) to store it.
+type failingReads struct {
+	repository.Conversation
+	repository.WorkItems
+}
+
+func (failingReads) List(context.Context, string) ([]repository.Entry, error) { return nil, errStore }
+
+// A failure to read or to store is an error of the worker and no try of the Code
+// Host: the lane stays where it was, with all its tries, and is due again once
+// the claim ends.
+func TestAFailureOfTheRepositoryUsesUpNoTry(t *testing.T) {
+	for name, test := range map[string]struct {
+		lane repository.MirrorLane
+		fail func(repositories *repository.Repositories)
+	}{
+		"reading the conversation": {repository.MirrorConversation, func(repositories *repository.Repositories) {
+			repositories.Conversation = failingReads{Conversation: repositories.Conversation}
+		}},
+		"storing what was written": {repository.MirrorIssue, func(repositories *repository.Repositories) {
+			repositories.WorkItems = failingSave{repositories.WorkItems}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := mirroringOf(t, true)
+			laneOf := func() repository.MirrorJob {
+				lanes, err := run.config.Repositories.Mirroring.Lanes(t.Context(), run.reference.ID)
+				run.must(err)
+				return lanes[slices.IndexFunc(lanes, func(lane repository.MirrorJob) bool { return lane.Lane == test.lane })]
+			}
+			run.say("First.")
+			run.replace("Greet", "Hello all", 3600)
+			run.drain()
+			before, working := laneOf(), run.config.Repositories
+			if test.lane == repository.MirrorConversation {
+				run.say("Second.")
+			} else {
+				run.replace("Greet", "Hello everybody", 3700)
+			}
+			test.fail(&run.config.Repositories)
+			for range maxEffectTries + 1 {
+				if handled, err := run.Mirror(t.Context()); !handled || !errors.Is(err, errStore) {
+					t.Fatalf("Mirror() = %t, %v, want the store's error", handled, err)
+				}
+				if after := laneOf(); after.Handled != before.Handled || after.Tries != 0 || after.Failure != "" {
+					t.Fatalf("lane = %+v, want it at %d without a try", after, before.Handled)
+				}
+				run.now = run.now.Add(effectLease)
+			}
+			run.config.Repositories = working
+			run.drain()
+			if after := laneOf(); after.Handled <= before.Handled {
+				t.Errorf("lane = %+v, want it to go on after %d", after, before.Handled)
+			}
+			run.wantAlike()
+		})
+	}
 }
 
 // The kind and the origin of an entry alone decide whether it is mirrored
@@ -718,6 +829,11 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 		"an empty title":       {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, " ", "") }, "a title has 1 to 256"},
 		"a title of two lines": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, "a\nb", "") }, "on one line"},
 		"a title that is long": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, long+"ż", "") }, "a title has 1 to 256"},
+		"a title of own marks": {true, func(run *mirroringRun) error { return run.ReplaceTexts(t.Context(), "work-item-1", ann, ownMark, "") }, "nothing of the title is left"},
+		"a link of a closed one": {false, func(run *mirroringRun) error {
+			run.alter(func(item *repository.WorkItem) { item.Closed = true })
+			return run.LinkIssue(t.Context(), "work-item-1", ann, "1", 9)
+		}, "W-1 is closed; reopen it first"},
 		"a description too long": {true, func(run *mirroringRun) error {
 			return run.ReplaceTexts(t.Context(), "work-item-1", ann, long, strings.Repeat("ż", MaxDescription/2+1))
 		}, "at most 60000 bytes"},
@@ -732,6 +848,7 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			run := mirroringOf(t, test.linked)
 			before := run.item()
+			run.altered = func() { before = run.item() }
 			if err := test.act(run); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), test.reason) {
 				t.Errorf("error = %v, want a refusal because %q", err, test.reason)
 			}
@@ -791,6 +908,56 @@ func TestAnIssueIsCreatedOnce(t *testing.T) {
 		t.Errorf("Work Item = %+v, want it linked and up to date without a failure", item)
 	}
 	run.wantPosted("Asked for a Linked Issue.")
+}
+
+// An Issue that another Work Item was linked to while it was created is given up
+// at once.
+func TestAnIssueThatBelongsToAnotherWorkItemIsGivenUp(t *testing.T) {
+	run := mirroringOf(t, false)
+	taken := newWorkItem(integration.WorkItemReference{ID: "work-item-2", Repository: run.reference.Repository, Issue: repository.LinkedIssue{ID: 70, Number: 7}},
+		repository.TextRevision{Title: "Taken", Author: conversationAuthor, At: conversationStart, Updated: conversationStart}, "x")
+	if _, err := run.config.Repositories.WorkItems.Create(t.Context(), taken); err != nil {
+		t.Fatal(err)
+	}
+	run.must(run.CreateIssue(t.Context(), run.reference.ID, ann, "create-1"))
+	if tries := run.drain(); tries != 1 {
+		t.Errorf("tries = %d, want one", tries)
+	}
+	if failures := run.failures(); len(failures) != 1 || !strings.Contains(failures[0].Failure, "the created Issue #7 belongs to another Work Item") {
+		t.Errorf("failures = %+v, want the Issue that belongs to another Work Item", failures)
+	}
+}
+
+// The Issue of a Work Item that somebody started shows its state (Q19), so
+// linking one, or creating it, requests the projection.
+func TestANewLinkedIssueGetsTheProjection(t *testing.T) {
+	for name, link := range map[string]func(run *mirroringRun) error{
+		"linked": func(run *mirroringRun) error {
+			run.provider.existing = integration.ExistingIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}}
+			return run.LinkIssue(t.Context(), run.reference.ID, ann, "link-1", 7)
+		},
+		"created": func(run *mirroringRun) error { return run.CreateIssue(t.Context(), run.reference.ID, ann, "create-1") },
+	} {
+		for started, want := range map[bool]int{true: 1, false: 0} {
+			run := mirroringOf(t, false)
+			if started {
+				canonical := []byte(`{"name":"x"}`)
+				snapshot := sha256.Sum256(canonical)
+				run.must(run.config.Repositories.Snapshots.Put(t.Context(), repository.DefinitionSnapshot{Hash: hex.EncodeToString(snapshot[:]), Canonical: canonical}))
+				run.alter(func(item *repository.WorkItem) {
+					started := activeItem(item.ID, "x", "build")
+					item.Attempts, item.Participants = started.Attempts, started.Participants
+					item.Attempts[0].Definition = hex.EncodeToString(snapshot[:])
+				})
+			}
+			before := run.item().Projection.Requested
+			run.must(link(run))
+			run.drain()
+			if got := int(run.item().Projection.Requested - before); got != want {
+				t.Errorf("%s, started %t: requested projections = %d, want %d", name, started, got, want)
+			}
+		}
+	}
 }
 
 // Linking an existing Issue takes its comments over, except those that

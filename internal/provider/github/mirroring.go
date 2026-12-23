@@ -103,6 +103,9 @@ func writtenTitle(title string) string {
 	return issueTitle("", strings.TrimSpace(withoutMarkers(withoutControlCharacters(title))))
 }
 
+// ShowsTitle implements integration.Provider.
+func (*Integration) ShowsTitle(title string) bool { return writtenTitle(title) != "" }
+
 func writtenDescription(description string) string {
 	return strings.TrimSpace(withoutMarkers(description))
 }
@@ -299,15 +302,26 @@ func (issue issueOf) mirroredText(ctx context.Context, entry integration.Mirrore
 	case entry.Author.Kind == repository.PersonAgent:
 		return boundedText(withoutMarkers(entry.Text), signature, marker), nil
 	}
-	text := closeFence(strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(entry.Text))))))
+	text := strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(entry.Text)))))
 	text = githubapi.JoinBodyParts("**"+displayName(entry.Author.Name)+"** in Omnigrex:", text)
 	return boundedText(text, issue.provider.link(entry.WorkItem), marker), nil
 }
 
 // boundedText is text and then footer, with text truncated visibly when they
-// would not fit GitHub's limit beside the marker.
+// would not fit GitHub's limit beside the marker. A code block that text, or the
+// cut, leaves open ends before the notice of the cut and the footer.
 func boundedText(text, footer, marker string) string {
-	return githubapi.JoinBodyParts(boundedComment(text, githubapi.JoinBodyParts(footer, marker)), footer)
+	rest := githubapi.JoinBodyParts(footer, marker)
+	closed := closeFence(text)
+	if len(githubapi.JoinBodyParts(closed, rest)) > githubapi.MaxPostedBodyLength {
+		cut, room := text, githubapi.MaxPostedBodyLength-len(githubapi.JoinBodyParts(truncationNotice, rest))-len("\n\n")
+		for len(closed) > room {
+			cut = strings.ToValidUTF8(cut[:max(0, min(len(cut), room)-(len(closed)-len(cut)))], "")
+			closed = closeFence(cut)
+		}
+		closed = githubapi.JoinBodyParts(closed, truncationNotice)
+	}
+	return githubapi.JoinBodyParts(closed, footer)
 }
 
 // displayName renders the display name of a person as plain text on one line,

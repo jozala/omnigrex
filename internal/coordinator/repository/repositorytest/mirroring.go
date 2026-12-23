@@ -146,6 +146,60 @@ func RunMirroring(t *testing.T, open Open) {
 			t.Errorf("the conversation is handled up to %d, want up to the entry before the Issue was asked for, 1", got.Handled)
 		}
 	})
+	t.Run("EachWorkItemHasItsOwnLanes", func(t *testing.T) {
+		repositories := open(t)
+		for index, id := range []string{"work-item-1", "work-item-2"} {
+			createWithIssue(t, repositories, id, index+1)
+		}
+		for _, operation := range []string{"first", "second", "third"} {
+			record(t, repositories, "work-item-2", omnigrexEntry(operation))
+		}
+		record(t, repositories, "work-item-1", omnigrexEntry("only"))
+		stored := lane(t, repositories, "work-item-1", repository.MirrorConversation)
+		handled := stored
+		handled.Handled, handled.Failure, handled.FailedAt = 1, "GitHub is away", now
+		if err := repositories.Mirroring.Save(t.Context(), stored, handled); err != nil {
+			t.Fatal(err)
+		}
+		wantLanesDue(t, "once the first Work Item is handled", repositories, now, "work-item-2 CONVERSATION")
+		for _, other := range []repository.MirrorJob{lane(t, repositories, "work-item-1", repository.MirrorIssue), lane(t, repositories, "work-item-2", repository.MirrorConversation)} {
+			if other.Handled != 0 || other.Failure != "" {
+				t.Errorf("another lane = %+v after one was saved, want it unchanged", other)
+			}
+		}
+	})
+	t.Run("AWorkItemIsCreatedWithWhatItsIssueHolds", func(t *testing.T) {
+		repositories := open(t)
+		precise := writtenAt.Add(1234567 * time.Nanosecond)
+		item := newWorkItem("work-item-1", "x")
+		item.Issue = issueOf(1)
+		item.Mirror = repository.Mirror{
+			Changes: 2, Title: repository.MirroredText{Revision: 1, At: precise}, Description: repository.MirroredText{Revision: 1, At: precise.Add(time.Second)},
+			Closed: true, Asked: precise.Add(time.Minute),
+		}
+		created, err := repositories.WorkItems.Create(t.Context(), item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil || got.Mirror != created.Mirror {
+			t.Errorf("Get() = %+v, %v, want what Create() returned, %+v", got.Mirror, err, created.Mirror)
+		}
+		if mirror := got.Mirror; mirror.Changes != 2 || !mirror.Closed || mirror.Title.Revision != 1 || mirror.Description.Revision != 1 ||
+			precise.Sub(mirror.Title.At) >= time.Microsecond || precise.Add(time.Second).Sub(mirror.Description.At) >= time.Microsecond || precise.Add(time.Minute).Sub(mirror.Asked) >= time.Microsecond {
+			t.Errorf("Mirror = %+v, want %+v to the microsecond", mirror, item.Mirror)
+		}
+		wantLanesDue(t, "with changes from the start", repositories, now, "work-item-1 ISSUE")
+
+		stored := lane(t, repositories, item.ID, repository.MirrorIssue)
+		claimed := stored
+		claimed.Tries, claimed.ClaimedUntil = 1, now.Add(1234567*time.Nanosecond)
+		done := claimed
+		done.Handled, done.Tries, done.ClaimedUntil = 2, 0, time.Time{}
+		if err := errors.Join(repositories.Mirroring.Save(t.Context(), stored, claimed), repositories.Mirroring.Save(t.Context(), claimed, done)); err != nil {
+			t.Errorf("Save() over a claim until a time between two microseconds = %v, want it to be the same claim", err)
+		}
+	})
 	t.Run("AClaimAndARetryHoldALaneBack", func(t *testing.T) {
 		repositories := open(t)
 		for index, id := range []string{"work-item-1", "work-item-2"} {

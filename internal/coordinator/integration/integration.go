@@ -774,6 +774,9 @@ type Provider interface {
 	// linked, such as a closed one or a Change Proposal, is an error that says
 	// why.
 	ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (ExistingIssue, error)
+	// ShowsTitle reports whether an Issue can have title, of which the
+	// provider leaves out what it cannot write.
+	ShowsTitle(title string) bool
 	// NameSubject names the Linked Issue of a Work Item as an agent reads
 	// it, such as Issue #12.
 	NameSubject(issue repository.LinkedIssue) string
