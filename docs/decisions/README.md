@@ -184,3 +184,17 @@ Do not copy an existing ADR into a second record.
 - [0104: Log each failed telemetry export once](0104-log-each-failed-telemetry-export-once.md) - Accepted, 2026-12-22; amends 0046.
 
 - [0105: Skip code qualification for documentation and website Pull Requests](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) - Accepted, 2026-12-22; amends 0036.
+
+- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0087 and supersedes ADR 0001 in part.
+
+- [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094.
+
+- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0079 and 0087.
+
+- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0080.
+
+- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077 and 0085.
+
+- [0111: Serve a REST API and the UI from the orchestrator behind an authentication proxy](0111-serve-the-ui-behind-an-authentication-proxy.md) - Accepted, 2026-12-23.
+
+- [0112: Store model usage per Turn](0112-store-model-usage-per-turn.md) - Accepted, 2026-12-23; amends 0039.

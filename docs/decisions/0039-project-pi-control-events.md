@@ -5,6 +5,8 @@ decision-makers: [Implementation agent]
 ---
 # Project Pi events at the owned RPC subscription
 
+[Decision 0112](0112-store-model-usage-per-turn.md) amends this record: it adds usage numbers to the projection; until milestone M9 delivers it, the behavior below stays.
+
 ## Context
 Pi 1.0.4 serializes `agent_end.messages` even though Omnigrex uses `agent_settled` and assistant stop evidence, not that transcript, to settle an Agent Turn.
 Long Agent Turns can therefore exceed the bounded control-channel frame size after a successful terminal MCP operation.
