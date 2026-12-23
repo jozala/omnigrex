@@ -50,11 +50,16 @@ type RequestRejectedResult struct {
 // recorded, and the agent goes on without asking.
 const StageCannotPause = "stage_cannot_pause"
 
+// QuestionShowsCredential rejects a round in which a question, or at the index
+// 0 the introduction, shows a credential of the Turn: the round is mirrored when
+// nobody holds that credential any more (UI-Q43). No round is recorded.
+const QuestionShowsCredential = "question_shows_credential"
+
 func requestRejectionAction(code string) string {
 	switch code {
 	case StageCannotPause:
 		return "continue_without_asking"
-	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded":
+	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", QuestionShowsCredential:
 		return "correct_arguments_new_operation"
 	case "empty_questions_without_wait":
 		// A request without questions asks nothing and never waits: the
@@ -68,7 +73,8 @@ func requestRejectionAction(code string) string {
 func (r RequestRejectedResult) valid() bool {
 	action := requestRejectionAction(r.Reason)
 	positioned := r.Reason == "question_identity_content_changed" || r.Reason == "duplicate_question"
-	validIndex := positioned && r.QuestionIndex >= 1 && r.QuestionIndex <= 50 || !positioned && r.QuestionIndex == 0
+	validIndex := positioned && r.QuestionIndex >= 1 && r.QuestionIndex <= 50 || !positioned && r.QuestionIndex == 0 ||
+		r.Reason == QuestionShowsCredential && r.QuestionIndex >= 1 && r.QuestionIndex <= 50
 	return action != "" && validIndex && r.Status == "rejected" && r.Publication == "not_applied" && r.NextAction == action
 }
 func RequestRejectionResult(e *RequestValidationError) (json.RawMessage, error) {

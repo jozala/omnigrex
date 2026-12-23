@@ -839,10 +839,10 @@ type MirroredEntry struct {
 // (Provider.WriteIssue). Titles and Descriptions are the ones that the Issue
 // may hold, as far as the core knows, and the last of each is the one that it
 // has to hold. Any other that it shows was given to it by somebody else, and is
-// told and not overwritten (ShownText). With Takeover, the Issue has its own texts from before it was
-// linked: the title is replaced, and the body stays quoted after the
-// description (UI-Q16), unless an earlier try did that. Closed is whether to
-// close or to open the Issue, or nil for neither.
+// told and not overwritten (ShownText). With Takeover, the Issue has its own
+// texts from before it was linked: the title is replaced, and the body stays
+// quoted after the description (UI-Q16), unless an earlier try did that. Closed
+// is whether to close or to open the Issue, or nil for neither.
 type IssueWrite struct {
 	WorkItem             WorkItemReference
 	Titles, Descriptions []IssueText

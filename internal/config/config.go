@@ -346,7 +346,7 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		uiURL, err := url.Parse(config.UIURL)
 		if err != nil || (uiURL.Scheme != "http" && uiURL.Scheme != "https") || uiURL.Host == "" || uiURL.User != nil ||
 			strings.ContainsAny(config.UIURL, "?#()<>[] ") {
-			problems = append(problems, fmt.Errorf("OMNIGREX_UI_URL must be an HTTP or HTTPS URL without credentials, query, or fragment"))
+			problems = append(problems, fmt.Errorf("OMNIGREX_UI_URL must be an HTTP or HTTPS URL without credentials, query, fragment, spaces, or brackets"))
 		}
 	}
 	gitRemoteBaseURL, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)

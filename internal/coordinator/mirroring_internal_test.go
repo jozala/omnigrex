@@ -1323,8 +1323,10 @@ func TestACredentialOfTheTurnIsNeverMirrored(t *testing.T) {
 	run.config.Repositories.Collaboration = requestedRounds{}
 	accept := func(collaboration.Round) error { return nil }
 	for text, refused := range map[string]bool{"Keep turn-token?": true, "Keep it?": false} {
-		if _, err := ports.RequestClarification(t.Context(), "round-1", []collaboration.Question{{ID: "Q1", Body: text}}, accept); errors.Is(err, collaboration.ErrInvalid) != refused {
-			t.Errorf("a round that asks %q = %v, want it refused: %t", text, err, refused)
+		_, err := ports.RequestClarification(t.Context(), "round-1", []collaboration.Question{{ID: "Q1", Body: "Which one?"}, {ID: "Q2", Body: text}}, accept)
+		var rejection *collaboration.RequestValidationError
+		if errors.As(err, &rejection) != refused || refused && *rejection != (collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: 2}) {
+			t.Errorf("a round that asks %q = %v, want it refused for its second question: %t", text, err, refused)
 		}
 	}
 }
