@@ -281,18 +281,19 @@ func (coordinator *Coordinator) profile(ctx context.Context, content definition.
 	return profile, policy, nil
 }
 
-// submit opens the Work Item's collaboration on the channel its provider
-// names for its subject, provisions the
-// Session, and submits the current Turn request of the active activation of
-// a submit_turn effect, with the step budget fallback the effect recorded,
-// the tool grant frozen on the activation, and the answers of the wait the
-// request continues; an activation that is no longer active, or that waits,
-// submits nothing. All are idempotent, and the request derives only from
-// durable state, so a submission retried after a lost response or a restart
-// submits the Turn once, even when a binary upgrade changed the Role Policy
-// in between. A continuation is a new Turn request of the same activation,
-// <activation>.<n>, which no activation identity equals, so it never
-// collides with a resubmission of an earlier request, and it requests the
+// submit opens the Work Item's collaboration on the channel its provider names
+// for its subject, provisions the Session, and submits the current Turn request
+// of the active activation of a submit_turn effect, with the step budget
+// fallback the effect recorded, the tool grant frozen on the activation, and
+// the answers of the wait the request continues; an activation that waits
+// submits nothing, and neither does one that ended, which is
+// errNothingSubmitted unless its agent declared an outcome, in a Turn whose
+// acceptance was not recorded. All are idempotent, and the request derives only
+// from durable state, so a submission retried after a lost response or a
+// restart submits the Turn once, even when a binary upgrade changed the Role
+// Policy in between. A continuation is a new Turn request of the same
+// activation, <activation>.<n>, which no activation identity equals, so it
+// never collides with a resubmission of an earlier request, and it requests the
 // grant frozen at the activation's first submission.
 func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Reads, item repository.WorkItem, effect repository.Effect) error {
 	fallback, err := stepbudget.Parse(effect.Value)
@@ -303,7 +304,13 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err != nil {
 		return err
 	}
-	if _, waiting := state.item.Waiting(state.activation.ID); state.activation.State != repository.ActivationActive || waiting {
+	if state.activation.State != repository.ActivationActive {
+		if state.activation.Outcome == "" {
+			return errNothingSubmitted
+		}
+		return nil
+	}
+	if _, waiting := state.item.Waiting(state.activation.ID); waiting {
 		return nil
 	}
 	participantIndex := slices.IndexFunc(state.item.Participants, func(participant repository.Participant) bool { return participant.ID == state.activation.Participant })
@@ -669,10 +676,10 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // such as a command's text that a resume cannot give a Stage the Definition
 // changed to require it. The Issue and a literal every activation has, and
 // a resumed activation without an open Change Proposal works on none and
-// opens one (V5 r2 E5). The first agent Turn
-// since a resume from Human Handoff, and its retries, receive the Human
-// Handoff record of the interrupted Attempt (resumedHandoff), on a new
-// Participant identity marked as such (decision 8 of the V5 tests).
+// opens one (V5 r2 E5). The first agent Turn since a resume from Human Handoff,
+// and its retries, receive the Human Handoff record of the interrupted Attempt
+// (resumedHandoff), on a new Participant identity marked as such (decision 8 of
+// the V5 tests).
 func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integration.Reads, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
@@ -1098,8 +1105,9 @@ func (prompt prompt) Render() (string, error) {
 }
 
 // renderHandoff renders the Human Handoff record that the first agent Turn
-// since a resume receives, with what humans wrote since (LL5), and, on a new Participant identity, where to pick up the
-// interrupted work (decision 8 of the V5 tests).
+// since a resume receives, with what humans wrote since (LL5), and, on a new
+// Participant identity, where to pick up the interrupted work (decision 8 of the
+// V5 tests).
 func (prompt prompt) renderHandoff(text *strings.Builder) {
 	turn := prompt.turn
 	if turn.Handoff == nil {

@@ -1206,7 +1206,9 @@ func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activa
 	return resumed, true
 }
 
-// ranTurn reports whether the platform accepted a Turn of activation.
+// ranTurn reports whether the platform accepted a Turn of activation, whose
+// submission is then DONE. One that found the activation ended is SKIPPED
+// (errNothingSubmitted).
 func ranTurn(item repository.WorkItem, activation string) bool {
 	return slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
 		return effect.Activation == activation && effect.Kind == effectSubmitTurn && effect.State == repository.EffectDone
