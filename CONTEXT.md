@@ -16,6 +16,12 @@ The one ordered, permanent list of what people, bots, agents, and Omnigrex said 
 It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, and refusals, but no state changes, and Reviews are not in it yet.
 _Avoid_: Issue comments, timeline, activity log, chat
 
+**Question round**:
+One or more questions that an agent asks a human together, with a permanent reference such as R3.
+A question may offer options, one of them recommended; an answer takes either one text for the whole round, or a chosen option, a text, or both for single questions.
+The recommendation is not an answer, and a question that nobody answered stays open.
+_Avoid_: Form, survey, poll
+
 **Linked Issue**:
 The Issue on the Code Host that mirrors a Work Item.
 An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.

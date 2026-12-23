@@ -241,7 +241,8 @@ Restore availability of that exact historical image and canonical ledger contrac
 
 A successful MCP transport with `status: rejected` and `publication: not_applied` means that request did not publish a new question round and is not terminal waiting intent.
 The durable operation-specific receipt contains a canonical reason and bounded structural position, not human source bodies.
-For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving exact question bodies or using explicit replacement identities.
+For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving the exact bodies, options, and recommendations of its questions or using explicit replacement identities.
+`option_limit_exceeded`, `invalid_option_id`, `invalid_option_label`, `duplicate_option`, and `unknown_recommended_option` name what is wrong with the options of the question at `question_index`, counted from 1.
 Do not request another sufficient human answer, approve a technical retry, or repair the database for this condition.
 Identical-operation replay returns the same rejection, not a corrected publication attempt.
 

@@ -115,6 +115,10 @@ See [clarification and steering](../users/clarification.md) for partial answers,
 Developer, Reviewer, Planner, and Dispatcher can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
 The Turn's prompt states how many human inputs were delivered to it and lists each with the round and questions it answers.
+The `body` of a record is the text of the input.
+When a person answered single questions of a round instead of the whole round with one text, it names each answered question with the label of the chosen option and what the person wrote, and then the questions that the answer leaves open.
+An amendment of such an answer is a record of its own with free text, and the answer that it amends stays as it was given.
+A `clarification_history` record holds its questions with their `options`, each with `id` and `label`, and the ID of the `recommended` one.
 Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.
 Each result contains JSON-text `content`, `record_sha256`, `index`, and `total`, with `next_offset` for another chunk of the same record or `next_index` for the next record.
 Concatenate content chunks verbatim before parsing the record; offsets count Unicode characters in that encoded JSON text, not bytes in the original answer.

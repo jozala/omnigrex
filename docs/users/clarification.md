@@ -10,6 +10,9 @@ The Stage then waits without a running Turn and continues in a new Turn of the s
 If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
+A question may offer options as a list, one of them marked as recommended by the agent.
+The options save you typing and never limit your answer: name one, change it, or write something else.
+A recommendation is not an answer: a question you leave open stays open, and neither Omnigrex nor the agent takes the recommended option for you.
 A required answer target is never inferred from the round current when the comment is processed.
 Each agent has its own current round: a Reviewer's round never replaces a Developer's, and each stays answerable.
 
@@ -55,7 +58,7 @@ Correction to my earlier answer: retain the old API for one release.
 
 The original response and author remain in history alongside the amendment and its actor.
 An unambiguous correction may resolve a contradiction without another question round.
-Materially changed questions or recommendations receive a new round identity; unchanged individual questions may retain their identity.
+Materially changed questions, options, or recommendations receive a new round identity; unchanged individual questions may retain their identity.
 
 ## Steer without a pending question
 

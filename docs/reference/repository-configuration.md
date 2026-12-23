@@ -449,7 +449,7 @@ The conversation holds:
 
 - what people and bots wrote in comments on the Issue and on the Work Item's Change Proposal, with the comments that the Issue already had when the Work Item was bound;
 - answers, amendments, and steering, and what people did, such as starting the Workflow, asking for a Stage, resuming it, or closing the Issue;
-- the messages of agents, their question rounds, and the summary of every outcome;
+- the messages of agents, their question rounds with the options and the recommendation of each question, and the summary of every outcome;
 - a reference to every Stage output and plan revision;
 - the comments that Omnigrex posts, Human Handoffs, and refusals.
 
