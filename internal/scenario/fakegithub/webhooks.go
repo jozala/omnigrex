@@ -227,7 +227,7 @@ func (server *Server) commentPayload(target *item, posted *comment) map[string]a
 // reports in lower case.
 func (server *Server) reviewPayload(target *item, submitted *review) map[string]any {
 	payload := server.reviewObject(target, submitted)
-	payload["state"] = map[string]string{"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "COMMENTED": "commented"}[submitted.state]
+	payload["state"] = map[string]string{"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "COMMENTED": "commented", "DISMISSED": "dismissed"}[submitted.state]
 	return payload
 }
 
@@ -241,17 +241,20 @@ func (server *Server) reviewObject(target *item, submitted *review) map[string]a
 }
 
 // reviewCommentPayload is GitHub's pull request review comment of an inline
-// comment of a review: a single-line comment on the right side of the
-// diff at the reviewed commit.
+// comment of a review at the reviewed commit.
 func (server *Server) reviewCommentPayload(target *item, submitted *review, posted *reviewComment) map[string]any {
-	return map[string]any{
+	payload := map[string]any{
 		"id": posted.id, "node_id": fmt.Sprintf("PRRC_%d", posted.id), "pull_request_review_id": submitted.id,
-		"body": posted.body, "path": posted.path, "line": posted.line, "original_line": posted.line, "side": "RIGHT",
+		"body": posted.body, "path": posted.path, "line": posted.line, "original_line": posted.line, "side": posted.side,
 		"commit_id": submitted.commitID, "original_commit_id": submitted.commitID, "subject_type": "line",
 		"user": accountPayload(submitted.author), "created_at": posted.createdAt, "updated_at": posted.createdAt,
 		"html_url":         server.htmlURL(fmt.Sprintf("/pull/%d#discussion_r%d", target.number, posted.id)),
 		"pull_request_url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)),
 	}
+	if posted.startLine != 0 {
+		payload["start_line"], payload["original_start_line"], payload["start_side"] = posted.startLine, posted.startLine, posted.side
+	}
+	return payload
 }
 
 func (server *Server) checkRunPayload(run *checkRun) map[string]any {

@@ -242,20 +242,26 @@ type review struct {
 	comments []*reviewComment
 }
 
-// ReviewComment is one inline comment of a review that a human submits
-// (SubmitInlineReview): its body on line Line of the file at Path in the
-// reviewed commit, on the right side of the diff.
+// ReviewComment is one inline comment of a review that a human or an App
+// submits (SubmitInlineReview, BotReview): its body on line Line of the file
+// at Path in the reviewed commit, or on the lines from StartLine to Line when
+// StartLine is set, on Side of the diff, LEFT or RIGHT, which is RIGHT by
+// default.
 type ReviewComment struct {
-	Path string
-	Line int
-	Body string
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line"`
+	Line      int    `json:"line"`
+	Side      string `json:"side"`
+	Body      string `json:"body"`
 }
 
 // reviewComment is one recorded inline review comment.
 type reviewComment struct {
 	id        int64
 	path      string
+	startLine int
 	line      int
+	side      string
 	body      string
 	createdAt time.Time
 }
@@ -351,6 +357,9 @@ type Server struct {
 	// listLags are the stale heads that lists of Pull Requests still
 	// report after a head moved (LagPullRequestListHead).
 	listLags map[int]*headLag
+	// reportsPatches makes the files of a Pull Request carry their patch
+	// (ReportPatches).
+	reportsPatches bool
 	// blobs and trees are the git data API's objects by SHA (gitdata.go).
 	blobs       map[string]string
 	trees       map[string]map[string]string
@@ -853,12 +862,9 @@ func (server *Server) SubmitInlineReview(user User, number int, event githubapi.
 	if target == nil || target.pull == nil {
 		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
 	}
-	inline := make([]*reviewComment, 0, len(comments))
-	for _, comment := range comments {
-		if strings.TrimSpace(comment.Path) == "" || comment.Line <= 0 || strings.TrimSpace(comment.Body) == "" {
-			return fmt.Errorf("fakegithub: an inline review comment needs a path, a line, and a body: %+v", comment)
-		}
-		inline = append(inline, &reviewComment{path: comment.Path, line: comment.Line, body: comment.Body})
+	inline, err := inlineComments(comments)
+	if err != nil {
+		return err
 	}
 	submitted, err := server.submitReview(author, target, event, body, target.pull.headSHA, inline...)
 	if err != nil {

@@ -18,6 +18,9 @@ type Intake struct {
 	mutex    sync.Mutex
 	failures []PermanentFailure
 	logs     []LogRecord
+	// adapter is the coordinator composed over the Intake (NewAdapter),
+	// which the core operations of the scenarios act through.
+	adapter *Adapter
 }
 
 // LogRecord is one record of the coordinator's log: its level, message,

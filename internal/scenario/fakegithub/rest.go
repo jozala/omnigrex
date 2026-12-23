@@ -504,18 +504,19 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 			Body     string                `json:"body"`
 			CommitID string                `json:"commit_id"`
 			Event    githubapi.ReviewEvent `json:"event"`
-			Comments []json.RawMessage     `json:"comments"`
+			Comments []ReviewComment       `json:"comments"`
 		}
 		if err := json.Unmarshal(call.body, &input); err != nil {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Invalid request")
 		}
-		if len(input.Comments) != 0 {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub does not model inline review comments")
+		inline, err := inlineComments(input.Comments)
+		if err != nil {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "%v", err)
 		}
 		if input.CommitID == "" {
 			input.CommitID = target.pull.headSHA
 		}
-		submitted, err := server.submitReview(call.actor, target, input.Event, input.Body, input.CommitID)
+		submitted, err := server.submitReview(call.actor, target, input.Event, input.Body, input.CommitID, inline...)
 		if err != nil {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "%v", err)
 		}

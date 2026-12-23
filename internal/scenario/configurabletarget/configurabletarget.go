@@ -273,7 +273,11 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}, nil
+	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}
+	observed.mutex.Lock()
+	defer observed.mutex.Unlock()
+	observed.adapter = adapter
+	return adapter, nil
 }
 
 // Collaboration is the human answer intake of a target: the real
