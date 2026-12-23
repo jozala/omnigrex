@@ -49,8 +49,8 @@ A Planner Stage declares `plan_published` with the plan as its output: the [plan
 Adding `omnigrex:run` to an Issue in Human Handoff resumes it in a new Attempt on the current Definition snapshot, and a trigger marked `reactivates` starts a new Attempt after the latest one completed or moved to Human Handoff, as the states it names allow.
 Closing the Issue ends the Work Item, and reopening it leaves the Work Item dormant until its binding label, `omnigrex:run`, or any trigger whose `reactivates` names a state starts its next Attempt.
 The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
-The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
-The cutover is a fresh installation with no migration path from legacy Workflows; follow the [Omnigrex 2.0 cutover](operators/omnigrex-2-cutover.md).
+The database starts from one clean schema baseline, and startup refuses a database that holds the migration history of any earlier baseline.
+The cutover is a fresh installation with no migration path from an earlier baseline; follow the [Omnigrex 2.0 cutover](operators/omnigrex-2-cutover.md).
 The [milestone and slice templates](repository-owners/deliver-a-milestone.md) combine these primitives to deliver a milestone in slices: a Planner designs it with a human, whose `/omnigrex dispatch` approves the design, a Dispatcher starts and follows the slices, each of which merges on its own, and the Planner accepts the delivery against the approved design.
 The user guides follow the [development Workflow](repository-owners/development-workflow.md), and the [planning guide](users/planning.md) the two planning templates; [Commands and labels](users/commands.md) lists every `/omnigrex` command and Omnigrex label; the remaining guides marked as describing the legacy Workflow record removed behavior.
 

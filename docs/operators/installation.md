@@ -5,6 +5,7 @@
 This procedure deploys published images without a source checkout.
 First read [requirements and the trust model](requirements.md) and choose one [backend](backends.md).
 Use a fresh installation for the supported baseline.
+Connect each repository to one installation only, and if an earlier installation worked on it, first close the pull requests of and delete its [leftover branches](upgrades.md#leftover-branches).
 
 ## 1. Select a qualified commit
 
@@ -153,7 +154,7 @@ Use the Developer App's Advanced page to inspect or redeliver a real webhook and
 Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
 Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
 Users then start a Work Item by adding the binding label of a Workflow Definition on the default branch; see [Your first Work Item](../users/first-work-item.md).
-To move a legacy installation to this release, follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md) instead.
+To move an installation with an earlier schema baseline to this release, follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md) instead.
 
 ## HTTPS ingress
 

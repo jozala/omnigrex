@@ -63,7 +63,7 @@ stages:
       reference, such as Q3, the human's answer quoted verbatim, and the
       clause it settles.
       The plan appears in this Issue's description and, verbatim, in
-      docs/plans/milestone-<issue>.md, so write no relative links: name a
+      docs/plans/milestone-w-<n>.md, so write no relative links: name a
       repository path in a code span, or link a file that exists on the
       default branch with its full
       https://github.com/<owner>/<repo>/blob/<default branch>/<path> URL.
@@ -203,7 +203,7 @@ stages:
       failed or timed_out, report each failing or unfinished check as a gap.
       Declare accepted or gaps_found with the whole revised plan as your
       output, which Omnigrex publishes verbatim to
-      docs/plans/milestone-<issue>.md, so write no relative links: name a
+      docs/plans/milestone-w-<n>.md, so write no relative links: name a
       repository path in a code span, or link a file that exists on the
       default branch with its full
       https://github.com/<owner>/<repo>/blob/<default branch>/<path> URL.

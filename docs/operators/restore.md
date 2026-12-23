@@ -96,6 +96,7 @@ docker compose exec orchestrator \
 ```
 
 Require readiness, all-pass repository diagnostics, and real webhook delivery verification before reopening admission.
+Work Items created after the backup are lost, and new ones get their numbers again, so first close the pull requests of and delete their [leftover branches](upgrades.md#leftover-branches).
 Retained Sessions cannot continue when their exact digests are missing.
 Preserve the original logical namespace instead of remapping state to new names.
 

@@ -4,8 +4,18 @@
 
 Omnigrex 2.0 replaces the legacy code-defined Workflow with Workflows that each repository defines under `.omnigrex/workflows/`.
 There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database, as [decision 0084](../decisions/0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) records.
-Startup refuses a database that holds the migration history of an earlier schema baseline, with an error that starts with `database holds the migration history of an earlier baseline`, and never converts or deletes it.
+Startup refuses a database that holds the migration history of an earlier schema baseline, with an error that contains `database holds the migration history of an earlier baseline`, and never converts or deletes it.
 Follow this procedure once per legacy installation.
+
+## From an earlier configurable release
+
+An installation that already runs the configurable coordinator, but on an earlier schema baseline, follows the same procedure with these differences:
+
+- To quiesce it, ask users to stop adding binding labels `omnigrex:workflow:<name>` and `omnigrex:run`, and let every running Attempt complete or stop in a Human Handoff, or close its Issue.
+- The Developer App already has the **Push** subscription; keep it, also when you roll back, because the earlier configurable release needs it too.
+  A rollback also needs the Workflow Definitions from before the cutover, because that release rejects the new placeholders.
+- The repositories already have Workflow Definitions; replace the [removed placeholders](upgrades.md#placeholders-of-publish-stages) in them.
+- An Issue with unfinished work still carries its binding label, which starts nothing by itself: close its pull request without merging it, then remove the label and add it again.
 
 ## Before you start
 
@@ -51,6 +61,7 @@ A removed setting that is still present in `.env` is ignored.
 
 ## 6. Start and verify
 
+If an earlier installation left `omnigrex/w-*` or `omnigrex/publish/w-*` branches in a managed repository, first remove its [leftover branches](upgrades.md#leftover-branches).
 Start the selected bundle on the fresh storage and verify it as [Verify and hand over](installation.md#7-verify-and-hand-over) describes: readiness, repository doctor with every line `PASS` for each managed repository, and a real webhook delivery answered with HTTP `202 Accepted`.
 Then reopen ingress and ask each repository's users to start one small Work Item with its binding label, as [Your first Work Item](../users/first-work-item.md) describes.
 
@@ -62,6 +73,7 @@ Every agent Stage names an Agent Profile of `.omnigrex/team/`, and several Profi
 Repository doctor and binding share the validation of the repository configuration at one default-branch commit: every Workflow Definition, with the rules of its labels and state indicators, and every Agent Profile.
 Binding also rejects labels for reasons doctor cannot see (no Definitions, an unknown Workflow name, a closed Issue), and doctor also qualifies runtimes and environments.
 Every Definition needs a Stage on `workflow.started`: one without it makes the whole set invalid, so doctor fails, the binding of every Workflow of the repository is rejected, and resumes and reactivations of its Work Items are refused.
+A publish Stage names its Work Item with `{work_item}` and `{source_work_item}`; a Definition that still uses the [removed placeholders](upgrades.md#placeholders-of-publish-stages) `{issue}` or `{source_issue}` makes the whole set invalid too.
 `.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
 The [planned-development Workflow](../repository-owners/planning-workflow.md) adds a planning Stage before the development Stages, and the [new-Issue planning](../repository-owners/new-issue-planning.md) template plans in a separate Workflow that publishes the plan as a new Issue; see the [planning guide](../users/planning.md).
 
