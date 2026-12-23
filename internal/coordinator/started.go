@@ -332,10 +332,6 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	}
 	item := newWorkItem(startedReference(source, link), texts, target.Name())
 	start.begin(&item, coordinator.config.Now())
-	skipped, err := coordinator.settleTargets(ctx, &item)
-	if err != nil {
-		return link, err
-	}
 	comments, err := reads.Comments(ctx)
 	if err != nil {
 		return link, fmt.Errorf("read the comments of the Started Work Item %s: %w", link.Key, err)
@@ -355,7 +351,6 @@ func (coordinator *Coordinator) bindStarted(ctx context.Context, set definition.
 	}
 	coordinator.config.Logger.InfoContext(ctx, "the coordinator started a Work Item from its Source Work Item",
 		"work_item", created.ID, "source_work_item", link.Source, "key", link.Key, "workflow", created.Workflow, "plan_pins", describePins(link.Pins))
-	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
 	return coordinator.settleBound(ctx, source, link), nil
 }

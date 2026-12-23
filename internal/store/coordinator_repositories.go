@@ -622,7 +622,7 @@ INSERT INTO coordinator_effects (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17, $18, $19, NULLIF($20, ''), $21)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
     state = EXCLUDED.state, tries = EXCLUDED.tries, not_before = EXCLUDED.not_before, claimed_until = EXCLUDED.claimed_until,
-    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at, first_try = EXCLUDED.first_try`,
+    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at, first_try = EXCLUDED.first_try, change_proposal = EXCLUDED.change_proposal`,
 			next.ID, position, effect.ID, effect.Attempt, effect.Activation, effect.Kind, effect.Value, string(effect.State), effect.Tries,
 			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt),
 			effect.IgnoreFailure, effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted,

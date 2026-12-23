@@ -286,7 +286,7 @@ func (coordinator *Coordinator) change(ctx context.Context, id string, apply fun
 		} else if err != nil {
 			return repository.WorkItem{}, err
 		}
-		saved, err := coordinator.saveChange(ctx, next)
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

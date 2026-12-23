@@ -207,10 +207,6 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	}
 	item = newWorkItem(event.workItem, texts, event.workflow)
 	started.begin(&item, coordinator.config.Now())
-	skipped, err := coordinator.settleTargets(ctx, &item)
-	if err != nil {
-		return err
-	}
 	// The comments are read last, so that the least can change before the
 	// Work Item exists and takes the comment events itself.
 	// The one webhook Processor handles the events of what changes from here on
@@ -229,7 +225,6 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if err != nil {
 		return fmt.Errorf("create Work Item %s: %w", item.ID, err)
 	}
-	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
 	return coordinator.drain(ctx, created.ID)
 }
@@ -510,7 +505,7 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			next.Mirror.Closed = false
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Reopened the Linked Issue.")
 		}
-		saved, err := coordinator.saveChange(ctx, next)
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

@@ -203,7 +203,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			}
 			item.Mirror.Closed = true
 		}
-		_, err = coordinator.saveChange(ctx, item)
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

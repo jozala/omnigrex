@@ -707,10 +707,10 @@ type Effect struct {
 	// OnChangeProposal marks an action on the Work Item's current Change
 	// Proposal instead of its subject (plan section 3.8), and
 	// ChangeProposal is the provider's opaque reference of that Change
-	// Proposal, resolved when the action was queued, so every try acts on
-	// the same one. An action queued while the Work Item had none has no
-	// reference and is SKIPPED at once, never run, retried, or escalated.
-	// Neither changes once queued.
+	// Proposal, so every try acts on the same one. An action queued while the
+	// Work Item had none has no reference until the action comes next, which
+	// resolves it once. If there is none then either, the action is SKIPPED,
+	// never run, retried, or escalated. Neither changes otherwise.
 	OnChangeProposal bool
 	ChangeProposal   json.RawMessage
 }
@@ -1744,8 +1744,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if len(effect.ChangeProposal) != 0 && (!effect.OnChangeProposal || !json.Valid(effect.ChangeProposal)) {
 			return invalid("only an action on the Change Proposal names one, in JSON")
 		}
-		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State != EffectSkipped {
-			return invalid("an action on the Change Proposal names the one it acts on, or is SKIPPED")
+		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State == EffectDone {
+			return invalid("an action on the Change Proposal that is DONE names the one it acted on")
 		}
 		if effect.Kind == EffectKindStopTurn {
 			// The stop lane keeps its own order, and no stop is skipped.
@@ -1786,7 +1786,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
-			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options || !sameTarget(after, before) {
+			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options ||
+			!sameTarget(after, before) && (!after.OnChangeProposal || !before.OnChangeProposal || len(before.ChangeProposal) != 0) {
 			return invalid("an effect's identity and order never change")
 		}
 		if !before.FirstTry.IsZero() && !after.FirstTry.Equal(before.FirstTry) {

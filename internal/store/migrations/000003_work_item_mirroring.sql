@@ -43,3 +43,9 @@ FROM public.coordinator_work_items AS item JOIN public.work_item_linked_issues A
 UNION ALL
 SELECT item.id, 'ISSUE', 0
 FROM public.coordinator_work_items AS item JOIN public.work_item_linked_issues AS linked ON linked.work_item_id = item.id;
+
+-- An action on the Change Proposal that was queued while the Work Item had none names it only once the action comes next,
+-- so that closing a Work Item in Omnigrex never waits for GitHub (UI-Q41).
+ALTER TABLE public.coordinator_effects
+    DROP CONSTRAINT coordinator_effects_change_proposal_check,
+    ADD CONSTRAINT coordinator_effects_change_proposal_check CHECK ((((change_proposal IS NULL) OR (on_change_proposal AND (jsonb_typeof(change_proposal) = 'object'::text))) AND ((NOT on_change_proposal) OR (change_proposal IS NOT NULL) OR (state <> 'DONE'::text))));

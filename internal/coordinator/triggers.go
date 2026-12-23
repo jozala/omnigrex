@@ -384,7 +384,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 		changing.refuse(stage, event.trigger(), event.delivery, event.input)
 		outcome = refused
 	}
-	if _, err := coordinator.saveChange(ctx, next); err != nil {
+	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		if errors.Is(err, repository.ErrStale) {
 			return ignored, err
 		}
@@ -804,7 +804,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, stage.Name()); err != nil {
 		return ignored, err
 	}
-	if _, err := coordinator.saveChange(ctx, next); err != nil {
+	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		if errors.Is(err, repository.ErrStale) {
 			return ignored, err
 		}
