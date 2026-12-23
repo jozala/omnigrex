@@ -207,10 +207,11 @@ stages:
     instructions: >-
       Review the integrity of the slice's tests on the Change Proposal's
       current head.
-      Diff the tests against the ATDD commit that Omnigrex's comment on this
-      Issue names, and approve only when the acceptance tests of that commit
-      are unchanged and still run, so the implementation made them pass
-      without weakening them; otherwise request changes.
+      Diff the tests against the ATDD commit, which the Stage output that
+      starts with "ATDD commit:" names; list_conversation returns it.
+      Approve only when the acceptance tests of that commit are unchanged and
+      still run, so the implementation made them pass without weakening them;
+      otherwise request changes.
       When the head changed since an earlier review, evaluate the current
       head and check every earlier finding again.
     inputs: [work_item, change_proposal, event]

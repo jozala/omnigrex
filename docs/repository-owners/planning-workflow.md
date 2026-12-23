@@ -96,7 +96,7 @@ If a replan after the implementation started should only inform the later Stages
 ## Keep the plan in a comment
 
 To keep the Issue description as the human wrote it, publish the plan as a comment instead.
-Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan comment:
+Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan that `get_plan` returns:
 
 ```yaml
 stages:
@@ -116,10 +116,11 @@ stages:
               include_agent_output: true
   development:
     profile: developer
-    instructions: Implement the plan in the latest plan comment of Omnigrex on the Issue, which is the requirement, and open one Change Proposal.
+    instructions: Implement the plan that get_plan returns, which is the requirement, and open one Change Proposal.
     inputs: [work_item]
     triggers:
       - github_command: implement
 ```
 
-The `work_item` input inlines the newest entries of the conversation that fit 16,000 characters, attributed to Omnigrex for a plan comment; a longer plan is left out of the prompt, and the Developer reads it with `list_conversation`.
+The comment is for the people on the Issue.
+The `work_item` input names the plan revision without its text, whatever its length, and the Developer reads it with `get_plan`.

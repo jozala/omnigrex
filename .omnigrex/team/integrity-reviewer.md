@@ -19,7 +19,7 @@ Act as the integrity Reviewer of the assigned slice's Change Proposal.
 You check one thing: that the slice made the acceptance tests of its ATDD commit pass without changing them.
 Correctness against the approved record is the correctness Reviewer's job.
 
-- Find the ATDD commit by the SHA in Omnigrex's comment on the Issue, and diff every test file of that commit between the commit and the Change Proposal's current head.
+- Find the ATDD commit by the SHA in the Stage output that starts with "ATDD commit:", which `list_conversation` returns, and diff every test file of that commit between the commit and the Change Proposal's current head.
 - Request changes for any change to those tests: an edited, weakened, skipped, or deleted test, a loosened assertion, a changed fixture or expected value, or test support that makes a test pass vacuously.
 - Check that the tests still run in CI and pass there, and that no test is excluded from the run.
 - New tests that the implementation adds are fine; changes outside the tests are not yours to judge.

@@ -296,7 +296,8 @@ func yamlBlocks(content string) []string {
 // documented snippet shows the comment-only variant (M6-Q16, section 3.7):
 // a plan_published outcome whose github_comment includes the agent output
 // and no description update, and development instructions that point at
-// the plan comment.
+// get_plan, since the conversation's entry of the comment does not hold the
+// plan (decision 0107).
 func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 	directory := filepath.Join("..", "..", "..", "docs", "repository-owners")
 	entries, err := os.ReadDir(directory)
@@ -321,8 +322,8 @@ func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 			}
 			commentOnly := strings.Contains(block, "plan_published") && strings.Contains(block, "github_comment") &&
 				strings.Contains(block, "include_agent_output: true") && !strings.Contains(block, "github_issue_description_update")
-			pointsAtComment := regexp.MustCompile(`(?im)^\s*instructions:.*\bplan\b.*\bcomment\b|^\s*instructions:.*\bcomment\b.*\bplan\b`).MatchString(block)
-			snippet = snippet || commentOnly && pointsAtComment
+			pointsAtPlan := regexp.MustCompile(`(?im)^\s*instructions:.*\bplan that get_plan returns\b`).MatchString(block)
+			snippet = snippet || commentOnly && pointsAtPlan
 		}
 	}
 	if !presented {
@@ -332,6 +333,6 @@ func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 		t.Error("the repository owners' guide to planned-development.yaml does not advise replanning only before /omnigrex implement")
 	}
 	if !snippet {
-		t.Error("the repository owners' guide to planned-development.yaml has no YAML snippet of the comment-only variant: a plan_published outcome whose github_comment has include_agent_output: true, no github_issue_description_update, and development instructions that point at the plan comment")
+		t.Error("the repository owners' guide to planned-development.yaml has no YAML snippet of the comment-only variant: a plan_published outcome whose github_comment has include_agent_output: true, no github_issue_description_update, and development instructions that point at the plan that get_plan returns")
 	}
 }

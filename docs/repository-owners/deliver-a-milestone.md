@@ -211,7 +211,8 @@ Give `atdd` the second trigger, an optional `event` input, and a budget of two, 
       The requirement is the slice plan that get_plan returns, the milestone
       plan at level 1, and this Issue with its human comments.
       Make the acceptance tests pass without changing the tests of the ATDD
-      commit that Omnigrex's comment on this Issue names.
+      commit, which the Stage output that starts with "ATDD commit:" names;
+      list_conversation returns it.
       Write the decision records that the slice plan names with the code, and
       document every user-facing change.
     triggers:
@@ -219,7 +220,7 @@ Give `atdd` the second trigger, an optional `event` input, and a budget of two, 
 ```
 
 Tell `atdd` in its instructions what to do when the event says that CI passed on its tests.
-`development`'s `event` input now reports `red_check`'s failing checks, which name no commit, so its instructions point it at the ATDD commit in Omnigrex's comment on the Issue instead.
+`development`'s `event` input now reports `red_check`'s failing checks, which name no commit, so its instructions point it at the ATDD commit in the Stage output of `atdd` instead.
 A second `atdd.green` finds the `atdd` budget used up and moves the slice to Human Handoff.
 
 ### Add a documentation review Stage

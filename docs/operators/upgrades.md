@@ -34,6 +34,7 @@ The release that gives Work Items their own identity also reads the Work Item fr
 The Stage input `issue` is now `work_item`, and the agent tools `get_issue`, `list_issue_comments`, and `comment_on_issue` are now `get_work_item`, `list_conversation`, and `post_message`.
 A Definition that still takes `issue` is invalid, with the same effect as a removed placeholder, and an instruction that names a former tool sends its agent to a tool that does not exist.
 Search the Stage instructions, the Agent Profiles, and the [repository skills](../repository-owners/repository-skills.md) for the former tool names too: nothing rejects them there.
+In your own copies, also change an instruction that sends an agent to a comment of Omnigrex's for an agent's output or a plan, because the conversation no longer holds that text in the comment's entry: `list_conversation` returns the Stage output, and `get_plan` the plan.
 Merge the changed Definitions and Agent Profiles when you deploy the new release, not before, because the earlier release rejects `work_item`.
 This applies to every managed repository, also to one without a publish Stage.
 
