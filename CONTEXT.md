@@ -98,7 +98,8 @@ _Avoid_: Transition, successor, webhook event
 
 **Human Action**:
 What a person does to a Work Item to move or inform its work, in the same way in Omnigrex and on GitHub: a built-in one, such as commenting, answering, or resuming, or a declared one, which a Stage names with `omnigrex_action` and a description and which starts that Stage.
-An accepted one stands in the Conversation as its person's; one that the Work Item's state does not admit is refused with a reason and changes nothing.
+An accepted one stands in the Conversation as its person's; one that is not admissible starts nothing.
+Omnigrex tells the person who acts there why, but ignores a command on GitHub whose action does not start ended work again.
 _Avoid_: Button, command (only the way to run one on GitHub), manual trigger
 
 **Idle Attempt**:

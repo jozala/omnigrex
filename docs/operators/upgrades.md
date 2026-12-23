@@ -46,16 +46,17 @@ Change every such trigger in the Workflow Definitions of every managed repositor
 
 1. Rename `github_command` to `omnigrex_action`, and add the required `description`, one line that says what the action does.
 2. Remove `on`: the command now works on the Issue and on the Work Item's Change Proposal alike.
+   Where one Stage took the command in both places, with two triggers, keep one action, because two of the same name are invalid.
    Where one Stage took a command on the Issue and another took the same command on the Change Proposal, give the two actions different names.
 3. Remove `actor`: every person with repository write permission can run the command.
    Where only a maintainer may start the Stage, use a `github_label` trigger with `actor` instead of the action.
+   A label carries no text, so make the `comment` input of that Stage optional or remove it.
 4. Add `input: required` or `input: none` where the action needs a text or takes none; without `input` the text is optional, as before.
 
 For example, change this trigger:
 
 ```yaml
   - github_command: polish
-    actor: maintain
     reactivates: true
 ```
 

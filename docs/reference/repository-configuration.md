@@ -543,11 +543,13 @@ A Stage that requires the `comment` input cannot declare an action with `input: 
 Every way to run an action runs it, so it takes no `on`, and one action starts the same Stage wherever a person runs it.
 On GitHub that is the command `/omnigrex <name>`, on the Work Item's Issue or on its current Change Proposal, with the text on the lines after it.
 The command needs repository write permission; an action takes no `actor`, so use a `github_label` trigger with `actor` where only a maintainer may start the Stage.
+A label carries no text, so that Stage cannot require the `comment` input.
 A command on the Issue whose name no Stage declares gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands), which also lists the declared actions of the Work Item's Workflow with their Stages and descriptions.
 On a Pull Request, a command that no Stage declares, and every collaboration command, is ignored without feedback.
 
-An action whose Stage requires the `change_proposal` input works on the Work Item's current Change Proposal while it is open.
-Without an open one, or without its required text, the action starts nothing, and Omnigrex explains on the Issue why a command did not run.
+An action whose Stage requires the `change_proposal` input, or is a `github_checks` Stage on the Change Proposal, works on the Work Item's current Change Proposal while it is open.
+Without an open one, or without its required text, the action starts nothing, and Omnigrex explains on the Issue why the command did not run.
+Once the latest Attempt ended, an action whose `reactivates` does not name that state starts nothing either, and its command is ignored without a comment.
 
 ### The activation queue
 
@@ -626,8 +628,10 @@ The binding label of the Workflow that a Dispatcher started a dormant Started Wo
 A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
-The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and what humans wrote in the [conversation](#the-conversation-of-a-work-item) since the Work Item moved to Human Handoff: the newest whole texts that fit in 16000 characters, oldest first, each quoted and attributed to its author, without what agents, Apps and bots, and Omnigrex itself wrote.
-A reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.
+The first agent Turn after a resume from Human Handoff receives the Human Handoff's cause and detail, and what humans wrote in the [conversation](#the-conversation-of-a-work-item) since the Work Item moved to Human Handoff: the newest whole texts that fit in 16000 characters, oldest first, each quoted and attributed to its author, without what agents, Apps and bots, and Omnigrex itself wrote.
+When the resumed Stage runs no agent, such as a `github_checks` Stage, that is the first Turn of the next agent Stage, whatever starts it.
+When the Work Item moves to Human Handoff again before any agent Turn, the first one after that receives what humans wrote since the first of these Human Handoffs, with the cause and detail of the one that was resumed last.
+Otherwise a reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.
 On a new Agent Participant, that Turn's prompt also names the Change Proposal that the interrupted work left, since its Session holds no memory of it.
 
 ## CI gate (`github_checks` Stages)

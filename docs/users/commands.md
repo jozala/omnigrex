@@ -13,7 +13,9 @@ You need repository write permission or higher; a command from anyone else, or f
 Editing a comment, quoting a command, putting it in code, or writing it on a later line runs nothing, and one comment holds one command.
 
 The command of an action works the same on the Issue and on the Work Item's pull request, while the collaboration commands are ignored on a pull request.
-When an action cannot run, such as without the text that it requires or without an open pull request that it works on, Omnigrex explains why on the Issue.
+When the text that an action requires or the open pull request that it works on is missing, Omnigrex explains on the Issue why the action did not run.
+After the work completed or moved to Human Handoff, only an action that the Workflow lets start the work again runs, and the command of any other action is ignored without a comment.
+To resume a Human Handoff, add `omnigrex:run`, as [Human handoffs](human-handoffs.md) describes.
 A Side Pull Request, which a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) opens, is never the Change Proposal, so no command runs on it; use the Issue.
 
 ## Collaboration commands

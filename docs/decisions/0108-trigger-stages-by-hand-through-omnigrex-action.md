@@ -23,15 +23,18 @@ GitHub events keep checking repository roles, and actions from the UI do not.
 The implementation settled what the decision left open:
 An action takes neither `on` nor `actor`: its command counts on the Linked Issue and on the Work Item's Change Proposal, and on GitHub it needs write permission.
 At most one trigger of a Workflow declares an action, and its description is one line of at most 300 characters.
-A Stage that requires the `change_proposal` input gets the Work Item's current Change Proposal; without an open one the action is inadmissible, also when the Stage's Role could open one.
+A Stage that requires the `change_proposal` input, or evaluates the checks of the Change Proposal, gets the Work Item's current Change Proposal; without an open one the action is inadmissible, also when the Stage's Role could open one.
 An action whose Stage used up its budget is admissible, and running it goes to the Stage of `on_limit_exhausted` or to Human Handoff, as the trigger always did.
 A text given to an action with `input: none` is not its input, and the entry of the action keeps it.
 An action without its required text is refused, and a command on GitHub that lacks it is answered with a comment.
 The query calls such an action admissible, because only the text is missing.
 The entry that an accepted action leaves in the conversation holds its idempotency key and who acted, so a repeated key returns the first result for as long as the Work Item exists.
-A refused action or input leaves no trace and keeps its key free.
+A key has at most 200 bytes, and a key or a person that a store cannot hold is an error of the caller instead of a refusal.
+An action or input that is refused in Omnigrex leaves no trace and keeps its key free, while the refusal of a command on GitHub is a comment and an entry of the conversation, as every refusal there.
 A message, an answer, an amendment, and a steering have a key per submission, which the query does not give.
 The note of a resume is a message of its own, saved together with the resume.
+The first agent Turn after the resume gets it with the rest that humans wrote since the Human Handoff, also when the resumed Stage runs no agent or the Work Item is handed off again before that Turn.
+A Turn that the runtime accepted and that failed before its agent read the prompt counts as that Turn, and the note stays readable in the conversation (accepted, UI-Q42).
 An event on a pull request finds its Work Item by the recorded Change Proposal, and by the marker in the pull request's description only while none is recorded, so replacing the description does not stop commands and labels.
 When Omnigrex stops after it accepted an answer, an amendment, or a steering and before it recorded the entry, the agent still gets the input, and the conversation shows it only once the same submission is repeated (accepted, UI-Q42).
 
