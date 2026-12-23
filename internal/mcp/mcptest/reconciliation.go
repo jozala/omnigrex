@@ -74,6 +74,9 @@ type Reconciler struct {
 	gateway  *mcp.Gateway
 	policies role.PolicyCatalog
 	ledger   clarification.RecoveryLedger
+	// Conversation takes the messages of the comments it finds, or nil to
+	// keep none.
+	Conversation mcpgithub.ConversationPorts
 }
 
 // NewRecoveryReconciler composes the GitHub and clarification groups behind
@@ -139,7 +142,7 @@ func (reconciler *Reconciler) Reconcile(ctx context.Context, turn RecoveredTurn,
 			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
 			Correlation: Correlation(turn.OwnerID, turn.Role), Context: RecoveryContext{GitHub: recovered},
 		},
-		Ports:        recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: reconciler.ledger, record: record},
+		Ports:        recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: reconciler.ledger, record: record, conversation: reconciler.Conversation},
 		AllowedTools: mcpgithub.RecoveryGrant(reconciler.policies, turn.Role),
 	}, record.MutationReservation)
 }
@@ -169,6 +172,8 @@ type recoveryPorts struct {
 	authority execution.TurnAuthority
 	ledger    clarification.RecoveryLedger
 	record    mcpgithub.PublicationRecord
+	// conversation is Reconciler.Conversation.
+	conversation mcpgithub.ConversationPorts
 }
 
 var (
@@ -179,8 +184,12 @@ var (
 
 func (ports recoveryPorts) Authority() execution.TurnAuthority { return ports.authority }
 
-// RecordMessage records nothing: the fixtures keep no conversation.
-func (recoveryPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
+func (ports recoveryPorts) RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error {
+	if ports.conversation == nil {
+		return nil
+	}
+	return ports.conversation.RecordMessage(ctx, operation, text, pullRequest)
+}
 
 func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger { return ports.ledger }
 
