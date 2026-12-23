@@ -1,0 +1,250 @@
+package configurabletarget_test
+
+// M8 slice S5, scenarios beside the acceptance ones: what becomes of a Review
+// when events cross, repeat, or lose their answer, and Reviews in Omnigrex
+// that start nothing.
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
+)
+
+func (run *reviewedRun) settled() {
+	run.t.Helper()
+	run.Step()
+	settle(run.Run)
+}
+
+// rewritten is review with the text that it was edited to.
+func rewritten(review configurabletarget.Review, text string) configurabletarget.Review {
+	review.Text, review.Edited = text, true
+	return review
+}
+
+// An edit of a review on GitHub changes the text of the recorded Review and
+// marks it edited; the verdict, the judged commit, and the inline comments
+// stay, also when the review was dismissed before (UI-Q6, Q25, Q53). Neither
+// the edit nor the dismissal starts a Stage. A review that was edited before
+// Omnigrex handled its submission is recorded with its text as it is now.
+func TestAnEditedReviewKeepsWhatItJudged(t *testing.T) {
+	t.Parallel()
+	const first, second, third = "Too formal.", "Too formal for a greeting.", "Never mind the tone."
+	reviewScenario(t, "edited-review", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		run.react()
+		run.SubmitInlineReview(run.alice, reviewedPull, githubapi.ReviewRequestChanges, first, inlineOnGitHub...)
+		run.settled()
+		native := run.nativeReviews()[0]
+		submitted := ingested(native, configurabletarget.PersonGitHubUser, configurabletarget.VerdictChangesRequested, inlineRecorded...)
+		run.wantReviews(submitted)
+
+		run.must(run.GitHub().EditReview(run.alice, reviewedPull, native.ID, second))
+		run.settled()
+		run.wantReviews(rewritten(submitted, second))
+		run.must(run.dismiss(run.alice.Login))
+		run.must(run.GitHub().EditReview(run.alice, reviewedPull, native.ID, third))
+		run.settled()
+		run.wantReviews(rewritten(submitted, third))
+		run.wantStages("the edits", "respond")
+
+		run.react()
+		run.SubmitReview(run.bob, reviewedPull, githubapi.ReviewApprove, first)
+		late := run.nativeReviews()[1]
+		run.must(run.GitHub().EditReview(run.bob, reviewedPull, late.ID, second))
+		run.settled()
+		run.wantReviews(rewritten(submitted, third),
+			rewritten(ingested(late, configurabletarget.PersonGitHubUser, configurabletarget.VerdictApproved), second))
+		run.wantStages("bob's approval", "respond", "celebrate")
+	})
+}
+
+// A Review in Omnigrex of a Work Item without a Change Proposal is recorded
+// without a commit and starts nothing, and one of the pull request that the
+// running Turn just opened judges its head and starts its Stage, before an
+// outcome associated it (UI-Q26).
+func TestACoreReviewJudgesTheChangeProposalThatThereIs(t *testing.T) {
+	t.Parallel()
+	const early, late = "Go on like this.", "Greet them by name."
+	reviewScenario(t, "core-review-without-an-association", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		give := func(key string, verdict configurabletarget.Verdict, text string) scriptedagent.Intent {
+			return run.during(func() error {
+				_, err := run.observed.SubmitReview(context.Background(), "W-1", configurabletarget.ReviewSubmission{Person: carol, Key: key, Verdict: verdict, Text: text})
+				return err
+			})
+		}
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.Script(baseline.Developer,
+			give("review-1", configurabletarget.VerdictApproved, early),
+			scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."),
+			give("review-2", configurabletarget.VerdictChangesRequested, late),
+			scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))
+		run.react()
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+
+		run.wantStages("carol's Reviews", "respond")
+		run.wantReviews(recorded(carol, configurabletarget.VerdictApproved, "", early),
+			recorded(carol, configurabletarget.VerdictChangesRequested, run.reviewed().HeadSHA, late))
+	})
+}
+
+// A Review in Omnigrex that starts nothing is recorded all the same: one
+// without a verdict, and a verdict that no trigger admits, or that is refused
+// because the Issue is closed. The Linked Issue hears nothing of a refusal. A
+// Review that says nothing, has no such verdict, or names nobody is not
+// recorded.
+func TestACoreReviewThatStartsNothingIsRecorded(t *testing.T) {
+	t.Parallel()
+	const remark, verdict = "Some remarks.", "Greet them by name."
+	reactivating := strings.Replace(reactingWorkflow(), "review: changes_requested\n", "review: changes_requested\n        reactivates: true\n", 1)
+	reviewScenario(t, "core-review-starts-nothing", reactivating, func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		run.CloseIssue(run.alice, reviewedPull-1)
+		run.settled()
+		issue := run.commentsOn(reviewedPull - 1)
+		give := func(submission configurabletarget.ReviewSubmission) error {
+			_, err := run.observed.SubmitReview(t.Context(), "W-1", submission)
+			run.settled()
+			return err
+		}
+		run.must(give(configurabletarget.ReviewSubmission{Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictNone, Text: remark}))
+		run.must(give(configurabletarget.ReviewSubmission{Person: carol, Key: "review-2", Verdict: configurabletarget.VerdictChangesRequested, Text: verdict}))
+		run.must(give(configurabletarget.ReviewSubmission{Person: carol, Key: "review-3", Verdict: configurabletarget.VerdictApproved}))
+		for name, invalid := range map[string]configurabletarget.ReviewSubmission{
+			"without a key":                 {Person: carol, Verdict: configurabletarget.VerdictApproved},
+			"without a person":              {Key: "review-4", Verdict: configurabletarget.VerdictApproved},
+			"of a GitHub account":           {Person: onGitHub(configurabletarget.PersonGitHubUser, githubapi.User{ID: 7, Login: "alice"}), Key: "review-4", Verdict: configurabletarget.VerdictApproved},
+			"a request without a word":      {Person: carol, Key: "review-4", Verdict: configurabletarget.VerdictChangesRequested, Text: " \n"},
+			"of an unknown verdict":         {Person: carol, Key: "review-4", Verdict: "excellent", Text: remark},
+			"with a comment without a file": {Person: carol, Key: "review-4", Verdict: configurabletarget.VerdictNone, Comments: []configurabletarget.InlineComment{{Line: 1, StartLine: 1, Side: "RIGHT", Text: remark}}},
+		} {
+			if err := give(invalid); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("a Review %s = %v, want ErrInvalid", name, err)
+			}
+		}
+
+		head := run.reviewed().HeadSHA
+		run.wantReviews(recorded(carol, configurabletarget.VerdictNone, head, remark),
+			recorded(carol, configurabletarget.VerdictChangesRequested, head, verdict),
+			recorded(carol, configurabletarget.VerdictApproved, head, ""))
+		run.wantStages("carol's Reviews")
+		if got := run.commentsOn(reviewedPull - 1); len(got) != len(issue) {
+			t.Errorf("comments of the Linked Issue = %+v, want none about the Reviews after %+v", got, issue)
+		}
+	})
+}
+
+// Several submissions of one key at once record one Review, which every one
+// returns, and start one Stage (UI-Q12).
+func TestCoreReviewsOfOneKeyAtOnceActOnce(t *testing.T) {
+	t.Parallel()
+	reviewScenario(t, "core-reviews-at-once", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		run.react()
+		const callers = 4
+		results, failures := make([]configurabletarget.Review, callers), make([]error, callers)
+		var group sync.WaitGroup
+		for caller := range callers {
+			group.Go(func() {
+				person := carol
+				if caller%2 == 1 {
+					person = dan
+				}
+				results[caller], failures[caller] = run.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{
+					Person: person, Key: "review-1", Verdict: configurabletarget.VerdictChangesRequested, Text: "By " + person.Name + ".",
+				})
+			})
+		}
+		group.Wait()
+		run.must(errors.Join(failures...))
+		run.settled()
+		run.wantStages("the Reviews", "respond")
+		run.wantReviews(results[0])
+		for _, result := range results {
+			if result.Position != results[0].Position || result.Text != results[0].Text {
+				t.Errorf("Reviews = %+v, want the same one for every submission", results)
+			}
+		}
+	})
+}
+
+// lostAnswer applies the first save that stores an entry of kind and then
+// reports that its outcome is unknown.
+type lostAnswer struct {
+	repository.WorkItems
+	kind repository.EntryKind
+	lost bool
+}
+
+func (items *lostAnswer) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	matches := slices.ContainsFunc(item.Entries, func(entry repository.Entry) bool { return entry.Kind == items.kind })
+	saved, err := items.WorkItems.Save(ctx, item)
+	if err == nil && matches && !items.lost {
+		items.lost = true
+		return repository.WorkItem{}, repository.ErrOutcomeUnknown
+	}
+	return saved, err
+}
+
+// A submission whose save was stored but not answered finds its Review and
+// does nothing again (UI-Q12).
+func TestACoreReviewWhoseSaveWasNotAnsweredActsOnce(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	items := &lostAnswer{WorkItems: repositories.WorkItems, kind: repository.EntryReview}
+	repositories.WorkItems = items
+	run := newReviewedRun(t, func(_ *testing.T, observed *configurabletarget.Intake) (scenario.TargetFactory, func() repository.Repositories) {
+		return configurabletarget.MemoryObserved(repositories, observed), func() repository.Repositories { return repositories }
+	}, workflowFile(reactingWorkflow()))
+	run.propose()
+	run.react()
+	review, err := run.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{
+		Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictChangesRequested, Text: "Greet them by name.",
+	})
+	run.must(err)
+	run.settled()
+	if !items.lost {
+		t.Fatal("no answer was lost")
+	}
+	run.wantStages("the Review", "respond")
+	run.wantReviews(review)
+}
+
+// While respond answers one Review, another one queues its Stage again, whose
+// Turn reads the Review that asked for it (UI-Q25).
+func TestAQueuedReviewIsReadByItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	const first, second = "Greet them by name.", "And mention the licence."
+	reviewScenario(t, "queued-core-review", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		give := func(key, text string) error {
+			_, err := run.observed.SubmitReview(context.Background(), "W-1", configurabletarget.ReviewSubmission{
+				Person: carol, Key: key, Verdict: configurabletarget.VerdictChangesRequested, Text: text,
+			})
+			return err
+		}
+		run.Script(baseline.Developer, run.during(func() error { return give("review-2", second) }), scriptedagent.Finish("responded", "Answered the first."))
+		run.react()
+		run.must(give("review-1", first))
+		run.settled()
+		run.wantStages("both Reviews", "respond", "respond")
+		prompts := profilePrompts(run.Run, baseline.Developer)
+		for index, text := range []string{first, second} {
+			if line := "The Review by " + carol.Name + " (human)"; !strings.Contains(prompts[index+1], line) || !strings.Contains(prompts[index+1], reported(text)) {
+				t.Errorf("the prompt of respond %d = %s, want %q by carol", index+1, prompts[index+1], text)
+			}
+		}
+	})
+}

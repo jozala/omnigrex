@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
@@ -92,20 +93,40 @@ type ReviewSubmission struct {
 
 // SubmitReview runs the core operation for a person's Review, which the form
 // of milestone M9 will call, on the Work Item reference, such as W-1, of the
-// coordinator that was composed over observed.
-//
-// It is a stub until slice S5 adds the operation (M8 plan sections 2.4 and
-// 2.5). It must record the Review of the Change Proposal's current head,
-// admit the review trigger of its verdict, have the Review posted on the pull
-// request as a comment under the person's name, and return the recorded
-// Review. A repeated key does none of that again and returns the first
-// Review. It checks no role on GitHub. A scenario runs the workers itself, so
-// the operation need not wait for the comment or the Stage.
-func (observed *Intake) SubmitReview(context.Context, string, ReviewSubmission) (Review, error) {
+// coordinator that was composed over observed (coordinator.SubmitReview). It
+// returns the recorded Review, for a repeated key the first one. A scenario
+// runs the workers itself, so the operation waits neither for the comment that
+// shows the Review on the pull request nor for a Stage that it starts.
+func (observed *Intake) SubmitReview(ctx context.Context, reference string, submission ReviewSubmission) (Review, error) {
 	observed.mutex.Lock()
-	defer observed.mutex.Unlock()
-	if observed.adapter == nil {
+	adapter := observed.adapter
+	observed.mutex.Unlock()
+	if adapter == nil {
 		return Review{}, errors.New("no coordinator is composed over the Intake")
 	}
-	return Review{}, nil
+	id, err := workItemOf(ctx, adapter.workItems, reference)
+	if err != nil {
+		return Review{}, err
+	}
+	by := repository.Person{Name: submission.Person.Name, ExternalID: submission.Person.ExternalID}
+	for stored, kind := range personKinds {
+		if kind == submission.Person.Kind {
+			by.Kind = stored
+		}
+	}
+	verdict := ""
+	for stored, shown := range verdicts {
+		if shown == submission.Verdict {
+			verdict = stored
+		}
+	}
+	var comments []repository.InlineComment
+	for _, comment := range submission.Comments {
+		comments = append(comments, repository.InlineComment(comment))
+	}
+	entry, err := adapter.coordinator.SubmitReview(ctx, id, coordinator.Submission{By: by, Key: submission.Key, Text: submission.Text}, verdict, comments)
+	if err != nil {
+		return Review{}, err
+	}
+	return reviewOf(entry), nil
 }
