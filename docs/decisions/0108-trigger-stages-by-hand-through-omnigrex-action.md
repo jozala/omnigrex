@@ -30,6 +30,7 @@ A command on the Linked Issue counts from the moment that the Work Item exists, 
 An action without its required text is refused, and a command on GitHub that lacks it is answered with a comment.
 The query calls such an action admissible, because only the text is missing.
 The entry that an accepted action leaves in the conversation holds its idempotency key and who acted, so a repeated key returns the first result for as long as the Work Item exists.
+After somebody ran an action by a command on GitHub, a click on the same action in Omnigrex runs it again, also on a page that still shows the Work Item as it was before, because the entry of a command holds the ID of its delivery and not the key of the action (accepted, UI-Q42).
 A key has at most 200 bytes, and a key or a person that a store cannot hold is an error of the caller instead of a refusal, and so is a person whose name or external ID has a line break or another control character.
 An action or input that is refused in Omnigrex leaves no trace and keeps its key free, while the refusal of a command on GitHub is a comment and an entry of the conversation, as every refusal there.
 A message, an answer, an amendment, and a steering have a key per submission, which the query does not give.
