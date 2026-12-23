@@ -83,7 +83,7 @@ func TestClarificationWithOptionsReconcilesAfterALostResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(request)})
-	if !mcp.IsOutcomeUnknown(err) || !strings.Contains(api.Posted.Body, "Two choices.") || !strings.Contains(api.Posted.Body, "- Keep it **(recommended)**\n   - Drop it\n") {
+	if !mcp.IsOutcomeUnknown(err) || !strings.Contains(api.Posted.Body, "Two choices.") || !strings.Contains(api.Posted.Body, "- `Keep it` **(recommended)**\n- `Drop it`\n") {
 		t.Fatalf("Execute() error = %v after posting %q, want the round posted with its options and the response lost", err, api.Posted.Body)
 	}
 	// The ledger stores the round as JSON.

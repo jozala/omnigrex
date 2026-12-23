@@ -48,7 +48,9 @@ An accepted answer holds either one text for the round or the answers to single 
 Omnigrex renders the latter for agents when they read it, with every label and text quoted, in the order of the round, and names the questions left open; it never answers one, also not with the recommendation.
 An answer to a single question without an option and a text is refused instead of taken as open, so an incomplete submission never passes for a decision to leave a question open.
 An amendment is free text whatever it amends: agents see the unchanged answer with its options and the amendment as an input of its own.
-On GitHub, a label is escaped as plain text, while a question's body stays Markdown, and the recommended option carries the word in bold, which no label can imitate.
+On GitHub, a question's body stays Markdown, and its options are a list of their own under the line "Options:", because GitHub would add them to a list at the end of the body otherwise.
+A label stands there in a code span, so it shows exactly as written and forms no link, mention, or checkbox, and the recommended option carries the word in bold after the code span, which no label can imitate.
+A label with an Omnigrex marker is refused on GitHub like a question with one.
 
 ## Omnigrex 2.0
 Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.

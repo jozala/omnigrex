@@ -64,7 +64,7 @@
                 "type": "string"
               },
               "options": {
-                "description": "The answers to choose from, at most 20. Each id has 1 to 128 characters and each label, which the human sees as plain text, is one line of at most 200 characters; both are unique in the question.",
+                "description": "The answers to choose from, at most 20. Each id has 1 to 128 characters and each label, which the human sees exactly as written and not as Markdown, is one line of at most 200 characters; both are unique in the question.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {

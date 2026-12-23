@@ -36,10 +36,13 @@ func clarificationBody(round collaboration.Round) string {
 	}
 	for i, question := range round.Questions {
 		fmt.Fprintf(&body, "%d. %s\n\n", i+1, question.Body)
+		if len(question.Options) != 0 {
+			// The paragraph ends a list at the end of the question's body,
+			// which would take in the options otherwise.
+			body.WriteString("Options:\n\n")
+		}
 		for _, option := range question.Options {
-			// Three spaces start a list below every question, whatever its
-			// number and body. The label is plain text, so it is escaped.
-			fmt.Fprintf(&body, "   - %s", EscapeSignatureDisplayName(strings.TrimSpace(option.Label)))
+			fmt.Fprintf(&body, "- %s", codeSpan(strings.TrimSpace(option.Label)))
 			if option.ID == question.Recommended {
 				body.WriteString(" **(recommended)**")
 			}
@@ -52,6 +55,19 @@ func clarificationBody(round collaboration.Round) string {
 	fmt.Fprintf(&body, "Reply with `/omnigrex answer %s`, followed by your answer. You can agree with the recommendations, answer just part, or tell me what you would change.\n", round.Reference)
 
 	return body.String()
+}
+
+// codeSpan shows text, one line, exactly as it is: in a code span GitHub
+// renders no markup, reference, or mention.
+func codeSpan(text string) string {
+	fence := "`"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+		text = " " + text + " "
+	}
+	return fence + text + fence
 }
 
 func (p ClarificationPublisher) body(message collaboration.PublicationMessage) (string, string, error) {

@@ -240,7 +240,7 @@ func questionSchema() map[string]any {
 		"id": mcp.StringSchema(1, 128), "body": mcp.StringSchema(1, 8192), "replaces": mcp.StringSchema(1, 128),
 		"options": map[string]any{
 			"type": "array", "items": mcp.ObjectSchema(map[string]any{"id": text, "label": text}, "id", "label"),
-			"description": fmt.Sprintf("The answers to choose from, at most %d. Each id has 1 to %d characters and each label, which the human sees as plain text, is one line of at most %d characters; both are unique in the question.",
+			"description": fmt.Sprintf("The answers to choose from, at most %d. Each id has 1 to %d characters and each label, which the human sees exactly as written and not as Markdown, is one line of at most %d characters; both are unique in the question.",
 				collaboration.MaxOptions, collaboration.MaxOptionIDLength, collaboration.MaxOptionLabelLength),
 		},
 		"recommended": map[string]any{"type": "string", "description": "The id of the option you recommend. Say why in the body."},
