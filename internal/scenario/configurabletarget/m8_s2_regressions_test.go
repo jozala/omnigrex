@@ -6,6 +6,7 @@ package configurabletarget_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -496,6 +497,11 @@ func TestARenamedWorkItemKeepsTheAuthorOfItsDescription(t *testing.T) {
 		run.look()
 		run.bind(run.GitHub(), number, bindingLabelX)
 		settle(run.Run)
+		clock, written := run.Now(), run.Now()
+		if run.ShiftsStoredTimes() {
+			// Its stored times are real ones, which AdvanceClock moves back.
+			written = time.Now()
+		}
 		run.AdvanceClock(time.Hour)
 		run.must(run.GitHub().EditIssueTitle(run.bob, number, "Add a Polish greeting"))
 		run.Step()
@@ -503,7 +509,17 @@ func TestARenamedWorkItemKeepsTheAuthorOfItsDescription(t *testing.T) {
 		run.again(number, againLabel)
 
 		wantToolShows(t, getWorkItem, run.succeeded(baseline.Developer, getWorkItem, 0), []string{"Add a Polish greeting"}, []string{"bob"})
-		wantToolShows(t, getWorkItem, run.succeeded(baseline.Developer, getWorkItem, 0), []string{baseline.Maintainer, `"written_at":"2026-01-05T09:00:00Z"`}, nil)
+		wantToolShows(t, getWorkItem, run.succeeded(baseline.Developer, getWorkItem, 0), []string{baseline.Maintainer}, nil)
+		var shown struct {
+			WrittenAt time.Time `json:"written_at"`
+		}
+		run.must(json.Unmarshal([]byte(run.succeeded(baseline.Developer, getWorkItem, 0)), &shown))
+		if run.ShiftsStoredTimes() {
+			shown.WrittenAt = shown.WrittenAt.Add(run.Now().Sub(clock))
+		}
+		if shown.WrittenAt.IsZero() || shown.WrittenAt.After(written.Add(time.Minute)) {
+			t.Errorf("written_at = %s, want the description's time, %s or before, and not that of the rename an hour later", shown.WrittenAt, written)
+		}
 		if prompt := profilePrompts(run.Run, baseline.Developer)[1]; changeNotice.MatchString(prompt) {
 			t.Errorf("the prompt says that the description changed after an edit of the title alone:\n%s", prompt)
 		}
