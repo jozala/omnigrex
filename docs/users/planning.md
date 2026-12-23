@@ -46,7 +46,7 @@ If you comment `/omnigrex replan` and then `/omnigrex implement`, the Developer 
 
 Every agent of the Workflow reads the current description and the newest comments when its Turn starts.
 The agent's prompt says that Omnigrex last wrote the description, so agents treat the plan as the requirement only where their Stage instructions say so, as the Developer's do.
-If you replace the whole description with a text of your own, delete the hidden Omnigrex marker at its end too, so agents read it as your description.
+The author of the current description is whoever last changed it, so once you edit the plan, agents read the whole description as yours.
 
 ## Plan in a new Issue
 

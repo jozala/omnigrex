@@ -112,6 +112,9 @@ Require readiness, all-pass repository diagnostics, and real webhook delivery ve
 Retained Sessions cannot continue when their exact digests are missing.
 Preserve the original logical namespace instead of remapping state to new names.
 
+Omnigrex learns of comments and of edits of an Issue only from webhooks, so what people wrote after the backup or while ingress was closed is missing from the [conversations](../reference/repository-configuration.md#the-conversation-of-a-work-item) and stays missing.
+Redeliver those webhooks from the Developer App's **Recent deliveries** while GitHub still lists them, or ask people to repeat what matters in a new comment.
+
 ## Restore a supplemental Session export
 
 After restoring the matching PostgreSQL ledger and backend namespace, restore a supplemental archive only into an absent Participant state resource.

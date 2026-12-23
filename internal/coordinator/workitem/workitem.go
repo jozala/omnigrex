@@ -80,15 +80,15 @@ func Capabilities(provider Provider) ([]mcp.Capability, error) {
 
 var getWorkItem = mcp.ToolDefinition{
 	Name:        mcp.ToolGetWorkItem,
-	Description: "Read the current Work Item: its reference, repository, Workflow, and current title and description, with who last wrote them.",
+	Description: "Read the current Work Item: its reference, repository, Workflow, and current title and description, with who last wrote the description and when.",
 	InputSchema: mcp.EmptyObjectSchema(),
 	Class:       mcp.ReadTool,
 }
 
 var listConversation = mcp.ToolDefinition{
 	Name: mcp.ToolListConversation,
-	Description: "Read the conversation of the current Work Item, oldest first: what humans, agents, and Omnigrex wrote on the Work Item and its Change Proposal, " +
-		"with question rounds, answers, outcomes, Stage outputs, Human Handoffs, and refusals. " +
+	Description: "Read the conversation of the current Work Item, oldest first: what humans, bots, agents, and Omnigrex wrote on the Work Item and its Change Proposal, " +
+		"with question rounds, answers, outcomes, Stage outputs, Human Handoffs, and refusals. Reviews are not in it yet. " +
 		"One call returns the newest entries that fit; when older ones are left out, the answer says how many, and before with the first returned position reads them. " +
 		"A plan revision is named, such as P1; read its text with get_plan.",
 	InputSchema: mcp.ObjectSchema(map[string]any{

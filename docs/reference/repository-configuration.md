@@ -180,7 +180,7 @@ The comment never holds the binding back: when GitHub fails it, the call still b
 Once the comment's state is recorded, Omnigrex also adds the new Issue as a GitHub sub-issue of the Source Work Item's Issue, at most once: a coordinator that stops in between leaves it no sub-issue.
 The sub-issue is presentation only: when GitHub fails or refuses it, Omnigrex logs a warning and tries no more, the call succeeds, nothing moves to Human Handoff, and the link that Omnigrex recorded stays the authority, which `list_work_items` reads.
 A human who removes the sub-issue, or moves it under another parent, changes no link.
-Since Omnigrex opens the Issue through the Developer App, the [`issue` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
+Since Omnigrex opens the Issue through the Developer App, the [`work_item` input](#stage-inputs) reports it as opened by Omnigrex, so the built-in Role guidance treats its description as context unless the started Workflow's Stage instructions name the description as the requirement, as for a Planned Issue.
 Omnigrex records the link of the Started Work Item to its Source Work Item and binds it directly at the default-branch commit it checked, starting its first Attempt at the Stage of `workflow.started`; the label event that the binding label causes binds nothing, since Omnigrex ignores the events it causes.
 The Work Items that one Dispatcher Turn starts have their first Turns submitted in the order it started them, unless a failure delays one, so a Dispatcher sets their priority by the order of its calls; Omnigrex has no priority field.
 A Work Item has at most one Source Work Item, and the link never changes.
@@ -432,7 +432,7 @@ A description that a human edited after Omnigrex wrote it is that human's descri
 The older entries that do not fit their bound are left out whole, and a line says how many and names `list_conversation`.
 Every entry is inlined whatever its author, and attributed as human for a GitHub User, agent for the agent of a Turn, by its Agent Profile, Omnigrex for what Omnigrex itself says, and bot for any other App or bot.
 The opener is named with the same kind, so an Issue that `github_issue_create` opened, a Planned Issue, and the Issue of a [Started Work Item](#started-work-items) read as opened by Omnigrex.
-The built-in Role guidance tells the agent that requirements come from the description that a human wrote and from what humans say in the conversation, that what bots, agents, and Omnigrex say is context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
+The built-in Role guidance tells the agent that requirements come from the description, unless Omnigrex wrote it, and from what humans say in the conversation, that what bots, agents, and Omnigrex say is context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
 A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
 Omnigrex reads the Work Item from its own records, and the review with its inline comments from GitHub, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts.
@@ -451,12 +451,13 @@ The conversation holds:
 - answers, amendments, and steering, and what people did, such as starting the Workflow, asking for a Stage, resuming it, or closing the Issue;
 - the messages of agents, their question rounds, and the summary of every outcome;
 - a reference to every Stage output and plan revision;
-- the comments that Workflow actions post, Human Handoffs, and refusals.
+- the comments that Omnigrex posts, Human Handoffs, and refusals.
 
-Reviews are not in it; a Stage reads them with the `review` input or the review tools.
+Reviews are not in it yet; a Stage reads them with the `review` input or the review tools.
 An edited comment shows its current text, and the text of a deleted comment is gone from the prompt and the tools.
 A command in a comment that is older than the Work Item starts nothing.
 
+The entry of a `github_comment` action's comment is its `text` alone: the agent output and the Human Handoff's cause that the comment includes are in the entries of the outcome, the Stage output, and the Human Handoff.
 The prompt quotes what people, bots, agents, and Omnigrex wrote, and names an outcome, a Stage output, a plan, and a Human Handoff in one line with the tool that reads it: `list_conversation`, or `get_plan` for a plan.
 `list_conversation` returns the newest entries whose texts fit 64,000 characters, says how many older ones it left out, and reads those with its `before` argument.
 A Turn after a change of the description is told that it changed, and by whom.

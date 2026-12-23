@@ -38,6 +38,7 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | Symptom | Next check |
 | --- | --- |
 | No Developer webhook deliveries | App event subscriptions, Recent deliveries, DNS/TLS, proxy logs, firewall, exact path |
+| Agents do not see a comment or an edit of the Issue | Its webhook in the Developer App's Recent deliveries: Omnigrex reads comments and edits from webhooks alone, so one it missed stays missing until you redeliver it; when GitHub no longer lists it, ask its author to repeat what matters in a new comment |
 | Delivery HTTP 401 | Exact match between local and GitHub webhook secrets |
 | Readiness fails | PostgreSQL, backend access, protected images/state, compatibility results, healthcheck time budget |
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |

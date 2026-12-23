@@ -13,7 +13,7 @@ _Avoid_: Task, ticket
 
 **Conversation**:
 The one ordered, permanent list of what people, bots, agents, and Omnigrex said about a Work Item, on it and on its Change Proposal, from which prompts are built.
-It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, and refusals, but no state changes.
+It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, and refusals, but no state changes, and Reviews are not in it yet.
 _Avoid_: Issue comments, timeline, activity log, chat
 
 **Linked Issue**:

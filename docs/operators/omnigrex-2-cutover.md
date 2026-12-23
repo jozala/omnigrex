@@ -13,8 +13,10 @@ An installation that already runs the configurable coordinator, but on an earlie
 
 - To quiesce it, ask users to stop adding binding labels `omnigrex:workflow:<name>` and `omnigrex:run`, and let every running Attempt complete or stop in a Human Handoff, or close its Issue.
 - The Developer App already has the **Push** subscription; keep it, also when you roll back, because the earlier configurable release needs it too.
-  A rollback also needs the Workflow Definitions from before the cutover, because that release rejects the new placeholders.
-- The repositories already have Workflow Definitions; replace the [removed placeholders](upgrades.md#placeholders-of-publish-stages) in them.
+  A rollback also needs the Workflow Definitions from before the cutover, because that release rejects the input `work_item` and the new placeholders.
+- The repositories already have Workflow Definitions and Agent Profiles; change them for the [renamed input and agent tools](upgrades.md#renamed-input-and-agent-tools): the Stage input `issue` is now `work_item`, and the tools `get_issue`, `list_issue_comments`, and `comment_on_issue` are now `get_work_item`, `list_conversation`, and `post_message`.
+  In the Definitions, also replace the [removed placeholders](upgrades.md#placeholders-of-publish-stages) of publish Stages.
+  Merge these changes when you deploy the new release, not before, also in a repository without a publish Stage, because the earlier release rejects `work_item`.
 - An Issue with unfinished work still carries its binding label, which starts nothing by itself: close its pull request without merging it, then remove the label and add it again.
 
 ## Before you start
@@ -74,6 +76,7 @@ Repository doctor and binding share the validation of the repository configurati
 Binding also rejects labels for reasons doctor cannot see (no Definitions, an unknown Workflow name, a closed Issue), and doctor also qualifies runtimes and environments.
 Every Definition needs a Stage on `workflow.started`: one without it makes the whole set invalid, so doctor fails, the binding of every Workflow of the repository is rejected, and resumes and reactivations of its Work Items are refused.
 A publish Stage names its Work Item with `{work_item}` and `{source_work_item}`; a Definition that still uses the [removed placeholders](upgrades.md#placeholders-of-publish-stages) `{issue}` or `{source_issue}` makes the whole set invalid too.
+So does a Stage that takes the former input `issue` instead of `work_item`, and no agent has the former tools `get_issue`, `list_issue_comments`, and `comment_on_issue`; see the [renamed input and agent tools](upgrades.md#renamed-input-and-agent-tools).
 `.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
 The [planned-development Workflow](../repository-owners/planning-workflow.md) adds a planning Stage before the development Stages, and the [new-Issue planning](../repository-owners/new-issue-planning.md) template plans in a separate Workflow that publishes the plan as a new Issue; see the [planning guide](../users/planning.md).
 

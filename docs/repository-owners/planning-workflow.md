@@ -55,7 +55,7 @@ The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`,
 
 Each plan replaces the whole Issue description, with a hidden Omnigrex marker at its end and no header.
 Omnigrex does not compare the description with what it read before, so a human edit made while the Planner works is overwritten by the next plan; GitHub keeps every earlier description in its edit history.
-A human edit after the plan is part of the current Issue, which a replan reads.
+The author of the current description is whoever last changed it, so agents read a plan that a human edited as that human's description, and a replan reads it too.
 The plan renders as Markdown as a Stage output comment does: a mention stays live only for the Issue's human participants, `/omnigrex` lines are escaped, and HTML comments are removed; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 `complete_stage` refuses a plan that would not fit in the description, so the Planner shortens it; a plan is never cut.
 
