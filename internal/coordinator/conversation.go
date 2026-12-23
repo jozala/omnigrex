@@ -20,6 +20,9 @@ import (
 // Work Item of any other comment on a Change Proposal is the one that is
 // associated with it, or, while none is, the one that the Change Proposal
 // claims and may belong to (integration.Provider.Claims).
+//
+// It opens the Work Item's collaboration first, so that a command in the
+// comment finds the Work Item also before its first Turn.
 func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.Comment) (repository.Entry, bool, error) {
 	holder, err := coordinator.config.Repositories.Conversation.WithComment(ctx, comment.Entry.CommentID)
 	if err == nil {
@@ -38,6 +41,9 @@ func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.
 	}
 	if len(comment.ChangeProposal) != 0 && !coordinator.config.Provider.Claims(reference, item.ChangeProposal, comment.ChangeProposal) {
 		return repository.Entry{}, false, nil
+	}
+	if err := coordinator.openCollaboration(ctx, item); err != nil {
+		return repository.Entry{}, false, err
 	}
 	entry, err := coordinator.config.Repositories.Conversation.Record(ctx, item.ID, comment.Entry)
 	return entry, err == nil, err

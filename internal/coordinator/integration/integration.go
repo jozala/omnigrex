@@ -712,7 +712,8 @@ type Provider interface {
 	DescribeLoss(loss ChangeProposalLoss) (string, error)
 	// CollaborationChannel names the collaboration channel of a Work
 	// Item's subject, on which the core opens the Work Item's
-	// collaboration before its first Turn (decision 0055).
+	// collaboration before its first Turn (decision 0055), and once a person
+	// comments or gives input before that.
 	CollaborationChannel(ctx context.Context, workItem WorkItemReference) (repository.CollaborationChannel, error)
 	// Repository resolves the repository that a Turn of the Work Item
 	// works in: its clone URL, the credential that clones it, which it
@@ -985,7 +986,8 @@ type Core interface {
 	Receive(ctx context.Context, trigger Trigger) error
 	// Ingest records a comment in the conversation of its Work Item and
 	// returns the entry as stored, or false for a comment that concerns no
-	// Work Item or that Omnigrex posted for it (Comment.Origin).
+	// Work Item or that Omnigrex posted for it (Comment.Origin). The Work
+	// Item's collaboration is open then, so a command in the comment finds it.
 	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.

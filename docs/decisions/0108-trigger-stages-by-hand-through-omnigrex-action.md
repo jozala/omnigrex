@@ -26,6 +26,7 @@ At most one trigger of a Workflow declares an action, and its description is one
 A Stage that requires the `change_proposal` input, or evaluates the checks of the Change Proposal, gets the Work Item's current Change Proposal; without an open one the action is inadmissible, also when the Stage's Role could open one.
 An action whose Stage used up its budget is admissible, and running it goes to the Stage of `on_limit_exhausted` or to Human Handoff, as the trigger always did.
 A text given to an action with `input: none` is not its input, and the entry of the action keeps it.
+A command on the Linked Issue counts from the moment that the Work Item exists, also before its first agent Turn.
 An action without its required text is refused, and a command on GitHub that lacks it is answered with a comment.
 The query calls such an action admissible, because only the text is missing.
 The entry that an accepted action leaves in the conversation holds its idempotency key and who acted, so a repeated key returns the first result for as long as the Work Item exists.
