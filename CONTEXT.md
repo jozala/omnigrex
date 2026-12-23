@@ -96,6 +96,11 @@ It carries its source activation and Stage as provenance.
 An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item's Issue closes; no event goes from a Source Work Item to its Started Work Items.
 _Avoid_: Transition, successor, webhook event
 
+**Human Action**:
+What a person does to a Work Item to move or inform its work, in the same way in Omnigrex and on GitHub: a built-in one, such as commenting, answering, or resuming, or a declared one, which a Stage names with `omnigrex_action` and a description and which starts that Stage.
+An accepted one stands in the Conversation as its person's; one that the Work Item's state does not admit is refused with a reason and changes nothing.
+_Avoid_: Button, command (only the way to run one on GitHub), manual trigger
+
 **Idle Attempt**:
 An ACTIVE Workflow Attempt with no Stage activation active or queued, such as after an outcome that neither emits an `omnigrex_event` nor ends the Attempt, until a human trigger starts its next Stage.
 Idle is a presentation of ACTIVE that the Definition's `idle` state indicator shows, not an Attempt state of its own; an Attempt that waits for a human answer is not idle.

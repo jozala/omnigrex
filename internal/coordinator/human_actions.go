@@ -344,7 +344,7 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 			tried := state
 			receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
 				Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true,
-				Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: omnigrexChannel, ID: command}, At: now, Repeatable: true,
+				Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: omnigrexChannel, ID: command}, At: now,
 			})
 			if receipt.ResponseID != "" {
 				action.Admissible, action.Reason = true, ""

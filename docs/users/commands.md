@@ -4,15 +4,16 @@
 
 This page lists every `/omnigrex` command and every Omnigrex label that you use on GitHub, with the Workflow templates that this repository ships.
 The other guides link here instead of repeating the list; follow the links for the details of each one.
-A repository with its own Workflow Definitions may define other trigger commands and show other labels: the [repository configuration reference](../reference/repository-configuration.md#workflow-triggers) describes how.
+A repository with its own Workflow Definitions may define other actions and show other labels: the [repository configuration reference](../reference/repository-configuration.md#workflow-triggers) describes how.
 
 ## Write a command
 
-A command is the first nonblank line of a new comment on the Work Item's Issue: `/omnigrex <name>`, followed on the next lines by any text for the command.
-You need repository write permission or higher, unless the Workflow raises a trigger's [actor policy](../reference/repository-configuration.md#workflow-triggers); a command from anyone else, or from a GitHub App or a bot, is ignored.
+A command is the first nonblank line of a new comment on the Work Item's Issue, or for an action also on its pull request: `/omnigrex <name>`, followed on the next lines by any text for the command.
+You need repository write permission or higher; a command from anyone else, or from a GitHub App or a bot, is ignored.
 Editing a comment, quoting a command, putting it in code, or writing it on a later line runs nothing, and one comment holds one command.
 
-On a pull request, the collaboration commands are ignored, and a trigger command runs only a Stage that subscribes to it with `on: change_proposal`.
+The command of an action works the same on the Issue and on the Work Item's pull request, while the collaboration commands are ignored on a pull request.
+When an action cannot run, such as without the text that it requires or without an open pull request that it works on, Omnigrex explains why on the Issue.
 A Side Pull Request, which a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) opens, is never the Change Proposal, so no command runs on it; use the Issue.
 
 ## Collaboration commands
@@ -27,9 +28,9 @@ Every Workflow has these built-in commands, which talk to the agents while an At
 
 The command reference describes their [exact rules](../reference/commands.md#work-item-collaboration-commands).
 
-## Trigger commands of the shipped templates
+## Actions of the shipped templates
 
-A trigger command runs the Stage of the Work Item's Workflow that subscribes to it.
+The command of an action runs the Stage of the Work Item's Workflow that [declares the action](../reference/repository-configuration.md#declared-actions).
 
 | Command | Workflow | What it starts | Details |
 | --- | --- | --- | --- |
@@ -38,11 +39,11 @@ A trigger command runs the Stage of the Work Item's Workflow that subscribes to 
 | `/omnigrex dispatch` | `milestone` | The `publish_plan` Stage, which publishes the milestone plan through a Side Pull Request and merges it, and then the Dispatcher, which starts the slices; the text after the command is guidance for the Dispatcher; it also wakes a completed milestone | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
 | `/omnigrex redesign` | `milestone` | The `design` Stage again, which reads your feedback and writes a new milestone plan; the next `/omnigrex dispatch` publishes it | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
 
-The `development`, `planning`, and `slice` templates define no trigger commands.
+The `development`, `planning`, and `slice` templates declare no actions.
 
 ## Commands that no Stage runs
 
-Any other `/omnigrex` command line on the Issue, such as a misspelled or unsubscribed `/omnigrex <name>`, gets feedback that names the collaboration commands and lists every trigger command of the Work Item's Workflow with the Stage it runs, marking those that you make on the Change Proposal.
+Any other `/omnigrex` command line on the Issue, such as a misspelled one or an action that no Stage declares, gets feedback that names the collaboration commands and lists every declared action of the Work Item's Workflow with the Stage it runs and its description.
 On a pull request, such a command is ignored without feedback.
 
 ## Labels you add

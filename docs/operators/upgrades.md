@@ -38,6 +38,39 @@ In your own copies, also change an instruction that sends an agent to a comment 
 Merge the changed Definitions and Agent Profiles when you deploy the new release, not before, because the earlier release rejects `work_item`.
 This applies to every managed repository, also to one without a publish Stage.
 
+### Declared actions instead of commands
+
+The same release replaces the trigger `github_command` with [`omnigrex_action`](../reference/repository-configuration.md#declared-actions).
+A Definition that still has a `github_command` trigger is invalid, with the same effect as a removed placeholder.
+Change every such trigger in the Workflow Definitions of every managed repository:
+
+1. Rename `github_command` to `omnigrex_action`, and add the required `description`, one line that says what the action does.
+2. Remove `on`: the command now works on the Issue and on the Work Item's Change Proposal alike.
+   Where one Stage took a command on the Issue and another took the same command on the Change Proposal, give the two actions different names.
+3. Remove `actor`: every person with repository write permission can run the command.
+   Where only a maintainer may start the Stage, use a `github_label` trigger with `actor` instead of the action.
+4. Add `input: required` or `input: none` where the action needs a text or takes none; without `input` the text is optional, as before.
+
+For example, change this trigger:
+
+```yaml
+  - github_command: polish
+    actor: maintain
+    reactivates: true
+```
+
+to this one:
+
+```yaml
+  - omnigrex_action: polish
+    description: Polish the wording of the greeting.
+    reactivates: true
+```
+
+People keep writing `/omnigrex <name>` as before.
+Merge the changed Definitions when you deploy the new release, not before, because the earlier release rejects `omnigrex_action`.
+The shipped templates `planned-development.yaml` and `milestone.yaml` already declare their actions, so copy them again or change your own copies.
+
 ### Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.
