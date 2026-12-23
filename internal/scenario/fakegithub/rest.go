@@ -341,17 +341,21 @@ func (server *Server) routeIssue(call *request, target *item, rest []string) (in
 	case len(rest) == 0 && call.method == http.MethodPatch:
 		var input struct {
 			State *string `json:"state"`
+			Title *string `json:"title"`
 			Body  *string `json:"body"`
 		}
 		decoder := json.NewDecoder(bytes.NewReader(call.body))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Body == nil ||
+		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Title == nil && input.Body == nil ||
 			input.State != nil && *input.State != "open" && *input.State != "closed" {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state and the body of an Issue update")
+			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state, the title, and the body of an Issue update")
+		}
+		if input.Title != nil && strings.TrimSpace(*input.Title) == "" {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: title can't be blank")
 		}
 		call.details = map[string]string{}
+		server.setTexts(call.actor, target, input.Title, input.Body)
 		if input.Body != nil {
-			server.setBody(call.actor, target, *input.Body)
 			call.details["class"] = string(classify(*input.Body))
 		}
 		if input.State != nil {

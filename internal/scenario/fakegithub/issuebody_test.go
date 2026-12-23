@@ -64,8 +64,8 @@ func TestIssueBodyEditsByAnAppAndAHuman(t *testing.T) {
 	if status := fixture.patchIssue(issue, map[string]string{"body": "A human edit."}); status != http.StatusOK {
 		t.Fatalf("PATCH of the same Issue body = %d, want 200", status)
 	}
-	if status := fixture.patchIssue(issue, map[string]string{"title": "Renamed"}); status != http.StatusUnprocessableEntity {
-		t.Errorf("PATCH Issue title = %d, want 422: the fake models only the state and the body", status)
+	if status := fixture.patchIssue(issue, map[string]string{"milestone": "1"}); status != http.StatusUnprocessableEntity {
+		t.Errorf("PATCH Issue milestone = %d, want 422: the fake models only the state, the title, and the body", status)
 	}
 	fixture.deliver()
 

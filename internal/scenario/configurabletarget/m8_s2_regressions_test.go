@@ -821,6 +821,19 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			through(t, run)
 			return run
 		}, 2, nil},
+		"a refusal with several lines": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
+			run, maintainer, issue, _ := readableRun(t, observed(repositories), workflowFile(kindsWorkflow))
+			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The licence needs a decision."))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			through(t, run)
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": "version: 1\n\"first line\\nsecond line\\n\\nlast line\": 1\n"})
+			run.AddLabel(maintainer, issue, legacyStartLabel)
+			through(t, run)
+			if comments := omnigrexCommentsOn(t, run, issue); len(comments) != 1 || !strings.Contains(comments[0], "first line\nsecond line\n\nlast line") {
+				t.Fatalf("Omnigrex's comments = %q, want one refusal with several lines", comments)
+			}
+			return run
+		}, 1, nil},
 		"links and reports of Started Work Items": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			var intake *configurabletarget.Intake
 			run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), s2Files())
