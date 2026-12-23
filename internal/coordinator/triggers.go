@@ -47,11 +47,12 @@ type humanEvent struct {
 	value      string
 	revision   string
 	// workItem names the Work Item the trigger concerns
-	// (integration.Trigger.WorkItem): by its Issue for a label or a
-	// command, by its number for a push, and only by its ID for an
-	// occurrence on a Change Proposal, which claims it. associated holds the
-	// members of the association with that Change Proposal
-	// (integration.Trigger.Associated).
+	// (integration.Trigger.WorkItem): by its Issue for a label or a command,
+	// and by its number for a push. For an occurrence on a Change Proposal it
+	// holds the ID that the Change Proposal claims, or "" for none, and
+	// associated the members of an association with that Change Proposal
+	// (integration.Trigger.Associated), which name the Work Item before the
+	// claim does (humanWorkItem).
 	workItem   integration.WorkItemReference
 	associated json.RawMessage
 	// changeProposal is the provider's reference of the Change Proposal a
@@ -499,16 +500,6 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 		}
 		return admitted, err
 	}
-	// No occurrence of an action carries the Change Proposal that its Stage
-	// takes, so the Work Item's current one does.
-	if trigger.Kind == definition.TriggerAction && stage.RequiresInput(definition.InputChangeProposal) {
-		if item.ChangeProposal, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
-			return admission{}, err
-		}
-		if len(item.ChangeProposal) == 0 {
-			return refusing(noChangeProposal(stage)), nil
-		}
-	}
 	// A Stage that verifies a Change Proposal head and evaluates the
 	// trigger's, such as a github_checks Stage on the Change Proposal,
 	// evaluates the live head when its trigger carried none, such as a
@@ -517,6 +508,16 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// revision: its provider reads the head it evaluates (M7-Q25).
 	revision := event.revision
 	live := revision == "" && stage.Evaluated() && stage.OutcomesVerifyHead() && !stage.UsesApprovedHead()
+	// No occurrence of an action carries the Change Proposal that its Stage
+	// takes or evaluates, so the Work Item's current one does.
+	if takes := stage.RequiresInput(definition.InputChangeProposal); trigger.Kind == definition.TriggerAction && (takes || live) {
+		if item.ChangeProposal, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
+			return admission{}, err
+		}
+		if takes && len(item.ChangeProposal) == 0 {
+			return refusing(noChangeProposal(stage)), nil
+		}
+	}
 	head, err := coordinator.queueHead(ctx, item, revision != "" || live || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
 		return activation.State == repository.ActivationPending && activation.Revision != ""
 	}))

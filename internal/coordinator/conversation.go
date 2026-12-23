@@ -161,7 +161,7 @@ func (coordinator *Coordinator) humanAction(actor repository.Person, delivery, t
 // startAction is the entry of the human event that starts stage, or none for
 // a review or a push, which are no entries of a conversation. The comment of
 // a command becomes the entry of its action, and the entry of an action that a
-// person ran in Omnigrex holds the text it was given, also when the action
+// person ran in Omnigrex, which may wait in the queue, holds the text it was given, also when the action
 // takes none. The note of a resume is a message of its own, which the resumed
 // agent reads as any other (UI-Q40).
 func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem, stage string) ([]repository.Entry, error) {
@@ -177,9 +177,9 @@ func (coordinator *Coordinator) startAction(ctx context.Context, event humanEven
 	case definition.TriggerProvidesChangeProposal(event.kind):
 		return nil, nil
 	case event.kind == definition.TriggerAction && event.comment == 0:
-		text := fmt.Sprintf("Ran the action %s.", event.value)
+		text := fmt.Sprintf("Asked for the action %s.", event.value)
 		if event.text != "" {
-			text = fmt.Sprintf("Ran the action %s with the text:\n%s", event.value, event.text)
+			text = fmt.Sprintf("Asked for the action %s with the text:\n%s", event.value, event.text)
 		}
 		return coordinator.humanAction(event.actor, event.delivery, text), nil
 	case event.comment == 0:

@@ -1163,23 +1163,52 @@ func triggeringEvent(item repository.WorkItem, activation string) (repository.Ev
 	return repository.Event{}, false
 }
 
-// resumedHandoff returns the Handoff of the Attempt before attempt when
-// activation is the first of attempt, which a resume started from Human
-// Handoff (LL5), and reports whether its Participant ran no activation of
-// an earlier Attempt: a new identity whose fresh Agent Session holds none
-// of the interrupted work (decision 8 of the V5 tests).
-func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (handoff repository.Handoff, newSession, resumed bool) {
-	if attempt.Number < 2 || attempt.Activations[0].ID != activation.ID || activation.Trigger != triggerResume {
-		return repository.Handoff{}, false, false
-	}
-	previous := item.Attempts[attempt.Number-2]
-	if previous.Handoff == nil {
-		return repository.Handoff{}, false, false
-	}
-	for _, earlier := range item.Attempts[:attempt.Number-1] {
-		if slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool { return candidate.Participant == activation.Participant }) {
-			return *previous.Handoff, false, true
+// resumption is what the first agent Turn after a resume from Human Handoff
+// hears of (resumedHandoff): the number of the Attempt whose Handoff was
+// resumed last, and since, that of the first Attempt whose Handoff was resumed
+// after an agent ran, which is the same one unless the Work Item was handed off
+// again before any agent Turn.
+type resumption struct {
+	attempt, since int
+	// newSession reports that the Turn's Participant ran no activation up to
+	// the Attempt since: a new identity whose fresh Agent Session holds none
+	// of the interrupted work (decision 8 of the V5 tests).
+	newSession bool
+}
+
+// resumedHandoff reports whether the first Turn of activation, of attempt, is
+// the first agent Turn since a resume from Human Handoff (LL5, UI-Q40), and
+// what it resumes. That is the resumed activation, unless its Stage runs no
+// agent or it was handed off again before its Turn: then the next activation
+// that runs one, also of a later Attempt.
+func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (resumption, bool) {
+	var resumed resumption
+	for number := attempt.Number; number > 1; number-- {
+		current, previous := item.Attempts[number-1], item.Attempts[number-2]
+		if slices.ContainsFunc(current.Activations, func(earlier repository.Activation) bool {
+			return earlier.ID != activation.ID && ranTurn(item, earlier.ID)
+		}) {
+			break
+		}
+		if previous.Handoff != nil && current.Activations[0].Trigger == triggerResume {
+			if resumed.attempt == 0 {
+				resumed.attempt = previous.Number
+			}
+			resumed.since = previous.Number
 		}
 	}
-	return *previous.Handoff, true, true
+	if resumed.attempt == 0 {
+		return resumption{}, false
+	}
+	resumed.newSession = !slices.ContainsFunc(item.Attempts[:resumed.since], func(earlier repository.Attempt) bool {
+		return slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool { return candidate.Participant == activation.Participant })
+	})
+	return resumed, true
+}
+
+// ranTurn reports whether the platform accepted a Turn of activation.
+func ranTurn(item repository.WorkItem, activation string) bool {
+	return slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+		return effect.Activation == activation && effect.Kind == effectSubmitTurn && effect.State == repository.EffectDone
+	})
 }

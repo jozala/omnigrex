@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -27,6 +28,10 @@ const (
 // omnigrexChannel is the channel of the human input that a person gives in
 // Omnigrex (collaboration.Source).
 const omnigrexChannel = "omnigrex"
+
+// MaxSubmissionKey bounds the key of a Submission, in bytes: a store indexes
+// it, and the keys that the core makes are shorter.
+const MaxSubmissionKey = 200
 
 // Submission is what a person submits with a Human Action in Omnigrex
 // (UI-Q12, Q18, decision 0108). The core records By as who acted and checks no
@@ -79,17 +84,35 @@ func (coordinator *Coordinator) ResumeWork(ctx context.Context, workItem string,
 
 // checked is the submission of the action with a text that every store can
 // hold, and the operation that its entry has. A submission without a key or a
-// person is ErrInvalid.
+// person that every store can hold is ErrInvalid, a failure of its caller.
 func (submission Submission) checked(action string) (Submission, string, error) {
 	person := submission.By
-	if submission.Key == "" || strings.ContainsRune(submission.Key, 0) || person.Kind != repository.PersonOmnigrexUser || person.Name == "" || person.ExternalID == "" {
-		return Submission{}, "", fmt.Errorf("a Human Action needs its idempotency key and the Omnigrex user who acts: %w", repository.ErrInvalid)
+	storable := func(text string) bool {
+		return text != "" && utf8.ValidString(text) && !strings.ContainsRune(text, 0)
+	}
+	if !storable(submission.Key) || len(submission.Key) > MaxSubmissionKey || person.Kind != repository.PersonOmnigrexUser || !storable(person.Name) || !storable(person.ExternalID) {
+		return Submission{}, "", fmt.Errorf("a Human Action needs an idempotency key of at most %d bytes and the Omnigrex user who acts, in valid text: %w", MaxSubmissionKey, repository.ErrInvalid)
 	}
 	submission.Text = strings.ReplaceAll(strings.ToValidUTF8(submission.Text, "\uFFFD"), "\x00", "")
 	if strings.TrimSpace(submission.Text) == "" {
 		submission.Text = ""
 	}
 	return submission, action + ":" + submission.Key, nil
+}
+
+// acted is the result of the submission whose entry of kind has operation, if
+// one was accepted: a repeated key returns it whatever the new submission
+// says.
+func (coordinator *Coordinator) acted(ctx context.Context, workItem string, kind repository.EntryKind, operation string) (ActionResult, bool, error) {
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
+	if err != nil {
+		return ActionResult{}, false, err
+	}
+	index := slices.IndexFunc(entries, func(entry repository.Entry) bool { return entry.Kind == kind && entry.Operation == operation })
+	if index < 0 {
+		return ActionResult{}, false, nil
+	}
+	return ActionResult{Accepted: true, By: entries[index].Author}, true, nil
 }
 
 // move applies event, an action that moves the Workflow, as admit decides it.
@@ -109,14 +132,8 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if err != nil {
 			return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
-		entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
-		if err != nil {
-			return ActionResult{}, err
-		}
-		if index := slices.IndexFunc(entries, func(entry repository.Entry) bool {
-			return entry.Kind == repository.EntryHumanAction && entry.Operation == operation
-		}); index >= 0 {
-			return ActionResult{Accepted: true, By: entries[index].Author}, nil
+		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation); err != nil || repeated {
+			return first, err
 		}
 		reads, err := coordinator.reads(ctx, "", referenceOf(item))
 		if err != nil {
@@ -150,6 +167,9 @@ func (coordinator *Coordinator) Comment(ctx context.Context, workItem string, su
 	submission, operation, err := submission.checked(ActionComment)
 	if err != nil {
 		return ActionResult{}, err
+	}
+	if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryMessage, operation); err != nil || repeated {
+		return first, err
 	}
 	if submission.Text == "" {
 		return ActionResult{Reason: "a comment needs a text."}, nil

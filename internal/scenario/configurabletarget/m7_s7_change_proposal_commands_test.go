@@ -105,7 +105,8 @@ func TestAnIssueCommandStartsAMergeOfTheApprovedHead(t *testing.T) {
 
 // A command on the Change Proposal that starts its github_checks Stage in
 // an active Attempt and is read after the Change Proposal closed hands off
-// with CHANGE_PROPOSAL_CHANGED rather than evaluate forever (M7-Q25, Q66).
+// with CHANGE_PROPOSAL_CHANGED rather than evaluate forever (M7-Q25, Q66). A
+// command after the closure starts nothing (UI-Q12, m8_s4_r1_test.go).
 func TestACommandStartedChecksStageOnAClosedChangeProposalHandsOff(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -115,7 +116,12 @@ func TestACommandStartedChecksStageOnAClosedChangeProposalHandsOff(t *testing.T)
 		run.Step()
 		settle(run)
 		run.Comment(maintainer, pullRequest, "/omnigrex checks")
+		run.Step()
+		if ci := activationsOf(mustRead(t, read).Attempts[0], "ci"); len(ci) != 1 || ci[0].State != repository.ActivationActive {
+			t.Fatalf("ci activations = %+v, want one active before the Change Proposal closes", ci)
+		}
 		run.ClosePullRequest(maintainer, pullRequest)
+		run.AdvanceClock(baseline.CIPollInterval)
 		run.Step()
 		settle(run)
 		item := mustRead(t, read)

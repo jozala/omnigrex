@@ -204,16 +204,16 @@ func describedBy(texts []repository.TextRevision) repository.TextRevision {
 }
 
 // resumeContext renders what humans wrote since the Human Handoff at since,
-// oldest first, wherever they wrote it (LL5).
-func resumeContext(conversation []said, since time.Time) string {
+// which named names, oldest first, wherever they wrote it (LL5).
+func resumeContext(conversation []said, since time.Time, named string) string {
 	written := slices.DeleteFunc(slices.Clone(conversation), func(entry said) bool {
 		return kindWords[entry.Author.Kind] != "human" || entry.Deleted || !entry.At.After(since) || entry.Kind == repository.EntryHumanAction && entry.CommentID == 0
 	})
 	if len(written) == 0 {
-		return "No human wrote in the Work Item's conversation since the Human Handoff.\n"
+		return fmt.Sprintf("No human wrote in the Work Item's conversation since %s.\n", named)
 	}
 	var text strings.Builder
-	text.WriteString("Since the Human Handoff, humans wrote in the Work Item's conversation, oldest first:\n")
+	fmt.Fprintf(&text, "Since %s, humans wrote in the Work Item's conversation, oldest first:\n", named)
 	renderConversation(&text, written)
 	return text.String()
 }
