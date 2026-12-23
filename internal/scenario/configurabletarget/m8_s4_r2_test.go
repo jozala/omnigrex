@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -178,4 +181,200 @@ func TestTheResumeContextHasTheTextOfAnAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// checks-of-a-closed-change-proposal (UI-Q11, Q12): an outcome recorded the
+// Change Proposal, which bob then closed. The query, the operation, and the
+// command on the Issue and on the Pull Request agree that check starts nothing,
+// and Omnigrex explains each command on the Issue.
+func TestAnActionDoesNotCheckAClosedChangeProposal(t *testing.T) {
+	t.Parallel()
+	workflow := v4Replace(t, gatedWorkflow, "      - omnigrex_event: proposal.ready\n    outcomes:", "      - omnigrex_action: check\n        description: Check the Change Proposal.\n    outcomes:")
+	workflow = v4Replace(t, workflow, "        kind: change_proposal_published\n        actions:\n          - omnigrex_event: proposal.ready\n", "        kind: change_proposal_published\n")
+	actionScenario(t, "checks-of-a-closed-change-proposal", workflowFile(workflow), func(t *testing.T, run *actionRun) {
+		const none = "no open Change Proposal for the Stage `ci` to evaluate"
+		number := run.begin(scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Added the greeting."))
+		if seen := run.seen("check"); !seen.Admissible {
+			t.Errorf("the query returns %+v while the Change Proposal is open, want check admissible", seen)
+		}
+		pull := run.proposal()
+		run.ClosePullRequest(run.bob, pull)
+		run.Step()
+		run.inState(1, repository.AttemptActive)
+		run.refusedFor("check", "", none)
+		for _, on := range []int{number, pull} {
+			before, beside := len(omnigrexCommentsOn(t, run.Run, number)), len(omnigrexCommentsOn(t, run.Run, pull))
+			run.starts(fmt.Sprintf("the command on #%d", on), func() { run.Comment(run.bob, on, "/omnigrex check") })
+			if answers := omnigrexCommentsOn(t, run.Run, number)[before:]; len(answers) != 1 || !strings.Contains(answers[0], none) {
+				t.Errorf("Omnigrex answered the command on #%d with %q, want one comment on the Issue that says %q", on, answers, none)
+			}
+			if after := omnigrexCommentsOn(t, run.Run, pull); len(after) != beside {
+				t.Errorf("Omnigrex wrote %q on the Pull Request, want nothing there", after[beside:])
+			}
+		}
+		if attempts := run.attempts(); len(attempts) != 1 || len(attempts[0].Activations) != 1 {
+			t.Errorf("Attempts = %s, want no ci", described(attempts))
+		}
+	})
+}
+
+// answer-beside-an-ended-round (UI-Q12): the round of the Attempt that the
+// closure ended is retired, and the next Attempt asked another one. The query
+// calls an answer admissible for that one, which takes it, and R1 takes none.
+func TestAnAnswerIsAdmissibleForTheOpenRoundBesideAnEndedOne(t *testing.T) {
+	t.Parallel()
+	actionScenario(t, "answer-beside-an-ended-round", actionFiles(), func(t *testing.T, run *actionRun) {
+		number := run.begin(scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+		run.CloseIssue(run.bob, number)
+		run.Step()
+		run.ReopenIssue(run.bob, number)
+		run.Step()
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which tone?"))
+		run.starts("resume", func() { run.accepted(clicked("resume", ala, run.seen("resume").Key, ""), ala) }, "look")
+		if answer := run.input(configurabletarget.ActionAnswer); !answer.Admissible || answer.Reason != "" {
+			t.Errorf("the query returns %+v beside the ended round, want answer admissible", answer)
+		}
+		if result := run.act(configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: "In Polish.", By: ala, Key: "answer-1"}); result.Accepted || result.Reason == "" {
+			t.Errorf("an answer to the ended round = %+v, want it refused with a reason", result)
+		}
+		run.Script(baseline.Developer, scriptedagent.AssessInput("Ala chose a formal tone."), scriptedagent.Finish("looked", "Looked at the greeting."))
+		run.starts("the answer to R2", func() {
+			run.accepted(configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R2", Text: "Formal.", By: ala, Key: "answer-2"}, ala)
+		}, "look")
+	})
+}
+
+// input is what the query says of the way kind to give input.
+func (run *actionRun) input(kind configurabletarget.ActionKind) configurabletarget.AvailableAction {
+	run.t.Helper()
+	actions := run.available()
+	index := slices.IndexFunc(actions, func(action configurabletarget.AvailableAction) bool { return action.Kind == kind })
+	if index < 0 {
+		run.t.Fatalf("the query returns %+v without %s", actions, kind)
+	}
+	return actions[index]
+}
+
+// later-turn-in-a-new-session (UI-Q40): the resumed Stage runs no agent, and
+// the Stage after it runs an agent that never worked on this Work Item. Its
+// prompt has the detail of the Human Handoff and says that its Agent Session
+// holds none of that work.
+func TestTheNextAgentAfterAResumeHearsThatItsSessionIsNew(t *testing.T) {
+	t.Parallel()
+	const session = "Your Agent Session is new and holds none of that work; read the Work Item and its conversation to pick it up.\n"
+	workflow := v4Replace(t, gatedWorkflow, "  polish:\n    profile: developer\n", "  polish:\n    profile: reviewer\n")
+	begin := func(run *actionRun) {
+		run.begin(scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Added the greeting."))
+		run.timesOut(1)
+		run.accepted(clicked("resume", ala, run.seen("resume").Key, "The checks are up again."), ala)
+		run.Step()
+		run.inState(2, repository.AttemptActive)
+	}
+	// hears checks the first prompt of polish, which starts by do: it tells of
+	// the Human Handoff of the Attempt number and of the new Agent Session.
+	hears := func(t *testing.T, run *actionRun, start string, number int, do func()) {
+		t.Helper()
+		run.Script(baseline.Reviewer, scriptedagent.Finish("looked", "Polished the greeting."))
+		run.looks()
+		run.starts("the next agent", do, "polish", "proofread")
+		prompt := onlyPrompt(t, profilePrompts(run.Run, baseline.Reviewer), 0, "Reviewer")
+		handoff := run.attempts()[number-1].Handoff
+		told := fmt.Sprintf("\n%s Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", start, number, handoff.Cause, handoff.Detail)
+		if handoff.Detail == "" || !strings.Contains(prompt, told) || !strings.Contains(prompt, session) {
+			t.Errorf("the prompt lacks %q or %q:\n%s", told, session, prompt)
+		}
+	}
+	actionScenario(t, "later-turn-in-a-new-session/once", workflowFile(workflow), func(t *testing.T, run *actionRun) {
+		begin(run)
+		hears(t, run, "This is the first agent Turn since a human resumed", 1, run.passes)
+	})
+	// The first Turn of polish was never submitted, so its Agent Session holds
+	// nothing either, though the Attempt that was resumed last ran polish.
+	commenting := v4Replace(t, workflow, "    instructions: Polish the greeting.\n", "    instructions: Polish the greeting.\n    on_start:\n      - github_comment: Polishing starts.\n")
+	actionScenario(t, "later-turn-in-a-new-session/never-submitted", workflowFile(commenting), func(t *testing.T, run *actionRun) {
+		begin(run)
+		hits := run.failsOnce(http.MethodPost, "/issues/2/comments", "Polishing starts.")
+		run.passes()
+		run.Step()
+		if hits() != 1 || len(activationsOf(run.attempts()[1], "polish")) != 1 {
+			t.Fatalf("Attempts = %s after %d failed comments, want polish started and its Turn waiting", described(run.attempts()), hits())
+		}
+		run.starts("the action over the budget", func() { run.accepted(clicked("polish", jan, run.seen("polish").Key, ""), jan) })
+		run.inState(2, repository.AttemptHumanHandoff)
+		hears(t, run, "This Stage resumes", 2, func() { run.accepted(clicked("resume", jan, run.seen("resume").Key, ""), jan) })
+	})
+}
+
+// note-reaches-one-turn (UI-Q40): the resumed agent asks a question. The Turn
+// that reads the answer belongs to the same activation and does not get the
+// Human Handoff and the note again.
+func TestAContinuedTurnDoesNotGetTheResumeNoteAgain(t *testing.T) {
+	t.Parallel()
+	const note = "Call the file welcome.txt."
+	workflow := v4Replace(t, actionsWorkflow, "    instructions: Look at the Work Item.\n    inputs: [work_item]\n", "    instructions: Look at the Work Item.\n    inputs: []\n")
+	actionScenario(t, "note-reaches-one-turn", workflowFile(workflow), func(t *testing.T, run *actionRun) {
+		run.begin(scriptedagent.Finish(baseline.OutcomeBlocked, "The file name needs a decision."))
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+		run.starts("resume with a note", func() { run.accepted(clicked("resume", ala, run.seen("resume").Key, note), ala) }, "look")
+		wantSaid(t, run.latestPrompt(), note, ala.Name)
+		run.Script(baseline.Developer, scriptedagent.AssessInput("Ala chose Polish."), scriptedagent.Finish("looked", "Looked at the greeting."))
+		run.starts("the answer", func() {
+			run.accepted(configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: "In Polish.", By: ala, Key: "answer-1"}, ala)
+		}, "look")
+		wantAbsent(t, "the continued Turn", run.latestPrompt(), note, "Human Handoff")
+	})
+}
+
+// inadmissible-inputs-name-a-reason (UI-Q12): why no answer and no amendment is
+// admissible: nobody asked or answered, and, once the next Attempt started
+// while the round of the last one still has to be retired, the work of the round
+// ended.
+func TestInadmissibleInputsNameTheirReason(t *testing.T) {
+	t.Parallel()
+	const ended = "the work that this belongs to has ended, so no agent would read it."
+	answer := configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: "In Polish.", By: ala, Key: "answer-1"}
+	actionScenario(t, "inadmissible-inputs-name-a-reason/nothing-asked", actionFiles(), func(t *testing.T, run *actionRun) {
+		run.begin(scriptedagent.Finish("looked", "Looked at the greeting."))
+		for kind, reason := range map[configurabletarget.ActionKind]string{
+			configurabletarget.ActionAnswer: "no agent asked a question.",
+			configurabletarget.ActionAmend:  "no human input was accepted that could be amended.",
+		} {
+			if seen := run.input(kind); seen.Admissible || seen.Reason != reason {
+				t.Errorf("the query returns %+v, want %s inadmissible because %q", seen, kind, reason)
+			}
+		}
+	})
+	workflow := v4Replace(t, actionsWorkflow, "    max_activations_per_attempt: 9\n    triggers:\n      - omnigrex_action: polish\n", "    max_activations_per_attempt: 1\n    triggers:\n      - omnigrex_action: polish\n")
+	workflow = v4Replace(t, workflow, "stages:\n", "on_handoff:\n  - github_comment: A human needs to take over.\nstages:\n")
+	workflow = v4Replace(t, workflow, "      looked:\n        kind: done\n      blocked:\n        kind: blocked\n  translate:", "      looked:\n        kind: done\n      needs_input:\n        kind: needs_human_input\n      blocked:\n        kind: blocked\n  translate:")
+	actionScenario(t, "inadmissible-inputs-name-a-reason/still-to-retire", workflowFile(workflow), func(t *testing.T, run *actionRun) {
+		run.begin(scriptedagent.Finish("looked", "Looked at the greeting."))
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+		run.starts("polish", func() { run.accepted(clicked("polish", ala, run.seen("polish").Key, ""), ala) }, "polish")
+		if seen := run.input(configurabletarget.ActionAnswer); !seen.Admissible {
+			t.Fatalf("the query returns %+v while the agent waits, want answer admissible", seen)
+		}
+		// The comment of the Human Handoff waits for its retry, and what the
+		// next Attempt queued, the retirement first, waits behind it.
+		hits := run.failsOnce(http.MethodPost, "/issues/2/comments", "A human needs to take over.")
+		run.accepted(clicked("polish", ala, run.seen("polish").Key, ""), ala)
+		run.inState(1, repository.AttemptHumanHandoff)
+		run.accepted(clicked("resume", ala, run.seen("resume").Key, ""), ala)
+		run.inState(2, repository.AttemptActive)
+		if hits() != 1 {
+			t.Fatalf("the comment of the Human Handoff failed %d times, want once", hits())
+		}
+		if seen := run.input(configurabletarget.ActionAnswer); seen.Admissible || seen.Reason != ended {
+			t.Errorf("the query returns %+v, want answer inadmissible because %q", seen, ended)
+		}
+		if result := run.act(answer); result != (configurabletarget.ActionResult{Reason: ended}) {
+			t.Errorf("the answer = %+v, want it refused because %q", result, ended)
+		}
+		run.AdvanceClock(time.Hour)
+		run.looks()
+		settle(run.Run)
+		if seen := run.input(configurabletarget.ActionAnswer); seen.Admissible || seen.Reason != ended {
+			t.Errorf("the query returns %+v once the round is retired, want answer inadmissible because %q", seen, ended)
+		}
+	})
 }
