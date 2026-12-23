@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/jozala/omnigrex/internal/collaboration"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
@@ -20,18 +21,31 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
-type requestRejectionGitHub struct {
-	gatewayGitHub
-	posts     int
-	postError error
+// published is how many rounds of state are published, which they are in
+// Omnigrex and not on GitHub (UI-Q41).
+func published(state collaboration.State) int {
+	count := 0
+	for _, round := range state.Rounds {
+		if round.Published {
+			count++
+		}
+	}
+	return count
 }
 
-func (g *requestRejectionGitHub) CreateIssueComment(_ context.Context, _, _, _ string, _ int, r githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	g.posts++
-	if g.postError != nil {
-		return githubapi.IssueComment{}, g.postError
+// collaborationState is the collaboration of the Work Item of owner as it is
+// stored.
+func collaborationState(t *testing.T, pool *pgxpool.Pool, owner string) collaboration.State {
+	t.Helper()
+	var raw []byte
+	if err := pool.QueryRow(t.Context(), `SELECT COALESCE((SELECT state FROM work_item_collaboration WHERE owner_id=$1),'{}'::jsonb)`, owner).Scan(&raw); err != nil {
+		t.Fatal(err)
 	}
-	return githubapi.IssueComment{ID: int64(g.posts), NodeID: "IC_fixture", Body: githubapi.JoinBodyParts(r.Body, r.Marker), HTMLURL: "https://github.test/comment"}, nil
+	var state collaboration.State
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	return state
 }
 
 func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
@@ -62,8 +76,9 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				if _, err := pool.Exec(ctx, `UPDATE work_item_collaboration SET state=$2 WHERE owner_id=$1`, fixture.owner.ID, raw); err != nil {
 					t.Fatal(err)
 				}
-				api := &requestRejectionGitHub{}
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Policies: mcptest.Policies(), Publisher: &gatewayPublisher{}, Publications: &mcptest.ReconciliationPublications{}})
+				// The first round is published by the fixture.
+				count := func() int { return published(collaborationState(t, pool, fixture.owner.ID)) }
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &gatewayGitHub{}, Credentials: gatewayCredentials{}, Policies: mcptest.Policies(), Publisher: &gatewayPublisher{}, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -82,8 +97,8 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				}
 				bad := request("changed-body", []collaboration.Question{{ID: "Q1", Body: "Use one updated directory comment?"}})
 				first := call(mcp.ToolRequestClarification, bad)
-				if !strings.Contains(first, "question_identity_content_changed") || strings.Contains(first, "CLARIFICATION_WAIT") || api.posts != 0 {
-					t.Fatal(first, api.posts)
+				if !strings.Contains(first, "question_identity_content_changed") || strings.Contains(first, "CLARIFICATION_WAIT") || count() != 1 {
+					t.Fatal(first, count())
 				}
 				if replay := call(mcp.ToolRequestClarification, bad); !reflect.DeepEqual(requestResult(t, replay), requestResult(t, first)) {
 					t.Fatal("replay changed", replay, first)
@@ -124,24 +139,24 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				if err = json.Unmarshal(raw, &state); err != nil {
 					t.Fatal(err)
 				}
-				if len(state.Rounds) != 1 || len(state.References) != 2 || len(state.Assessments) != 1 || len(state.Rounds[0].Resolutions) != 1 || len(state.RequestRejections) != 4 || len(state.RequestAdmissionRejections) != 1 || api.posts != 0 || state.Rounds[0].Artifact != nil || state.Rounds[0].Questions[0] != original[0] {
-					t.Fatal("rejection changed conversation", state, api.posts)
+				if len(state.Rounds) != 1 || len(state.References) != 2 || len(state.Assessments) != 1 || len(state.Rounds[0].Resolutions) != 1 || len(state.RequestRejections) != 4 || len(state.RequestAdmissionRejections) != 1 || published(state) != 1 || state.Rounds[0].Artifact != nil || state.Rounds[0].Questions[0] != original[0] {
+					t.Fatal("rejection changed conversation", state)
 				}
 				corrected := []collaboration.Question{original[0]}
 				if replacement {
 					corrected = []collaboration.Question{{ID: "Q1-v2", Replaces: "Q1", Body: "Use one updated directory comment?"}}
 				}
 				good := call(mcp.ToolRequestClarification, request("corrected", corrected))
-				if !strings.Contains(good, "CLARIFICATION_WAIT") || !strings.Contains(good, `\"reference\":\"R2\"`) || api.posts != 1 {
-					t.Fatal(good, api.posts)
+				if !strings.Contains(good, "CLARIFICATION_WAIT") || !strings.Contains(good, `\"reference\":\"R2\"`) || count() != 2 {
+					t.Fatal(good, count())
 				}
 				call(mcp.ToolRequestClarification, request("corrected", corrected))
 				countReplay := call(mcp.ToolRequestClarification, request("count", many))
 				if !strings.Contains(countReplay, "question_limit_exceeded") {
 					t.Fatal(countReplay)
 				}
-				if replay := call(mcp.ToolRequestClarification, bad); !reflect.DeepEqual(requestResult(t, replay), requestResult(t, first)) || api.posts != 1 {
-					t.Fatal("old rejection changed after publication", replay, api.posts)
+				if replay := call(mcp.ToolRequestClarification, bad); !reflect.DeepEqual(requestResult(t, replay), requestResult(t, first)) || count() != 2 {
+					t.Fatal("old rejection changed after publication", replay, count())
 				}
 				callGatewayTool(t, gateway, registration, mcp.ToolRequestClarification, request("changed-body", corrected), true)
 				if err = gateway.CloseAndDrain(ctx, registration); err != nil {
@@ -201,8 +216,7 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 		t.Fatal(err)
 	}
 	lease := acquireGatewayTurn(t, database, pool, fixture, "preflight-root").Lease
-	api := &requestRejectionGitHub{}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Policies: mcptest.Policies(), Publisher: &gatewayPublisher{}, Publications: &mcptest.ReconciliationPublications{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &gatewayGitHub{}, Credentials: gatewayCredentials{}, Policies: mcptest.Policies(), Publisher: &gatewayPublisher{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,21 +233,10 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 	if replay := callGatewayTool(t, gateway, registration, mcp.ToolRequestClarification, args, true); replay != first {
 		t.Fatal("failed preflight replay changed", replay, first)
 	}
-	readState := func() collaboration.State {
-		t.Helper()
-		var raw []byte
-		if err := pool.QueryRow(ctx, `SELECT COALESCE((SELECT state FROM work_item_collaboration WHERE owner_id=$1),'{}'::jsonb)`, fixture.owner.ID).Scan(&raw); err != nil {
-			t.Fatal(err)
-		}
-		var state collaboration.State
-		if err := json.Unmarshal(raw, &state); err != nil {
-			t.Fatal(err)
-		}
-		return state
-	}
+	readState := func() collaboration.State { return collaborationState(t, pool, fixture.owner.ID) }
 	state := readState()
-	if len(state.Rounds) != 0 || len(state.References) != 0 || api.posts != 0 {
-		t.Fatalf("failed preflight claimed domain state: rounds=%d references=%d posts=%d", len(state.Rounds), len(state.References), api.posts)
+	if len(state.Rounds) != 0 || len(state.References) != 0 {
+		t.Fatalf("failed preflight claimed domain state: rounds=%d references=%d", len(state.Rounds), len(state.References))
 	}
 	// Authoritative question validation must still win over render limits.
 	duplicate := append([]collaboration.Question(nil), questions...)
@@ -247,24 +250,33 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 	}
 	result = callGatewayTool(t, gateway, registration, mcp.ToolRequestClarification, map[string]any{"operation_id": "shortened-fresh-operation", "questions": questions}, false)
 	state = readState()
-	if !strings.Contains(result, "CLARIFICATION_WAIT") || api.posts != 1 || len(state.Rounds) != 1 || len(state.References) != 1 || state.Rounds[0].Reference != "R1" || state.Rounds[0].Artifact == nil || !reflect.DeepEqual(state.Rounds[0].Questions, questions) {
-		t.Fatal(result, api.posts, state)
+	if !strings.Contains(result, "CLARIFICATION_WAIT") || published(state) != 1 || len(state.Rounds) != 1 || len(state.References) != 1 || state.Rounds[0].Reference != "R1" || !reflect.DeepEqual(state.Rounds[0].Questions, questions) {
+		t.Fatal(result, state)
 	}
-	// A later uncertain POST must still retain its frozen artifact and fence
-	// even oversized new requests; preflight rollback is not effect recovery.
-	api.postError = context.DeadlineExceeded
+	// A later round whose publication could not be confirmed must stay reserved
+	// and fence even oversized new requests; preflight rollback is not effect
+	// recovery.
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION fail_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF (NEW.state #>> '{rounds,1,published}')::boolean THEN RAISE EXCEPTION 'controlled publication failure'; END IF;
+	RETURN NEW;
+END;
+$$;
+CREATE TRIGGER fail_publication BEFORE UPDATE ON work_item_collaboration FOR EACH ROW EXECUTE FUNCTION fail_publication();`); err != nil {
+		t.Fatal(err)
+	}
 	uncertain := append(append([]collaboration.Question(nil), questions...), collaboration.Question{ID: "Q10", Body: "Another question?"})
 	callGatewayTool(t, gateway, registration, mcp.ToolRequestClarification, map[string]any{"operation_id": "uncertain-publication", "questions": uncertain}, true)
 	before := readState()
-	if api.posts != 2 || len(before.Rounds) != 2 || before.Rounds[1].Artifact == nil || before.Rounds[1].Published {
-		t.Fatal(api.posts, before)
+	if len(before.Rounds) != 2 || !reflect.DeepEqual(before.Rounds[1].Questions, uncertain) || before.Rounds[1].Published {
+		t.Fatal(before)
 	}
 	for i := range questions {
 		questions[i].Body = strings.Repeat("x", 8000)
 	}
 	blocked := callGatewayTool(t, gateway, registration, mcp.ToolRequestClarification, map[string]any{"operation_id": "cannot-bypass-uncertain", "questions": questions}, false)
-	if !strings.Contains(blocked, "earlier_publication_unsettled") || api.posts != 2 || !reflect.DeepEqual(readState().Rounds, before.Rounds) {
-		t.Fatal(blocked, api.posts)
+	if !strings.Contains(blocked, "earlier_publication_unsettled") || !reflect.DeepEqual(readState().Rounds, before.Rounds) {
+		t.Fatal(blocked)
 	}
 	if err := gateway.CloseAndDrain(ctx, registration); err != nil {
 		t.Fatal(err)
