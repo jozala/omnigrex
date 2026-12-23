@@ -419,12 +419,7 @@ func (server *Server) routeComment(call *request, id string) (int, any, *apiErro
 	if err != nil {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
-	var target *item
-	index := -1
-	for number := 1; number <= server.nextNumber && index < 0; number++ {
-		target = server.items[number]
-		index = slices.IndexFunc(target.comments, func(posted *comment) bool { return posted.id == parsed })
-	}
+	target, index := server.commentOf(parsed)
 	if index < 0 {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
@@ -440,18 +435,10 @@ func (server *Server) routeComment(call *request, id string) (int, any, *apiErro
 		if err := json.Unmarshal(call.body, &input); err != nil || strings.TrimSpace(input.Body) == "" {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Body cannot be blank")
 		}
-		previous := posted.body
-		posted.body, posted.updatedAt = input.Body, server.commentTime()
-		call.details = map[string]string{"class": string(classify(input.Body)), "number": strconv.Itoa(target.number)}
-		server.emit("issue_comment", "edited", call.actor, map[string]any{
-			"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),
-			"changes": map[string]any{"body": map[string]any{"from": previous}},
-		})
+		call.details = server.editComment(call.actor, target, posted, input.Body)
 		return ok(server.commentPayload(target, posted))
 	case http.MethodDelete:
-		target.comments = slices.Delete(target.comments, index, index+1)
-		call.details = map[string]string{"class": string(classify(posted.body)), "number": strconv.Itoa(target.number)}
-		server.emit("issue_comment", "deleted", call.actor, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
+		call.details = server.deleteComment(call.actor, target, index)
 		return http.StatusNoContent, nil, nil
 	}
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
