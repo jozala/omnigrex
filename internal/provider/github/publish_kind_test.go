@@ -133,7 +133,7 @@ func TestSidePullRequestBranchIsTheStagesOwnBranch(t *testing.T) {
 	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got != "omnigrex/publish/w-12/publish_plan" {
 		t.Errorf("SidePullRequestBranch() = %q, want omnigrex/publish/w-12/publish_plan", got)
 	}
-	changeProposal := githubprovider.BranchPrefix + "12"
+	changeProposal := githubprovider.BranchPrefix + "w-12"
 	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got == changeProposal || strings.HasPrefix(got, changeProposal+"/") {
 		t.Errorf("SidePullRequestBranch() = %q, want a branch beside the Change Proposal branch %s", got, changeProposal)
 	}
