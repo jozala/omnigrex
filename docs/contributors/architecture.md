@@ -170,7 +170,8 @@ An empty grant never expands to a Role's full tool set; the registering coordina
 Tool meaning lives in capabilities that implement the fixed hook contract in `internal/mcp/capability.go`: scope authorization, argument preparation and signing before reservation, mutation planning, execution, replay restoration, and rejection mapping.
 Capabilities are grouped by who reuses them.
 The GitHub providers and the clarification group are reusable by the configurable coordinator.
-The clarification group reaches GitHub comment publication only through a bound channel port.
+The clarification group reaches its channel only through a bound port.
+The GitHub provider's channel publishes a question round in the Work Item's conversation, without a request to GitHub, and only checks that a comment could hold the round; the mirroring worker posts it on the Linked Issue.
 Both reusable groups reach collaboration and publication state through registration-bound ports backed by PostgreSQL; the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#11-phase-two-debt-inherited-from-phase-one) tracks the remaining debt.
 
 ## Publication-derived MCP reads

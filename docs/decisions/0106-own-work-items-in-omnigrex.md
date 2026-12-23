@@ -24,8 +24,13 @@ The database starts from a new baseline, as in [decision 0084](0084-cut-over-to-
 ## Amendment (2026-12-23)
 The implementation of mirroring settled what the decision left open:
 Omnigrex always mirrors the notice of a Human Handoff with its cause and what the blocked agent reported, so the shipped Workflows no longer post it with a `github_comment` in `on_handoff`; a Definition may still add a comment that says something else.
-A title, a description, and a state are written as they are now and not as a queue of changes, and the last write wins for the title and for the description each, so an edit of one of them on GitHub keeps a waiting edit of the other.
+A title, a description, and a state are written as they are now and not as a queue of changes.
+The title and the description are each on their own, by one rule for what a webhook tells and for what Omnigrex finds on the Issue when it writes: a text that was changed on one side only stands, whatever the times say, and when both sides changed it, the last write wins by the times that are known, and GitHub's text wins a tie within one second.
+The text that loses stays as a revision before the one that won, also when Omnigrex's write replaced it unseen, so no text that Omnigrex learned of is gone from it.
+An older edit on GitHub that a newer one there replaced before Omnigrex heard of it leaves no revision, as [decision 0107](0107-store-the-work-item-conversation.md) accepted.
 What Omnigrex adds to an Issue's body follows the description in a block between two hidden markers.
+The comment of an entry is found again by the entry's kind, operation, and time, and not by its position, which a restored database gives to another entry.
+Closing a Work Item asks GitHub nothing: the Change Proposal that an action needs and the Work Item has not recorded is looked for when it is the action's turn.
 Recording an entry is what posts a message or a question round: the agent's call succeeds then, the comment follows, and a waiting label may show before the comment with the questions.
 A temporary failure is tried eight times, one minute to about an hour apart, and holds back the later entries of its Work Item; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.
 Linking an existing Issue is the one operation that needs GitHub: an Issue that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
@@ -35,6 +40,10 @@ An entry or a write that was given up is not caught up, though the next write of
 A comment that somebody writes or edits between the read of an existing Issue and its linking, or on a created Issue before Omnigrex recorded it, does not enter the conversation.
 A message that recovery records after a crash loses only the deployment's credentials, and not those of its ended Turn.
 A quoted original body that leaves no room under GitHub's limit is cut with a note.
+GitHub tells when an Issue last changed and not when its text did, so when both sides change the same text within the delay of a webhook and something else touches the Issue meanwhile, the older of the two texts may win; both are revisions.
+When the response to Omnigrex's write of a text is lost, somebody puts the earlier text back on GitHub before the retry, and the webhook of that comes after the retry, Omnigrex's text wins; GitHub keeps the edit in its history.
+When the response to Omnigrex's closing of the Issue is lost and somebody reopens it before the webhook of the closing is handled, the Work Item is closed again, and the same holds for a reopening and a closing.
+Ignoring the state changes that Omnigrex's own Apps caused would cure that, but a merge by a `github_merge` Stage closes the Issue as such an App too, so it waits until the merge closes the Work Item itself.
 
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.

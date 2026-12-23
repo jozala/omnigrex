@@ -80,7 +80,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_AGENT_PATH_ENV_ALLOWLIST` | Approved comma-separated repository path-variable names |
 | `OMNIGREX_HTTP_PORT` | Compose published HTTP port/address, default 8080 |
 | `OMNIGREX_HTTP_ADDR` | Binary HTTP listener, default `:8080` |
-| `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, or fragment; what Omnigrex mirrors to a Linked Issue links to the Work Item there, and carries no link while it is unset |
+| `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, or fragment; what a person wrote or did in Omnigrex, mirrored to a Linked Issue, and an Issue that Omnigrex creates for a Work Item link to the Work Item there, and carry no link while it is unset |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
 | `OMNIGREX_DOCKER_AGENT_NETWORK` | Private agent network, must match the selected Compose network |

@@ -240,13 +240,14 @@ Restore availability of that exact historical image and canonical ledger contrac
 ## Clarification request rejected without publication
 
 A successful MCP transport with `status: rejected` and `publication: not_applied` means that request did not publish a new question round and is not terminal waiting intent.
+A question round is published in the Work Item's conversation; its comment on the Linked Issue follows through [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue), so a missing comment is no sign of a rejected request.
 The durable operation-specific receipt contains a canonical reason and bounded structural position, not human source bodies.
 For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving exact question bodies or using explicit replacement identities.
 Do not request another sufficient human answer, approve a technical retry, or repair the database for this condition.
 Identical-operation replay returns the same rejection, not a corrected publication attempt.
 
-`earlier_publication_unsettled` with `reconcile_prior_operation` is different: only the new request is proven not applied; the earlier operation still needs exact-operation/artifact reconciliation.
-An absent comment or omitted history does not settle it, and a fresh request cannot bypass the fence.
+`earlier_publication_unsettled` with `reconcile_prior_operation` is different: only the new request is proven not applied; the earlier operation still needs exact-operation reconciliation.
+An absent comment on the Issue or omitted history does not settle it, and a fresh request cannot bypass the fence.
 Use the existing [Human Handoff recovery procedure](../users/human-handoffs.md) when normal recovery cannot establish the earlier outcome.
 Unexpected tool errors and ambiguous commits are not rejection receipts and retain conservative recovery behavior.
 These contracts do not authorize production state edits or automatic reactivation of historical Work Items.

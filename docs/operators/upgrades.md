@@ -44,7 +44,9 @@ Omnigrex posts a notice of every Human Handoff on the Linked Issue itself, with 
 The shipped templates therefore no longer have a `github_comment` in `on_handoff`.
 Remove yours from the Definitions of every managed repository, or the Issue says the same twice; keep one only when it says something else.
 Keep an `omnigrex_event` in `on_handoff`, such as the `slice.stopped` of `slice.yaml`.
-A Definition that still has the comment stays valid, so you can remove it before or after you deploy the new release.
+When the comment was the only action, delete `on_handoff` itself: an empty `on_handoff` makes the Definition invalid, which makes every Workflow of its repository unusable.
+Remove the comment when you deploy the new release or later, not before, because the earlier release posts no notice of its own.
+A Definition that still has the comment stays valid.
 The notice always leaves the deployment's credentials out; a comment with `redact: false` did not.
 
 ### Leftover branches
