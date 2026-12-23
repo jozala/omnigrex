@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"time"
 )
 
 // SetWebhookReceiver sets the endpoint that receives webhook deliveries.
@@ -106,6 +107,7 @@ func (server *Server) emit(event, action string, sender *account, fields map[str
 // hold the mutex.
 func (server *Server) emitItem(target *item, action string, sender *account, fields map[string]any) {
 	payload := maps.Clone(fields)
+	target.updatedAt = server.commentTime()
 	if target.pull == nil {
 		payload["issue"] = server.issuePayload(target)
 		server.emit("issues", action, sender, payload)
@@ -158,12 +160,21 @@ func (server *Server) htmlURL(suffix string) string {
 	return fmt.Sprintf("%s/%s/%s%s", htmlBase, server.owner, server.repository, suffix)
 }
 
+// lastChanged is updated_at, which GitHub moves with every change of an Issue
+// or Pull Request and with its comments.
+func (target *item) lastChanged() time.Time {
+	if target.updatedAt.IsZero() {
+		return target.createdAt
+	}
+	return target.updatedAt
+}
+
 // issuePayload is the Issue object of target, including a Pull Request's
 // Issue view.
 func (server *Server) issuePayload(target *item) map[string]any {
 	payload := map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("I_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
-		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
+		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt, "updated_at": target.lastChanged(),
 		"assignees": assigneesPayload(target.assignees),
 		"url":       server.apiURL(fmt.Sprintf("/issues/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/issues/%d", target.number)),
 	}
@@ -195,7 +206,7 @@ func (server *Server) pullRequestSimplePayload(target *item) map[string]any {
 	}
 	return map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("PR_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
-		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
+		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt, "updated_at": target.lastChanged(),
 		"assignees": assigneesPayload(target.assignees),
 		"draft":     false, "merged_at": mergedAt, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
 		"url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/pull/%d", target.number)),

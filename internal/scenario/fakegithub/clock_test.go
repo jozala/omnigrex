@@ -33,3 +33,37 @@ func TestTheCommentClockStampsTheCreationOfIssues(t *testing.T) {
 		}
 	}
 }
+
+// GitHub moves updated_at of an Issue with every edit, label, and comment,
+// and of a Pull Request too, whose description a human may replace with the
+// marker it carried.
+func TestEveryChangeMovesUpdatedAt(t *testing.T) {
+	fixture := newFixture(t)
+	now := start
+	fixture.fake.UseCommentClock(func() time.Time { return now })
+	alice := fixture.fake.AddUser("alice", fakegithub.Write)
+	number, err := fixture.fake.CreateIssue(alice, "Greeting", "Greet.")
+	fixture.must(err)
+	updated := func() time.Time {
+		issue, err := fixture.client.GetIssue(context.Background(), fixture.token, owner, repository, number)
+		fixture.must(err)
+		return issue.UpdatedAt
+	}
+	if !updated().Equal(start) {
+		t.Errorf("updated_at of a new Issue = %s, want its creation %s", updated(), start)
+	}
+	for name, change := range map[string]func() error{
+		"edit":    func() error { return fixture.fake.EditIssueBody(alice, number, "Greet in Polish.") },
+		"label":   func() error { return fixture.fake.AddLabel(alice, number, "later") },
+		"comment": func() error { return fixture.fake.Comment(alice, number, "Soon.") },
+	} {
+		now = now.Add(time.Minute)
+		fixture.must(change())
+		if !updated().Equal(now) {
+			t.Errorf("updated_at after a %s = %s, want %s", name, updated(), now)
+		}
+	}
+	if err := fixture.fake.EditPullRequestBody(alice, number, "No Pull Request."); err == nil {
+		t.Error("EditPullRequestBody() of an Issue succeeded")
+	}
+}
