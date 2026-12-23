@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Inline every Issue comment with its author and kind
 
+[Decision 0107](0107-store-the-work-item-conversation.md) amends this record: it reads the comments from Omnigrex's stored conversation; until milestone M8 delivers it, the behavior below stays.
+
 ## Context
 [Decision 0091](0091-complete-stage-inputs-and-the-resume-context.md) inlines only comments by GitHub `User` accounts in the `issue` input and never inlines comments of Apps and bots, Omnigrex's own included.
 It applies to inputs the rule that events of Apps and bots never fire a trigger (phase-two Q16).

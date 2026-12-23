@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # End Work Items on Issue close and retry infrastructure failures within a deployment limit
 
+[Decision 0110](0110-run-workflows-one-after-another.md) amends this record: it also closes a Work Item when its Change Proposal is merged; until milestone M8 delivers it, the behavior below stays.
+
 Its closure rule is amended by [decision 0099](0099-merge-change-proposals-through-a-github-merge-stage.md): a closure defers to an active polling Stage whose kind has closing outcomes, such as `github_merge`, a closure that meets a pending completion of `merged` completes the Attempt instead of cancelling it, and the actions of `merged` are never skipped.
 
 ## Context
