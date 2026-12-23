@@ -5,7 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Inline every Issue comment with its author and kind
 
-[Decision 0107](0107-store-the-work-item-conversation.md) amends this record: it reads the comments from Omnigrex's stored conversation; until milestone M8 delivers it, the behavior below stays.
+[Decision 0107](0107-store-the-work-item-conversation.md) amends this record: the comments are read from Omnigrex's stored conversation, the input `issue` is now `work_item`, `list_conversation` replaces `list_issue_comments`, and agents are a kind of author of their own beside human, Omnigrex, and bot.
+The author of the description is whoever wrote its current text, also after Omnigrex wrote an earlier one, instead of what a marker in the text says.
 
 ## Context
 [Decision 0091](0091-complete-stage-inputs-and-the-resume-context.md) inlines only comments by GitHub `User` accounts in the `issue` input and never inlines comments of Apps and bots, Omnigrex's own included.

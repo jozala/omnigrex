@@ -153,7 +153,7 @@ Its inputs lose `change_proposal`, since `plan.ready` carries no Change Proposal
       Then make them pass without changing them, write the decision records
       that the slice plan names, and document every user-facing change.
       Start your output with the line "ATDD commit: <full SHA>".
-    inputs: [issue, event]
+    inputs: [work_item, event]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: plan.ready
@@ -184,7 +184,7 @@ Give `atdd` the second trigger, an optional `event` input, and a budget of two, 
 ```yaml
   atdd:
     # profile, instructions, status, and outcomes as in the template
-    inputs: [issue, {event: {optional: true}}]
+    inputs: [work_item, {event: {optional: true}}]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: plan.ready
@@ -242,7 +242,7 @@ Add a Reviewer Stage between `correctness_review` and `merge`, with a Profile of
       Review the documentation of the slice's user-facing changes on the
       Change Proposal's current head: every change is documented where the
       repository documents it, and no document contradicts the code.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 6
     triggers:

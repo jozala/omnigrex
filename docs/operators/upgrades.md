@@ -28,6 +28,13 @@ A plan is therefore published to another path than before, such as `docs/plans/m
 One Definition that still uses a removed placeholder is invalid, which makes every Workflow of its repository unusable: doctor fails, and every binding is rejected.
 The earlier release rejects the new placeholders in the same way, so merge the changed Definitions when you deploy the new release, not before.
 
+### Renamed input and agent tools
+
+The release that gives Work Items their own identity also reads the Work Item from its own [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) instead of the Issue.
+The Stage input `issue` is now `work_item`, and the agent tools `get_issue`, `list_issue_comments`, and `comment_on_issue` are now `get_work_item`, `list_conversation`, and `post_message`.
+A Definition that still takes `issue` is invalid, with the same effect as a removed placeholder, and an Agent Profile that names a former tool sends its agent to a tool that does not exist.
+Change the Definitions and the Agent Profiles of every managed repository in the same merge as the placeholders.
+
 ### Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.

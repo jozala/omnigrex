@@ -11,6 +11,11 @@ It belongs to exactly one repository, holds its title and description as revisio
 The number says nothing about Issue numbers, and the sequence may have gaps.
 _Avoid_: Task, ticket
 
+**Conversation**:
+The one ordered, permanent list of what people, bots, agents, and Omnigrex said about a Work Item, on it and on its Change Proposal, from which prompts are built.
+It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, and refusals, but no state changes.
+_Avoid_: Issue comments, timeline, activity log, chat
+
 **Linked Issue**:
 The Issue on the Code Host that mirrors a Work Item.
 An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.

@@ -71,6 +71,7 @@ Use the existing closing/cancellation procedure when work must stop immediately.
 
 Commands execute only on creation of a new comment on the Work Item Issue.
 Ordinary comments, mentions, reactions, edits, deletions, quoted commands, fenced or indented code, and commands on later lines do not execute.
+Agents still read an ordinary comment on the Issue or on the Change Proposal as part of the conversation, with your later edit of it, and no longer once you delete it.
 Do not combine two commands on the command line.
 An ordinary comment is not implicit authorization or recovery.
 

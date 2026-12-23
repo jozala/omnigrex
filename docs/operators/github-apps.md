@@ -94,7 +94,8 @@ See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) a
 
 ## Clarification command delivery
 
-New Work Item Issue comments require the Developer App's `issue_comment` subscription.
+The Developer App's `issue_comment` subscription, together with `issues`, also feeds the [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) that agents read: without it, agents see no comment written after the binding.
+New commands in the comments of a Work Item's Issue require it too.
 The orchestrator checks the exact human actor's current repository permission through the metadata-read collaborator-permission endpoint; Issue authorship alone is not authority.
 Accepted input is durable before its visible acknowledgment, so delivery retries reconcile the acknowledgment without queueing the response twice.
 If an acknowledgment is missing, inspect webhook-delivery processing and the Developer App's installation, subscription, Metadata-read and Issues-write permissions rather than resubmitting edited comments or resetting the Workflow.

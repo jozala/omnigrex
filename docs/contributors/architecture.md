@@ -40,7 +40,11 @@ Repository code runs without GitHub credentials and reaches business capabilitie
 The Workflow coordinator decides which Agent Turn should run, interprets its outcome, charges budgets, and chooses continuation.
 The core reaches GitHub only through the neutral contracts of `internal/coordinator/integration`, which the GitHub provider implements, and keeps the provider's references and state, such as a Work Item's Change Proposal reference, opaque ([decision 0087](../decisions/0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md)).
 A Work Item is Omnigrex's own record: a random UUID, a number from one installation-wide sequence that its reference `W-<n>` renders, one repository, and its title and description as revisions, the first of which intake writes from the Issue with whoever opened it as the author ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
-Only this first revision is written so far, and prompts still read the title and description from the Issue.
+Every later edit of the Issue, and every description that a Workflow action writes, appends a revision with who wrote it.
+Its conversation is one ordered list of entries in `work_item_conversation`, which the prompts, the context of a resumed Turn, `get_work_item`, and `list_conversation` read instead of GitHub ([decision 0107](../decisions/0107-store-the-work-item-conversation.md)).
+Intake writes the Issue's existing comments with the Work Item, webhooks add, edit, and delete the entries of comments, the save of the aggregate that records a declaration or a Human Handoff adds their entries, and a question round, an answer, an outcome, a Stage output, and a Human Handoff reference their record instead of copying its text.
+An entry has one identity, its comment or its kind and operation, so a redelivered or reordered webhook changes nothing that a newer one wrote.
+A comment that an Omnigrex App posted names in its marker what it belongs to, so it is not ingested beside an entry that the conversation already holds.
 Its Linked Issue is a row of its own, `work_item_linked_issues`, unique by Work Item and by Issue; a provider names an event's Issue, or the number that a pushed branch carries, and the core finds the Work Item by it.
 A Started Work Item's Linked Issue is recorded with its link, before its Work Item exists, so a human's binding of that Issue creates the same Work Item.
 The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.

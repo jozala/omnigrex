@@ -46,8 +46,8 @@ After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer impl
 The continue comment therefore invites `/omnigrex implement` only while the implementation has not started.
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 
-The `development` Stage takes the `issue` input, so its prompt quotes the Issue description with the plan.
-The `issue` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
+The `development` Stage takes the `work_item` input, so its prompt quotes the Issue description with the plan.
+The `work_item` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
 Keep that rule, or one like it, when you change the instructions.
 The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions name the Issue description as the requirement also when Omnigrex wrote it, so their agents read the current plan as the requirement, together with the human comments.
 
@@ -117,9 +117,9 @@ stages:
   development:
     profile: developer
     instructions: Implement the plan in the latest plan comment of Omnigrex on the Issue, which is the requirement, and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_command: implement
 ```
 
-The `issue` input inlines the newest comments that fit 16,000 characters, attributed to Omnigrex for a plan comment; a longer plan is left out of the prompt, and the Developer reads it with `list_issue_comments`.
+The `work_item` input inlines the newest entries of the conversation that fit 16,000 characters, attributed to Omnigrex for a plan comment; a longer plan is left out of the prompt, and the Developer reads it with `list_conversation`.

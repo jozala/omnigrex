@@ -33,7 +33,7 @@ Close it yourself when the new Issue makes it redundant.
 
 Read the new Issue and edit its body if the plan needs a change.
 Then add the label `omnigrex:workflow:development` to the new Issue; you need at least repository write permission.
-The development Workflow starts on the new Issue, and its Developer reads the whole plan from the Issue body through the `issue` input.
+The development Workflow starts on the new Issue, and its Developer reads the whole plan from the Issue body through the `work_item` input.
 The input names the new Issue as opened by Omnigrex, and the development Workflow's agent Stages name the Issue description as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
 A Workflow of your own that you bind to a Planned Issue needs the same instruction, since the Role guidance otherwise treats text that Omnigrex wrote as context.
 A Planned Issue pins no plan: no Dispatcher started it, so its agents' `get_plan` lists only the plans of its own Work Item, and the plan it was created from travels in its body.

@@ -17,6 +17,14 @@ Entries written in Omnigrex never change; an edited or deleted GitHub comment up
 Agents use `get_work_item`, `list_conversation`, and `post_message` instead of the Issue tools, and the input source `issue` becomes `work_item`.
 Conversations are kept forever.
 
+## Amendment (2026-12-23)
+The implementation settled what the decision left open:
+A prompt inlines what people, bots, agents, and Omnigrex wrote, and names an outcome, a Stage output, a plan revision, and a Human Handoff in one line with the tool that reads its text; a Stage still takes the summary and output that started it through its `event` input.
+`list_conversation` returns the newest entries whose texts fit 64,000 characters and reads older ones by position.
+A comment on a pull request belongs to the conversation when an Omnigrex App opened that pull request for an agent and it is the Work Item's Change Proposal.
+What a human does through GitHub becomes an entry when it starts, resumes, closes, or reopens the work or asks for a Stage; a push and a Review do not, the latter until milestone M8 adds Reviews.
+A comment written and deleted before its Work Item exists never enters the conversation, and commands in backfilled comments never act.
+
 ## Rationale
 One log of messages and state changes would record state twice, fill prompts with noise, and need filters for mirroring.
 Reading both GitHub and an Omnigrex store would give agents two versions of one discussion.

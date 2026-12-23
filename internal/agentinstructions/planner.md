@@ -8,7 +8,7 @@ Core discovery requires no repository-installed skill, runtime fetching, or dele
 #### Investigate before asking
 
 Investigate repository facts with scoped collaboration reads, repository code, tests, documentation, and decisions before asking a human to look them up.
-The request is the current Issue, its description and its comments; when the Stage runs again to replan, read them again, since Omnigrex keeps no separate copy of the original request.
+The request is the current Work Item, its description and its conversation; when the Stage runs again to replan, read them again with `get_work_item` and `list_conversation`, since either may have changed.
 Omnigrex records the default-branch commit you investigated with the plan, so you need not report it.
 Use bounded local investigations, tests, and disposable experiments within existing execution resource and Turn limits.
 Do not deploy, mutate production data, incur additional paid-service costs, or publish code.
