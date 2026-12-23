@@ -98,8 +98,8 @@ func TestAdmissionFencesAndDuplicateSources(t *testing.T) {
 
 // M7-Q61: the feedback for an invalid command names the collaboration
 // commands and lists the Workflow's trigger commands, one per line with the
-// Stage it runs and where a command on the Change Proposal is made; a
-// Workflow without trigger commands lists nothing.
+// Stage it runs and its description (UI-Q11); a Workflow without trigger
+// commands lists nothing.
 func TestInvalidCommandFeedbackListsTheWorkflowTriggerCommands(t *testing.T) {
 	const collaborationHelp = "Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`."
 	var s collaboration.State
@@ -107,8 +107,10 @@ func TestInvalidCommandFeedbackListsTheWorkflowTriggerCommands(t *testing.T) {
 		t.Errorf("feedback without trigger commands = %q, want %q", r.Feedback, collaborationHelp)
 	}
 	a := admission("with")
-	a.TriggerCommands = []collaboration.TriggerCommand{{Name: "changelog", Stage: "notes"}, {Name: "tidy", Stage: "polish", OnChangeProposal: true}}
-	want := collaborationHelp + "\n\nThis Work Item's Workflow also runs these commands:\n- `/omnigrex changelog` runs the notes Stage.\n- `/omnigrex tidy` on the Change Proposal runs the polish Stage."
+	a.TriggerCommands = []collaboration.TriggerCommand{
+		{Name: "changelog", Stage: "notes", Description: "Write the changelog entry."}, {Name: "tidy", Stage: "polish", Description: "Tidy the wording."},
+	}
+	want := collaborationHelp + "\n\nThis Work Item's Workflow also runs these commands:\n- `/omnigrex changelog` runs the notes Stage. Write the changelog entry.\n- `/omnigrex tidy` runs the polish Stage. Tidy the wording."
 	if r := s.Accept("A2", collaboration.Command{Kind: "invalid"}, a); r.Feedback != want {
 		t.Errorf("feedback with trigger commands = %q, want %q", r.Feedback, want)
 	}

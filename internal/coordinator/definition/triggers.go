@@ -1,6 +1,9 @@
 package definition
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+)
 
 // The actor policies of a human trigger (Q16): the lowest repository role
 // that may fire it. No policy admits read or triage.
@@ -99,14 +102,17 @@ func (reactivation Reactivation) encode() any {
 }
 
 // Trigger is one trigger of a Stage, in Definition order: its kind, its
-// value (the event, label, command name, review state, or push target), its
-// actor policy (write, maintain, or admin; "" for omnigrex_event), the
+// value (the event, label, action name, review state, or push target), its
+// actor policy (write, maintain, or admin; "" for omnigrex_event and
+// omnigrex_action), the
 // finished Attempt states it reactivates from (Q12, Q16), whether it
 // fires on the Work Item's current Change Proposal instead of its Issue
 // (on: change_proposal), which only a kind that takes a target may, and
 // whether an omnigrex_event trigger subscribes to the event that the Work
 // Item's Started Work Items send to it (from: started, M7-Q67) instead of
-// one of its own Work Item.
+// one of its own Work Item. An omnigrex_action trigger has the Description of
+// its action and the Input that the action takes, such as
+// ActionInputOptional.
 type Trigger struct {
 	Kind             string
 	Value            string
@@ -114,13 +120,16 @@ type Trigger struct {
 	Reactivates      Reactivation
 	OnChangeProposal bool
 	FromStarted      bool
+	Description      string
+	Input            string
 }
 
 // stageTrigger is one decoded trigger of a Stage. modified marks a trigger
 // written with a modifier, which only a human kind takes, targeted one
 // written with on, which only a kind that takes a target does, and
 // fromStarted one written with from: started, which only an omnigrex_event
-// trigger takes (M7-Q67).
+// trigger takes (M7-Q67). description and input are the members of an
+// omnigrex_action trigger.
 type stageTrigger struct {
 	kind             string
 	value            string
@@ -130,11 +139,14 @@ type stageTrigger struct {
 	modified         bool
 	targeted         bool
 	fromStarted      bool
+	description      string
+	input            string
 }
 
 // decodeTrigger reads one structurally valid trigger object: exactly one
 // kind member and the optional modifiers. A human trigger without an actor
-// policy has the default one.
+// policy has the default one, unless it is an action, which has none, and an
+// action that does not say whether it takes an input may get one.
 func decodeTrigger(members map[string]any) stageTrigger {
 	var trigger stageTrigger
 	for name, member := range members {
@@ -147,11 +159,21 @@ func decodeTrigger(members map[string]any) stageTrigger {
 			trigger.onChangeProposal, trigger.targeted = member == TargetChangeProposal, true
 		case memberFrom:
 			trigger.fromStarted = member == FromStarted
+		case memberDescription:
+			trigger.description = member.(string)
+		case memberInput:
+			trigger.input = member.(string)
 		default:
 			trigger.kind, trigger.value = name, member.(string)
 		}
 	}
-	if triggerKinds[trigger.kind].human && trigger.actor == "" {
+	switch {
+	case trigger.kind == TriggerAction:
+		trigger.description = oneLine(trigger.description)
+		if trigger.input == "" {
+			trigger.input = ActionInputOptional
+		}
+	case triggerKinds[trigger.kind].human && trigger.actor == "":
 		trigger.actor = defaultActor
 	}
 	return trigger
@@ -165,7 +187,13 @@ func (trigger stageTrigger) encode() map[string]any {
 	encoded := map[string]any{trigger.kind: trigger.value}
 	kind := triggerKinds[trigger.kind]
 	if kind.human {
-		encoded[memberActor], encoded[memberReactivates] = trigger.actor, trigger.reactivates.encode()
+		encoded[memberReactivates] = trigger.reactivates.encode()
+	}
+	if trigger.actor != "" {
+		encoded[memberActor] = trigger.actor
+	}
+	if trigger.kind == TriggerAction {
+		encoded[memberDescription], encoded[memberInput] = trigger.description, trigger.input
 	}
 	if kind.target != "" {
 		encoded[memberOn] = target(trigger.onChangeProposal)
@@ -179,7 +207,7 @@ func (trigger stageTrigger) encode() map[string]any {
 func (trigger stageTrigger) public() Trigger {
 	return Trigger{
 		Kind: trigger.kind, Value: trigger.value, Actor: trigger.actor, Reactivates: trigger.reactivates, OnChangeProposal: trigger.onChangeProposal,
-		FromStarted: trigger.fromStarted,
+		FromStarted: trigger.fromStarted, Description: trigger.description, Input: trigger.input,
 	}
 }
 
@@ -207,9 +235,10 @@ func (trigger stageTrigger) occurrence() string {
 }
 
 // triggerSchema is a closed object with exactly one kind member, named
-// after a registered trigger kind, the modifiers of a human trigger, and
-// the target of a kind that takes one. Which kind takes a modifier or a
-// target is a semantic rule (validateTriggers), as the members are shared.
+// after a registered trigger kind, the modifiers of a human trigger, the
+// target of a kind that takes one, and the members of an action. Which kind
+// takes which of them is a semantic rule (validateTriggers), as the members
+// are shared.
 func triggerSchema() map[string]any {
 	properties := map[string]any{
 		memberActor: map[string]any{
@@ -232,6 +261,7 @@ func triggerSchema() map[string]any {
 			"type":        "string", "enum": []any{FromStarted},
 		},
 	}
+	maps.Copy(properties, actionMembers())
 	var alternatives []any
 	for _, name := range Registered().Triggers {
 		kind := triggerKinds[name]
@@ -248,7 +278,7 @@ func triggerSchema() map[string]any {
 		properties[memberOn] = targetSchema(kind.target)
 	}
 	schema := ClosedObject(properties)
-	schema["description"] = "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, or for an omnigrex_event trigger, from."
+	schema["description"] = "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, for an omnigrex_event trigger, from, or for an omnigrex_action trigger, description and input."
 	schema["oneOf"] = alternatives
 	return schema
 }
@@ -267,6 +297,9 @@ func (definition Definition) validateTriggers() error {
 		stage := definition.stages[stageName]
 		for _, trigger := range stage.triggers {
 			kind := triggerKinds[trigger.kind]
+			if err := trigger.validateAction(); err != nil {
+				return fmt.Errorf("Stage %s: %w", stageName, err)
+			}
 			if kind.target == "" && trigger.targeted {
 				return fmt.Errorf("Stage %s: the %s trigger %s takes no member %s; only a trigger that may fire on the Change Proposal does", stageName, trigger.kind, trigger.value, memberOn)
 			}
@@ -292,7 +325,11 @@ func (definition Definition) validateTriggers() error {
 				}
 			}
 			occurrence := trigger.occurrence()
-			if other, taken := subscribers[occurrence]; taken {
+			other, taken := subscribers[occurrence]
+			if taken && trigger.kind == TriggerAction {
+				return fmt.Errorf("the Stages %s and %s both declare the action %s; at most one Stage may", other, stageName, trigger.value)
+			}
+			if taken {
 				return fmt.Errorf("the Stages %s and %s both subscribe to the %s trigger %s on the %s; at most one Stage may",
 					other, stageName, trigger.kind, trigger.value, targetNoun(trigger.onChangeProposal))
 			}
@@ -340,10 +377,10 @@ func targetNoun(onChangeProposal bool) string {
 // value activates, if any, and the trigger that subscribes it: an
 // occurrence on the Work Item's Change Proposal, onChangeProposal, only a
 // trigger with on: change_proposal, and any other one only a trigger on the
-// Issue. Values match by their kind's key, such as the case-insensitive key
+// Issue; an action runs wherever it was asked for. Values match by their kind's key, such as the case-insensitive key
 // of a label.
 func (definition Definition) Triggered(kind, value string, onChangeProposal bool) (Stage, Trigger, bool) {
-	wanted := stageTrigger{kind: kind, value: value, onChangeProposal: onChangeProposal}.occurrence()
+	wanted := stageTrigger{kind: kind, value: value, onChangeProposal: onChangeProposal && kind != TriggerAction}.occurrence()
 	for _, name := range definition.StageNames() {
 		stage := definition.stages[name]
 		for _, trigger := range stage.triggers {

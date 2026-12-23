@@ -41,7 +41,8 @@ stages:
 		definition += "    merge: {method: squash, deadline: 2h}\n"
 	}
 	return definition + `    triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         ends_attempt: true

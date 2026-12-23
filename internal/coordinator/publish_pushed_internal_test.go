@@ -39,8 +39,8 @@ stages:
     checks: required
     deadline: 60m
     triggers:
-      - github_command: publish
-        on: change_proposal
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       passed: {}
       failed: {}
@@ -51,7 +51,8 @@ stages:
     path: docs/plan.md
     message: Add the plan
     triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published: {}
 `

@@ -418,7 +418,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			if trigger.Review != nil {
 				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
 			}
-		case githubprovider.InputComment:
+		case definition.InputComment:
 			if trigger.Command != nil {
 				admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
 			}

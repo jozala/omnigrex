@@ -75,8 +75,7 @@ func (provider *Integration) RepositoryCredential(ctx context.Context, workItem 
 // TurnContent implements integration.Provider: it renders the inputs that a
 // Turn's Stage takes from GitHub (Q17). The review input is the triggering
 // review with its inline comments, read now, bounded; the comment input is
-// the text after the triggering command's line, frozen with the activation's
-// request; and the change_proposal input names the Pull Request at its head.
+// the text of the triggering action, frozen with the activation's request; and the change_proposal input names the Pull Request at its head.
 // A Turn on the Work Item's existing branch learns of the Pull Requests from
 // it that were closed without being merged, so it keeps only what it should
 // (V5 r2 E5). A Turn that takes no review reads nothing. The reads use the
@@ -109,8 +108,8 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 	if launched, ok := opened.(*reads); ok && launched.subject.Repository.ID == subject.Repository.ID {
 		prompt.credential = launched.credential
 	}
-	if slices.Contains(work.Sources, InputComment) && trigger.Command != nil {
-		content.Inputs[InputComment] = commandEntry(*trigger.Command)
+	if slices.Contains(work.Sources, definition.InputComment) && trigger.Command != nil {
+		content.Inputs[definition.InputComment] = commandEntry(*trigger.Command)
 	}
 	if slices.Contains(work.Sources, InputReview) && trigger.Review != nil {
 		if content.Inputs[InputReview], err = prompt.reviewEntry(ctx, *trigger.Review); err != nil {
@@ -128,7 +127,7 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 	return content, nil
 }
 
-// SuppliedInputs implements integration.Provider: a command supplies the
+// SuppliedInputs implements integration.Provider: an action supplies the
 // comment input, and a review the review input.
 func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]string, error) {
 	trigger, err := DecodeTriggerInput(triggerInput)
@@ -137,7 +136,7 @@ func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]str
 	}
 	var sources []string
 	if trigger.Command != nil {
-		sources = append(sources, InputComment)
+		sources = append(sources, definition.InputComment)
 	}
 	if trigger.Review != nil {
 		sources = append(sources, InputReview)

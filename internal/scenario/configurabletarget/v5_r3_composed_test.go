@@ -34,7 +34,8 @@ stages:
     inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: develop
+      - omnigrex_action: develop
+        description: Runs develop.
     outcomes:
       published:
         kind: change_proposal_published

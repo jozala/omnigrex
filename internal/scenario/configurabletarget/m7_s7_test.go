@@ -114,7 +114,8 @@ stages:
     max_activations_per_attempt: 6
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: replan
+      - omnigrex_action: replan
+        description: Runs replan.
     outcomes:
       planned:
         kind: plan_published
@@ -129,7 +130,8 @@ const s7Dispatch = `  dispatch:
     max_activations_per_attempt: 6
     triggers:
       - omnigrex_event: plan.published
-      - github_command: dispatch
+      - omnigrex_action: dispatch
+        description: Runs dispatch.
     outcomes:
       dispatched:
         kind: done
@@ -149,7 +151,8 @@ func publishDefinition(document, merge string) string {
     path: docs/plans/milestone-{work_item}.md
     message: "Add revision {revision} of the plan for {work_item}"
 ` + merge + `    triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         actions:
@@ -479,8 +482,8 @@ func TestSidePullRequestIsNotChangeProposal(t *testing.T) {
     triggers:
       - github_pull_request_review: approved
       - github_push: change_proposal
-      - github_command: respond
-        on: change_proposal
+      - omnigrex_action: respond
+        description: Runs respond.
     outcomes:
       responded:
         kind: done
@@ -489,7 +492,8 @@ func TestSidePullRequestIsNotChangeProposal(t *testing.T) {
     method: squash
     deadline: 2h
     triggers:
-      - github_command: merge
+      - omnigrex_action: merge
+        description: Runs merge.
     outcomes:
       merged:
         ends_attempt: true

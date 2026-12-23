@@ -18,7 +18,7 @@ type Intake struct {
 	mutex    sync.Mutex
 	failures []PermanentFailure
 	logs     []LogRecord
-	// adapter is the target built over the Intake, for AnswerRound.
+	// adapter is the target built over the Intake, for HumanActionsOf.
 	adapter *Adapter
 }
 

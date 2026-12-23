@@ -477,7 +477,8 @@ stages:
     instructions: Add release notes to the Change Proposal.
     inputs: [work_item]
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
     outcomes:
       published:
         kind: change_proposal_published

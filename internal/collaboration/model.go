@@ -202,21 +202,21 @@ type Command struct {
 	Answers []QuestionAnswer
 }
 
-// TriggerCommand is a trigger command of a Work Item's Workflow: the
-// command Name, written "/omnigrex <name>", that runs Stage, made on the
-// Work Item's current Change Proposal when OnChangeProposal and otherwise on
-// its Issue.
+// TriggerCommand is an action of a Work Item's Workflow with its Description,
+// which the command "/omnigrex <name>" runs: it starts Stage.
 type TriggerCommand struct {
-	Name             string
-	Stage            string
-	OnChangeProposal bool
+	Name        string
+	Stage       string
+	Description string
 }
 
 // HumanInput is one human command submitted on a Work Item through any
 // channel: SourceSequence orders the inputs of one source, and Source
 // identifies the channel's record of the command, such as an Issue comment.
 // TriggerCommands are the trigger commands of the Work Item's Workflow,
-// which the feedback for an invalid command lists (M7-Q61).
+// which the feedback for an invalid command lists (M7-Q61). Repeatable is
+// input whose Source may submit it again after a refusal, so a refusal records
+// nothing.
 type HumanInput struct {
 	SourceSequence  uint64
 	WorkItemID      string
@@ -225,6 +225,7 @@ type HumanInput struct {
 	Source          Source
 	At              time.Time
 	TriggerCommands []TriggerCommand
+	Repeatable      bool
 }
 
 // Admission is how the Work Item admits one human input. Active reports
@@ -243,7 +244,8 @@ type HumanInput struct {
 //
 // TriggerCommands are the trigger commands of the Work Item's Workflow,
 // which the feedback for an invalid command lists after the collaboration
-// commands (M7-Q61).
+// commands (M7-Q61). Repeatable input leaves no receipt of its refusal
+// (HumanInput).
 type Admission struct {
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
@@ -259,6 +261,7 @@ type Admission struct {
 	Source          Source
 	At              time.Time
 	TriggerCommands []TriggerCommand
+	Repeatable      bool
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -406,7 +409,9 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	receipt := Receipt{ID: id, Source: a.Source}
 	reject := func(message string) Receipt {
 		receipt.Feedback = message
-		s.Receipts = append(s.Receipts, receipt)
+		if !a.Repeatable {
+			s.Receipts = append(s.Receipts, receipt)
+		}
 		return receipt
 	}
 	if !a.Active {
@@ -510,7 +515,8 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 }
 
 // triggerCommandList lists the trigger commands of the Work Item's Workflow,
-// each on its own line with the Stage it runs (M7-Q61); nothing when the
+// each on its own line with the Stage it runs and its description (M7-Q61,
+// UI-Q11); nothing when the
 // Workflow has none.
 func triggerCommandList(commands []TriggerCommand) string {
 	if len(commands) == 0 {
@@ -519,11 +525,7 @@ func triggerCommandList(commands []TriggerCommand) string {
 	var list strings.Builder
 	list.WriteString("\n\nThis Work Item's Workflow also runs these commands:")
 	for _, command := range commands {
-		where := ""
-		if command.OnChangeProposal {
-			where = " on the Change Proposal"
-		}
-		fmt.Fprintf(&list, "\n- `/omnigrex %s`%s runs the %s Stage.", command.Name, where, command.Stage)
+		fmt.Fprintf(&list, "\n- `/omnigrex %s` runs the %s Stage. %s", command.Name, command.Stage, command.Description)
 	}
 	return list.String()
 }
