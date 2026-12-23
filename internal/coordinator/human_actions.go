@@ -220,7 +220,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 // (repository.Collaboration.AdmitHumanInput).
 const (
 	inactiveInput = "no work is active on the Work Item, so no agent would read this. Write a comment instead, which the agent reads when work starts again."
-	retiredInput  = "the question round belongs to an earlier Attempt, so no agent waits for the answer."
+	retiredInput  = "the work that this belongs to has ended, so no agent would read it."
 )
 
 // inputRefusal is why the input of receipt was refused.
