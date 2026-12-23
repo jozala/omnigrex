@@ -47,6 +47,8 @@ The options and the recommendation belong to the content of a question identity 
 An accepted answer holds either one text for the round or the answers to single questions, with each chosen option by its ID.
 Omnigrex renders the latter for agents when they read it, with every label and text quoted, in the order of the round, and names the questions left open; it never answers one, also not with the recommendation.
 The Turn's prompt names the answered questions and the open ones too, and says that the answer does not settle an open one unless what the person wrote does.
+Of an amendment, it names the input that is amended and the questions that the answer at the start of the amendments left open, and no question as answered.
+It quotes the IDs of the questions, because an agent chooses them and may do so by a text that it read.
 Omnigrex still accepts such an answer as evidence for a question that it left open, because a resolution is the agent's own recorded interpretation with an explanation, as for one text, and a note on one question may settle another.
 People give answers to single questions in Omnigrex, as one submission with one idempotency key ([decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md)); an answer on GitHub stays one text for the round.
 Two people who answer the same round both count, each as the author of an answer, and the agent settles what they answered differently.

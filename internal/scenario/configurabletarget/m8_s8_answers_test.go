@@ -6,6 +6,7 @@ package configurabletarget_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -150,9 +152,9 @@ func TestTwoPeopleAnswerOneRound(t *testing.T) {
 			t.Fatalf("inputs = %+v, want one of each person", inputs)
 		}
 		for _, input := range inputs {
-			answered, open, said := "q-language", "q-tone, q-file, q-place, q-licence", `chose the option \"Polish with diacritics\"`
+			answered, open, said := `"q-language"`, `"q-tone", "q-file", "q-place", "q-licence"`, `chose the option \"Polish with diacritics\"`
 			if input.Actor.Name == jan.Name {
-				answered, open, said = "q-language, q-file", "q-tone, q-place, q-licence", `chose the option \"Formal German\"`
+				answered, open, said = `"q-language", "q-file"`, `"q-tone", "q-place", "q-licence"`, `chose the option \"Formal German\"`
 			}
 			delivered := fmt.Sprintf("- Human input %s (id %s) answers round R1 (id %s, questions %s).\n  It leaves open the questions %s:", input.Reference, input.ID, input.RoundID, answered, open)
 			if !strings.Contains(prompt, delivered) {
@@ -167,6 +169,50 @@ func TestTwoPeopleAnswerOneRound(t *testing.T) {
 		slices.Sort(answers)
 		if !slices.Equal(answers, []string{ala.Name, jan.Name}) {
 			t.Errorf("entries of answers by %q, want one by each person", answers)
+		}
+	})
+}
+
+// amended-answer-settles-nothing-else (UI-Q9, Q39): ala answers one question of
+// the round, the agent asks the round again, and ala amends her answer. The next
+// Turn is told what she amends and which questions her answer left open, and
+// that none of them is answered. In the history it reads her answer as the
+// Turn before did, by its labels.
+func TestTheAmendmentOfAnAnswerAnswersNoOtherQuestion(t *testing.T) {
+	t.Parallel()
+	questionScenario(t, "amended-answer-settles-nothing-else", func(t *testing.T, run *questionRun) {
+		run.asks(greetingRound)
+		run.Script(baseline.Developer, scriptedagent.AssessInput("Ala chose Polish."), askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the rest."))
+		run.wantAccepted(ala, "answer-1", configurabletarget.QuestionAnswer{Question: "q-language", Option: "pl"})
+		run.Step()
+		settle(run.Run)
+		if turns := len(run.AgentTurns()); turns != 2 {
+			t.Fatalf("Turns = %d, want the one that asks again", turns)
+		}
+
+		run.Script(baseline.Developer, scriptedagent.Read(mcp.ToolGetCollaborationRecord, map[string]any{"collection": "human_input_history", "index": 0}),
+			scriptedagent.AssessInput("Ala chose English."), scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."),
+			scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))
+		amendment := configurabletarget.HumanAction{Kind: configurabletarget.ActionAmend, Target: "A1", Text: "English after all.", By: ala, Key: "amend-1"}
+		if result, err := configurabletarget.HumanActionsOf(run.observed).Act(t.Context(), "W-1", amendment); err != nil || !result.Accepted {
+			t.Fatalf("the amendment = %+v, %v, want it accepted", result, err)
+		}
+		run.Step()
+		settle(run.Run)
+		inputs, turns := run.inputs(), run.AgentTurns()
+		if len(inputs) != 2 || len(turns) != 3 {
+			t.Fatalf("inputs = %+v and Turns = %d, want the answer, its amendment, and one Turn that gets it", inputs, len(turns))
+		}
+		want := fmt.Sprintf("\n- Human input A2 (id %s) amends A1 of round R1 (id %s).\n"+
+			`  A1 left open the questions "q-tone", "q-file", "q-place", "q-licence": this amendment does not settle them unless what the person wrote does.`+"\n", inputs[1].ID, inputs[0].RoundID)
+		if prompt := turns[2].Prompt; !strings.Contains(prompt, want) || strings.Contains(prompt, " answers round ") {
+			t.Errorf("the prompt does not say\n%s\nor names questions as answered:\n%s", want, prompt)
+		}
+		var earlier collaboration.Input
+		run.must(json.Unmarshal([]byte(run.recordContent(0)), &earlier))
+		open := []string{"q-tone", "q-file", "q-place", "q-licence"}
+		if earlier.ID != inputs[0].ID || !strings.HasPrefix(earlier.Body, `Question "q-language": chose the option "Polish with diacritics".`) || !slices.Equal(earlier.OpenQuestions, open) || earlier.Answers != nil {
+			t.Errorf("the record of the earlier answer = %+v, want its text by labels and the open questions %q", earlier, open)
 		}
 	})
 }
@@ -222,7 +268,7 @@ func TestARepeatedAnswerCompletesItsEntry(t *testing.T) {
 				t.Fatalf("entries of answers by %q after the stop, want none yet", answers)
 			}
 
-			if prompt := run.continues(); strings.Count(prompt, "- Human input ") != 1 || !strings.Contains(prompt, ", questions q-language).\n  It leaves open the questions q-tone, q-file, q-place, q-licence:") {
+			if prompt := run.continues(); strings.Count(prompt, "- Human input ") != 1 || !strings.Contains(prompt, ", questions \"q-language\").\n  It leaves open the questions \"q-tone\", \"q-file\", \"q-place\", \"q-licence\":") {
 				t.Errorf("the prompt does not deliver ala's one answer:\n%s", prompt)
 			}
 			run.wantAccepted(jan, "answer-1", polish)
@@ -266,6 +312,11 @@ func TestOnlyAnAnswerTakesAnswersToQuestions(t *testing.T) {
 		if result, err := act(); !errors.Is(err, repository.ErrInvalid) || result != (coordinator.ActionResult{}) {
 			t.Errorf("%s with answers to questions = %+v, %v, want ErrInvalid", action, result, err)
 		}
+	}
+	// The core repairs the texts of its own copy of the answers.
+	repaired := coordinator.Submission{By: submission.By, Key: "the-key", Answers: []collaboration.QuestionAnswer{{QuestionID: "q-colour", Text: "Blue\x00."}}}
+	if result, err := core.GiveInput(t.Context(), id, coordinator.ActionAnswer, "R1", repaired); err != nil || result.Accepted || repaired.Answers[0].Text != "Blue\x00." {
+		t.Errorf("an answer to another question = %+v, %v with the answers %+v after it, want it refused and the caller's answers as they were", result, err, repaired.Answers)
 	}
 	if state, err := composed.repositories.Collaboration.Get(t.Context(), id); err != nil || len(state.Inputs) != 0 {
 		t.Errorf("inputs = %+v, %v, want none", state.Inputs, err)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1046,12 +1047,13 @@ type prompt struct {
 }
 
 // delivered is the human input batch of a Turn as its collaboration
-// projection shows it: the count of delivered inputs, and the inputs and
-// the rounds they answer when the projection inlines them.
+// projection shows it: the count of delivered inputs, and the inputs, the
+// earlier ones that they may amend, and the rounds they answer when the
+// projection inlines them.
 type delivered struct {
-	count  int
-	inputs []collaboration.Input
-	rounds []collaboration.Round
+	count           int
+	inputs, earlier []collaboration.Input
+	rounds          []collaboration.Round
 }
 
 // deliveredInput reads the delivered human input of a collaboration
@@ -1065,10 +1067,24 @@ func deliveredInput(projection map[string]json.RawMessage) (delivered, error) {
 	if err := json.Unmarshal(projection["human_input"], &batch.inputs); err != nil {
 		return delivered{}, fmt.Errorf("read the delivered human input: %w", err)
 	}
+	if err := json.Unmarshal(projection["human_input_history"], &batch.earlier); err != nil {
+		return delivered{}, fmt.Errorf("read the earlier human input: %w", err)
+	}
 	if err := json.Unmarshal(projection["clarification_history"], &batch.rounds); err != nil {
 		return delivered{}, fmt.Errorf("read the clarification history: %w", err)
 	}
 	return batch, nil
+}
+
+// amended returns the input that the amendment input amends. One that the
+// batch does not hold has its ID for a reference.
+func (batch delivered) amended(input collaboration.Input) collaboration.Input {
+	for _, inputs := range [][]collaboration.Input{batch.inputs, batch.earlier} {
+		if index := slices.IndexFunc(inputs, func(other collaboration.Input) bool { return other.ID == input.Amends }); index >= 0 {
+			return inputs[index]
+		}
+	}
+	return collaboration.Input{Reference: input.Amends}
 }
 
 func (prompt prompt) Render() (string, error) {
@@ -1148,32 +1164,61 @@ func (prompt prompt) renderChangeProposal(text *strings.Builder) {
 
 // renderDelivered renders the human input delivered to the Turn (decision
 // 0062): where to read it, that every input needs an assessment before any
-// outcome, and each inlined input with the round and questions it answers and
-// those it leaves open.
+// outcome, and each inlined input: an answer with the round and questions it
+// answers and those it leaves open, and an amendment, which answers no question
+// by itself, with the input it amends and the questions that the answer at the
+// start of the amendments left open. An agent chose the IDs of the questions,
+// so they are quoted.
 func (prompt prompt) renderDelivered(text *strings.Builder) {
 	if prompt.delivered.count == 0 {
 		return
 	}
 	fmt.Fprintf(text, "\nHuman input delivered to this Turn: %d. Read every record with get_collaboration_record (collection human_input, from index 0), "+
-		"assess each input with assess_human_input, and resolve the questions it answers with resolve_clarification before you call complete_stage.\n", prompt.delivered.count)
+		"assess each input with assess_human_input, and resolve the questions that it settles with resolve_clarification before you call complete_stage.\n", prompt.delivered.count)
 	for _, input := range prompt.delivered.inputs {
 		fmt.Fprintf(text, "- Human input %s (id %s)", input.Reference, input.ID)
-		index := slices.IndexFunc(prompt.delivered.rounds, func(round collaboration.Round) bool { return round.ID == input.RoundID })
-		if index >= 0 {
-			round := prompt.delivered.rounds[index]
-			questions := make([]string, 0, len(round.Questions))
+		var round collaboration.Round
+		if index := slices.IndexFunc(prompt.delivered.rounds, func(round collaboration.Round) bool { return round.ID == input.RoundID }); index >= 0 {
+			round = prompt.delivered.rounds[index]
+		}
+		if input.Amends != "" {
+			first := prompt.delivered.amended(input)
+			fmt.Fprintf(text, " amends %s", first.Reference)
+			if round.ID != "" {
+				fmt.Fprintf(text, " of round %s (id %s)", round.Reference, round.ID)
+			}
+			text.WriteString(".\n")
+			for first.Amends != "" {
+				first = prompt.delivered.amended(first)
+			}
+			if len(first.OpenQuestions) != 0 {
+				fmt.Fprintf(text, "  %s left open the questions %s: this amendment does not settle them unless what the person wrote does.\n", first.Reference, quotedList(first.OpenQuestions))
+			}
+			continue
+		}
+		if round.ID != "" {
+			var questions []string
 			for _, question := range round.Questions {
 				if !slices.Contains(input.OpenQuestions, question.ID) {
 					questions = append(questions, question.ID)
 				}
 			}
-			fmt.Fprintf(text, " answers round %s (id %s, questions %s)", round.Reference, round.ID, strings.Join(questions, ", "))
+			fmt.Fprintf(text, " answers round %s (id %s, questions %s)", round.Reference, round.ID, quotedList(questions))
 		}
 		text.WriteString(".\n")
 		if len(input.OpenQuestions) != 0 {
-			fmt.Fprintf(text, "  It leaves open the questions %s: this answer does not settle them unless what the person wrote does.\n", strings.Join(input.OpenQuestions, ", "))
+			fmt.Fprintf(text, "  It leaves open the questions %s: this answer does not settle them unless what the person wrote does.\n", quotedList(input.OpenQuestions))
 		}
 	}
+}
+
+// quotedList is texts, each quoted, separated by commas.
+func quotedList(texts []string) string {
+	quoted := make([]string, len(texts))
+	for index, text := range texts {
+		quoted[index] = strconv.Quote(text)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // renderInput renders one input (Q17), after its prefix line, if it has
