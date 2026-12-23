@@ -28,7 +28,9 @@ The error an exporter wrapper returns is no longer identical to the SDK exporter
 The SDK's opt-in self-observability reports the marker type as `error.type` where it derives that attribute from an export error.
 The partial-success type inspection of record 0046 stays, and must still be requalified on SDK upgrades.
 
+## Amendments
+[Record 0106](0106-drop-the-metric-readers-own-shutdown-cancellation.md) drops the metric reader's own shutdown cancellation at the global handler, which otherwise logged an unknown record when no failure occurred.
+
 ## Links
 - Amends the duplicate-record and unchanged-returned-error consequences of [record 0046](0046-classify-telemetry-failures-without-error-prose.md).
-- Amended by [record 0106](0106-drop-the-metric-readers-own-shutdown-cancellation.md), which drops the metric reader's own shutdown cancellation at the global handler.
 - [Operator observability](../operators/observability.md#telemetry-sdk-diagnostics)

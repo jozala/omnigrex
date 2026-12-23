@@ -159,10 +159,10 @@ func isReported(err error) bool {
 	return reported
 }
 
-// isCancellation compares only comparable concrete values, as diagnose does,
-// so it never calls an arbitrary error's methods.
+// isCancellation never calls err's methods. context.Canceled has a comparable
+// dynamic type, so the comparison cannot panic, even for a nil err.
 func isCancellation(err error) bool {
-	return reflect.TypeOf(err).Comparable() && err == context.Canceled
+	return err == context.Canceled
 }
 
 // everyFailure reports whether match holds for every failure in err, without
@@ -205,11 +205,12 @@ func everyFailureWithin(err error, match func(error) bool, budget *int) bool {
 }
 
 // handleGlobalTelemetryError is the OpenTelemetry global error handler.
-// The metric reader's shutdown cancels its own periodic loop, and a collection
-// in progress then reports context.Canceled here. That is not a telemetry
-// failure: the shutdown flush that follows reports any real one with its stage.
-// Cancelled exports, flushes, and durable-state observations are logged at
-// their own boundaries, so they never depend on this handler.
+// The metric reader's shutdown cancels its own periodic loop, and a periodic
+// collection that starts as shutdown stops the reader then reports a bare
+// context.Canceled here. That is not a telemetry failure: the shutdown flush
+// that follows reports any real one with its stage. An export or durable-state
+// observation already running when shutdown begins is still logged at its own
+// boundary as cancelled, and shutdown returns its error to its caller.
 func handleGlobalTelemetryError(err error) {
 	if everyFailure(err, func(e error) bool { return isReported(e) || isCancellation(e) }) {
 		return

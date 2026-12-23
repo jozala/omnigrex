@@ -349,6 +349,9 @@ func TestGlobalHandlerDropsOnlyTheReaderShutdownCancellation(t *testing.T) {
 		"cancellation with failure":  {err: errors.Join(context.Canceled, io.EOF), logged: `"stage":"unknown"`},
 		"failure":                    {err: io.EOF, logged: `"error_kind":"eof"`},
 		"broken":                     {err: brokenDiagnosticError{}, logged: `"error_kind":"unknown"`},
+		"nil":                        {err: nil},
+		"typed nil":                  {err: (*cyclicError)(nil), logged: `"error_kind":"unknown"`},
+		"cyclic with cancellation":   {err: errors.Join(context.Canceled, &cyclicError{}), logged: `"stage":"unknown"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureDiagnosticLogs(t)
