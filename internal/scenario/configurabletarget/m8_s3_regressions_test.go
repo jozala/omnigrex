@@ -5,6 +5,7 @@ package configurabletarget_test
 // nobody started.
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -47,6 +49,32 @@ func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 		settle(run.Run)
 		if _, effect := effectOf(t, run.item(1), "github_label_add", cpReadyLabel); effect.State != repository.EffectSkipped {
 			t.Errorf("the action on the Change Proposal is %+v, want it SKIPPED without one", effect)
+		}
+		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), holds(left))
+	})
+}
+
+// an-unknown-change-proposal-ends-an-action (UI-Q41, Q42): the same, but GitHub
+// never answers. The action fails for good after its tries, and the next one
+// runs.
+func TestAnActionWhoseChangeProposalStaysUnknownFails(t *testing.T) {
+	t.Parallel()
+	const left = "Omnigrex left this Issue."
+	workflow := strings.Replace(kindsWorkflow, "stages:\n", "on_cancel:\n  - github_label_add: work:ready\n    on: change_proposal\n  - github_comment: "+left+"\nstages:\n", 1)
+	mirrorScenario(t, "an-unknown-change-proposal-ends-an-action", workflowFile(workflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.Script(baseline.Developer, scriptedagent.Ask("language", baseline.Question), scriptedagent.Finish("waiting", "Asked for the language."))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: strings.TrimSuffix(issuesPath, "issues") + "pulls", Status: http.StatusServiceUnavailable})
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		for range 8 {
+			run.Step()
+			run.AdvanceClock(3 * time.Hour)
+		}
+		settle(run.Run)
+		if _, effect := effectOf(t, run.item(1), "github_label_add", cpReadyLabel); effect.State != repository.EffectFailed || effect.Tries != 8 || effect.ChangeProposal != nil {
+			t.Errorf("the action on the Change Proposal is %+v, want it FAILED after 8 tries without one", effect)
 		}
 		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), holds(left))
 	})
@@ -170,4 +198,108 @@ func TestEachHandoffNoticeTellsItsOwnCause(t *testing.T) {
 			t.Errorf("notices = %q, want each with its own cause alone", notices)
 		}
 	})
+}
+
+// a-secret-on-the-issue-is-replaced (UI-Q5, Q43): alice writes the credential of
+// the model provider into the description on GitHub. Ann extends the text in
+// Omnigrex, and the Issue shows it without the credential. Then nothing is left
+// to mirror, and no failure shows.
+func TestAnEditInOmnigrexReplacesASecretOnTheIssue(t *testing.T) {
+	t.Parallel()
+	const title, withKey = "Add a greeting", "Greet with the key " + scenario.ProviderAPIKey + "."
+	mirrorScenario(t, "a-secret-on-the-issue-is-replaced", conversationFiles(), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, title, "Greet new contributors.")
+		run.look()
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		run.AdvanceClock(time.Minute)
+		run.EditIssueBody(run.alice, number, withKey)
+		run.Step()
+		run.AdvanceClock(time.Minute)
+
+		run.must(run.core.EditTexts(t.Context(), ann, "W-1", title, withKey+" In Polish."))
+		run.Step()
+		settle(run.Run)
+		body := run.issue(number).Body
+		if strings.Contains(body, scenario.ProviderAPIKey) || !strings.HasPrefix(body, "Greet with the key ") || !strings.Contains(body, " In Polish.") {
+			t.Errorf("the Issue shows %q, want Ann's text without the credential", body)
+		}
+		if failure := run.mirroringFailure(); failure != "" {
+			t.Errorf("the mirroring failed: %s", failure)
+		}
+		run.wantTextRevisions(0, []string{"alice: " + title}, []string{"alice: Greet new contributors.", "alice: " + withKey, "Ann Nowak: " + withKey + " In Polish."})
+	})
+}
+
+// an-overwritten-edit-is-kept (UI-Q5): bob's edit of the description comes to
+// Omnigrex only after Omnigrex wrote another one over it, which is the plan of a
+// Workflow, or Ann's text, whose Work Item alice renamed meanwhile. Either way
+// bob's text is a revision, before the one that replaced it.
+func TestAnEditThatOmnigrexReplacedUnseenIsARevision(t *testing.T) {
+	t.Parallel()
+	const title, description, byAnn, byBob, plan = "Add a greeting", "Greet new contributors.", "Greet them in Polish.", "Greet them in one line.", "# Plan\n\nWrite the greeting."
+	mirrorScenario(t, "an-overwritten-edit-is-kept by a Workflow", workflowFile(describingWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, title, description)
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", "Planned it.", plan))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		run.editedBefore(number, byBob)
+		descriptions := run.storedWorkItems()[0].Descriptions
+		for index := range descriptions {
+			if descriptions[index].Author.Kind == configurabletarget.PersonOmnigrex {
+				descriptions[index].Author.Name = "Omnigrex"
+			}
+		}
+		wantRevisions(t, "description", descriptions, "alice: "+description, "Omnigrex: "+plan, "bob: "+byBob, "Omnigrex: "+plan)
+	})
+	mirrorScenario(t, "an-overwritten-edit-is-kept after a rename", conversationFiles(), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, title, description)
+		run.look()
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodPatch, Path: issuePathOf(number), Status: http.StatusServiceUnavailable})
+		run.must(run.core.EditTexts(t.Context(), ann, "W-1", title, byAnn))
+		run.Step()
+		run.AdvanceClock(time.Minute)
+		run.must(run.GitHub().EditIssueTitle(run.alice, number, "Say hello"))
+		run.Step()
+		end()
+		run.AdvanceClock(time.Hour)
+		run.Step()
+		settle(run.Run)
+		run.wantTexts(number, "Say hello", byAnn)
+
+		run.editedBefore(number, byBob)
+		run.wantTexts(number, "Say hello", byAnn)
+		run.wantTextRevisions(0, []string{"alice: " + title, "alice: Say hello"}, []string{"alice: " + description, "Ann Nowak: " + byAnn, "bob: " + byBob, "Ann Nowak: " + byAnn})
+	})
+}
+
+// editedBefore delivers the event of an edit in which bob gave the Issue number
+// the description text a minute before its last change, which replaced it.
+func (run *mirrorRun) editedBefore(number int, text string) {
+	run.t.Helper()
+	var event struct {
+		Issue        map[string]any `json:"issue"`
+		Repository   any            `json:"repository"`
+		Installation any            `json:"installation"`
+		Sender       any            `json:"sender"`
+		Action       string         `json:"action"`
+		Changes      any            `json:"changes"`
+	}
+	for _, delivery := range run.GitHub().Deliveries() {
+		if delivery.Event == "issues" {
+			run.must(json.Unmarshal(delivery.Payload, &event))
+		}
+	}
+	event.Issue["body"], event.Issue["updated_at"] = text, run.issue(number).UpdatedAt.Add(-time.Minute)
+	event.Sender = map[string]any{"id": run.bob.ID, "login": run.bob.Login, "type": "User"}
+	event.Action, event.Changes = "edited", map[string]any{"body": map[string]any{"from": "Something else."}}
+	payload, err := json.Marshal(event)
+	run.must(err)
+	if status := run.Deliver(fakegithub.Delivery{ID: "d0000000-0000-4000-8000-00000000fffe", Event: "issues", Action: "edited", Payload: payload}); status != http.StatusAccepted {
+		run.t.Fatalf("the delivery of bob's edit was answered with %d", status)
+	}
+	run.Step()
+	settle(run.Run)
 }

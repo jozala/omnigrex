@@ -805,16 +805,29 @@ type MirroredEntry struct {
 // IssueWrite is what the Linked Issue of WorkItem has to take over
 // (Provider.WriteIssue). Titles and Descriptions are the ones that the Issue
 // may hold, as far as the core knows, and the last of each is the one that it
-// has to hold. One that somebody else gave it is told and not overwritten
-// (ShownText). With Takeover, the Issue has its own texts from before it was
+// has to hold. Any other that it shows was given to it by somebody else, and is
+// told and not overwritten (ShownText). With Takeover, the Issue has its own texts from before it was
 // linked: the title is replaced, and the body stays quoted after the
 // description (UI-Q16), unless an earlier try did that. Closed is whether to
 // close or to open the Issue, or nil for neither.
 type IssueWrite struct {
 	WorkItem             WorkItemReference
-	Titles, Descriptions []string
+	Titles, Descriptions []IssueText
 	Takeover             bool
 	Closed               *bool
+}
+
+// IssueText is a title or a description of a Work Item: Text as somebody wrote
+// it, and Public without the deployment's secrets, the only form that may be
+// written to an Issue.
+type IssueText struct{ Text, Public string }
+
+// Is reports whether an Issue that shows shown shows text, in either form,
+// since a person may have written a secret there. written is how the Code Host
+// holds a text.
+func (text IssueText) Is(shown string, written func(string) string) bool {
+	shown = written(shown)
+	return shown == written(text.Text) || shown == written(text.Public)
 }
 
 // IssueCreation is the Issue to create for WorkItem with the last of Titles
@@ -822,25 +835,26 @@ type IssueWrite struct {
 // Asked. An earlier try may have created it with others of them.
 type IssueCreation struct {
 	WorkItem             WorkItemReference
-	Titles, Descriptions []string
+	Titles, Descriptions []IssueText
 	Asked                time.Time
 }
 
 // WrittenIssue is an Issue after the provider wrote it, or found it written:
-// its title and description, when it last changed, and whether it is closed.
+// its title and description, and whether it is closed.
 type WrittenIssue struct {
 	Issue              repository.LinkedIssue
 	Title, Description ShownText
-	Updated            time.Time
 	Closed             bool
 }
 
 // ShownText is the title or the description that an Issue shows: Known is the
 // number, from 1, of the one among those of the write or creation, the last
-// one if several are the same, or 0 for Text, which somebody else gave it.
+// one if several are the same, or 0 for Text, which somebody else gave it. The
+// Issue shows it since Updated at the latest, on the Code Host's clock.
 type ShownText struct {
-	Known int
-	Text  string
+	Known   int
+	Text    string
+	Updated time.Time
 }
 
 // IssueTexts are the title and the description that the Code Host tells of a

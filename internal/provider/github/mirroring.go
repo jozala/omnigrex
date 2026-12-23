@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -110,23 +111,33 @@ func writtenDescription(description string) string {
 	return strings.TrimSpace(withoutMarkers(description))
 }
 
-// shown is which of texts, as written writes them, live is, or live itself when
-// it is none of them.
-func shown(texts []string, live string, written func(string) string) integration.ShownText {
+// shown is which of texts, as written writes them, live is since updated, or
+// live itself when it is none of them.
+func shown(texts []integration.IssueText, live string, updated time.Time, written func(string) string) integration.ShownText {
 	for index, text := range slices.Backward(texts) {
-		if written(text) == written(live) {
-			return integration.ShownText{Known: index + 1}
+		if text.Is(live, written) {
+			return integration.ShownText{Known: index + 1, Updated: updated}
 		}
 	}
-	return integration.ShownText{Text: live}
+	return integration.ShownText{Text: live, Updated: updated}
 }
 
-func shownTitle(titles []string, live githubapi.Issue) integration.ShownText {
-	return shown(titles, stored(live.Title), writtenTitle)
+func shownTitle(titles []integration.IssueText, live githubapi.Issue) integration.ShownText {
+	return shown(titles, stored(live.Title), live.UpdatedAt, writtenTitle)
 }
 
-func shownDescription(descriptions []string, live githubapi.Issue) integration.ShownText {
-	return shown(descriptions, description(stored(live.Body)), writtenDescription)
+func shownDescription(descriptions []integration.IssueText, live githubapi.Issue) integration.ShownText {
+	return shown(descriptions, description(stored(live.Body)), live.UpdatedAt, writtenDescription)
+}
+
+// since is after, which the Issue shows once it was written, with the time of
+// before, which it showed until then, when that is the same text: the write
+// left it alone, so its time tells nothing of it.
+func since(before, after integration.ShownText) integration.ShownText {
+	if before.Known == after.Known && before.Text == after.Text {
+		return before
+	}
+	return after
 }
 
 // lasting marks a failure of mirroring that no retry can cure as
@@ -160,22 +171,23 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 	}
 	existing := addedBlock.FindStringSubmatch(live.Body)
 	takeover := write.Takeover && (existing == nil || existing[1] != write.WorkItem.ID)
-	lacks := func(shown integration.ShownText, texts []string) bool {
+	lacks := func(shown integration.ShownText, texts []integration.IssueText) bool {
 		return takeover || shown.Known != 0 && shown.Known != len(texts)
 	}
+	titleBefore, descriptionBefore := shownTitle(write.Titles, live), shownDescription(write.Descriptions, live)
 	var update githubapi.IssueUpdate
-	if lacks(shownTitle(write.Titles, live), write.Titles) {
-		title := writtenTitle(write.Titles[len(write.Titles)-1])
+	if lacks(titleBefore, write.Titles) {
+		title := writtenTitle(write.Titles[len(write.Titles)-1].Public)
 		update.Title = &title
 	}
-	if lacks(shownDescription(write.Descriptions, live), write.Descriptions) {
+	if lacks(descriptionBefore, write.Descriptions) {
 		added, markers := addedTo(live.Body)
 		if takeover {
 			if added, err = markedBlock(write.WorkItem.ID, collapsedOriginal(description(stored(live.Body)))); err != nil {
 				return integration.WrittenIssue{}, err
 			}
 		}
-		body := joinedBody(writtenDescription(write.Descriptions[len(write.Descriptions)-1]), added, markers...)
+		body := joinedBody(writtenDescription(write.Descriptions[len(write.Descriptions)-1].Public), added, markers...)
 		if len(body) > githubapi.MaxPostedBodyLength {
 			return integration.WrittenIssue{}, fmt.Errorf("%w: the description takes %d bytes in the body of the Issue, over GitHub's limit of %d", integration.ErrPermanent, len(body), githubapi.MaxPostedBodyLength)
 		}
@@ -195,8 +207,8 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 		}
 	}
 	return integration.WrittenIssue{
-		Issue: write.WorkItem.Issue, Title: shownTitle(write.Titles, live), Description: shownDescription(write.Descriptions, live),
-		Updated: live.UpdatedAt, Closed: live.State == "closed",
+		Issue: write.WorkItem.Issue, Closed: live.State == "closed",
+		Title: since(titleBefore, shownTitle(write.Titles, live)), Description: since(descriptionBefore, shownDescription(write.Descriptions, live)),
 	}, nil
 }
 
@@ -237,7 +249,7 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 			return integration.WrittenIssue{}, err
 		}
 		created, err = provider.config.GitHub.CreateIssue(ctx, credential, workItem.Repository.Owner, workItem.Repository.Name, githubapi.CreateIssueRequest{
-			Title: writtenTitle(creation.Titles[len(creation.Titles)-1]), Body: githubapi.JoinBodyParts(writtenDescription(creation.Descriptions[len(creation.Descriptions)-1]), added), Marker: marker,
+			Title: writtenTitle(creation.Titles[len(creation.Titles)-1].Public), Body: githubapi.JoinBodyParts(writtenDescription(creation.Descriptions[len(creation.Descriptions)-1].Public), added), Marker: marker,
 		})
 		if err != nil {
 			return integration.WrittenIssue{}, fmt.Errorf("create the Issue: %w", err)
@@ -245,7 +257,7 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 	}
 	return integration.WrittenIssue{
 		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Title: shownTitle(creation.Titles, created), Description: shownDescription(creation.Descriptions, created),
-		Updated: created.UpdatedAt, Closed: created.State == "closed",
+		Closed: created.State == "closed",
 	}, nil
 }
 

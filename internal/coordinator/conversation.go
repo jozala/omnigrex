@@ -73,16 +73,17 @@ func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integrat
 	if err != nil || !found {
 		return err
 	}
-	return coordinator.takeOverTexts(ctx, reference.ID, texts, false)
+	return coordinator.takeOverTexts(ctx, reference.ID, texts)
 }
 
 // takeOverTexts applies the texts of the Linked Issue to the Work Item id
-// (applyIssueTexts).
-func (coordinator *Coordinator) takeOverTexts(ctx context.Context, id string, texts integration.IssueTexts, read bool) error {
+// (applyIssueTexts), and requests a write of what the Issue lacks after that.
+func (coordinator *Coordinator) takeOverTexts(ctx context.Context, id string, texts integration.IssueTexts) error {
 	_, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
-		if !coordinator.applyIssueTexts(item, texts, read) {
+		if !coordinator.applyIssueTexts(item, texts, false) {
 			return errUnchanged
 		}
+		requestIssueWrite(item)
 		return nil
 	})
 	return err
@@ -97,7 +98,7 @@ func (coordinator *Coordinator) perform(ctx context.Context, request integration
 		return err
 	}
 	if published.Texts != nil {
-		if err := coordinator.takeOverTexts(ctx, request.WorkItem.ID, *published.Texts, true); err != nil {
+		if err := coordinator.takeOverTexts(ctx, request.WorkItem.ID, *published.Texts); err != nil {
 			return err
 		}
 	}

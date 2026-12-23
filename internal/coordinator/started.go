@@ -433,7 +433,7 @@ func (coordinator *Coordinator) catchUp(ctx context.Context, reads integration.R
 	}
 	return coordinator.takeOverTexts(ctx, workItem.ID, integration.IssueTexts{
 		Title: &texts.Title, Description: &texts.Description, Author: unknownPerson, Updated: texts.Updated,
-	}, true)
+	})
 }
 
 // settleStarted settles link now and returns it. A failure leaves the link

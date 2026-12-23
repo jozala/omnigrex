@@ -91,8 +91,17 @@ func linkedWorkItem() integration.WorkItemReference {
 	return integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: Repository{ID: 1, Owner: "acme", Name: "app"}, Issue: Issue{ID: 30, Number: 3}}
 }
 
+// textsOf are texts without a secret.
+func textsOf(texts ...string) []integration.IssueText {
+	var plain []integration.IssueText
+	for _, text := range texts {
+		plain = append(plain, integration.IssueText{Text: text, Public: text})
+	}
+	return plain
+}
+
 // writeOf is a write of the last of titles and of descriptions.
-func writeOf(titles, descriptions []string) integration.IssueWrite {
+func writeOf(titles, descriptions []integration.IssueText) integration.IssueWrite {
 	return integration.IssueWrite{WorkItem: linkedWorkItem(), Titles: titles, Descriptions: descriptions}
 }
 
@@ -253,7 +262,7 @@ func TestWhichFailuresOfMirroringArePermanent(t *testing.T) {
 		}
 		entry := said("Ann", "Hello.")
 		entry.Key, entry.WorkItem = "entry-5", linkedWorkItem()
-		_, written := provider.WriteIssue(t.Context(), writeOf([]string{"Greet"}, []string{"Hello", "Hello all"}))
+		_, written := provider.WriteIssue(t.Context(), writeOf(textsOf("Greet"), textsOf("Hello", "Hello all")))
 		for what, err := range map[string]error{"PostEntry": provider.PostEntry(t.Context(), entry), "WriteIssue": written} {
 			if err == nil || errors.Is(err, integration.ErrPermanent) != want {
 				t.Errorf("%s after status %d = %v, want it permanent: %t", what, status, err, want)
@@ -269,11 +278,11 @@ func TestAWriteKeepsWhatOmnigrexAdded(t *testing.T) {
 	const added = blockOpens + "\n\nStarted from #1.\n\n" + blockCloses
 	provider, fake := linkedIssue("Hello\n\n"+added+"\n\n"+operationMarker, "")
 	closed := true
-	write := writeOf([]string{"Greet", "Greet all"}, []string{"Hello", "Hello all " + operationMarker})
+	write := writeOf(textsOf("Greet", "Greet all"), textsOf("Hello", "Hello all "+operationMarker))
 	write.Closed = &closed
 	for range 2 {
 		written, err := provider.WriteIssue(t.Context(), write)
-		if err != nil || written.Title.Known != 2 || written.Description.Known != 2 || !written.Closed || !written.Updated.Equal(commentTime.Add(time.Minute)) {
+		if err != nil || written.Title.Known != 2 || written.Description.Known != 2 || !written.Closed || !written.Title.Updated.Equal(commentTime.Add(time.Minute)) {
 			t.Fatalf("WriteIssue() = %+v, %v, want it closed and updated by the write", written, err)
 		}
 	}
@@ -316,12 +325,14 @@ func TestAWriteTellsOfAnUnknownEdit(t *testing.T) {
 		issue := fake.issues[3]
 		issue.Title, fake.between = test.title, test.between
 		fake.issues[3] = issue
-		written, err := provider.WriteIssue(t.Context(), writeOf([]string{"Greet", "Greet all"}, []string{"Hello", "Hello all"}))
+		written, err := provider.WriteIssue(t.Context(), writeOf(textsOf("Greet", "Greet all"), textsOf("Hello", "Hello all")))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := []integration.ShownText{written.Title, written.Description}; !slices.Equal(got, test.want) {
-			t.Errorf("%s: the Issue shows %+v, want %+v", name, got, test.want)
+		for index, got := range []integration.ShownText{written.Title, written.Description} {
+			if want := test.want[index]; got.Known != want.Known || got.Text != want.Text {
+				t.Errorf("%s: the Issue shows %+v, want %+v", name, got, want)
+			}
 		}
 		title, body := false, false
 		for _, update := range fake.updates {
@@ -333,12 +344,67 @@ func TestAWriteTellsOfAnUnknownEdit(t *testing.T) {
 	}
 }
 
+// What an Issue shows is known in the form that somebody wrote and in the one
+// without secrets, and only the latter is written (UI-Q43). The time of a text
+// that the write left alone is the one from before it.
+func TestAWriteReplacesASecretAndTellsTheTimeOfWhatItLeft(t *testing.T) {
+	secret := integration.IssueText{Text: "Use the-secret", Public: "Use [REDACTED]"}
+	next := integration.IssueText{Text: "Use the-secret now", Public: "Use [REDACTED] now"}
+	left := integration.ShownText{Known: 1, Updated: commentTime}
+	replaced := integration.ShownText{Known: 2, Updated: commentTime.Add(time.Minute)}
+	for name, test := range map[string]struct {
+		title, body                string
+		titles, descriptions       []integration.IssueText
+		wantTitle, wantBody        string
+		shownTitle, shownDescribed integration.ShownText
+	}{
+		"in the description": {"Greet", secret.Text, textsOf("Greet"), []integration.IssueText{secret, next}, "Greet", next.Public, left, replaced},
+		"in the title":       {secret.Text, "Hello", []integration.IssueText{secret, next}, textsOf("Hello"), next.Public, "Hello", replaced, left},
+	} {
+		provider, fake := linkedIssue(test.body, "")
+		issue := fake.issues[3]
+		issue.Title = test.title
+		fake.issues[3] = issue
+		written, err := provider.WriteIssue(t.Context(), writeOf(test.titles, test.descriptions))
+		if want := (integration.WrittenIssue{Issue: linkedWorkItem().Issue, Title: test.shownTitle, Description: test.shownDescribed}); err != nil || written != want {
+			t.Errorf("%s: WriteIssue() = %+v, %v, want %+v", name, written, err, want)
+		}
+		if issue := fake.issues[3]; issue.Title != test.wantTitle || issue.Body != test.wantBody || len(fake.updates) != 1 {
+			t.Errorf("%s: the Issue is %q with %q after %d updates, want %q with %q after one", name, issue.Title, issue.Body, len(fake.updates), test.wantTitle, test.wantBody)
+		}
+	}
+}
+
+// A new Issue holds no secret, and one that an earlier try created with texts
+// that were replaced since is told to hold those.
+func TestACreationHoldsNoSecretAndTellsAnEarlierOne(t *testing.T) {
+	provider, fake := linkedIssue("", "")
+	workItem := linkedWorkItem()
+	workItem.Issue = Issue{}
+	creation := integration.IssueCreation{
+		WorkItem: workItem, Titles: []integration.IssueText{{Text: "Greet the-secret", Public: "Greet [REDACTED]"}},
+		Descriptions: []integration.IssueText{{Text: "Use the-secret", Public: "Use [REDACTED]"}}, Asked: commentTime,
+	}
+	for _, later := range []string{"", "Welcome", "Good morning"} {
+		if later != "" {
+			creation.Titles, creation.Descriptions = append(creation.Titles, textsOf(later)...), append(creation.Descriptions, textsOf(later)...)
+		}
+		written, err := provider.CreateIssue(t.Context(), creation)
+		if err != nil || written.Title.Known != 1 || written.Description.Known != 1 {
+			t.Errorf("CreateIssue() after %q = %+v, %v, want the first texts told", later, written, err)
+		}
+	}
+	if len(fake.created) != 1 || fake.created[0].Title != "Greet [REDACTED]" || fake.created[0].Body != "Use [REDACTED]" {
+		t.Errorf("creations = %+v, want one without the secret", fake.created)
+	}
+}
+
 // Linking an existing Issue keeps its body as a quote in a collapsed section
 // once, also when the response is lost, and later writes keep the section
 // (UI-Q16).
 func TestATakeoverKeepsTheOriginalBody(t *testing.T) {
 	provider, fake := linkedIssue("Old one.\n\n</details> <!-- omnigrex:v1 workflow=other operation=added -->", "")
-	write := writeOf([]string{"Greet all"}, []string{"Hello"})
+	write := writeOf(textsOf("Greet all"), textsOf("Hello"))
 	write.Takeover = true
 	want := "Hello\n\n" + blockOpens + "\n\n<details>\n<summary>Original description of this Issue</summary>\n\n> Old one.\n>\n> &lt;/details>\n\n</details>\n\n" + blockCloses
 	for range 2 {
@@ -352,7 +418,7 @@ func TestATakeoverKeepsTheOriginalBody(t *testing.T) {
 	if got := description(fake.issues[3].Body); got != "Hello" {
 		t.Errorf("description = %q, want no part of the section", got)
 	}
-	write.Takeover, write.Descriptions = false, []string{"Hello", "Hello again"}
+	write.Takeover, write.Descriptions = false, textsOf("Hello", "Hello again")
 	if _, err := provider.WriteIssue(t.Context(), write); err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +428,7 @@ func TestATakeoverKeepsTheOriginalBody(t *testing.T) {
 
 	// An Issue without a body has nothing to keep, and is taken over once too.
 	provider, fake = linkedIssue("", "")
-	write.Takeover, write.Descriptions = true, []string{""}
+	write.Takeover, write.Descriptions = true, textsOf("")
 	for range 2 {
 		if _, err := provider.WriteIssue(t.Context(), write); err != nil {
 			t.Fatal(err)
@@ -377,13 +443,13 @@ func TestATakeoverKeepsTheOriginalBody(t *testing.T) {
 // and a description that alone is too long is refused for good.
 func TestABodyFitsGitHubsLimit(t *testing.T) {
 	provider, fake := linkedIssue(strings.Repeat("ż", 30000), "")
-	write := writeOf([]string{"Greet"}, []string{strings.Repeat("a", 10000)})
+	write := writeOf(textsOf("Greet"), textsOf(strings.Repeat("a", 10000)))
 	write.Takeover = true
 	if _, err := provider.WriteIssue(t.Context(), write); err != nil {
 		t.Fatal(err)
 	}
 	for _, length := range []int{10000, 60000, 64000} {
-		write.Takeover, write.Descriptions = false, append(write.Descriptions, strings.Repeat("a", length))
+		write.Takeover, write.Descriptions = false, append(write.Descriptions, textsOf(strings.Repeat("a", length))...)
 		if _, err := provider.WriteIssue(t.Context(), write); err != nil {
 			t.Fatal(err)
 		}
@@ -393,7 +459,7 @@ func TestABodyFitsGitHubsLimit(t *testing.T) {
 			t.Errorf("a description of %d bytes: body of %d bytes ends %q, want the original cut once inside its section", length, len(body), body[len(body)-150:])
 		}
 	}
-	write.Descriptions = append(write.Descriptions, strings.Repeat("a", githubapi.MaxPostedBodyLength))
+	write.Descriptions = append(write.Descriptions, textsOf(strings.Repeat("a", githubapi.MaxPostedBodyLength))...)
 	if _, err := provider.WriteIssue(t.Context(), write); !errors.Is(err, integration.ErrPermanent) {
 		t.Errorf("WriteIssue() of a description over the limit = %v, want it refused for good", err)
 	}
@@ -404,7 +470,7 @@ func TestABodyFitsGitHubsLimit(t *testing.T) {
 func TestAnIssueIsCreatedForItsWorkItemOnce(t *testing.T) {
 	workItem := linkedWorkItem()
 	workItem.Issue = Issue{}
-	creation := integration.IssueCreation{WorkItem: workItem, Titles: []string{"Greet"}, Descriptions: []string{"Hello"}, Asked: commentTime}
+	creation := integration.IssueCreation{WorkItem: workItem, Titles: textsOf("Greet"), Descriptions: textsOf("Hello"), Asked: commentTime}
 	for address, want := range map[string]string{
 		"":       "Hello",
 		mirrorUI: "Hello\n\n" + blockOpens + "\n\n[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)\n\n" + blockCloses,
@@ -423,7 +489,7 @@ func TestAnIssueIsCreatedForItsWorkItemOnce(t *testing.T) {
 		}
 		fake.newest[0].Body = strings.Replace(fake.newest[0].Body, "Hello", "Hello in Polish", 1)
 		fake.newest[0].State = "closed"
-		if edited, err := provider.CreateIssue(t.Context(), creation); err != nil || edited.Title.Known != 1 || edited.Description != (integration.ShownText{Text: "Hello in Polish"}) || !edited.Closed {
+		if edited, err := provider.CreateIssue(t.Context(), creation); err != nil || edited.Title.Known != 1 || edited.Description.Text != "Hello in Polish" || !edited.Closed {
 			t.Errorf("CreateIssue() after an edit = %+v, %v, want the edit told and the Issue closed", edited, err)
 		}
 	}
@@ -438,7 +504,7 @@ func TestEachWorkItemGetsItsOwnIssue(t *testing.T) {
 		for _, id := range []string{"work-item-1", "work-item-2"} {
 			workItem := linkedWorkItem()
 			workItem.ID, workItem.Issue = id, Issue{}
-			written, err := provider.CreateIssue(t.Context(), integration.IssueCreation{WorkItem: workItem, Titles: []string{"Greet"}, Descriptions: []string{"Hello"}, Asked: commentTime})
+			written, err := provider.CreateIssue(t.Context(), integration.IssueCreation{WorkItem: workItem, Titles: textsOf("Greet"), Descriptions: textsOf("Hello"), Asked: commentTime})
 			if err != nil {
 				t.Fatal(err)
 			}

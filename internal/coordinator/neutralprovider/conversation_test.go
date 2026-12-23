@@ -95,7 +95,8 @@ func TestWhatOmnigrexPostedForTheWorkItemIsNeverIngested(t *testing.T) {
 }
 
 // The edits of the title and description arrive in any order and more than
-// once: the last one written stays current, by who wrote it (UI-Q5).
+// once: the last one written stays current, by who wrote it, and an older one
+// is a revision before it, once (UI-Q5).
 func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 	core, repositories, id := bound(t)
 	edit := func(description string, second int) integration.IssueTexts {
@@ -111,8 +112,12 @@ func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(item.Texts) != 2 || item.Texts[1].Description != "Last." || item.Texts[1].Author != visitor {
-		t.Errorf("revisions = %+v, want the opener's and the visitor's last", item.Texts)
+	var descriptions []string
+	for _, texts := range item.Texts {
+		descriptions = append(descriptions, texts.Author.Name+": "+texts.Description)
+	}
+	if want := []string{"tracker: Say hello.", "visitor: Last.", "visitor: First.", "visitor: Last."}; !slices.Equal(descriptions, want) {
+		t.Errorf("revisions = %q, want %q", descriptions, want)
 	}
 	elsewhere := subject
 	elsewhere.Issue.ID++
@@ -123,7 +128,7 @@ func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 
 // An edit that restores the current text, and that is delivered before the
 // edit it undid, keeps that one from becoming current (UI-Q5). It says the same
-// as the current text, so it is no revision itself.
+// as the current text, so it is no revision itself; the one that it undid is.
 func TestAnEditThatRestoresTheTextStaysCurrent(t *testing.T) {
 	core, repositories, id := bound(t)
 	carol := repository.Person{Kind: repository.PersonGitHubUser, Name: "carol", ExternalID: "6"}
@@ -139,8 +144,8 @@ func TestAnEditThatRestoresTheTextStaysCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(item.Texts) != 1 || item.Texts[0].Description != hello {
-		t.Errorf("revisions = %+v, want the opener's", item.Texts)
+	if len(item.Texts) != 3 || item.Texts[1].Description != shout || item.Texts[1].Author != visitor || item.Texts[2].Description != hello || item.Texts[2].Author != item.Texts[0].Author {
+		t.Errorf("revisions = %+v, want the opener's, the undone one, and the opener's again", item.Texts)
 	}
 }
 
