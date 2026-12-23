@@ -768,7 +768,9 @@ func TestEditsOfBothSidesMeet(t *testing.T) {
 		"an edit whose webhook overtakes the response of a write": {func(run *mirroringRun) {
 			run.replace("Greet", "Hello all", 3600)
 			run.provider.answered = func() { run.deliver(run.onIssue("", "Hello in Polish", 3601)) }
-			run.drain()
+			if tries := run.drain(); tries != 1 {
+				run.t.Errorf("tries = %d, want one, since the Issue holds the later edit already", tries)
+			}
 		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish"}},
 		"an edit in the second of the write, before it": {func(run *mirroringRun) {
 			run.replace("Greet", "Hello all", 3600)
