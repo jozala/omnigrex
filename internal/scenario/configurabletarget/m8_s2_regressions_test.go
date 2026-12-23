@@ -6,10 +6,12 @@ package configurabletarget_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -743,9 +745,12 @@ func TestARetriedTurnLearnsThatTheDescriptionChanged(t *testing.T) {
 
 // Every comment that Omnigrex posts on the Issue is in the conversation of
 // its Work Item once, as Omnigrex's message, by what posted it and not by its
-// webhook (UI-Q7; M8 plan section 2.3): the link to a Started Work Item, the
-// report of the ones that stay open, the link to a Side Pull Request, and the
-// link to an Issue that an action created.
+// webhook (UI-Q7; M8 plan section 2.3): the comments of actions, the link to a
+// Started Work Item, the report of the ones that stay open, the link to a Side
+// Pull Request, the link to an Issue that an action created, and the refusals
+// of a binding and of an Attempt. So it is when the store fails the first
+// record of each, or stores it and loses the response: the step is tried
+// again, finds its comment, and records it under the same key.
 func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 	t.Parallel()
 	observed := func(repositories repository.Repositories) readableTarget {
@@ -753,23 +758,55 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			return configurabletarget.MemoryObserved(repositories, intake), nil
 		}
 	}
+	// A failed step is tried again later, and the Step it fails in goes on.
+	through := func(t *testing.T, run *scenario.Run) {
+		t.Helper()
+		for range 12 {
+			if err := run.StepOthers(t.Context()); err != nil && !strings.Contains(err.Error(), errRecord.Error()) {
+				t.Fatal(err)
+			}
+			run.AdvanceClock(5 * time.Minute)
+		}
+	}
 	for name, test := range map[string]struct {
 		play func(t *testing.T, repositories repository.Repositories) *scenario.Run
 		want int
 	}{
+		"comments of actions": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
+			run, maintainer, issue, _ := readableRun(t, observed(repositories), publishingFiles())
+			run.Script(planner, scriptedagent.FinishWithOutput("planned", "Planned the greeting.", "# Plan"))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			through(t, run)
+			run.Script(planner, scriptedagent.Finish("blocked", "The licence needs a decision."))
+			run.AddLabel(maintainer, issue, againLabel)
+			through(t, run)
+			return run
+		}, 2},
+		"refusals": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
+			run, maintainer, issue, _ := readableRun(t, observed(repositories), workflowFile(kindsWorkflow))
+			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The licence needs a decision."))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			through(t, run)
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": "version: 2\n"})
+			run.AddLabel(maintainer, issue, legacyStartLabel)
+			through(t, run)
+			run.AddLabel(maintainer, issue, strings.TrimSuffix(bindingLabelX, "x")+"y")
+			through(t, run)
+			return run
+		}, 2},
 		"links and reports of Started Work Items": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			var intake *configurabletarget.Intake
 			run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), s2Files())
 			s2Closing(t, run, maintainer, source, "S1")
 			run.CloseIssue(maintainer, source)
-			run.Step()
-			settle(run)
+			through(t, run)
 			return run
 		}, 2},
 		"a link to a Side Pull Request": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			run, maintainer, _ := s7Run(t, observed(repositories), s7Milestone(""), milestonePlanOne)
 			run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
-			publishCommand(run, maintainer)
+			run.Comment(maintainer, workItem, "/omnigrex publish")
+			through(t, run)
 			return run
 		}, 1},
 		"a link to a created Issue": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
@@ -779,29 +816,77 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			return run
 		}, 1},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			repositories := repositorymemory.New()
-			comments := omnigrexCommentsOn(t, test.play(t, repositories), workItem)
-			entries, err := configurabletarget.Conversation(t.Context(), repositories, "W-1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(comments) != test.want {
-				t.Errorf("Omnigrex's comments = %q, want %d", comments, test.want)
-			}
-			for _, comment := range comments {
-				if text := published(comment); countEntries(entries, text) != 1 {
-					t.Errorf("entries of %q = %d, want one in %+v", text, countEntries(entries, text), entries)
+		for record, fail := range map[string]*failingRecord{
+			"recorded at once": nil, "the record fails": {}, "the response of the record is lost": {stores: true},
+		} {
+			t.Run(name+"/"+record, func(t *testing.T) {
+				t.Parallel()
+				repositories := repositorymemory.New()
+				conversation := repositories.Conversation
+				if fail != nil {
+					repositories.Conversation = &failingRecord{Conversation: conversation, stores: fail.stores, failed: map[string]bool{}}
 				}
-			}
-			if slices.ContainsFunc(entries, func(entry configurabletarget.ConversationEntry) bool {
-				return entry.CommentID != 0 && entry.Author.Kind == configurabletarget.PersonOmnigrex
-			}) {
-				t.Errorf("entries = %+v, want none that ingested a comment of Omnigrex's", entries)
-			}
-		})
+				comments := omnigrexCommentsOn(t, test.play(t, repositories), workItem)
+				entries, err := configurabletarget.Conversation(t.Context(), repositories, "W-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(comments) != test.want {
+					t.Errorf("Omnigrex's comments = %q, want %d", comments, test.want)
+				}
+				for _, comment := range comments {
+					// An action's comment may include what another entry holds.
+					text, _, _ := strings.Cut(published(comment), "\n\n")
+					count := 0
+					for _, entry := range entries {
+						if strings.HasPrefix(entry.Text, text) {
+							count++
+						}
+					}
+					if count != 1 {
+						t.Errorf("entries of %q = %d, want one in %+v", text, count, entries)
+					}
+				}
+				if failing, ok := repositories.Conversation.(*failingRecord); ok && len(failing.failed) < test.want {
+					t.Errorf("records that failed = %v, want one for each of the %d comments", failing.failed, test.want)
+				}
+				if slices.ContainsFunc(entries, func(entry configurabletarget.ConversationEntry) bool {
+					return entry.CommentID != 0 && entry.Author.Kind == configurabletarget.PersonOmnigrex
+				}) {
+					t.Errorf("entries = %+v, want none that ingested a comment of Omnigrex's", entries)
+				}
+			})
+		}
 	}
+}
+
+// errRecord is the failure of a failingRecord.
+var errRecord = errors.New("the store lost the connection")
+
+// failingRecord fails the first record of each entry of Omnigrex's, before or
+// after it is stored.
+type failingRecord struct {
+	repository.Conversation
+	stores bool
+	mutex  sync.Mutex
+	failed map[string]bool
+}
+
+func (conversation *failingRecord) Record(ctx context.Context, workItem string, entry repository.Entry) (repository.Entry, error) {
+	conversation.mutex.Lock()
+	fails := entry.Author == repository.OmnigrexPerson && !conversation.failed[entry.Operation]
+	if fails {
+		conversation.failed[entry.Operation] = true
+	}
+	conversation.mutex.Unlock()
+	if fails && !conversation.stores {
+		return repository.Entry{}, errRecord
+	}
+	stored, err := conversation.Conversation.Record(ctx, workItem, entry)
+	if fails && err == nil {
+		return repository.Entry{}, errRecord
+	}
+	return stored, err
 }
 
 // comments-of-an-earlier-proposal-change (UI-Q6): bob comments on the Work
@@ -878,4 +963,28 @@ func TestARenameBeforeTheRetryKeepsThePlanOmnigrexs(t *testing.T) {
 		wantInOrder(t, "the prompt", onlyPrompt(t, profilePrompts(run.Run, baseline.Developer), 0, "Developer"),
 			`"Say hello"`, "Omnigrex, not necessarily the Work Item's opener, last wrote this description")
 	})
+}
+
+// next-turn-reads-the-published-plan (UI-Q5): Omnigrex publishes a plan into
+// the description, with its first response lost or not, and GitHub's event of
+// it is late. The next Turn reads the plan, as written by Omnigrex.
+func TestTheNextTurnReadsAPlanBeforeItsEvent(t *testing.T) {
+	t.Parallel()
+	for name, lost := range map[string]bool{"at once": false, "after a lost response": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, maintainer, issue, _ := m6Run(t, readableTargets["memory"], chainedPlanning)
+			run.GitHub().BeforeCall(http.MethodPatch, issuePath, func() {
+				run.GitHub().SetWebhookReceiver(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
+			})
+			if lost {
+				run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPatch, Path: issuePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+			}
+			run.Script(planner, scriptedagent.FinishWithOutput("planned", planSummary, plan))
+			scriptDevelopment(run)
+			bind(run, maintainer, issue)
+			wantInOrder(t, "the prompt", onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer"),
+				reported(published(issueBody(t, run))), "Omnigrex, not necessarily the Work Item's opener, last wrote this description")
+		})
+	}
 }
