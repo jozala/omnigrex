@@ -790,7 +790,7 @@ func TestCompleteBindsAndCompletesTheDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if turn.Workflow != "x" || turn.Stage != "development" || turn.Profile != "developer" || turn.Role != role.Developer ||
-		turn.Attempt != 1 || turn.Number != 1 || turn.Issue.Number != int64(issue) || turn.Repository.Owner != owner || turn.Repository.Name != name {
+		turn.Attempt != 1 || turn.Number != 1 || turn.Issue.Number != int64(issue) || turn.RepositoryID != 9123 {
 		t.Errorf("submitted Turn = %+v", turn)
 	}
 	if requests[0].Route != route || requests[0].SessionID == "" || h.sessions.participant(requests[0].SessionID) == "" {

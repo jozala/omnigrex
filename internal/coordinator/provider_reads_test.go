@@ -28,6 +28,8 @@ type countedRequests struct {
 	paths   []string
 	lookups []string
 	renamed struct{ from, to string }
+	// observe, if set, sees each request before it is sent.
+	observe func(*http.Request)
 }
 
 func (counted *countedRequests) lookup(name string) {
@@ -46,6 +48,9 @@ func (counted *countedRequests) Do(request *http.Request) (*http.Response, error
 	counted.mutex.Lock()
 	counted.paths = append(counted.paths, request.Method+" "+request.URL.Path)
 	renamed := counted.renamed
+	if counted.observe != nil {
+		counted.observe(request)
+	}
 	counted.mutex.Unlock()
 	if renamed.from != "" && strings.HasPrefix(request.URL.Path, renamed.from) {
 		request = request.Clone(request.Context())

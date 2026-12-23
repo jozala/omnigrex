@@ -3,7 +3,7 @@ package coordinator_test
 // Phase-two slice F2e-3b (orchestrator decision 2 of the F2e split): a
 // Turn's intent names the Change Proposal only by its provider's opaque
 // reference, never by a provider's Pull Request fields, and the Work Item by
-// the core's own number, repository, and Linked Issue (M8 slice S1). The
+// the core's own number, repository ID, and Linked Issue (M8 slice S1). The
 // provider renders the Issue and repository text of the prompt as input
 // content, and tests read the reference through the provider's decode helper
 // (githubprovider.DecodePullRequest).
@@ -12,11 +12,11 @@ package coordinator_test
 //
 //	type Turn struct {
 //		...
-//		// Number, Repository, and Issue name the Work Item, its
+//		// Number, RepositoryID, and Issue name the Work Item, its
 //		// repository, and its Linked Issue.
-//		Number     int64                     `json:"number"`
-//		Repository repository.CodeRepository `json:"repository"`
-//		Issue      repository.LinkedIssue    `json:"issue"`
+//		Number       int64                  `json:"number"`
+//		RepositoryID int64                  `json:"repository_id"`
+//		Issue        repository.LinkedIssue `json:"issue"`
 //		...
 //	}
 //
@@ -51,9 +51,9 @@ func TestTheTurnIntentNamesItsWorkItemAndAnOpaqueChangeProposal(t *testing.T) {
 		typ reflect.Type
 		tag string
 	}{
-		"Number":     {reflect.TypeFor[int64](), "number"},
-		"Repository": {reflect.TypeFor[repository.CodeRepository](), "repository"},
-		"Issue":      {reflect.TypeFor[repository.LinkedIssue](), "issue"},
+		"Number":       {reflect.TypeFor[int64](), "number"},
+		"RepositoryID": {reflect.TypeFor[int64](), "repository_id"},
+		"Issue":        {reflect.TypeFor[repository.LinkedIssue](), "issue"},
 	} {
 		if field, found := turn.FieldByName(name); !found || field.Type != want.typ || field.Tag.Get("json") != want.tag {
 			t.Errorf("coordinator.Turn.%s = %v, want %s under %q", name, field, want.typ, want.tag)

@@ -31,7 +31,8 @@ func (coordinator *Coordinator) saveChange(ctx context.Context, item repository.
 // current Change Proposal is the one of triggers and resumes (decision
 // 0021). Without one the effect ends SKIPPED as it is queued: it never
 // runs, consumes no try, and never escalates, whatever its ignore_failure.
-// It returns the skipped effects.
+// It returns the skipped effects. A Work Item that is not created yet has no
+// number and so no branch to read, and thus no Change Proposal.
 func (coordinator *Coordinator) settleTargets(ctx context.Context, item *repository.WorkItem) ([]repository.Effect, error) {
 	var skipped []repository.Effect
 	var current json.RawMessage
@@ -41,7 +42,7 @@ func (coordinator *Coordinator) settleTargets(ctx context.Context, item *reposit
 		if effect.State != repository.EffectPending || !effect.OnChangeProposal || len(effect.ChangeProposal) != 0 {
 			continue
 		}
-		if !read {
+		if !read && item.Number != 0 {
 			reads, err := coordinator.reads(ctx, "", referenceOf(*item))
 			if err != nil {
 				return nil, err

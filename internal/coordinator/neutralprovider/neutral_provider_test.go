@@ -315,7 +315,7 @@ func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 		t.Fatalf("Turn requests = %d, want the Attempt's first Turn requested once; effects %q", len(submissions), effects)
 	}
 	turn, err := coordinator.DecodeTurn(submissions[0].Intent)
-	if err != nil || turn.WorkItem != id || turn.Number != 1 || turn.Repository != home || turn.Issue != thread || turn.Stage != "development" || turn.Profile != "developer" || turn.ChangeProposal != nil {
+	if err != nil || turn.WorkItem != id || turn.Number != 1 || turn.RepositoryID != home.ID || turn.Issue != thread || turn.Stage != "development" || turn.Profile != "developer" || turn.ChangeProposal != nil {
 		t.Errorf("DecodeTurn() = %+v, %v, want the development Turn of the Work Item without a Change Proposal", turn, err)
 	}
 	opened, err := repositories.Collaboration.FindCollaborationWorkItem(ctx, channel)

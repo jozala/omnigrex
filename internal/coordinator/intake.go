@@ -93,7 +93,9 @@ func namesIssue(trigger integration.Trigger) error {
 // it now, if it names one: the Work Item linked to the trigger's Issue, the
 // one of its number in the trigger's repository, or the one of its ID. The
 // Issue of a Started Work Item that is not bound yet finds none, but its
-// reference has the ID that its binding creates the Work Item with.
+// reference has the ID that its binding creates the Work Item with. A Work
+// Item of another repository than the trigger's is none that the trigger
+// names (UI-Q3): the reference is the zero value, on which nothing acts.
 func (coordinator *Coordinator) find(ctx context.Context, named integration.WorkItemReference) (integration.WorkItemReference, repository.WorkItem, bool, error) {
 	workItems := coordinator.config.Repositories.WorkItems
 	id, err := named.ID, error(nil)
@@ -120,7 +122,7 @@ func (coordinator *Coordinator) find(ctx context.Context, named integration.Work
 	found := referenceOf(item)
 	if named.Repository.ID != 0 {
 		if named.Repository.ID != found.Repository.ID {
-			return named, repository.WorkItem{}, false, nil
+			return integration.WorkItemReference{}, repository.WorkItem{}, false, nil
 		}
 		found.Repository = named.Repository
 	}
@@ -147,6 +149,9 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 	}
 	if event.workItem, _, _, err = coordinator.find(ctx, event.workItem); err != nil {
 		return err
+	}
+	if event.workItem == (integration.WorkItemReference{}) {
+		return nil
 	}
 	reads, err := coordinator.reads(ctx, event.deliveryID, event.workItem)
 	if err != nil {
