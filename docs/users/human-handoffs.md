@@ -53,6 +53,7 @@ The causes are an exhausted Stage budget, a declared `blocked` outcome with the 
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 Quoted agent text never mentions anyone or forms an `/omnigrex` command.
 When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the notice still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
+An output that does not fit in the notice is left out, and the notice says so; Omnigrex keeps it, so ask the operator for it when the reason does not tell enough.
 Omnigrex replaces the deployment's credentials in the notice with `[REDACTED]`.
 
 ## Find the responsible person

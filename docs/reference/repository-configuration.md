@@ -483,7 +483,7 @@ Omnigrex posts these entries of the conversation on the Issue, each once and in 
 - what people say and do in Omnigrex, as "**Name** in Omnigrex:" with the text;
 - the messages that agents post with `post_message`;
 - question rounds;
-- the notice of every Human Handoff, with its cause, the detail, the output or summary of the `blocked` declaration that caused it, and how to resume.
+- the notice of every Human Handoff, with its cause, the detail, the output or summary of the `blocked` declaration that caused it, and how to resume; an output that does not fit in the comment beside the rest is left out whole, which the notice says, and stays in Omnigrex.
 
 It does not post the summary of an outcome, a Stage output, or a plan; a Workflow shows those with a [`github_comment` action](#outcome-guidance-and-published-output).
 It does not repeat on the Issue what GitHub already shows: comments and actions of people there, the comments that agents write with `comment_on_pull_request`, and Reviews.
@@ -493,6 +493,7 @@ Omnigrex leaves the deployment's credentials out of everything it mirrors, and i
 
 The title and the description follow each other in both directions, each on its own.
 When one of them was changed on both sides before Omnigrex could mirror it, the last write wins, and the other text stays in the Work Item's history.
+An edit of the Issue that Omnigrex hears of late, after a newer text replaced it, stays there too.
 The time of a change on GitHub is the time at which the Issue last changed in any way, so something else that touches the Issue meanwhile, such as a label, can let the older of the two texts win.
 A title of which Omnigrex could write nothing to the Issue, such as one with control characters only, is refused in Omnigrex.
 Omnigrex writes its own additions in a block of the Issue's body after the description, between two hidden markers; keep your text outside that block, since an edit inside it changes nothing in Omnigrex.

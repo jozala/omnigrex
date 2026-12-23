@@ -214,9 +214,12 @@ func TestTheHandoffNoticeTellsWhatHappened(t *testing.T) {
 			t.Errorf("notice = %q, want %q", body, want)
 		}
 	}
+	if strings.Contains(body, outputLeftOut) {
+		t.Errorf("notice = %q, want no word of an output that is left out", body)
+	}
 	handoff.Handoff.RedactedOutput = strings.Repeat("x", githubapi.MaxPostedBodyLength)
-	if body := post(t, mirrorUI, handoff); !strings.Contains(body, "The licence is unclear.") || strings.Contains(body, "xxx") {
-		t.Errorf("notice = %.300q, want the summary instead of the output", body)
+	if body := post(t, mirrorUI, handoff); !strings.Contains(body, "The licence is unclear.") || strings.Contains(body, "xxx") || !strings.Contains(body, outputLeftOut) {
+		t.Errorf("notice = %.300q, want the summary instead of the output, and a note", body)
 	}
 }
 

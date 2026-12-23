@@ -355,12 +355,17 @@ func (provider *Integration) link(workItem integration.WorkItemReference) string
 	return fmt.Sprintf("[%s in Omnigrex](%s/work-items/%s)", name, strings.TrimRight(provider.config.UIAddress, "/"), name)
 }
 
-// handoffText starts the notice of a Human Handoff.
-const handoffText = "Omnigrex stopped working on this Issue and needs a human. Resolve the cause, then add the label `" + resumeLabel + "` to resume."
+// handoffText starts the notice of a Human Handoff, and outputLeftOut follows it
+// when the agent's output does not fit.
+const (
+	handoffText   = "Omnigrex stopped working on this Issue and needs a human. Resolve the cause, then add the label `" + resumeLabel + "` to resume."
+	outputLeftOut = "The agent's output does not fit in this comment and is left out. It stays in Omnigrex."
+)
 
 // handoffNotice is the notice of a Human Handoff with its cause and what the
 // agent that caused it reported, rendered as a github_comment renders them
-// (renderComment). An output that does not fit gives way to its summary.
+// (renderComment). An output that does not fit gives way to its summary and a
+// note.
 func (issue issueOf) handoffNotice(ctx context.Context, entry integration.MirroredEntry, marker string, comments []githubapi.IssueComment) (string, error) {
 	request := integration.ActionRequest{
 		Kind: ActionComment, WorkItem: entry.WorkItem, Value: handoffText, IncludeHandoffCause: true, IncludeAgentOutput: true, Context: entry.Handoff,
@@ -376,7 +381,7 @@ func (issue issueOf) handoffNotice(ctx context.Context, entry integration.Mirror
 	notice, err := renderComment(request, marker, live)
 	var tooLarge definition.OutputTooLargeError
 	if errors.As(err, &tooLarge) {
-		request.Context.RedactedOutput = ""
+		request.Value, request.Context.RedactedOutput = githubapi.JoinBodyParts(handoffText, outputLeftOut), ""
 		return renderComment(request, marker, nil)
 	}
 	return notice, err
