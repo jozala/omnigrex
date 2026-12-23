@@ -12,7 +12,6 @@ package configurabletarget_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -251,7 +250,7 @@ type cutLinks struct {
 	cut   bool
 }
 
-func (links *cutLinks) Start(ctx context.Context, source, key, workItem string, subject json.RawMessage) (repository.StartedWorkItem, error) {
+func (links *cutLinks) Start(ctx context.Context, source, key, workItem string, issue repository.LinkedIssue) (repository.StartedWorkItem, error) {
 	links.mutex.Lock()
 	cut := !links.cut
 	links.cut = true
@@ -259,7 +258,7 @@ func (links *cutLinks) Start(ctx context.Context, source, key, workItem string, 
 	if cut {
 		return repository.StartedWorkItem{}, fmt.Errorf("the coordinator stopped: %w", context.Canceled)
 	}
-	return links.StartedWorkItems.Start(ctx, source, key, workItem, subject)
+	return links.StartedWorkItems.Start(ctx, source, key, workItem, issue)
 }
 
 // The call is cut off after it recorded the link and before the binding,

@@ -49,11 +49,11 @@ func TestNormalizeKeepsTheCommandAuthorsType(t *testing.T) {
 }
 
 func TestNormalizePushToABranch(t *testing.T) {
-	event := normalized(t, "push", pushDelivery(`"ref":"refs/heads/omnigrex/issue-12","before":"`+before+`","after":"`+after+`","pusher":{"name":"alice"},`+v5Sender))
+	event := normalized(t, "push", pushDelivery(`"ref":"refs/heads/omnigrex/w-12","before":"`+before+`","after":"`+after+`","pusher":{"name":"alice"},`+v5Sender))
 	if event.EventName != "push" || event.Action != "" {
 		t.Errorf("event = %s.%s, want push without an action", event.EventName, event.Action)
 	}
-	if event.Push == nil || event.Push.Branch != "omnigrex/issue-12" || event.Push.After != after {
+	if event.Push == nil || event.Push.Branch != "omnigrex/w-12" || event.Push.After != after {
 		t.Errorf("Push = %#v, want the branch with its new head", event.Push)
 	}
 	if event.Sender == nil || event.Sender.ID != 77 || event.Sender.Type != "User" {

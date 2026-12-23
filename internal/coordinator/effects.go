@@ -368,7 +368,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 			return err
 		}
 		return coordinator.config.Provider.Act(ctx, integration.ActionRequest{
-			Key: effect.ID, WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, Kind: effect.Kind, Value: effect.Value,
+			Key: effect.ID, WorkItem: referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
 			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
 			Try: effect.Tries, FirstTry: effect.FirstTry,

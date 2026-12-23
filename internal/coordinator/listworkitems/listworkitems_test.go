@@ -94,7 +94,7 @@ func TestExecuteReturnsTheCoordinatorsList(t *testing.T) {
 	listed := []listworkitems.WorkItem{{
 		Key: "S2", WorkItem: "Issue #3", Title: "S2: Link", Workflow: "slice", DependsOn: []string{"S1"}, IssueState: listworkitems.IssueOpen,
 		Attempt:        &listworkitems.Attempt{State: listworkitems.AttemptIdle},
-		ChangeProposal: &listworkitems.ChangeProposal{Number: 4, Head: "abc", HeadBranch: "omnigrex/issue-3", State: "open"},
+		ChangeProposal: &listworkitems.ChangeProposal{Number: 4, Head: "abc", HeadBranch: "omnigrex/w-3", State: "open"},
 	}, {
 		Key: "S1", WorkItem: "Issue #2", Title: "S1: Add", Workflow: "slice", DependsOn: []string{}, IssueState: listworkitems.IssueClosed,
 		Attempt: &listworkitems.Attempt{State: listworkitems.AttemptHumanHandoff, HandoffCause: "BLOCKED"},
@@ -102,7 +102,7 @@ func TestExecuteReturnsTheCoordinatorsList(t *testing.T) {
 	result, err = tool.Execute(t.Context(), invocation(fakePorts{listed: listed}))
 	want := `{"work_items":[` +
 		`{"key":"S2","work_item":"Issue #3","title":"S2: Link","workflow":"slice","depends_on":["S1"],"issue_state":"open","attempt":{"state":"idle"},` +
-		`"change_proposal":{"number":4,"head":"abc","head_branch":"omnigrex/issue-3","state":"open"}},` +
+		`"change_proposal":{"number":4,"head":"abc","head_branch":"omnigrex/w-3","state":"open"}},` +
 		`{"key":"S1","work_item":"Issue #2","title":"S1: Add","workflow":"slice","depends_on":[],"issue_state":"closed","attempt":{"state":"human_handoff","handoff_cause":"BLOCKED"}}]}`
 	if err != nil || string(result) != want {
 		t.Errorf("Execute() = (%s, %v), want %s", result, err, want)

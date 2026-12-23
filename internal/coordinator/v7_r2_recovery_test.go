@@ -28,7 +28,7 @@ func frozenProposalIntent(t *testing.T, turn *liveTurn) (frozenProposal, coordin
 	}
 	proposal := frozenProposal{
 		PullRequest: githubprovider.PullRequest{
-			ID: 9001, Number: 2, HeadRef: "omnigrex/issue-1", BaseRef: "release", BaseRepositoryID: 9123,
+			ID: 9001, Number: 2, HeadRef: "omnigrex/w-1", BaseRef: "release", BaseRepositoryID: 9123,
 		},
 		Head: "0123456789abcdef0123456789abcdef01234567",
 	}

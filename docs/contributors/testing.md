@@ -46,7 +46,7 @@ The [execution platform and generic MCP gateway](architecture.md#execution-platf
 `mise run test-integration` runs the same conformance suites against the PostgreSQL bindings (`*_conformance_integration_test.go`) and the result protocol boundary scenarios in `internal/store/live_result_*`, `recovery_result_*`, `closure_*`, and `turn_requests_integration_test.go`.
 The Pi gates drive the real platform and Pi runtime on PostgreSQL through the configurable coordinator, composed as `cmd/omnigrex` composes it: the same MCP tool set (`githubprovider.Capabilities`), the production execution binding (`store.CoordinatorExecutions`), and its one result route.
 `internal/store/testdata/pi-gate-assertion-map.md` records where each gate assertion lives.
-`internal/store/migrations` pins the clean schema baseline and verifies that startup refuses a database with legacy migration history.
+`internal/store/migrations` pins the clean schema baseline and verifies that startup refuses a database with the migration history of an earlier baseline.
 Conformance proves matching port behavior, not PostgreSQL isolation, which stays covered by the store integration suites.
 When a dependency rule fails, move the dependency behind a port bound by composition rather than widening the rule.
 

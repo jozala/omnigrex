@@ -81,7 +81,7 @@ func clarifyingWorkItem(t *testing.T, repositories repository.Repositories) repo
 		t.Fatalf("Put() error = %v", err)
 	}
 	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
-		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
+		ID: "work-item-1", Repository: storedRepository, Issue: repository.LinkedIssue{ID: 1001, Number: 1}, Texts: storedTexts(), Workflow: "x",
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
 			Activations: []repository.Activation{{

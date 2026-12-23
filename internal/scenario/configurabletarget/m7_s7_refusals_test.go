@@ -155,12 +155,12 @@ func TestRepublishRefusesARetargetedSidePullRequest(t *testing.T) {
 }
 
 // A human branch whose name git cannot hold beside the Stage's branch, such
-// as omnigrex/publish or omnigrex/publish/issue-1, makes GitHub refuse to
+// as omnigrex/publish or omnigrex/publish/w-1, makes GitHub refuse to
 // create the Stage's branch. With no branch of the Stage's name, the Stage
 // hands off and names the conflict rather than wait for its deadline.
 func TestABranchNameConflictHandsOff(t *testing.T) {
 	t.Parallel()
-	for _, blocking := range []string{"omnigrex/publish", "omnigrex/publish/issue-1"} {
+	for _, blocking := range []string{"omnigrex/publish", "omnigrex/publish/w-1"} {
 		t.Run(blocking, func(t *testing.T) {
 			t.Parallel()
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -183,7 +183,7 @@ func TestABranchNameConflictHandsOff(t *testing.T) {
 func TestAPathUnderAnExistingFileHandsOff(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{issue}.md", "path: docs/notes.md/milestone-{issue}.md", 1)
+		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{work_item}.md", "path: docs/notes.md/milestone-{work_item}.md", 1)
 		run, maintainer, read := s7Run(t, target, milestone, milestonePlanOne)
 		run.CommitDefaultBranch(maintainer, map[string]string{"docs/notes.md": "Notes.\n"})
 		publishCommand(run, maintainer)
@@ -194,20 +194,20 @@ func TestAPathUnderAnExistingFileHandsOff(t *testing.T) {
 	})
 }
 
-// A path with {source_issue} on a Work Item that no Dispatcher started has
+// A path with {source_work_item} on a Work Item that no Dispatcher started has
 // no value for it, so the Stage hands off and writes nothing (M7-Q43).
 func TestPublishWithoutASourceIssueHandsOff(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{issue}.md", "path: docs/plans/{source_issue}/slice-{issue}.md", 1)
+		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{work_item}.md", "path: docs/plans/{source_work_item}/slice-{work_item}.md", 1)
 		run, maintainer, read := s7Run(t, target, milestone, milestonePlanOne)
 		publishCommand(run, maintainer)
 		wantPublishHandoff(t, run, read, repository.HandoffPublishRefused, 0)
 		if _, found := run.GitHub().Branch(sideBranch); found {
 			t.Errorf("branch %s exists, want nothing written", sideBranch)
 		}
-		if item := mustRead(t, read); !strings.Contains(item.Attempts[0].Handoff.Detail, "source_issue") {
-			t.Errorf("Handoff detail %q, want it to name the placeholder {source_issue}", item.Attempts[0].Handoff.Detail)
+		if item := mustRead(t, read); !strings.Contains(item.Attempts[0].Handoff.Detail, "source_work_item") {
+			t.Errorf("Handoff detail %q, want it to name the placeholder {source_work_item}", item.Attempts[0].Handoff.Detail)
 		}
 	})
 }

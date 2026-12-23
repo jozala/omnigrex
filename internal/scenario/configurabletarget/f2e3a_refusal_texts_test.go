@@ -11,6 +11,8 @@ package configurabletarget_test
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -22,11 +24,34 @@ import (
 )
 
 // refusal is a refusal of a new Attempt of Workflow x on Issue 1 of the Work
-// Item 86abf48d-...-e1 as b06c474 published it: the reason, then its
-// Omnigrex marker under operation.
-func refusal(reason, operation string) string {
+// Item workItem as b06c474 published it: the reason, then its Omnigrex
+// marker under operation.
+func refusal(workItem, reason, operation string) string {
 	return "Omnigrex did not start a new Attempt of Workflow `x`: " + reason +
-		"\n\n<!-- omnigrex:v1 workflow=86abf48d-a925-5fcd-9619-49d35679b1e1 operation=" + operation + " -->"
+		"\n\n<!-- omnigrex:v1 workflow=" + workItem + " operation=" + operation + " -->"
+}
+
+// deliveredID matches the ID of a scenario's delivery, which is the same in
+// every run, and anyID every UUID.
+var (
+	deliveredID = regexp.MustCompile(`^d0000000-`)
+	anyID       = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+)
+
+// stableIDs is text with each UUID but a delivery's replaced by the order of
+// its first appearance. A Work Item's ID is random (M8 slice S1), and so are
+// the IDs derived from it, but the places of one ID in a text stay equal.
+func stableIDs(text string) string {
+	named := map[string]string{}
+	return anyID.ReplaceAllStringFunc(text, func(id string) string {
+		if deliveredID.MatchString(id) {
+			return id
+		}
+		if named[id] == "" {
+			named[id] = fmt.Sprintf("<id %d>", len(named)+1)
+		}
+		return named[id]
+	})
 }
 
 // wantRefusals requires that the Developer App's refusals are exactly want.
@@ -41,7 +66,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 	t.Parallel()
 	t.Run("a resume of a merged Change Proposal", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Fixing)
+			run, maintainer, issue, read := v5Run(t, target, v5Fixing)
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
@@ -56,14 +81,14 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 			run.AddLabel(maintainer, issue, legacyStartLabel)
 			run.Step()
 			settle(run)
-			wantRefusals(t, "resume", developerComments(t, run, refusedAttempt), []string{refusal(
+			wantRefusals(t, "resume", developerComments(t, run, refusedAttempt), []string{refusal(mustRead(t, read).ID,
 				"its Change Proposal, Pull Request #2, was merged, so no Stage works on it again. Open a new Issue for further work.",
 				"attempt-refused-d0000000-0000-4000-8000-000000000009")})
 		})
 	})
 	t.Run("a push on a merged association", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Workflow)
+			run, maintainer, issue, read := v5Run(t, target, v5Workflow)
 			scriptProposal(run)
 			scriptApproval(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
@@ -76,14 +101,14 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 			humanPush(run, maintainer, "human.txt")
 			run.Step()
 			settle(run)
-			wantRefusals(t, "push", developerComments(t, run, refusedAttempt), []string{refusal(
+			wantRefusals(t, "push", developerComments(t, run, refusedAttempt), []string{refusal(mustRead(t, read).ID,
 				"its Change Proposal, Pull Request #2, was merged, so no Stage works on it again. Open a new Issue for further work.",
 				"attempt-refused-d0000000-0000-4000-8000-000000000013")})
 		})
 	})
 	t.Run("a reactivating review of a Change Proposal closed without being merged", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Reactivating)
+			run, maintainer, issue, read := v5Run(t, target, v5Reactivating)
 			scriptProposal(run)
 			scriptApproval(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
@@ -94,7 +119,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 			run.ClosePullRequest(maintainer, pullRequest)
 			run.Step()
 			settle(run)
-			wantRefusals(t, "review", developerComments(t, run, refusedAttempt), []string{refusal(
+			wantRefusals(t, "review", developerComments(t, run, refusedAttempt), []string{refusal(mustRead(t, read).ID,
 				"its Change Proposal, Pull Request #2, was closed without being merged, so the review starts no Stage on it. Reopen the Pull Request to work on it again.",
 				"attempt-refused-closed-1-2-review")})
 		})
@@ -105,7 +130,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
-				run, maintainer, issue, _ := v5Run(t, target, v5Triggers)
+				run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 				var receipts []string
 				scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
 				run.Script(baseline.Developer,
@@ -121,7 +146,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()
 				settle(run)
-				wantRefusals(t, tc.label, receipts, []string{refusal(
+				wantRefusals(t, tc.label, receipts, []string{refusal(mustRead(t, read).ID,
 					"the Turn that the Human Handoff of Attempt 1 stopped is still finishing. "+tc.again,
 					"attempt-refused-d0000000-0000-4000-8000-000000000011")})
 			})
@@ -134,7 +159,7 @@ func TestTheRebindFinishingRefusalTextIsTodays(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		live := rebindWhileFinishing(t, run, maintainer, issue, read)
-		wantRefusals(t, "rebind", live.finishing, []string{refusal(
+		wantRefusals(t, "rebind", live.finishing, []string{refusal(mustRead(t, read).ID,
 			"the Turn that the closure of the Issue stopped in Attempt 1 is still finishing. Remove the label `omnigrex:workflow:x` and add it again once it has finished.",
 			"attempt-refused-d0000000-0000-4000-8000-000000000008")})
 	})
@@ -166,7 +191,7 @@ func TestALongReactivationRefusalIsCutAsTodays(t *testing.T) {
 		settle(run)
 		// The reason's 145 runes before the name, and 1852 of its runes:
 		// with "..." the reason is 2000 runes.
-		want := refusal("the Workflow Definitions of the default branch do not load: invalid Workflow Definition .omnigrex/workflows/x.yaml: stages.development.profile: \""+
+		want := refusal(mustRead(t, read).ID, "the Workflow Definitions of the default branch do not load: invalid Workflow Definition .omnigrex/workflows/x.yaml: stages.development.profile: \""+
 			strings.Repeat("ż", 1852)+"...", "attempt-refused-d0000000-0000-4000-8000-000000000007")
 		wantRefusals(t, "reactivation", developerComments(t, run, refusedAttempt), []string{want})
 	})

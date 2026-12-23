@@ -116,9 +116,9 @@ func TestAPIClientDeletesABranch(t *testing.T) {
 		}
 		deleted = append(deleted, request.URL.EscapedPath())
 		switch request.URL.EscapedPath() {
-		case "/repos/acme/widgets/git/refs/heads/omnigrex/issue-7":
+		case "/repos/acme/widgets/git/refs/heads/omnigrex/w-7":
 			writer.WriteHeader(http.StatusNoContent)
-		case "/repos/acme/widgets/git/refs/heads/omnigrex/issue-8":
+		case "/repos/acme/widgets/git/refs/heads/omnigrex/w-8":
 			writer.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = fmt.Fprint(writer, `{"message":"Reference does not exist"}`)
 		default:
@@ -133,19 +133,19 @@ func TestAPIClientDeletesABranch(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/issue-7"); err != nil {
-		t.Errorf("DeleteBranch(omnigrex/issue-7) error = %v", err)
+	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/w-7"); err != nil {
+		t.Errorf("DeleteBranch(omnigrex/w-7) error = %v", err)
 	}
-	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/issue-8"); err == nil || !githubapi.BranchMissing(err) {
+	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/w-8"); err == nil || !githubapi.BranchMissing(err) {
 		t.Errorf("DeleteBranch of a missing branch: error = %v, want one BranchMissing reports", err)
 	}
-	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/issue-9"); err == nil || githubapi.BranchMissing(err) {
+	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "omnigrex/w-9"); err == nil || githubapi.BranchMissing(err) {
 		t.Errorf("DeleteBranch refused: error = %v, want one BranchMissing does not report", err)
 	}
 	if err := client.DeleteBranch(ctx, "installation-token", "acme", "widgets", "bad..ref"); !errors.Is(err, githubapi.ErrInvalidBranch) {
 		t.Errorf("DeleteBranch of an invalid branch name: error = %v, want ErrInvalidBranch", err)
 	}
-	if strings.Join(deleted, ",") != "/repos/acme/widgets/git/refs/heads/omnigrex/issue-7,/repos/acme/widgets/git/refs/heads/omnigrex/issue-8,/repos/acme/widgets/git/refs/heads/omnigrex/issue-9" {
+	if strings.Join(deleted, ",") != "/repos/acme/widgets/git/refs/heads/omnigrex/w-7,/repos/acme/widgets/git/refs/heads/omnigrex/w-8,/repos/acme/widgets/git/refs/heads/omnigrex/w-9" {
 		t.Errorf("deletions = %q, want the three valid branches, each by its ref", deleted)
 	}
 }

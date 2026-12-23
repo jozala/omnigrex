@@ -33,7 +33,7 @@ import (
 )
 
 // Turn is the logical intent of one agent Stage Turn request: references to
-// the Work Item, its subject as its provider references it, its Attempt and
+// the Work Item, its repository and Linked Issue, its Attempt and
 // activation, the Stage with its Agent Profile and Role, the Stage's inputs
 // with what the activation's trigger supplied to them, the Change Proposal
 // and the triggering event the Turn works on, if any, the human answers that ended
@@ -47,8 +47,8 @@ import (
 // provider may report changed in the meantime, such as the branches of the
 // Change Proposal, is read at launch. Only a Change Proposal that the
 // request adopted is read again on a retry, at the frozen head
-// (freezeGrant). The intent names the Work Item's subject and its Change
-// Proposal only by the provider's opaque references (plan section 3.14).
+// (freezeGrant). The intent names the Work Item's Change Proposal only by
+// the provider's opaque reference (plan section 3.14).
 //
 // The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
 // TriggerInput, what the trigger supplied, such as a command's text, and
@@ -74,9 +74,13 @@ type Turn struct {
 	// Turn's runtime a credential.
 	ProviderAuthEntitled bool    `json:"provider_auth_entitled,omitempty"`
 	Role                 role.ID `json:"role"`
-	// Subject is the Work Item's subject as its provider references it
-	// (repository.WorkItem.Subject), byte for byte.
-	Subject json.RawMessage `json:"subject"`
+	// Number, RepositoryID, and Issue name the Work Item (UI-Q2), its
+	// repository, and its Linked Issue there. The repository's owner and
+	// name can change before a retried submission, so the coordinator reads
+	// them when the Turn needs them (application.workItem).
+	Number       int64                  `json:"number"`
+	RepositoryID int64                  `json:"repository_id"`
+	Issue        repository.LinkedIssue `json:"issue"`
 	// Inputs are the Stage's inputs in their Definition order (Q17), with
 	// their options and literal texts.
 	Inputs []TurnInput `json:"inputs"`
@@ -197,11 +201,6 @@ func (turn Turn) requests(requestID string) bool {
 	}
 	ordinal, continued := strings.CutPrefix(requestID, turn.Activation+".")
 	return continued && ordinal != "" && strings.Trim(ordinal, "0123456789") == "" && ordinal[0] != '0'
-}
-
-// workItem is the Work Item of the Turn as its provider references it.
-func (turn Turn) workItem() integration.WorkItemReference {
-	return integration.WorkItemReference{ID: turn.WorkItem, Subject: turn.Subject}
 }
 
 // activationState is an Attempt's Definition and one of its activations.
@@ -343,7 +342,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
 		ProviderAuthEntitled: profile.ProviderAuthEntitled(),
-		Subject:              slices.Clone(state.item.Subject), Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
+		Number:               state.item.Number, RepositoryID: state.item.Repository.ID, Issue: state.item.Issue,
+		Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	for _, wait := range state.item.Waits {
@@ -562,7 +562,7 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 				}
 				if frozen.adopted = branch.Adoptable; len(frozen.adopted) == 0 {
 					detail, err := coordinator.config.Provider.DescribeLoss(integration.ChangeProposalLoss{
-						WorkItem: turn.workItem(), Adopted: true, Request: requestID, Head: recorded.Head,
+						WorkItem: referenceOf(item), Adopted: true, Request: requestID, Head: recorded.Head,
 					})
 					if err != nil {
 						return frozenRequest{}, err
@@ -585,7 +585,7 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 				return frozenRequest{}, err
 			}
 			if read.State != integration.ChangeProposalOpen {
-				return frozenRequest{}, coordinator.lost(turn, read)
+				return frozenRequest{}, coordinator.lost(referenceOf(item), read)
 			}
 			head = read.Head
 		} else {
@@ -618,8 +618,8 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 // open, as its provider describes it: a replaced Change Proposal stays a
 // permanent failure of the request (V3), and a merged or closed one hands
 // the Attempt off (V5 r1).
-func (coordinator *Coordinator) lost(turn Turn, read integration.ChangeProposal) error {
-	detail, err := coordinator.config.Provider.DescribeLoss(integration.ChangeProposalLoss{WorkItem: turn.workItem(), State: read.State, Number: read.Number})
+func (coordinator *Coordinator) lost(workItem integration.WorkItemReference, read integration.ChangeProposal) error {
+	detail, err := coordinator.config.Provider.DescribeLoss(integration.ChangeProposalLoss{WorkItem: workItem, State: read.State, Number: read.Number})
 	if err != nil {
 		return err
 	}
@@ -678,7 +678,7 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 		if read, err := reads.ChangeProposal(ctx, state.item.ChangeProposal); err != nil {
 			return err
 		} else if read.State == integration.ChangeProposalReplaced {
-			return coordinator.lost(*turn, read)
+			return coordinator.lost(referenceOf(state.item), read)
 		}
 		turn.ChangeProposal = &TurnChangeProposal{Reference: slices.Clone(state.item.ChangeProposal), Head: frozen.head}
 	case len(frozen.adopted) != 0:
@@ -789,10 +789,22 @@ type application struct {
 	launch   *launchState
 }
 
-// launchState is what Launch resolved for the hooks of the launch: the
-// Agent Profile, its Role Policy, the Stage, and the head and base branches
-// of the Change Proposal the Turn works on, if any.
+// workItem reads the Turn's Work Item as its provider references it, in its
+// repository by the owner and name last stored.
+func (application *application) workItem(ctx context.Context) (integration.WorkItemReference, error) {
+	item, err := application.coordinator.config.Repositories.WorkItems.Get(ctx, application.turn.WorkItem)
+	if err != nil {
+		return integration.WorkItemReference{}, fmt.Errorf("read Work Item %s: %w", application.turn.WorkItem, err)
+	}
+	return referenceOf(item), nil
+}
+
+// launchState is what Launch resolved for the hooks of the launch: the Work
+// Item as its provider references it, the Agent Profile, its Role Policy, the
+// Stage, and the head and base branches of the Change Proposal the Turn works
+// on, if any.
 type launchState struct {
+	workItem         integration.WorkItemReference
 	profile          agentprofile.Profile
 	policy           role.Policy
 	stage            definition.Stage
@@ -826,7 +838,11 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 		!slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(policy.MCPTools))) {
 		return turnexecution.Repository{}, fmt.Errorf("%w: the frozen grant of the Turn is not the current Role Policy of %s", turnexecution.ErrPrerequisiteConflict, turn.Role)
 	}
-	repository, err := application.coordinator.config.Provider.Repository(ctx, turn.workItem(), func(secret string) {
+	workItem, err := application.workItem(ctx)
+	if err != nil {
+		return turnexecution.Repository{}, err
+	}
+	repository, err := application.coordinator.config.Provider.Repository(ctx, workItem, func(secret string) {
 		application.secrets.keep(secret)
 		if redact != nil {
 			redact(secret)
@@ -877,14 +893,14 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
-	launch := &launchState{profile: profile, policy: policy, stage: state.stage, reads: reads}
+	launch := &launchState{workItem: referenceOf(state.item), profile: profile, policy: policy, stage: state.stage, reads: reads}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		read, err := reads.ChangeProposal(ctx, proposal.Reference)
 		if err != nil {
 			return turnexecution.LaunchIntent{}, err
 		}
 		if read.State == integration.ChangeProposalReplaced {
-			detail, err := coordinator.config.Provider.DescribeLoss(integration.ChangeProposalLoss{WorkItem: turn.workItem(), State: read.State, Number: read.Number})
+			detail, err := coordinator.config.Provider.DescribeLoss(integration.ChangeProposalLoss{WorkItem: launch.workItem, State: read.State, Number: read.Number})
 			if err != nil {
 				return turnexecution.LaunchIntent{}, err
 			}
@@ -949,7 +965,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	if launch != nil {
 		reads = launch.reads
 	}
-	content, err := application.coordinator.config.Provider.TurnContent(ctx, reads, application.work(launch))
+	content, err := application.coordinator.config.Provider.TurnContent(ctx, reads, application.work(referenceOf(state.item), launch))
 	if err != nil {
 		return nil, fmt.Errorf("render the provider's content of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -962,9 +978,9 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 // sources of its Stage with what its trigger supplied to them (Q17); and,
 // for the first Turn of an activation that omnigrex:run resumed from Human
 // Handoff, when the Work Item moved to it (LL5).
-func (application *application) work(launch *launchState) integration.TurnWork {
+func (application *application) work(workItem integration.WorkItemReference, launch *launchState) integration.TurnWork {
 	turn := application.turn
-	work := integration.TurnWork{WorkItem: turn.workItem(), Sources: turn.sources(), TriggerInput: turn.TriggerInput}
+	work := integration.TurnWork{WorkItem: workItem, Sources: turn.sources(), TriggerInput: turn.TriggerInput}
 	if turn.Handoff != nil {
 		work.HandoffAt = turn.Handoff.At
 	}
@@ -1255,7 +1271,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	turn, coordinator := application.turn, application.coordinator
 	metadata, _ := coordinator.config.Roles.Lookup(turn.Role)
 	capabilityContext, ports, err := coordinator.config.Provider.Capabilities(integration.TurnCapabilities{
-		Work: application.work(launch), HeadBranch: launch.headRef, DefaultBranch: defaultBranch, Revision: revision,
+		Work: application.work(launch.workItem, launch), HeadBranch: launch.headRef, DefaultBranch: defaultBranch, Revision: revision,
 		Role: turn.Role, RoleDisplayName: metadata.DisplayName, Profile: turn.Profile, CreatedAt: coordinator.config.Now(),
 		Ports: turnPorts{
 			fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
@@ -1285,7 +1301,11 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 // agent, which the Turn's secrets keep, so it leaves the redacted copy of
 // the Turn's declared summary (LL3).
 func (hooks hooks) RepositoryCredential(ctx context.Context) (string, error) {
-	credential, err := hooks.application.coordinator.config.Provider.RepositoryCredential(ctx, hooks.application.turn.workItem())
+	workItem, err := hooks.application.workItem(ctx)
+	if err != nil {
+		return "", err
+	}
+	credential, err := hooks.application.coordinator.config.Provider.RepositoryCredential(ctx, workItem)
 	if err == nil {
 		hooks.application.secrets.keep(credential)
 	}
@@ -1569,7 +1589,7 @@ func (coordinator *Coordinator) fitOutput(state activationState, declaration def
 	if activation.OutcomeOutput == "" {
 		return nil
 	}
-	reference := integration.WorkItemReference{ID: state.item.ID, Subject: state.item.Subject}
+	reference := referenceOf(state.item)
 	actionContext := integration.ActionContext{
 		Event: activation.Trigger, Outcome: declaration.Outcome, OutcomeKind: declaration.Kind,
 		AgentOutput: activation.OutcomeSummary, RedactedAgentOutput: repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary),

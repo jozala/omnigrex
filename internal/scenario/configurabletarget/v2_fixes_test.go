@@ -7,6 +7,7 @@ package configurabletarget_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -121,6 +122,21 @@ func developerComment(t *testing.T, run *scenario.Run, text string) string {
 	return bodies[0]
 }
 
+// ownCopy is copied, a comment of another run's Work Item, as the comment of
+// run's Work Item is: its marker names that Work Item, whose random ID the
+// marker of its Change Proposal, open by now, gives.
+func ownCopy(client *githubapi.APIClient, token, copied string) (string, error) {
+	pull, err := client.GetPullRequest(context.Background(), token, scenario.Owner, scenario.Repository, pullRequest)
+	if err != nil {
+		return "", err
+	}
+	markers, other := githubapi.ParseMarkers(pull.Body), githubapi.ParseMarkers(copied)
+	if len(markers) != 1 || len(other) != 1 {
+		return "", fmt.Errorf("the Change Proposal %q or the comment %q carries no single Omnigrex marker", pull.Body, copied)
+	}
+	return strings.ReplaceAll(copied, other[0].WorkflowID, markers[0].WorkflowID), nil
+}
+
 // copier posts a copy of an Omnigrex comment, marker included, as someone
 // other than the Developer App. An App's copy is itself an Omnigrex App
 // mutation, so logged is how omnigrexMutations renders it; a human's copy
@@ -162,9 +178,13 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 		for name, copier := range copiers {
 			t.Run(name, func(t *testing.T) {
 				run, maintainer, issue := v2Run(t, target, workflowFile(labelActions))
+				client, token := developerClient(t, run)
+				var own string
 				var copyErr error
 				scriptProposal(run, scriptedagent.Hook(func(context.Context) error {
-					copyErr = copier.post(run, maintainer, issue, copied)
+					if own, copyErr = ownCopy(client, token, copied); copyErr == nil {
+						copyErr = copier.post(run, maintainer, issue, own)
+					}
 					return copyErr
 				}))
 				run.AddLabel(maintainer, issue, bindingLabelX)
@@ -173,8 +193,8 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 				if copyErr != nil {
 					t.Fatalf("copy the comment: %v", copyErr)
 				}
-				if got := developerComment(t, run, publishedComment); got != copied {
-					t.Errorf("the Developer App's comment = %q, want %q", got, copied)
+				if got := developerComment(t, run, publishedComment); got != own {
+					t.Errorf("the Developer App's comment = %q, want %q", got, own)
 				}
 				// The copy, posted in the development Turn after it published,
 				// then the Developer App's own effects and comment.

@@ -34,7 +34,7 @@ import (
 // accepted. Development of v5Triggers opens Pull Request #2 and waits; the
 // continuation's submission, which adopted #2, is accepted by the platform,
 // but the process stops before it records the effect. A maintainer pushes
-// to omnigrex/issue-1, and the effect worker retries the submission: the
+// to omnigrex/w-1, and the effect worker retries the submission: the
 // platform resolves it to the accepted request, so the effect is DONE
 // without a recorded failure, and no conflict hands the Attempt off.
 func TestARetriedAdoptingSubmissionReusesItsFrozenHead(t *testing.T) {
@@ -219,7 +219,7 @@ func (github replacedProposalGitHub) ListPullRequests(ctx context.Context, crede
 // cannot be provided fails its submission for good at once. Attempt 1 of
 // v5PushedFix completes on Pull Request #2; GitHub then reports #2 as a
 // maintainer's Pull Request of another identity, so the new Attempt that a
-// push to omnigrex/issue-1 starts at human_fix drops the association (V5
+// push to omnigrex/w-1 starts at human_fix drops the association (V5
 // r2 E5) and adopts nothing; human_fix's Role can open a Pull Request, so it
 // is not refused. Its first submission finds no Change Proposal for the
 // input and hands Attempt 2 off with cause CHANGE_PROPOSAL_CHANGED, with no

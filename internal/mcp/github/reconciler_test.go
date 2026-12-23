@@ -120,14 +120,14 @@ func TestProductionReconcilerFindsExactPullRequestAndReviewArtifacts(t *testing.
 	t.Run("open Pull Request", func(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{{
 			ID: 654, NodeID: "PR_654", Number: 23, Title: "Implement it",
-			Body: "Description\n\nCloses #12\n\n" + marker, State: "closed",
+			Body: "Description\n\nWork Item: W-7\n\nCloses #12\n\n" + marker, State: "closed",
 			HTMLURL: "https://github.test/acme/widgets/pull/23",
-			Head:    githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: mcptest.HeadSHA},
+			Head:    githubapi.PullRequestBranch{Ref: "omnigrex/w-7", SHA: mcptest.HeadSHA},
 			Base:    githubapi.PullRequestBranch{Ref: "main", SHA: "1123456789abcdef0123456789abcdef01234567"},
 		}}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolOpenPR, `{"operation_id":"caller-open","title":"Implement it","body":"Description"}`)
-		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12:main"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/w-7:main"
 		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
@@ -135,11 +135,11 @@ func TestProductionReconcilerFindsExactPullRequestAndReviewArtifacts(t *testing.
 			t.Fatalf("Reconcile(open_pr) = (%#v, %v)", result, err)
 		}
 		evidence, err := publication.DecodeOpenResult(result.Result)
-		want := publication.OpenResult{Version: 1, PullRequestID: 654, NodeID: "PR_654", Number: 23, HTMLURL: "https://github.test/acme/widgets/pull/23", HeadSHA: mcptest.HeadSHA, RepositoryID: 9123, RepositoryOwner: "acme", RepositoryName: "widgets", BaseRef: "main", BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/issue-12", Status: "CLOSED"}
+		want := publication.OpenResult{Version: 1, PullRequestID: 654, NodeID: "PR_654", Number: 23, HTMLURL: "https://github.test/acme/widgets/pull/23", HeadSHA: mcptest.HeadSHA, RepositoryID: 9123, RepositoryOwner: "acme", RepositoryName: "widgets", BaseRef: "main", BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/w-7", Status: "CLOSED"}
 		if err != nil || evidence != want {
 			t.Fatalf("recovered open evidence = %#v, %v; want %#v", evidence, err, want)
 		}
-		if api.PullRequestQuery != (githubapi.ListPullRequestsRequest{Head: "omnigrex/issue-12", Base: "main"}) {
+		if api.PullRequestQuery != (githubapi.ListPullRequestsRequest{Head: "omnigrex/w-7", Base: "main"}) {
 			t.Fatalf("ListPullRequests request = %#v", api.PullRequestQuery)
 		}
 	})
@@ -293,12 +293,12 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 	t.Run("open Pull Request", func(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{{
 			ID: 654, NodeID: "PR_654", Number: 23, Title: "Implement it", State: "open",
-			Body: "Description\n\nCloses #12\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23",
-			Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: mcptest.AdvancedHeadSHA},
+			Body: "Description\n\nWork Item: W-7\n\nCloses #12\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23",
+			Head: githubapi.PullRequestBranch{Ref: "omnigrex/w-7", SHA: mcptest.AdvancedHeadSHA},
 			Base: githubapi.PullRequestBranch{Ref: "main", SHA: mcptest.HeadSHA},
 		}}}
 		mutation := mcptest.ReconciliationMutation(mcp.ToolOpenPR, `{"operation_id":"caller-open","title":"Implement it","body":"Description"}`)
-		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12:main"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/w-7:main"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
@@ -345,8 +345,8 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 	matching := githubapi.PullRequest{
 		ID: 654, NodeID: "PR_654", Number: 23, Title: "Implement it", State: "open",
-		Body: "Description\n\nCloses #12\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23",
-		Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: mcptest.HeadSHA},
+		Body: "Description\n\nWork Item: W-7\n\nCloses #12\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23",
+		Head: githubapi.PullRequestBranch{Ref: "omnigrex/w-7", SHA: mcptest.HeadSHA},
 		Base: githubapi.PullRequestBranch{Ref: "main", SHA: mcptest.HeadSHA},
 	}
 	newMutation := func(resource string) mcpgithub.PublicationRecord {
@@ -362,20 +362,20 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 		reconciliation.Turn.ExpectedHeadSHA = ""
 		api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{matching}}
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(
-			context.Background(), reconciliation, newMutation("9123:omnigrex/issue-12:main"),
+			context.Background(), reconciliation, newMutation("9123:omnigrex/w-7:main"),
 		)
 		if err != nil || result.Disposition != mcp.ReconciliationFound {
 			t.Fatalf("Reconcile() = (%#v, %v)", result, err)
 		}
-		if api.PullRequestQuery != (githubapi.ListPullRequestsRequest{Head: "omnigrex/issue-12", Base: "main"}) {
+		if api.PullRequestQuery != (githubapi.ListPullRequestsRequest{Head: "omnigrex/w-7", Base: "main"}) {
 			t.Fatalf("ListPullRequests request = %#v", api.PullRequestQuery)
 		}
 	})
 
 	t.Run("malformed resource", func(t *testing.T) {
 		for _, resource := range []string{
-			"9123:omnigrex/issue-12", "9123:omnigrex/issue-12:", "9123::main",
-			"9123:omnigrex/issue-12:main:extra", "9124:omnigrex/issue-12:main",
+			"9123:omnigrex/w-7", "9123:omnigrex/w-7:", "9123::main",
+			"9123:omnigrex/w-7:main:extra", "9124:omnigrex/w-7:main",
 		} {
 			_, err := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{}).Reconcile(
 				context.Background(), mcptest.ReconciliationContext(), newMutation(resource),
@@ -391,7 +391,7 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 		retargeted.Base.Ref = "release"
 		api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{retargeted}}
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(
-			context.Background(), mcptest.ReconciliationContext(), newMutation("9123:omnigrex/issue-12:main"),
+			context.Background(), mcptest.ReconciliationContext(), newMutation("9123:omnigrex/w-7:main"),
 		)
 		if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
 			t.Fatalf("Reconcile() = (%#v, %v)", result, err)
@@ -403,7 +403,7 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 		reconciliation.ChangeProposal.BaseRef = "release"
 		api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{matching}}
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(
-			context.Background(), reconciliation, newMutation("9123:omnigrex/issue-12:main"),
+			context.Background(), reconciliation, newMutation("9123:omnigrex/w-7:main"),
 		)
 		if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
 			t.Fatalf("Reconcile() = (%#v, %v)", result, err)
@@ -493,18 +493,18 @@ func TestProductionReconcilerReconcilesPublications(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, publications)
 		mutation := mcptest.ReconciliationMutation(mcp.ToolPublishChanges, `{"operation_id":"caller-publish","message":"Publish"}`)
 		mutation.Metadata.ExternalService = "git"
-		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/w-7"
 		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Result) != `{"head":"2123456789abcdef0123456789abcdef01234567","branch":"omnigrex/issue-12","changed":true}` {
+			string(result.Result) != `{"head":"2123456789abcdef0123456789abcdef01234567","branch":"omnigrex/w-7","changed":true}` {
 			t.Fatalf("Reconcile(publish_changes) = (%#v, %v)", result, err)
 		}
 		input := publications.Input
 		if input.AssignmentID != "assignment-1" || input.RepositoryURL != "https://github.com/acme/widgets.git" ||
 			input.Credential != "developer-secret" || input.BaseRevision != mcptest.HeadSHA || input.ExpectedOldHead != mcptest.HeadSHA ||
-			input.Branch != "omnigrex/issue-12" || input.OperationID != mcptest.ReconciliationMutationID {
+			input.Branch != "omnigrex/w-7" || input.OperationID != mcptest.ReconciliationMutationID {
 			t.Fatalf("ReconcilePublication input = %#v", input)
 		}
 	})
@@ -517,7 +517,7 @@ func TestProductionReconcilerReconcilesPublications(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, publications)
 		mutation := mcptest.ReconciliationMutation(mcp.ToolPublishChanges, `{"operation_id":"caller-publish"}`)
 		mutation.Metadata.ExternalService = "git"
-		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/w-7"
 		mutation.State = mcp.MutationUnknown
 		mutation.ProposedSHA = proposed
 		mutation.HistoryPublication = true

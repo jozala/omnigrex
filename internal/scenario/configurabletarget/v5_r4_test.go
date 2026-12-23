@@ -66,7 +66,7 @@ func answerWithPublication(run *scenario.Run, maintainer fakegithub.User, issue 
 
 // wantAssociationRefs checks that the Work Item's association is Pull
 // Request #2 with the refs open_pr records (V4 D2): the head ref
-// omnigrex/issue-1, the base ref main, and the base repository.
+// omnigrex/w-1, the base ref main, and the base repository.
 func wantAssociationRefs(t *testing.T, item repository.WorkItem) {
 	t.Helper()
 	adopted, found := association(t, item)
@@ -151,7 +151,7 @@ func TestARetargetDuringTheAdoptingContinuationHandsTheGateOff(t *testing.T) {
 // comment per closed Change Proposal and reason, not one per delivery.
 // Review of v5Workflow reactivates on a push to the Change Proposal; Attempt
 // 1 completes on Pull Request #2, which a maintainer closes. Two pushes to
-// omnigrex/issue-1 start no Attempt, and one comment says the Pull Request
+// omnigrex/w-1 start no Attempt, and one comment says the Pull Request
 // is closed.
 func TestRepeatedPushesOnAClosedChangeProposalAreRefusedOnce(t *testing.T) {
 	t.Parallel()
@@ -221,7 +221,7 @@ func wantNotSaying(t *testing.T, run *scenario.Run, text string) {
 // merged comment, even when the branch's Pull Requests no longer show the
 // merge. Attempt 1 of v5Workflow completes on Pull Request #2, which a
 // maintainer merges; the maintainer renames the merged branch and pushes a
-// new omnigrex/issue-1, so the Pull Requests of omnigrex/issue-1 are none.
+// new omnigrex/w-1, so the Pull Requests of omnigrex/w-1 are none.
 // The push, to the association's head ref, is refused because #2 was
 // merged, not as closed. Pins against reading the merged association as
 // closed and against leaving it to the branch's merged check (r4 integrity
@@ -348,7 +348,7 @@ func TestAReactivatedStageWithoutTheChangeProposalInputIsNotRefused(t *testing.T
 // the Developer App opened with its marker adopts neither, since neither is
 // the one Change Proposal. Development opens Pull Request #2 onto main and
 // ends without an outcome; the Developer App opens a second marked Pull
-// Request from omnigrex/issue-1 onto release. omnigrex:run starts Attempt
+// Request from omnigrex/w-1 onto release. omnigrex:run starts Attempt
 // 2 with no association, and its Turn works on the branch as a Work Item
 // without an open Change Proposal, naming neither Pull Request as its
 // Change Proposal. Pins against adopting the first of several (r4

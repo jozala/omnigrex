@@ -843,7 +843,7 @@
           "type": "object"
         },
         "message": {
-          "description": "The commit message and Side Pull Request title, with the placeholders {issue}, {source_issue}, and {revision}.",
+          "description": "The commit message and Side Pull Request title, with the placeholders {work_item}, {source_work_item}, and {revision}.",
           "maxLength": 1024,
           "minLength": 1,
           "type": "string"
@@ -886,7 +886,7 @@
           "type": "object"
         },
         "path": {
-          "description": "The repository file the plan is written to, such as docs/plans/milestone-{issue}.md, with the placeholders {issue}, {source_issue}, and {revision}.",
+          "description": "The repository file the plan is written to, such as docs/plans/milestone-{work_item}.md, with the placeholders {work_item}, {source_work_item}, and {revision}.",
           "maxLength": 1024,
           "minLength": 1,
           "type": "string"

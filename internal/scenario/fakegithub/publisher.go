@@ -23,22 +23,29 @@ const PublicationFile = ".scenario/publication"
 // expected head, authenticated by the Turn's installation token, so the
 // push and its webhooks are the App bot's.
 type Publisher struct {
-	server        *Server
-	repositoryURL string
+	server *Server
+	base   gitremote.BaseURL
 }
 
-// NewPublisher returns the publisher of server's repository at the default
-// Git remote, the one the GitHub capability group publishes to.
+// NewPublisher returns the publisher of server's repository, and of those
+// that AddRepository adds to it, at the default Git remote, the one the
+// GitHub capability group publishes to.
 func NewPublisher(server *Server) (*Publisher, error) {
 	base, err := gitremote.ParseBaseURL("")
 	if err != nil {
 		return nil, fmt.Errorf("fakegithub: Git remote: %w", err)
 	}
-	repositoryURL, err := base.RepositoryURL(server.owner, server.repository)
-	if err != nil {
-		return nil, fmt.Errorf("fakegithub: Git remote: %w", err)
+	return &Publisher{server: server, base: base}, nil
+}
+
+// repositoryAt is the Server of the repository at repositoryURL.
+func (publisher *Publisher) repositoryAt(repositoryURL string) (*Server, error) {
+	for _, candidate := range append([]*Server{publisher.server}, publisher.server.addedRepositories()...) {
+		if at, err := publisher.base.RepositoryURL(candidate.owner, candidate.repository); err == nil && at == repositoryURL {
+			return candidate, nil
+		}
 	}
-	return &Publisher{server: server, repositoryURL: repositoryURL}, nil
+	return nil, fmt.Errorf("fakegithub: no repository at %s", repositoryURL)
 }
 
 // Publish publishes one commit onto publication's branch. A branch head
@@ -46,13 +53,13 @@ func NewPublisher(server *Server) (*Publisher, error) {
 // included, fails with *workspace.UnexpectedHeadError before a tip is
 // proposed or a commit is stored.
 func (publisher *Publisher) Publish(ctx context.Context, publication workspace.Publication) (workspace.PublicationResult, error) {
-	if publication.RepositoryURL != publisher.repositoryURL {
-		return workspace.PublicationResult{}, fmt.Errorf("fakegithub: no repository at %s", publication.RepositoryURL)
+	server, err := publisher.repositoryAt(publication.RepositoryURL)
+	if err != nil {
+		return workspace.PublicationResult{}, err
 	}
 	if publication.RecordProposedTip == nil {
 		return workspace.PublicationResult{}, errors.New("fakegithub: a publication needs its proposed tip port")
 	}
-	server := publisher.server
 	server.mutex.Lock()
 	if err := server.expectHead(publication.Branch, publication.ExpectedOldHead); err != nil {
 		server.mutex.Unlock()
@@ -117,10 +124,10 @@ var ErrNotModeled = errors.New("fakegithub: publication recovery is not modeled"
 // the branch does not exist, as git ls-remote authenticated by credential
 // does.
 func (publisher *Publisher) ObserveRemoteBranch(_ context.Context, repositoryURL, credential, branch string) (string, error) {
-	if repositoryURL != publisher.repositoryURL {
-		return "", fmt.Errorf("fakegithub: no repository at %s", repositoryURL)
+	server, err := publisher.repositoryAt(repositoryURL)
+	if err != nil {
+		return "", err
 	}
-	server := publisher.server
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	if server.appOfToken(credential) == nil {

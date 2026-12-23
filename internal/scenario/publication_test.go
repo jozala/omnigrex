@@ -17,7 +17,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
-const probeBranch = "omnigrex/issue-1"
+const probeBranch = "omnigrex/w-1"
 
 type pushPayload struct {
 	Ref    string `json:"ref"`

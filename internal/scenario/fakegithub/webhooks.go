@@ -58,11 +58,17 @@ func (server *Server) Send(delivery Delivery, signature string) (int, error) {
 // ProcessNext posts the next undelivered webhook, signed, to the receiver.
 // It reports false when every delivery was posted, and an error when the
 // receiver does not accept the delivery with a 2xx status. GitHub does not
-// retry a failed delivery, so it is not posted again.
-func (server *Server) ProcessNext(context.Context) (bool, error) {
+// retry a failed delivery, so it is not posted again. The webhooks of the
+// repositories that AddRepository added follow this repository's.
+func (server *Server) ProcessNext(ctx context.Context) (bool, error) {
 	server.mutex.Lock()
 	if server.delivered == len(server.deliveries) {
 		server.mutex.Unlock()
+		for _, added := range server.addedRepositories() {
+			if processed, err := added.ProcessNext(ctx); processed || err != nil {
+				return processed, err
+			}
+		}
 		return false, nil
 	}
 	delivery := server.deliveries[server.delivered]
@@ -92,7 +98,7 @@ func (server *Server) emit(event, action string, sender *account, fields map[str
 	if err != nil {
 		panic(fmt.Sprintf("fakegithub: encode %s webhook: %v", event, err))
 	}
-	id := fmt.Sprintf("d0000000-0000-4000-8000-%012d", len(server.deliveries)+1)
+	id := fmt.Sprintf("d%07d-0000-4000-8000-%012d", server.ordinal, len(server.deliveries)+1)
 	server.deliveries = append(server.deliveries, Delivery{ID: id, Event: event, Action: action, Payload: encoded})
 }
 

@@ -20,8 +20,8 @@
 // recovery (integration.Provider); and it uses the Work Item and snapshot
 // repositories, the execution platform's Turn requests and result
 // deliveries, the MCP gateway, and the Agent Session provisioning of the
-// platform binding. It imports no provider package: a Work Item's subject,
-// Change Proposal, and provider states are opaque to it.
+// platform binding. It imports no provider package: a Work Item's
+// Change Proposal reference and provider states are opaque to it.
 package coordinator
 
 import (
@@ -229,5 +229,5 @@ func (coordinator *Coordinator) reads(ctx context.Context, delivery string, work
 
 // referenceOf is the provider's reference of a stored Work Item.
 func referenceOf(item repository.WorkItem) integration.WorkItemReference {
-	return integration.WorkItemReference{ID: item.ID, Subject: item.Subject}
+	return integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}
 }

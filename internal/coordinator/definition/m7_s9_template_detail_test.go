@@ -142,14 +142,14 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 }
 
 // The plan appears in the Issue description, where GitHub resolves no
-// relative link, and verbatim in docs/plans/milestone-<issue>.md, where a
+// relative link, and verbatim in docs/plans/milestone-w-<n>.md, where a
 // required documentation check reads it, so the Planner Stages that write it
 // name repository paths in code spans or link them by full GitHub URL.
 func TestMilestonePlanStagesLinkFromThePublishedPath(t *testing.T) {
 	milestone := s9Template(t, milestoneTemplatePath)
 	for _, name := range []string{"design", "acceptance"} {
 		instructions := s9Stage(t, milestone, name, "agent", "planner").Instructions()
-		for _, want := range []string{"docs/plans/milestone-<issue>.md", "no relative links", "code span", "exists on the default branch", "https://github.com/<owner>/<repo>/blob/<default branch>/<path>"} {
+		for _, want := range []string{"docs/plans/milestone-w-<n>.md", "no relative links", "code span", "exists on the default branch", "https://github.com/<owner>/<repo>/blob/<default branch>/<path>"} {
 			if !strings.Contains(strings.Join(strings.Fields(instructions), " "), want) {
 				t.Errorf("%s instructions lack %q:\n%s", name, want, instructions)
 			}

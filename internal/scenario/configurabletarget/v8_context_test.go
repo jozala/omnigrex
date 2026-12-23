@@ -238,7 +238,7 @@ func providerRun(t *testing.T) (*scenario.Run, integration.Provider, integration
 	run.Step()
 	settle(run)
 	item := composed.items.workItem(t)
-	return run, provider, integration.WorkItemReference{ID: item.ID, Subject: item.Subject}
+	return run, provider, integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}
 }
 
 // commentRequest builds a github_comment request under key with text and

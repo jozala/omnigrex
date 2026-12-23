@@ -51,20 +51,20 @@ func TestAnOrganizationActsAsACollaboratorButIsNoUser(t *testing.T) {
 func TestAHumanOpensAndClosesAPullRequest(t *testing.T) {
 	fixture := newFixture(t)
 	writer := fixture.fake.AddUser("wendy", fakegithub.Write)
-	head, err := fixture.fake.PushBranch(writer, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n"})
+	head, err := fixture.fake.PushBranch(writer, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n"})
 	fixture.must(err)
 	if _, err := fixture.fake.OpenPullRequest(writer, "missing", "main", "Title", "Body."); err == nil {
 		t.Error("OpenPullRequest() of a missing branch succeeded")
 	}
-	number, err := fixture.fake.OpenPullRequest(writer, "omnigrex/issue-1", "main", "Add a greeting", "Body.")
+	number, err := fixture.fake.OpenPullRequest(writer, "omnigrex/w-1", "main", "Add a greeting", "Body.")
 	fixture.must(err)
-	if _, err := fixture.fake.OpenPullRequest(writer, "omnigrex/issue-1", "main", "Again", "Body."); err == nil {
+	if _, err := fixture.fake.OpenPullRequest(writer, "omnigrex/w-1", "main", "Again", "Body."); err == nil {
 		t.Error("OpenPullRequest() of a branch with an open Pull Request succeeded")
 	}
 	pull, err := fixture.client.GetPullRequest(context.Background(), fixture.token, owner, repository, number)
 	fixture.must(err)
-	if pull.User.Login != "wendy" || pull.State != "open" || pull.Head.Ref != "omnigrex/issue-1" || pull.Head.SHA != head {
-		t.Errorf("opened Pull Request = %+v, want wendy's open Pull Request of omnigrex/issue-1 at %s", pull, head)
+	if pull.User.Login != "wendy" || pull.State != "open" || pull.Head.Ref != "omnigrex/w-1" || pull.Head.SHA != head {
+		t.Errorf("opened Pull Request = %+v, want wendy's open Pull Request of omnigrex/w-1 at %s", pull, head)
 	}
 
 	fixture.must(fixture.fake.ClosePullRequest(writer, number))
@@ -76,7 +76,7 @@ func TestAHumanOpensAndClosesAPullRequest(t *testing.T) {
 	if pull.State != "closed" {
 		t.Errorf("closed Pull Request state = %q, want closed", pull.State)
 	}
-	listed, err := fixture.client.ListPullRequests(context.Background(), fixture.token, owner, repository, githubapi.ListPullRequestsRequest{Head: "omnigrex/issue-1"})
+	listed, err := fixture.client.ListPullRequests(context.Background(), fixture.token, owner, repository, githubapi.ListPullRequestsRequest{Head: "omnigrex/w-1"})
 	fixture.must(err)
 	for _, listed := range listed {
 		if listed.Number == number && listed.State != "closed" {

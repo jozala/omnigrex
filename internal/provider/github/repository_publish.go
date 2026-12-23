@@ -3,7 +3,6 @@ package github
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,12 +15,13 @@ import (
 const StageKindPublish = "repository_publish"
 
 // The placeholders of a repository_publish Stage's path and message
-// (M7-Q43): the number of the Work Item's Issue, of its Source Work Item's
-// Issue, and of the published plan revision.
+// (M7-Q43, UI-Q32): the references of the Work Item and of its Source Work
+// Item, such as w-12 (branchName), and the number of the published plan
+// revision.
 const (
-	placeholderIssue       = "issue"
-	placeholderSourceIssue = "source_issue"
-	placeholderRevision    = "revision"
+	placeholderWorkItem       = "work_item"
+	placeholderSourceWorkItem = "source_work_item"
+	placeholderRevision       = "revision"
 )
 
 const (
@@ -35,7 +35,7 @@ const (
 )
 
 // placeholder is one placeholder of a path or message template, such as
-// {issue}.
+// {work_item}.
 var placeholder = regexp.MustCompile(`\{[^{}]*\}`)
 
 // closingReference is a GitHub closing keyword followed by an Issue
@@ -62,17 +62,17 @@ func Publish(stage definition.Stage) PublishSettings {
 }
 
 // sidePullRequestBranchPrefix starts the branches of Side Pull Requests,
-// outside the Work Items' branches (BranchPrefix): git cannot hold a branch
-// under omnigrex/issue-<number> beside the Change Proposal branch itself.
-const sidePullRequestBranchPrefix = "omnigrex/publish/issue-"
+// outside the Work Items' branches (branch): git cannot hold a branch under
+// omnigrex/w-<number> beside the Change Proposal branch itself.
+const sidePullRequestBranchPrefix = "omnigrex/publish/"
 
 // SidePullRequestBranch is the branch of the Side Pull Requests that the
-// repository_publish Stage stage of the Work Item of Issue issue opens
-// (M7-Q54, amended during S7). It is never the Work Item's branch
-// (BranchPrefix) nor under it, so no Change Proposal read, push trigger,
+// repository_publish Stage stage of the Work Item of number opens (M7-Q54,
+// amended during S7; UI-Q32). It is never the Work Item's branch (branch)
+// nor under it, so no Change Proposal read, push trigger,
 // or adoption finds it, and git holds both.
-func SidePullRequestBranch(issue int64, stage string) string {
-	return sidePullRequestBranchPrefix + strconv.FormatInt(issue, 10) + "/" + stage
+func SidePullRequestBranch(number int64, stage string) string {
+	return sidePullRequestBranchPrefix + branchName(number) + "/" + stage
 }
 
 // renderPublishTemplate replaces each placeholder of template with its
@@ -130,11 +130,11 @@ func init() {
 					"type":        "string", "enum": []any{definition.DocumentPlan, definition.DocumentPinnedPlan},
 				},
 				"path": map[string]any{
-					"description": "The repository file the plan is written to, such as docs/plans/milestone-{issue}.md, with the placeholders {issue}, {source_issue}, and {revision}.",
+					"description": "The repository file the plan is written to, such as docs/plans/milestone-{work_item}.md, with the placeholders {work_item}, {source_work_item}, and {revision}.",
 					"type":        "string", "minLength": 1, "maxLength": maxPublishTemplate,
 				},
 				"message": map[string]any{
-					"description": "The commit message and Side Pull Request title, with the placeholders {issue}, {source_issue}, and {revision}.",
+					"description": "The commit message and Side Pull Request title, with the placeholders {work_item}, {source_work_item}, and {revision}.",
 					"type":        "string", "minLength": 1, "maxLength": maxPublishTemplate,
 				},
 				"merge": definition.ClosedObject(map[string]any{
@@ -182,23 +182,23 @@ func init() {
 		},
 		Validate: func(stage definition.Stage) error {
 			settings := Publish(stage)
-			sample := map[string]string{placeholderIssue: "1", placeholderSourceIssue: "1", placeholderRevision: "1"}
+			sample := map[string]string{placeholderWorkItem: branchName(1), placeholderSourceWorkItem: branchName(1), placeholderRevision: "1"}
 			path, err := renderPublishTemplate(settings.Path, sample)
 			if err != nil {
-				return fmt.Errorf("Stage %s: the path %q uses an unknown placeholder; use {issue}, {source_issue}, or {revision}", stage.Name(), settings.Path)
+				return fmt.Errorf("Stage %s: the path %q uses an unknown placeholder; use {work_item}, {source_work_item}, or {revision}", stage.Name(), settings.Path)
 			}
 			if reason := validPublishPath(path); reason != "" {
 				return fmt.Errorf("Stage %s: the path %q is invalid: %s", stage.Name(), settings.Path, reason)
 			}
 			message, err := renderPublishTemplate(settings.Message, sample)
 			if err != nil {
-				return fmt.Errorf("Stage %s: the message %q uses an unknown placeholder; use {issue}, {source_issue}, or {revision}", stage.Name(), settings.Message)
+				return fmt.Errorf("Stage %s: the message %q uses an unknown placeholder; use {work_item}, {source_work_item}, or {revision}", stage.Name(), settings.Message)
 			}
 			if strings.TrimSpace(message) == "" {
 				return fmt.Errorf("Stage %s: the message is blank", stage.Name())
 			}
 			if reference := closingReference.FindString(message); reference != "" {
-				return fmt.Errorf("Stage %s: the message %q holds the closing reference %q, which would close that Issue when the plan reaches the default branch; reword it, such as \"Add the plan for #{issue}\"",
+				return fmt.Errorf("Stage %s: the message %q holds the closing reference %q, which would close that Issue when the plan reaches the default branch; reword it, such as \"Add the plan for {work_item}\"",
 					stage.Name(), settings.Message, reference)
 			}
 			if merge := settings.Merge; merge != nil && (merge.Deadline < MinChecksDeadline || merge.Deadline > MaxChecksDeadline || merge.Deadline%time.Second != 0) {

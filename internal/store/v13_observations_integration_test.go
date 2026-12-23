@@ -27,7 +27,6 @@ package store_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"testing"
@@ -66,7 +65,7 @@ func (f *v13Fixture) create(id string) repository.WorkItem {
 	f.issues++
 	created, err := f.repositories.WorkItems.Create(f.t.Context(), repository.WorkItem{
 		ID: id, Workflow: "x",
-		Subject: json.RawMessage(fmt.Sprintf(`{"integration":"github","issue_id":%d,"repository_id":9123}`, 1000+f.issues)),
+		Repository: storedRepository, Issue: repository.LinkedIssue{ID: int64(1000 + f.issues), Number: int64(f.issues)}, Texts: storedTexts(),
 	})
 	if err != nil {
 		f.t.Fatalf("Create(%s) error = %v", id, err)

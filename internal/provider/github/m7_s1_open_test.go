@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
@@ -55,10 +57,7 @@ func TestOpenReportsAGoneIssueAsPermanent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reference, err := githubprovider.NewSubject(githubprovider.Repository{ID: 9123, Owner: "acme", Name: "widgets"}, githubprovider.Issue{ID: 7001, Number: 1}).Reference()
-			if err != nil {
-				t.Fatal(err)
-			}
+			reference := integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: githubprovider.Repository{ID: 9123, Owner: "acme", Name: "widgets"}, Issue: githubprovider.Issue{ID: 7001, Number: 1}}
 			reads, err := provider.Reads(context.Background(), "", reference)
 			if err != nil {
 				t.Fatal(err)
@@ -75,6 +74,55 @@ func TestOpenReportsAGoneIssueAsPermanent(t *testing.T) {
 			}
 			if permanent := errors.Is(err, integration.ErrPermanent); permanent != read.permanent {
 				t.Errorf("Open() error %v is ErrPermanent = %t, want %t", err, permanent, read.permanent)
+			}
+		})
+	}
+}
+
+// The first revision of a Work Item's title and description is the Issue's
+// texts by whoever opened it, with that account's login and numeric ID (M8
+// slice S1; UI-Q5, Q18): an Issue that an Omnigrex App opened is by
+// Omnigrex. A closed Issue has no texts to read. NUL characters, which
+// PostgreSQL cannot store, are removed.
+func TestTextsNameWhoOpenedTheIssue(t *testing.T) {
+	t.Parallel()
+	opened := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	for _, read := range []struct {
+		name, state string
+		user        githubapi.User
+		open        bool
+		author      repository.Person
+	}{
+		{"a User", "open", githubapi.User{ID: 11, Login: "alice", Type: "User"}, true, repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "11"}},
+		{"an Omnigrex App", "open", githubapi.User{ID: 12, Login: "omnigrex-developer[bot]", Type: "Bot"}, true, repository.Person{Kind: repository.PersonOmnigrex, Name: "omnigrex-developer[bot]", ExternalID: "12"}},
+		{"another App", "open", githubapi.User{ID: 13, Login: "renovate[bot]", Type: "Bot"}, true, repository.Person{Kind: repository.PersonBot, Name: "renovate[bot]", ExternalID: "13"}},
+		{"a deleted account", "open", githubapi.User{}, true, repository.Person{Kind: repository.PersonGitHubUser, Name: "ghost"}},
+		{"a closed Issue", "closed", githubapi.User{ID: 11, Login: "alice", Type: "User"}, false, repository.Person{}},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			t.Parallel()
+			config := completeConfig(t)
+			config.GitHub = issueGitHub{issue: githubapi.Issue{ID: 7001, Number: 1, State: read.state, Title: "Gr\x00eet", Body: "Say \x00hello.\n", User: read.user, CreatedAt: opened}}
+			config.Credential = func(context.Context, string, string) (string, error) { return "installation-token", nil }
+			config.Apps = func(context.Context) ([]string, error) {
+				return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
+			}
+			provider, err := githubprovider.New(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads, err := provider.Reads(context.Background(), "", integration.WorkItemReference{
+				ID: "work-item-1", Repository: githubprovider.Repository{ID: 9123, Owner: "acme", Name: "widgets"}, Issue: githubprovider.Issue{ID: 7001, Number: 1},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := repository.TextRevision{}
+			if read.open {
+				want = repository.TextRevision{Title: "Greet", Description: "Say hello.\n", Author: read.author, At: opened}
+			}
+			if open, texts, err := reads.Texts(context.Background()); err != nil || open != read.open || texts != want {
+				t.Errorf("Texts() = (%t, %+v, %v), want (%t, %+v)", open, texts, err, read.open, want)
 			}
 		})
 	}

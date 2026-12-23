@@ -68,7 +68,7 @@ func runCollaborationChannels(t *testing.T, binding Binding) {
 		t.Helper()
 		repositories := binding.Open(t)
 		for number, id := range ids {
-			if _, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{ID: id, Subject: subject(number + 1), Workflow: "x"}); err != nil {
+			if _, err := repositories.WorkItems.Create(t.Context(), workItemOf(id, "x", number+1)); err != nil {
 				t.Fatalf("Create(%s) error = %v", id, err)
 			}
 		}

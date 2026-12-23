@@ -122,7 +122,7 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
-	item, found, err := loadWorkItemTx(ctx, tx, input.WorkItemID, " FOR UPDATE")
+	item, found, err := loadWorkItemTx(ctx, tx, input.WorkItemID, true)
 	if err != nil || !found {
 		return collaboration.Receipt{}, err
 	}
@@ -159,7 +159,7 @@ func (collaborations coordinatorCollaboration) cannotPause(ctx context.Context, 
 		return false, fmt.Errorf("begin the Stage read of Work Item %s: %w", workItem, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	item, found, err := loadWorkItemTx(ctx, tx, workItem, "")
+	item, found, err := loadWorkItemTx(ctx, tx, workItem, false)
 	if err != nil || !found {
 		return false, err
 	}

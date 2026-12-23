@@ -55,10 +55,14 @@ func TestTheAppAuthoritiesFollowTheConfiguredLogins(t *testing.T) {
 	}}
 	run, maintainer, issue := composedRun(t, reversed, workflowFile(announcedReview))
 	scriptProposal(run)
+	client, token := developerClient(t, run)
+	var own string
 	var copyErr error
 	run.Script(baseline.Reviewer,
 		scriptedagent.Hook(func(context.Context) error {
-			copyErr = run.GitHub().BotComment(scenario.ReviewerApp, issue, copied)
+			if own, copyErr = ownCopy(client, token, copied); copyErr == nil {
+				copyErr = run.GitHub().BotComment(scenario.ReviewerApp, issue, own)
+			}
 			return copyErr
 		}),
 		scriptedagent.Finish(baseline.OutcomeApproved, "The greeting matches the Issue."))
@@ -75,8 +79,8 @@ func TestTheAppAuthoritiesFollowTheConfiguredLogins(t *testing.T) {
 		t.Errorf("Issue labels = %q, want %s: the Reviewer App's approval is the review authority", labels, completedLabel)
 	}
 	// Comment dedup: the Developer App still posts its own comment, once.
-	if got := developerComment(t, run, approvedComment); got != copied {
-		t.Errorf("the Developer App's comment = %q, want %q", got, copied)
+	if got := developerComment(t, run, approvedComment); got != own {
+		t.Errorf("the Developer App's comment = %q, want %q", got, own)
 	}
 	// Q16: neither App's events trigger, whatever the order of Apps().
 	var stages []string

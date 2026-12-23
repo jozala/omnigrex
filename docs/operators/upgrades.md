@@ -14,9 +14,31 @@ Use the same backend, logical namespace, protected images, and selected Compose 
 
 The Omnigrex 2.0 configurable-coordinator cutover replaces every earlier PostgreSQL migration with one clean schema baseline.
 There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database.
-Startup and migration refuse a database that holds the legacy migration history, without converting or deleting it.
+Startup and migration refuse a database that holds the migration history of any earlier baseline, without converting or deleting it.
+The same holds for the release that gives Work Items their own identity: its schema is a new clean baseline, so it refuses the database of every earlier release and needs a fresh installation on an empty one.
 The earlier publication-association and execution-platform upgrade preconditions applied only to databases on that legacy history.
 Follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md), and never point this release at a legacy installation's database.
+
+### Placeholders of publish Stages
+
+The release that gives Work Items their own identity also changes the `path` and `message` of a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages).
+The placeholders `{issue}` and `{source_issue}` are gone; use `{work_item}` and `{source_work_item}` instead.
+Their value is the Work Item's reference, such as `w-12`, and no longer an Issue number, such as `12`, so write `#{issue}` as `{work_item}`, without the `#`.
+A plan is therefore published to another path than before, such as `docs/plans/milestone-w-12.md` instead of `docs/plans/milestone-34.md`; files that an earlier release published stay where they are.
+One Definition that still uses a removed placeholder is invalid, which makes every Workflow of its repository unusable: doctor fails, and every binding is rejected.
+The earlier release rejects the new placeholders in the same way, so merge the changed Definitions when you deploy the new release, not before.
+
+### Leftover branches
+
+The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.
+A new Work Item continues a branch `omnigrex/w-<n>` that already exists, even when an unrelated Work Item left it.
+Before you start the orchestrator on an empty database or on a restored older backup, do this in every managed repository:
+
+1. Find the leftover branches: on an empty database, all `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>` branches; after a restore, only those whose `<n>` is higher than the [highest restored number](restore.md#remove-leftover-branches).
+2. Close the open pull requests from the leftover branches.
+3. Delete the leftover branches.
+
+For the same reason, connect a repository to one installation only: two installations would give the same branch to different Work Items.
 
 ## Orchestrator-only upgrade
 

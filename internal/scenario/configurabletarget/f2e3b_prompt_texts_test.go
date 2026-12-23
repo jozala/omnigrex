@@ -36,7 +36,7 @@ func wantGolden(t *testing.T, name, prompt string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prompt != string(golden) {
+	if stableIDs(prompt) != stableIDs(string(golden)) {
 		t.Errorf("prompt %s =\n%s\nwant the golden recorded before F2e-3b:\n%s", name, prompt, golden)
 	}
 }

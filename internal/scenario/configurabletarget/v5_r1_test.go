@@ -28,7 +28,7 @@ import (
 
 // changeProposalBranch is the head branch of the Work Item's Change
 // Proposal.
-const changeProposalBranch = "omnigrex/issue-1"
+const changeProposalBranch = "omnigrex/w-1"
 
 // humanPush pushes a commit of its own to the Change Proposal's branch as
 // user, outside any Turn, and returns its head.
@@ -748,9 +748,9 @@ var v5Reactivating = strings.Replace(v5Triggers,
 
 // D12: github_push and github_pull_request_review match only the Work Item's
 // associated Change Proposal. In Human Handoff before any Change Proposal
-// was associated, a maintainer's push to omnigrex/issue-1 reactivates
+// was associated, a maintainer's push to omnigrex/w-1 reactivates
 // nothing, though review reactivates on a push; nor does a changes request
-// on a Pull Request that a human opened on omnigrex/issue-1 with the Work
+// on a Pull Request that a human opened on omnigrex/w-1 with the Work
 // Item's marker copied into it, though human_fix reactivates on one.
 func TestPushAndReviewTriggersNeedTheAssociatedChangeProposal(t *testing.T) {
 	t.Parallel()
@@ -996,7 +996,7 @@ func TestAHumanTriggerOverItsBudgetRunsTheLimitHookAndResumesTheRefusedStage(t *
 	})
 }
 
-// G5: a resume adopts only the one open Pull Request of omnigrex/issue-1
+// G5: a resume adopts only the one open Pull Request of omnigrex/w-1
 // that the Developer App opened with the Work Item's marker. A closed one,
 // a Developer App's one with another Work Item's marker, and a maintainer's
 // one with the Work Item's marker copied are not adopted: the Work Item has

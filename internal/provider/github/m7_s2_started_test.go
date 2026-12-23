@@ -73,11 +73,9 @@ var startedRepository = githubprovider.Repository{ID: 9123, Owner: "acme", Name:
 
 func issueReference(t *testing.T, id, number int64) integration.WorkItemReference {
 	t.Helper()
-	reference, err := githubprovider.NewSubject(startedRepository, githubprovider.Issue{ID: id, Number: number}).Reference()
-	if err != nil {
-		t.Fatal(err)
+	return integration.WorkItemReference{
+		ID: fmt.Sprintf("work-item-%d", id), Number: number + 10, Repository: startedRepository, Issue: githubprovider.Issue{ID: id, Number: number},
 	}
-	return reference
 }
 
 func TestNestStartedWorkItemAddsItsIssueAsASubIssueByID(t *testing.T) {

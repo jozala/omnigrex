@@ -10,7 +10,7 @@ import (
 
 func TestOpenResultRequiresCompleteVersionedEvidence(t *testing.T) {
 	result := publication.OpenResult{Version: 1, PullRequestID: 654, NodeID: "PR_654", Number: 23, HTMLURL: "https://github.test/owner/repo/pull/23",
-		HeadSHA: strings.Repeat("1", 40), RepositoryID: 116, RepositoryOwner: "owner", RepositoryName: "repo", BaseRef: "main", BaseSHA: strings.Repeat("2", 40), HeadRef: "omnigrex/issue-116", Status: "OPEN"}
+		HeadSHA: strings.Repeat("1", 40), RepositoryID: 116, RepositoryOwner: "owner", RepositoryName: "repo", BaseRef: "main", BaseSHA: strings.Repeat("2", 40), HeadRef: "omnigrex/w-116", Status: "OPEN"}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)

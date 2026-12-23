@@ -50,7 +50,7 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
    Nothing else runs until you comment.
 4. For a new design, write your feedback and comment `/omnigrex redesign`.
    To approve the design, comment `/omnigrex dispatch`; the lines after the command reach the Dispatcher as guidance, such as which slice to start with.
-5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-<issue>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
+5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-w-<n>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
 6. The Dispatcher starts each slice that can start now as a new Issue, which says "Started from #N" and shows as a sub-issue of the milestone, and reports what it started on the milestone Issue.
 7. Each slice runs on its own Issue.
    When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue; to drop a slice, close its Issue.

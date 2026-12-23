@@ -62,11 +62,11 @@ func TestAHumanMergeThroughTheHelperClosesNoIssue(t *testing.T) {
 func TestAHookRunsOnceBeforeTheMatchingCall(t *testing.T) {
 	fixture := newFixture(t)
 	openPullRequest(fixture)
-	branch := path("/git/refs/heads/omnigrex/issue-1")
+	branch := path("/git/refs/heads/omnigrex/w-1")
 	runs := 0
 	fixture.fake.BeforeCall(http.MethodDelete, branch, func() {
 		runs++
-		if _, found := fixture.fake.Branch("omnigrex/issue-1"); !found {
+		if _, found := fixture.fake.Branch("omnigrex/w-1"); !found {
 			t.Error("the branch was deleted before the hook ran")
 		}
 	})

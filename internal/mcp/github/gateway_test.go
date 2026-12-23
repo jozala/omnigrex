@@ -230,7 +230,7 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 	if firstProposed != firstHead || secondProposed != secondHead {
 		t.Fatalf("durable proposed publication tips = (%q, %q), want (%q, %q)", firstProposed, secondProposed, firstHead, secondHead)
 	}
-	if specs[3].Metadata.ExternalService != "github" || specs[3].Metadata.ExternalResourceID != "9123:omnigrex/issue-12:main" {
+	if specs[3].Metadata.ExternalService != "github" || specs[3].Metadata.ExternalResourceID != "9123:omnigrex/w-7:main" {
 		t.Fatalf("open_pr reservation metadata = %#v", specs[3])
 	}
 	for index, spec := range specs {
@@ -289,7 +289,7 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{Err: fmt.Errorf("%w: credential-bearing git output", &workspace.UnexpectedHeadError{
-			Expected: mcptest.HeadSHA, Actual: mcptest.AdvancedHeadSHA, Branch: "refs/heads/omnigrex/issue-12",
+			Expected: mcptest.HeadSHA, Actual: mcptest.AdvancedHeadSHA, Branch: "refs/heads/omnigrex/w-7",
 		})},
 		Publications: &mcptest.ReconciliationPublications{},
 	})

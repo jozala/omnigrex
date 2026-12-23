@@ -1,7 +1,7 @@
 package configurabletarget_test
 
-// M7 slice S7: the Side Pull Request branch is omnigrex/publish/issue-<N>/
-// <stage>, beside the Change Proposal branch omnigrex/issue-<N>, since git
+// M7 slice S7: the Side Pull Request branch is omnigrex/publish/w-<N>/
+// <stage>, beside the Change Proposal branch omnigrex/w-<N>, since git
 // cannot hold a branch under another (M7-Q54, amended during S7).
 
 import (
@@ -43,8 +43,8 @@ stages:
   publish_plan:
     kind: repository_publish
     document: plan
-    path: docs/plans/issue-{issue}.md
-    message: "Publish the plan of #{issue}"
+    path: docs/plans/{work_item}.md
+    message: "Publish the plan of {work_item}"
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -72,7 +72,7 @@ func developerPulls(run *scenario.Run) []fakegithub.ProjectedPullRequest {
 	return pulls
 }
 
-// A Work Item whose Change Proposal is on its branch omnigrex/issue-<N>
+// A Work Item whose Change Proposal is on its branch omnigrex/w-<N>
 // publishes its plan through a Side Pull Request on a branch that git can
 // hold beside it, and a push onto that branch starts no Stage that
 // subscribes to pushes onto the Change Proposal (M7-Q54).
@@ -99,8 +99,8 @@ func TestPublishOpensItsSidePullRequestBesideTheChangeProposal(t *testing.T) {
 		if strings.HasPrefix(side.Head, branch+"/") || side.State != "open" {
 			t.Errorf("Side Pull Request %+v, want it open on a branch outside %s", side, branch)
 		}
-		if got := fileAt(t, run, side.HeadSHA, "docs/plans/issue-1.md"); got != milestonePlanOne {
-			t.Errorf("docs/plans/issue-1.md = %q, want the plan", got)
+		if got := fileAt(t, run, side.HeadSHA, "docs/plans/w-1.md"); got != milestonePlanOne {
+			t.Errorf("docs/plans/w-1.md = %q, want the plan", got)
 		}
 		attempt := wantActive(t, run, read)
 		if outcomes := outcomesOf(attempt, "publish_plan"); !slices.Equal(outcomes, []string{"published"}) {

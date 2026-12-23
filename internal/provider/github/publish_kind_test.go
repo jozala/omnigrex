@@ -36,13 +36,13 @@ stages:
 }
 
 // A repository_publish Stage takes the document it publishes, plan or
-// pinned_plan, a path and a message with the placeholders {issue},
-// {source_issue}, and {revision}, and an optional merge with its method and
+// pinned_plan, a path and a message with the placeholders {work_item},
+// {source_work_item}, and {revision}, and an optional merge with its method and
 // a deadline of whole seconds from 1s to 2h (M7-Q43, Q54). It runs no
 // Turn, so it takes no Agent Profile, and its one outcome is published.
 func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T) {
-	const valid = "    document: plan\n    path: docs/plans/{source_issue}/slice-{issue}.md\n" +
-		"    message: \"Add revision {revision} of the plan for #{issue}\"\n"
+	const valid = "    document: plan\n    path: docs/plans/{source_work_item}/slice-{work_item}.md\n" +
+		"    message: \"Add revision {revision} of the plan for {work_item}\"\n"
 	parsed, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition(valid+"    merge: {method: rebase, deadline: 30m}\n")))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
@@ -50,7 +50,7 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 	publish, _ := parsed.Stage("publish")
 	settings := githubprovider.Publish(publish)
 	if !publish.Evaluated() || publish.Publishes() != definition.DocumentPlan || publish.Deadline() != 30*time.Minute ||
-		settings.Path != "docs/plans/{source_issue}/slice-{issue}.md" || settings.Message != "Add revision {revision} of the plan for #{issue}" ||
+		settings.Path != "docs/plans/{source_work_item}/slice-{work_item}.md" || settings.Message != "Add revision {revision} of the plan for {work_item}" ||
 		settings.Merge == nil || settings.Merge.Method != "rebase" {
 		t.Errorf("publish Stage = evaluated %t, publishes %q, deadline %s, settings %+v, want an evaluated publish of plan merged by rebase within 30m",
 			publish.Evaluated(), publish.Publishes(), publish.Deadline(), settings)
@@ -61,21 +61,21 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 
 	// A message that would close an Issue when the plan reaches the default
 	// branch is refused, with the reference named.
-	for _, message := range []string{"Fix #{issue}: add its plan", "Plan for {issue}\\n\\nCloses: #{source_issue}",
+	for _, message := range []string{"Fix #12: add the plan of {work_item}", "Plan for {work_item}\\n\\nCloses: #{revision}",
 		"resolved acme/widgets#7 with the plan", "Fixes https://github.com/acme/widgets/issues/7"} {
 		_, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition("    document: plan\n    path: x.md\n    message: \""+message+"\"\n")))
 		if !errors.Is(err, definition.ErrInvalidDefinition) || !strings.Contains(err.Error(), "closing reference") {
 			t.Errorf("Parse() of the message %q error = %v, want the closing reference refused", message, err)
 		}
 	}
-	for _, message := range []string{"Add the plan for #{issue}", "Fix the plan of {issue}", "Prefix #{issue} closes nothing", "Closed-loop plan for #{issue}"} {
+	for _, message := range []string{"Add the plan for {work_item}", "Fix the plan of {work_item}", "Prefix {work_item} closes nothing", "Closed-loop plan for {work_item}"} {
 		if _, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition("    document: plan\n    path: x.md\n    message: \""+message+"\"\n"))); err != nil {
 			t.Errorf("Parse() of the message %q error = %v, want it accepted: no closing keyword precedes an Issue reference", message, err)
 		}
 	}
 
 	pinned, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(publishStageDefinition(
-		"    document: pinned_plan\n    path: docs/plans/milestone-{source_issue}.md\n    message: Publish the pinned plan\n")))
+		"    document: pinned_plan\n    path: docs/plans/milestone-{source_work_item}.md\n    message: Publish the pinned plan\n")))
 	if err != nil {
 		t.Fatalf("Parse() of a pinned_plan publish error = %v", err)
 	}
@@ -93,6 +93,8 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 		"a blank message":           "    document: plan\n    path: x.md\n    message: \" \"\n",
 		"an unknown path field":     "    document: plan\n    path: docs/{milestone}.md\n    message: m\n",
 		"an unknown message field":  "    document: plan\n    path: x.md\n    message: \"Plan {title}\"\n",
+		"the former path field":     "    document: plan\n    path: docs/{issue}.md\n    message: m\n",
+		"the former message field":  "    document: plan\n    path: x.md\n    message: \"Plan for {source_issue}\"\n",
 		"an absolute path":          "    document: plan\n    path: /docs/x.md\n    message: m\n",
 		"a parent segment":          "    document: plan\n    path: docs/../../x.md\n    message: m\n",
 		"a .git path":               "    document: plan\n    path: .git/hooks/pre-commit\n    message: m\n",
@@ -128,8 +130,8 @@ func longText(length int) string {
 // Change Proposal branch nor under it, since git cannot hold a branch under
 // another.
 func TestSidePullRequestBranchIsTheStagesOwnBranch(t *testing.T) {
-	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got != "omnigrex/publish/issue-12/publish_plan" {
-		t.Errorf("SidePullRequestBranch() = %q, want omnigrex/publish/issue-12/publish_plan", got)
+	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got != "omnigrex/publish/w-12/publish_plan" {
+		t.Errorf("SidePullRequestBranch() = %q, want omnigrex/publish/w-12/publish_plan", got)
 	}
 	changeProposal := githubprovider.BranchPrefix + "12"
 	if got := githubprovider.SidePullRequestBranch(12, "publish_plan"); got == changeProposal || strings.HasPrefix(got, changeProposal+"/") {

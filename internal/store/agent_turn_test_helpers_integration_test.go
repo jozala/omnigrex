@@ -308,7 +308,8 @@ func seedCollaboratingWorkItem(t *testing.T, database *store.Store, pool *pgxpoo
 		t.Fatalf("Put() error = %v", err)
 	}
 	if _, err := repositories.WorkItems.Create(ctx, repository.WorkItem{
-		ID: workItem, Subject: []byte(fmt.Sprintf(`{"integration":"github","issue_id":%d,"repository_id":%d}`, number*10+1, number)), Workflow: "x",
+		ID: workItem, Repository: repository.CodeRepository{ID: int64(number), Owner: "acme", Name: "widgets"}, Workflow: "x",
+		Issue: repository.LinkedIssue{ID: int64(number*10 + 1), Number: int64(number)}, Texts: storedTexts(),
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: strings.Repeat("a", 40), State: repository.AttemptActive,
 			Activations: []repository.Activation{{

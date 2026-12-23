@@ -68,15 +68,15 @@ const v5StaleReviewOnPush = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:workflow:x"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
   7. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   8. omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"
   9. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
   10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
   11. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="success" head_sha="commit-1" name="ci" status="completed"
-  12. alice PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-2" before="commit-1" branch="omnigrex/issue-1"
+  12. alice PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-2" before="commit-1" branch="omnigrex/w-1"
   13. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
   14. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"
   15. omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"
@@ -90,7 +90,7 @@ admissions:
 issues:
   #1 open labels=["omnigrex:pr-ready" "omnigrex:workflow:x"]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-2 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-2 base=main labels=[]
     review omnigrex-reviewer[bot] APPROVED commit-1
     review omnigrex-reviewer[bot] APPROVED commit-2
 check runs:
@@ -104,8 +104,8 @@ const v5GatedStaleReviewOnPush = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:workflow:x"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
   7. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   8. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="success" head_sha="commit-1" name="ci" status="completed"
@@ -114,7 +114,7 @@ const v5GatedStaleReviewOnPush = `mutations:
   11. omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"
   12. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
   13. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
-  14. alice PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-2" before="commit-1" branch="omnigrex/issue-1"
+  14. alice PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-2" before="commit-1" branch="omnigrex/w-1"
   15. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
   16. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"
   17. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="success" head_sha="commit-2" name="ci" status="completed"
@@ -130,7 +130,7 @@ admissions:
 issues:
   #1 open labels=["omnigrex:pr-ready" "omnigrex:workflow:x"]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-2 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-2 base=main labels=[]
     review omnigrex-reviewer[bot] APPROVED commit-1
     review omnigrex-reviewer[bot] APPROVED commit-2
 check runs:
@@ -144,8 +144,8 @@ const scopedStaleReviewOnPush = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="<binding label>"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   7. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
   8. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="success" head_sha="commit-1" name="ci" status="completed"
@@ -154,7 +154,7 @@ const scopedStaleReviewOnPush = `mutations:
   11. omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"
   12. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
   13. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
-  14. alice PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-2" before="commit-1" branch="omnigrex/issue-1"
+  14. alice PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-2" before="commit-1" branch="omnigrex/w-1"
   15. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"
   16. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
   17. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="success" head_sha="commit-2" name="ci" status="completed"
@@ -170,7 +170,7 @@ admissions:
 issues:
   #1 open labels=["omnigrex:pr-ready"]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-2 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-2 base=main labels=[]
     review omnigrex-reviewer[bot] APPROVED commit-1
     review omnigrex-reviewer[bot] APPROVED commit-2
 check runs:
@@ -184,8 +184,8 @@ const v5HandoffAndResume = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:workflow:x"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   7. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:needs-human"
   8. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
@@ -194,7 +194,7 @@ const v5HandoffAndResume = `mutations:
   11. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
   12. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:needs-human labels="omnigrex:needs-human"
   13. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:run labels="omnigrex:run"
-  14. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-2" before="commit-1" branch="omnigrex/issue-1"
+  14. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-2" before="commit-1" branch="omnigrex/w-1"
   15. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   16. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
 admissions:
@@ -205,7 +205,7 @@ issues:
     comment omnigrex-developer[bot] omnigrex
     comment alice unmarked
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-2 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-2 base=main labels=[]
 check runs:
   (none)
 `
@@ -216,8 +216,8 @@ const scopedHandoffAndResume = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="<binding label>"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   7. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
   8. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:needs-human"
@@ -226,7 +226,7 @@ const scopedHandoffAndResume = `mutations:
   11. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:needs-human labels="omnigrex:needs-human"
   12. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:run labels="omnigrex:run"
   13. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  14. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-2" before="commit-1" branch="omnigrex/issue-1"
+  14. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-2" before="commit-1" branch="omnigrex/w-1"
   15. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
 admissions:
   1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]
@@ -236,7 +236,7 @@ issues:
     comment omnigrex-developer[bot] omnigrex
     comment alice unmarked
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-2 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-2 base=main labels=[]
 check runs:
   (none)
 `
@@ -392,7 +392,7 @@ func TestV5ScopeRulesDetectEveryOtherDifference(t *testing.T) {
 		}},
 		"no resumed publication": {"handoff-and-resume", func(transcript string) string {
 			transcript = dropLines(transcript, `after="commit-2" before="commit-1"`)
-			return strings.Replace(transcript, "head=omnigrex/issue-1@commit-2", "head=omnigrex/issue-1@commit-1", 1)
+			return strings.Replace(transcript, "head=omnigrex/w-1@commit-2", "head=omnigrex/w-1@commit-1", 1)
 		}},
 		"a resumed Turn by the comment alone": {"handoff-and-resume", func(transcript string) string {
 			return dropLines(transcript, `10. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:run"`)

@@ -140,7 +140,7 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // An earlier Attempt whose snapshot cannot be restored is presented
 // without it, so it never blocks the presentation of the latest one.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
-	presentation := integration.Presentation{WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}}
+	presentation := integration.Presentation{WorkItem: referenceOf(item)}
 	latest := len(item.Attempts) - 1
 	for index := range item.Attempts {
 		presented, err := coordinator.presentedAttempt(ctx, item, index)

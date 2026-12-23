@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
@@ -201,7 +202,7 @@ func renderComments(text *strings.Builder, comments []inlinedComment, limit int)
 // at most once for the issue input and the resume context together.
 type turnReads struct {
 	provider *Integration
-	subject  Subject
+	subject  integration.WorkItemReference
 	// workItem is the ID of the Turn's Work Item.
 	workItem      string
 	credential    string

@@ -10,7 +10,6 @@ package store_test
 // holds them as a JSON array.
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ func TestPostgresPlanPinsChangeOnlyBeforeTheStartedWorkItemIsRecorded(t *testing
 	if err := update(`plan_pins = jsonb_set(plan_pins, '{0,revision}', '3')`); err != nil {
 		t.Fatalf("moving a pin of a link without its Started Work Item error = %v, want the change allowed", err)
 	}
-	if _, err := repositories.StartedWorkItems.Start(t.Context(), source.ID, "S1", "started-1", json.RawMessage(`{"issue":2}`)); err != nil {
+	if _, err := repositories.StartedWorkItems.Start(t.Context(), source.ID, "S1", "started-1", repository.LinkedIssue{ID: 7002, Number: 2}); err != nil {
 		t.Fatal(err)
 	}
 	pins[0].Revision = 3

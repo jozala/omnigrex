@@ -688,7 +688,7 @@ func newWorkerFixture() *workerFixture {
 		},
 		repository: turnexecution.Repository{
 			URL: "https://git.example.test/acme/widgets.git", Credential: launchCredential,
-			DefaultBranch: "trunk", DefaultRevision: launchRevision, InitialBranch: "omnigrex/issue-17",
+			DefaultBranch: "trunk", DefaultRevision: launchRevision, InitialBranch: "omnigrex/w-17",
 		},
 		phaseCredentials: []string{launchCredential},
 		session: session.Record{

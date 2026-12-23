@@ -12,6 +12,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
@@ -40,10 +41,7 @@ func TestTurnPreparationReadsOneCredentialAndOneDefaultBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reference, err := githubprovider.NewSubject(githubprovider.Repository{ID: 9123, Owner: "acme", Name: "widgets"}, githubprovider.Issue{ID: 7001, Number: 1}).Reference()
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: githubprovider.Repository{ID: 9123, Owner: "acme", Name: "widgets"}, Issue: githubprovider.Issue{ID: 7001, Number: 1}}
 	repository, err := provider.Repository(context.Background(), reference, func(secret string) {
 		calls = append(calls, "redact "+secret)
 	})

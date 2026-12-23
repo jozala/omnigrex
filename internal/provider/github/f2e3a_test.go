@@ -133,13 +133,13 @@ func exported(typ reflect.Type, path string, offered map[string]string, seen map
 }
 
 func TestTheChangeProposalReferenceIsTheProvidersInTheSameBytes(t *testing.T) {
-	reference := githubprovider.PullRequest{ID: 9001, Number: 2, HeadRef: "omnigrex/issue-1", BaseRef: "main", BaseRepositoryID: 42}
+	reference := githubprovider.PullRequest{ID: 9001, Number: 2, HeadRef: "omnigrex/w-1", BaseRef: "main", BaseRepositoryID: 42}
 	encoded, err := githubprovider.EncodePullRequest(reference)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The bytes completestage.EncodePullRequest wrote before F2e-3a.
-	const stored = `{"integration":"github","pull_request_id":9001,"number":2,"head_ref":"omnigrex/issue-1","base_ref":"main","base_repository_id":42}`
+	const stored = `{"integration":"github","pull_request_id":9001,"number":2,"head_ref":"omnigrex/w-1","base_ref":"main","base_repository_id":42}`
 	if string(encoded) != stored {
 		t.Errorf("EncodePullRequest() = %s, want the stored form %s", encoded, stored)
 	}

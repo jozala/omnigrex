@@ -35,7 +35,7 @@ func TestAnUnreadPublishPollKeepsThePushedHead(t *testing.T) {
 	for unread, detail := range unreadDetails {
 		for name, now := range map[string]time.Time{"before the deadline": started.Add(time.Minute), "at the deadline": started.Add(time.Hour)} {
 			got := provider.Evaluate(context.Background(), integration.EvaluationRequest{
-				WorkItem:   integration.WorkItemReference{ID: "work-item-1", Subject: json.RawMessage(`{"not":"read"}`)},
+				WorkItem:   integration.WorkItemReference{ID: "work-item-1"},
 				Definition: stages, Stage: "publish", Started: started, Deadline: started.Add(time.Hour), State: state,
 				Unread: unread, Now: func() time.Time { return now },
 			})

@@ -1,0 +1,62 @@
+package repository
+
+import (
+	"fmt"
+	"time"
+)
+
+// WorkItemName is the reference of the Work Item of number, such as W-12
+// (UI-Q2), by which people and agents name it.
+func WorkItemName(number int64) string { return fmt.Sprintf("W-%d", number) }
+
+// CodeRepository is a repository of the Code Host by its identity there and
+// its owner and name as last stored: every new Work Item in the repository
+// stores the ones its binding names, so a rename shows only then.
+type CodeRepository struct {
+	ID    int64  `json:"id"`
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
+}
+
+// LinkedIssue is the Issue a Work Item is linked to (UI-Q15), by its
+// identity on the Code Host, which no other Issue has in any repository,
+// and its number in the Work Item's repository; the zero value is none.
+type LinkedIssue struct {
+	ID     int64 `json:"id"`
+	Number int64 `json:"number"`
+}
+
+func (issue LinkedIssue) valid() bool { return issue.ID > 0 && issue.Number > 0 }
+
+// PersonKind is the kind of a Person (UI-Q18).
+type PersonKind string
+
+const (
+	PersonOmnigrexUser PersonKind = "OMNIGREX_USER"
+	PersonGitHubUser   PersonKind = "GITHUB_USER"
+	PersonOmnigrex     PersonKind = "OMNIGREX"
+	PersonAgent        PersonKind = "AGENT"
+	PersonBot          PersonKind = "BOT"
+)
+
+var personKinds = []PersonKind{PersonOmnigrexUser, PersonGitHubUser, PersonOmnigrex, PersonAgent, PersonBot}
+
+// Person is who acted: its kind, its name, and its identity outside
+// Omnigrex, such as the numeric ID of a GitHub account, or "" for none. An
+// Omnigrex user and a GitHub user are never mapped to each other (UI-Q18).
+type Person struct {
+	Kind             PersonKind
+	Name, ExternalID string
+}
+
+// TextRevision is one revision of a Work Item's title and description: both
+// texts as they are after it, who wrote it, and when.
+type TextRevision struct {
+	Title, Description string
+	Author             Person
+	At                 time.Time
+}
+
+func sameText(left, right TextRevision) bool {
+	return left.Title == right.Title && left.Description == right.Description && left.Author == right.Author && left.At.Equal(right.At)
+}

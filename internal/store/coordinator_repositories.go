@@ -128,11 +128,12 @@ func (items coordinatorWorkItems) Create(ctx context.Context, item repository.Wo
 	defer func() { _ = tx.Rollback(ctx) }()
 	if item.ID != "" {
 		// The Work Item lock serializes a concurrent creation of the same
-		// Work Item, so the second one returns the first unchanged.
+		// Work Item, such as a Started Work Item that a human binds, so the
+		// second one returns the first unchanged.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('coordinator-work-item:' || $1, 0))`, item.ID); err != nil {
 			return repository.WorkItem{}, fmt.Errorf("lock Work Item %s: %w", item.ID, err)
 		}
-		stored, found, err := loadWorkItemTx(ctx, tx, item.ID, "")
+		stored, found, err := loadWorkItemTx(ctx, tx, item.ID, false)
 		if err != nil {
 			return repository.WorkItem{}, err
 		}
@@ -148,19 +149,51 @@ func (items coordinatorWorkItems) Create(ctx context.Context, item repository.Wo
 	if err := repository.Validate(nil, item, stored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	if item.Issue.ID != 0 {
+		owner, err := linkIssueTx(ctx, tx, item.ID, item.Issue)
+		if err != nil {
+			return repository.WorkItem{}, err
+		}
+		if owner != item.ID {
+			stored, found, err := loadWorkItemTx(ctx, tx, owner, false)
+			if err != nil {
+				return repository.WorkItem{}, err
+			}
+			if found {
+				return stored, fmt.Errorf("Work Item %s with the Linked Issue %d: %w", owner, item.Issue.ID, repository.ErrExists)
+			}
+			return repository.WorkItem{}, fmt.Errorf("Work Item %s, whose Issue belongs to the Started Work Item %s: %w", item.ID, owner, repository.ErrStale)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO code_repositories (id, owner, name) VALUES ($1, $2, $3)
+ON CONFLICT (id) DO UPDATE SET owner = EXCLUDED.owner, name = EXCLUDED.name
+WHERE (code_repositories.owner, code_repositories.name) IS DISTINCT FROM (EXCLUDED.owner, EXCLUDED.name)`,
+		item.Repository.ID, item.Repository.Owner, item.Repository.Name); err != nil {
+		return repository.WorkItem{}, fmt.Errorf("store the repository of Work Item %s: %w", item.ID, err)
+	}
 	created := storedPrecision(item)
 	created.Revision = 1
 	projection := created.Projection
-	if _, err := tx.Exec(ctx, `
+	if err := tx.QueryRow(ctx, `
 INSERT INTO coordinator_work_items (
-    id, subject, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
+    id, repository_id, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
     projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14)`,
-		created.ID, []byte(created.Subject), created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14)
+RETURNING number`,
+		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
-		projection.LastError, projection.Failed, created.Closed, created.Dormant); err != nil {
+		projection.LastError, projection.Failed, created.Closed, created.Dormant).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
+	}
+	for position, text := range created.Texts {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			created.ID, position, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At); err != nil {
+			return repository.WorkItem{}, fmt.Errorf("store the title and description of Work Item %s: %w", created.ID, err)
+		}
 	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
 		return repository.WorkItem{}, err
@@ -171,13 +204,51 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14)
 	return created.Clone(), nil
 }
 
+// linkIssueTx links issue to the Work Item workItem unless another Work Item
+// holds it, and returns the ID of the Work Item it is linked to. It waits
+// for a concurrent transaction that links the same Issue.
+func linkIssueTx(ctx context.Context, tx pgx.Tx, workItem string, issue repository.LinkedIssue) (string, error) {
+	if _, err := tx.Exec(ctx, `
+INSERT INTO work_item_linked_issues (work_item_id, issue_id, issue_number) VALUES ($1, $2, $3)
+ON CONFLICT (issue_id) DO NOTHING`, workItem, issue.ID, issue.Number); err != nil {
+		return "", fmt.Errorf("link the Issue %d to Work Item %s: %w", issue.ID, workItem, err)
+	}
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT work_item_id FROM work_item_linked_issues WHERE issue_id = $1`, issue.ID).Scan(&owner); err != nil {
+		return "", fmt.Errorf("read the Work Item of the Issue %d: %w", issue.ID, err)
+	}
+	return owner, nil
+}
+
+func (items coordinatorWorkItems) Linked(ctx context.Context, issue int64) (string, error) {
+	return items.find(ctx, `SELECT work_item_id FROM work_item_linked_issues WHERE issue_id = $1`, issue, fmt.Sprintf("the Work Item of the Issue %d", issue))
+}
+
+func (items coordinatorWorkItems) Numbered(ctx context.Context, number int64) (string, error) {
+	return items.find(ctx, `SELECT id FROM coordinator_work_items WHERE number = $1`, number, "Work Item "+repository.WorkItemName(number))
+}
+
+// find returns the Work Item ID that query selects by key; what names it in
+// an error.
+func (items coordinatorWorkItems) find(ctx context.Context, query string, key int64, what string) (string, error) {
+	var id string
+	err := items.store.pool.QueryRow(ctx, query, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("%s: %w", what, repository.ErrNotFound)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", what, err)
+	}
+	return id, nil
+}
+
 func (items coordinatorWorkItems) Get(ctx context.Context, id string) (repository.WorkItem, error) {
 	tx, err := items.store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return repository.WorkItem{}, fmt.Errorf("begin Work Item read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	item, found, err := loadWorkItemTx(ctx, tx, id, "")
+	item, found, err := loadWorkItemTx(ctx, tx, id, false)
 	if err != nil {
 		return repository.WorkItem{}, err
 	}
@@ -216,7 +287,7 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 			return repository.WorkItem{}, err
 		}
 	}
-	stored, found, err := loadWorkItemTx(ctx, tx, item.ID, " FOR UPDATE")
+	stored, found, err := loadWorkItemTx(ctx, tx, item.ID, true)
 	if err != nil {
 		return repository.WorkItem{}, err
 	}
@@ -235,7 +306,7 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 		return repository.WorkItem{}, err
 	}
 	saved := item.Clone()
-	saved.Revision = stored.Revision + 1
+	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	projection := saved.Projection
 	if _, err := tx.Exec(ctx, `
 UPDATE coordinator_work_items SET
@@ -279,13 +350,17 @@ func snapshotsStoredTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem)
 	return func(hash string) bool { return found[hash] }, nil
 }
 
-// storedPrecision returns a copy of item with its effect, projection, and
-// checks evaluation times at the microsecond precision PostgreSQL stores, so an aggregate the
-// binding returns compares equal with the one it reads back.
+// storedPrecision returns a copy of item with its text, effect, projection,
+// and checks evaluation times at the microsecond precision PostgreSQL
+// stores, so an aggregate the binding returns compares equal with the one it
+// reads back.
 func storedPrecision(item repository.WorkItem) repository.WorkItem {
 	item = item.Clone()
 	item.Projection.NotBefore = item.Projection.NotBefore.Truncate(time.Microsecond)
 	item.Projection.ClaimedUntil = item.Projection.ClaimedUntil.Truncate(time.Microsecond)
+	for index := range item.Texts {
+		item.Texts[index].At = item.Texts[index].At.Truncate(time.Microsecond)
+	}
 	for index := range item.Effects {
 		effect := &item.Effects[index]
 		effect.NotBefore = effect.NotBefore.Truncate(time.Microsecond)
@@ -526,18 +601,26 @@ func sameStoredEffect(stored, next repository.Effect) bool {
 		stored.FirstTry.Equal(next.FirstTry)
 }
 
-// loadWorkItemTx reads one Work Item aggregate; lock is empty or a row lock
-// clause for the Work Item row.
-func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository.WorkItem, bool, error) {
+// loadWorkItemTx reads one Work Item aggregate; forUpdate locks its Work Item
+// row.
+func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (repository.WorkItem, bool, error) {
+	lock := ""
+	if forUpdate {
+		lock = " FOR UPDATE OF item"
+	}
 	var item repository.WorkItem
-	var subject, changeProposal []byte
+	var changeProposal []byte
 	var notBefore, claimedUntil *time.Time
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
-SELECT id, subject, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
+SELECT item.id, item.number, repository.id, repository.owner, repository.name, COALESCE(linked.issue_id, 0), COALESCE(linked.issue_number, 0),
+       workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
        projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant
-FROM coordinator_work_items WHERE id = $1`+lock, id).
-		Scan(&item.ID, &subject, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
+FROM coordinator_work_items AS item
+JOIN code_repositories AS repository ON repository.id = item.repository_id
+LEFT JOIN work_item_linked_issues AS linked ON linked.work_item_id = item.id
+WHERE item.id = $1`+lock, id).
+		Scan(&item.ID, &item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Issue.ID, &item.Issue.Number, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
 			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant)
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -546,11 +629,24 @@ FROM coordinator_work_items WHERE id = $1`+lock, id).
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	item.Subject = json.RawMessage(bytes.Clone(subject))
 	if changeProposal != nil {
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
 	rows, err := tx.Query(ctx, `
+SELECT title, description, author_kind, author_name, author_external_id, written_at FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
+	if err != nil {
+		return repository.WorkItem{}, false, fmt.Errorf("read the title and description of Work Item %s: %w", id, err)
+	}
+	item.Texts, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.TextRevision, error) {
+		var text repository.TextRevision
+		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At)
+		text.At = text.At.UTC()
+		return text, err
+	})
+	if err != nil {
+		return repository.WorkItem{}, false, fmt.Errorf("read the title and description of Work Item %s: %w", id, err)
+	}
+	rows, err = tx.Query(ctx, `
 SELECT id, profile, session_id, runtime_binding, retired, superseded FROM coordinator_participants WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Participants of Work Item %s: %w", id, err)

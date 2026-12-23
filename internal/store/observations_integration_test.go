@@ -284,8 +284,9 @@ VALUES (gen_random_uuid(), 'issues', 'reopened', 1, 30001, 30001, '{}'::bytea, '
 	// with a due effect and an effect queued behind it.
 	if _, err := pool.Exec(ctx, `
 INSERT INTO coordinator_definition_snapshots (hash, canonical) VALUES (encode(sha256('{}'::bytea), 'hex'), '{}'::bytea);
-INSERT INTO coordinator_work_items (id, subject, workflow, revision, closed)
-SELECT 'retained-' || item, '{}'::jsonb, 'retained', 3, true FROM generate_series(1, 20000) item;
+INSERT INTO code_repositories (id, owner, name) VALUES (1, 'acme', 'widgets');
+INSERT INTO coordinator_work_items (id, repository_id, workflow, revision, closed)
+SELECT 'retained-' || item, 1, 'retained', 3, true FROM generate_series(1, 20000) item;
 INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state,
     handoff_cause, handoff_activation_id, handoff_detail)
 SELECT 'retained-' || item, attempt, encode(sha256('{}'::bytea), 'hex'), 'retained-commit',
@@ -302,7 +303,7 @@ SELECT 'retained-' || item, (attempt - 1) * 3 + effect - 1, 'retained-' || item 
        'retained-' || item || '.' || attempt || '.1', 'github_label_add', 'retained',
        CASE WHEN attempt = 1 AND effect = 3 THEN 'FAILED' ELSE 'DONE' END, 1, clock_timestamp()
 FROM generate_series(1, 20000) item CROSS JOIN generate_series(1, 2) attempt CROSS JOIN generate_series(1, 3) effect;
-INSERT INTO coordinator_work_items (id, subject, workflow, revision) VALUES ('live', '{}'::jsonb, 'retained', 1);
+INSERT INTO coordinator_work_items (id, repository_id, workflow, revision) VALUES ('live', 1, 'retained', 1);
 INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state)
 VALUES ('live', 1, encode(sha256('{}'::bytea), 'hex'), 'retained-commit', 'ACTIVE');
 INSERT INTO coordinator_activations (work_item_id, attempt_number, "position", id, stage, trigger, state)

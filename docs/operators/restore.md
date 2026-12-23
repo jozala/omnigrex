@@ -85,6 +85,18 @@ It is not evidence of absence.
 Preserve the current journal and resolve remaining native resources through unchanged-configuration recovery before retrying.
 Never use `docker compose down --volumes` for ordinary deployment, backup, or restore; it permanently removes declared named volumes.
 
+## Remove leftover branches
+
+Work Items created after the backup are lost, and new ones get their numbers again.
+Only PostgreSQL runs now; before you start the orchestrator, read the highest number of the restored Work Items:
+
+```sh
+docker compose exec -T postgres psql --username=omnigrex --dbname=omnigrex -Atc 'SELECT COALESCE(max(number), 0) FROM coordinator_work_items'
+```
+
+Then close the pull requests of and delete the [leftover branches](upgrades.md#leftover-branches), those of Work Items with a higher number, in every managed repository.
+Leave the pull requests and branches of all other Work Items as they are.
+
 ## Verify the replacement
 
 After matching configuration and protected images are in place, start the stack and run preflight for every repository:

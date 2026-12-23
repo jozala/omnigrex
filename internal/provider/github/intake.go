@@ -16,9 +16,8 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-// BranchPrefix starts the head branch of a Work Item's Change Proposal,
-// omnigrex/issue-<number>.
-const BranchPrefix = "omnigrex/issue-"
+// BranchPrefix starts the branches of Work Items (branch).
+const BranchPrefix = "omnigrex/"
 
 // Intake is the provider's webhook intake bound to a core: the webhook
 // Processor's webhook.Coordinator, which decodes the normalized events into
@@ -117,18 +116,13 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 		}
 		trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerBinding, Value: event.WorkflowBinding.Workflow}
 		return intake.human(ctx, trigger, *event.Sender, repositoryOf(event), func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error) {
-			reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
-			return reference, err == nil, err
+			return issueWorkItem(event), true, nil
 		})
 	case event.EventName == "issues" && (event.Action == "closed" || event.Action == "reopened"):
 		if !identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the %s event of delivery %s lacks its repository or Issue identity", event.Action, event.DeliveryID))
 		}
-		reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
-		if err != nil {
-			return integration.Trigger{}, false, err
-		}
-		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: reference}, true, nil
+		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: issueWorkItem(event)}, true, nil
 	case event.EventName == "issues" && event.Action == "unlabeled":
 		return intake.presentation(ctx, event)
 	}
@@ -153,11 +147,7 @@ func (intake *Intake) presentation(ctx context.Context, event webhook.Normalized
 	if event.Sender.Type != "User" {
 		return integration.Trigger{}, false, nil
 	}
-	reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
-	if err != nil {
-		return integration.Trigger{}, false, err
-	}
-	trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerPresentation, WorkItem: reference}
+	trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerPresentation, WorkItem: issueWorkItem(event)}
 	shown, err := intake.core.Presents(ctx, trigger)
 	if err != nil {
 		return integration.Trigger{}, false, err
@@ -179,8 +169,8 @@ func (intake *Intake) presentation(ctx context.Context, event webhook.Normalized
 // Item is the one of the Issue for a label or a command on it; for a label,
 // a command, or a review on a Pull Request, the one whose Omnigrex marker
 // the Pull Request carries, which the core fires only on the Work Item's
-// current Change Proposal (Q16, decision 0021); for a push, the one of the
-// Issue whose Change Proposal branch it updated.
+// current Change Proposal (Q16, decision 0021); for a push, the one whose
+// branch it updated.
 func (intake *Intake) humanTrigger(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
 	trigger := integration.Trigger{Delivery: event.DeliveryID}
 	var actor webhook.Actor
@@ -258,38 +248,29 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	return intake.human(ctx, trigger, actor, repository, func(ctx context.Context, credential func() (string, error)) (integration.WorkItemReference, bool, error) {
 		switch {
 		case trigger.Kind == TriggerPush:
-			return intake.pushedIssue(ctx, credential, repository, event.Push.Branch)
+			number, found := branchWorkItem(event.Push.Branch)
+			return integration.WorkItemReference{Repository: repository, Number: number}, found, nil
 		case !byIssue:
 			// The core finds the Work Item by the marker, and checks that
 			// the Pull Request is its Change Proposal.
 			marker := event.PullRequest.WorkflowMarkerID
 			return integration.WorkItemReference{ID: marker}, marker != "", nil
 		}
-		reference, err := NewSubject(repository, issue).Reference()
-		return reference, err == nil, err
+		return issueWorkItem(event), true, nil
 	})
 }
 
-// pushedIssue is the Work Item of the Issue whose Change Proposal branch,
-// omnigrex/issue-<number>, a push updated, if the Issue exists.
-func (intake *Intake) pushedIssue(ctx context.Context, credential func() (string, error), repository Repository, branch string) (integration.WorkItemReference, bool, error) {
-	number, err := strconv.Atoi(strings.TrimPrefix(branch, BranchPrefix))
-	if !strings.HasPrefix(branch, BranchPrefix) || err != nil || number <= 0 || strconv.Itoa(number) != strings.TrimPrefix(branch, BranchPrefix) {
-		return integration.WorkItemReference{}, false, nil
-	}
-	token, err := credential()
-	if err != nil {
-		return integration.WorkItemReference{}, false, err
-	}
-	issue, err := intake.provider.config.GitHub.GetIssue(ctx, token, repository.Owner, repository.Name, number)
-	if NotFound(err) {
-		return integration.WorkItemReference{}, false, nil
-	}
-	if err != nil {
-		return integration.WorkItemReference{}, false, fmt.Errorf("read Issue #%d of the pushed branch %s: %w", number, branch, err)
-	}
-	reference, err := NewSubject(repository, Issue{ID: issue.ID, Number: int64(issue.Number)}).Reference()
-	return reference, err == nil, err
+// issueWorkItem names the Work Item of an event's Issue by the Issue, which
+// the core resolves (integration.Trigger.WorkItem).
+func issueWorkItem(event webhook.NormalizedEvent) integration.WorkItemReference {
+	return integration.WorkItemReference{Repository: repositoryOf(event), Issue: Issue{ID: event.Issue.ID, Number: event.Issue.Number}}
+}
+
+// branchWorkItem is the number of the Work Item whose branch name is, if it
+// is one.
+func branchWorkItem(name string) (int64, bool) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(name, BranchPrefix+"w-"), 10, 64)
+	return number, err == nil && number > 0 && name == branch(integration.WorkItemReference{Number: number})
 }
 
 // identified reports whether an event names its repository.

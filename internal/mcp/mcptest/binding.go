@@ -200,7 +200,7 @@ func (gateway *Gateway) Register(scope Scope) (mcp.Registration, error) {
 		Correlation:          Correlation(scope.WorkflowID, scope.Role),
 		Context: Context{GitHub: mcpgithub.Scope{
 			WorkflowID: scope.WorkflowID, Role: scope.Role, AgentProfileName: scope.AgentProfileName, RoleDisplayName: displayName,
-			Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
+			Repository: scope.Repository, WorkItem: scope.WorkItem, Issue: scope.Issue, PullRequest: pullRequest,
 			Branch: scope.Branch, BranchExists: scope.BranchExists, RecoveredPublication: scope.RecoveredPublication,
 			DefaultBranch: scope.DefaultBranch, HeadSHA: scope.HeadSHA, TurnCreatedAt: scope.Turn.CreatedAt,
 		}},

@@ -86,7 +86,7 @@ func publishedRevisions(item repository.WorkItem) map[int]bool {
 // plan: for definition.DocumentPlan the Work Item's own latest plan
 // revision, and for definition.DocumentPinnedPlan its nearest Pinned plan,
 // each with its text without the deployment's credentials, as get_plan
-// returns it (LL3), with the subject of the Work Item's Source Work Item,
+// returns it (LL3), with the Work Item's Source Work Item,
 // if a Dispatcher started it, and with the heads that the Work Item's
 // activations of the Stage recorded, which are the heads it pushed.
 func (coordinator *Coordinator) publicationFor(ctx context.Context, item repository.WorkItem, snapshot definition.Definition, stage string) (*integration.Publication, error) {
@@ -106,7 +106,7 @@ func (coordinator *Coordinator) publicationFor(ctx context.Context, item reposit
 		if err != nil {
 			return nil, fmt.Errorf("read Work Item %s, the Source Work Item of Work Item %s: %w", link.Source, item.ID, err)
 		}
-		publication.Source = source.Subject
+		publication.Source = referenceOf(source)
 	}
 	var revision repository.Activation
 	switch publishing.Publishes() {
@@ -230,10 +230,7 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string, secrets ..
 	if err != nil {
 		return getplan.Plans{}, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	issue, err := coordinator.config.Provider.NameSubject(item.Subject)
-	if err != nil {
-		return getplan.Plans{}, err
-	}
+	issue := coordinator.config.Provider.NameSubject(item.Issue)
 	var plans getplan.Plans
 	current, published := currentPlanRevision(item), publishedRevisions(item)
 	for _, activation := range planRevisions(item) {
@@ -258,11 +255,7 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string, secrets ..
 		if index < 0 {
 			return getplan.Plans{}, fmt.Errorf("Work Item %s holds no plan revision P%d, which Work Item %s pins", pin.WorkItem, pin.Revision, id)
 		}
-		issue, err := coordinator.config.Provider.NameSubject(pinned.Subject)
-		if err != nil {
-			return getplan.Plans{}, err
-		}
-		plans.Pinned = append(plans.Pinned, coordinator.planOf(issue, revisions[index], secrets))
+		plans.Pinned = append(plans.Pinned, coordinator.planOf(coordinator.config.Provider.NameSubject(pinned.Issue), revisions[index], secrets))
 	}
 	return plans, nil
 }

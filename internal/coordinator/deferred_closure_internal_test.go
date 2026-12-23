@@ -1,7 +1,6 @@
 package coordinator
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +51,7 @@ stages:
 			now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 			activation := activationIdentity("item-1", 1, 1)
 			item := repository.WorkItem{
-				ID: "item-1", Subject: json.RawMessage(`{"number":1}`), Workflow: "merge",
+				ID: "item-1", Issue: repository.LinkedIssue{ID: 7001, Number: 1}, Workflow: "merge",
 				Attempts: []repository.Attempt{{
 					Number: 1, Definition: strings.Repeat("a", 64), SourceCommit: strings.Repeat("b", 40), State: repository.AttemptActive,
 					Activations: []repository.Activation{{

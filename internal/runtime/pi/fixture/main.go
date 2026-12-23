@@ -181,7 +181,7 @@ func main() {
 		scope := mcpgithub.Scope{
 			WorkflowID: "fixture-workflow", Role: id, AgentProfileName: "fixture", RoleDisplayName: string(id),
 			Repository: mcpgithub.RepositoryScope{ID: 1, Owner: "fixture", Name: "repository"}, Issue: mcpgithub.IssueScope{ID: 1, Number: 1},
-			Branch: "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: "1111111111111111111111111111111111111111",
+			Branch: "omnigrex/w-1", DefaultBranch: "main", HeadSHA: "1111111111111111111111111111111111111111",
 			TurnCreatedAt: time.Now(),
 		}
 		if id == role.Reviewer {

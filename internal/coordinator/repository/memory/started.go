@@ -1,9 +1,7 @@
 package memory
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -14,7 +12,6 @@ import (
 type started struct{ store *store }
 
 func cloneLink(link repository.StartedWorkItem) repository.StartedWorkItem {
-	link.Subject = bytes.Clone(link.Subject)
 	link.DependsOn = slices.Clone(link.DependsOn)
 	link.Pins = slices.Clone(link.Pins)
 	if len(link.Pins) == 0 {
@@ -59,7 +56,7 @@ func (links started) Reserve(_ context.Context, link repository.StartedWorkItem,
 	return cloneLink(link), true, nil
 }
 
-func (links started) Start(_ context.Context, source, key, workItem string, subject json.RawMessage) (repository.StartedWorkItem, error) {
+func (links started) Start(_ context.Context, source, key, workItem string, issue repository.LinkedIssue) (repository.StartedWorkItem, error) {
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	index := links.find(source, key)
@@ -68,19 +65,23 @@ func (links started) Start(_ context.Context, source, key, workItem string, subj
 	}
 	link := links.store.started[index]
 	if link.Started() {
-		if link.WorkItem != workItem || !bytes.Equal(link.Subject, subject) {
+		if link.Issue != issue {
 			return repository.StartedWorkItem{}, fmt.Errorf("%w: the Started Work Item %s of Work Item %s is recorded and never changes", repository.ErrInvalid, key, source)
 		}
 		return cloneLink(link), nil
 	}
+	if owner, linked := links.store.linked[issue.ID]; linked {
+		workItem = owner
+	}
 	if slices.ContainsFunc(links.store.started, func(other repository.StartedWorkItem) bool { return other.WorkItem == workItem }) {
 		return repository.StartedWorkItem{}, fmt.Errorf("%w: Work Item %s already has a source", repository.ErrInvalid, workItem)
 	}
-	link.WorkItem, link.Subject = workItem, bytes.Clone(subject)
+	link.WorkItem, link.Issue = workItem, issue
 	link.Settled, link.SettledAt = "", time.Time{}
 	if err := repository.ValidateStartedWorkItem(link); err != nil {
 		return repository.StartedWorkItem{}, err
 	}
+	links.store.linked[issue.ID] = workItem
 	links.store.started[index] = link
 	return cloneLink(link), nil
 }
@@ -113,7 +114,7 @@ func (links started) Source(_ context.Context, workItem string) (repository.Star
 	links.store.mutex.Lock()
 	defer links.store.mutex.Unlock()
 	for _, link := range links.store.started {
-		if link.WorkItem == workItem {
+		if link.Started() && link.WorkItem == workItem {
 			return cloneLink(link), nil
 		}
 	}

@@ -168,7 +168,7 @@ func runCollaborationRound2(t *testing.T, binding Binding) {
 func waitingWithInput(t *testing.T, binding Binding, repositories repository.Repositories, id string, number int, delivered bool) {
 	t.Helper()
 	ctx := t.Context()
-	item, err := repositories.WorkItems.Create(ctx, repository.WorkItem{ID: id, Subject: subject(number), Workflow: "x"})
+	item, err := repositories.WorkItems.Create(ctx, workItemOf(id, "x", number))
 	if err != nil {
 		t.Fatalf("Create(%s) error = %v", id, err)
 	}

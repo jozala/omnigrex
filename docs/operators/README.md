@@ -28,7 +28,7 @@ For a personal installation you may have all three responsibilities.
 | Create a coordinated recovery set | [Backup](backup.md) |
 | Recover a compatible installation | [Restore](restore.md) |
 | Change the orchestrator or Runtime Profile image | [Upgrades](upgrades.md) |
-| Move a legacy installation to Omnigrex 2.0 | [Omnigrex 2.0 cutover](omnigrex-2-cutover.md) |
+| Move a legacy installation, or one with an earlier schema baseline, to this release | [Omnigrex 2.0 cutover](omnigrex-2-cutover.md) |
 | Investigate a failed or stuck deployment | [Troubleshooting](troubleshooting.md) |
 
 Use [deployment configuration](../reference/deployment-configuration.md) and [commands](../reference/commands.md) for lookup.

@@ -73,7 +73,6 @@ package integration_test
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,7 +104,7 @@ func (level levelPermission) Resolve(context.Context) (string, error) { return s
 // The fields the contracts pin; an implementation may add neutral fields.
 var (
 	_ = integration.Trigger{Delivery: "", Kind: "", Value: "", Revision: "", Permission: levelPermission("write")}
-	_ = integration.ActionRequest{Key: "", WorkItem: integration.WorkItemReference{ID: "", Subject: json.RawMessage(nil)}, Kind: "", Value: ""}
+	_ = integration.ActionRequest{Key: "", WorkItem: integration.WorkItemReference{ID: "", Number: 0, Repository: repository.CodeRepository{}, Issue: repository.LinkedIssue{}}, Kind: "", Value: ""}
 )
 
 // forbidden are the packages a neutral contract may not carry a type of:

@@ -62,7 +62,7 @@ package configurabletarget_test
 //     merged Change Proposal as resolved (M7-Q69).
 //   - The path of the published plan is not settled; the scenarios read the
 //     one file that each Side Pull Request changes, on its branch
-//     omnigrex/publish/issue-<N>/<stage> (M7-Q54 as amended during S7).
+//     omnigrex/publish/w-<N>/<stage> (M7-Q54 as amended during S7).
 //   - The Dispatcher reads the pinned plan with get_plan and the state of
 //     its Started Work Items with list_work_items; a slice's Planner reads
 //     the milestone plan it pinned with get_plan level 1 (M7-Q42).
@@ -80,7 +80,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -122,8 +121,8 @@ const (
 	// changeProposalPrefix starts the branch of every Change Proposal, and
 	// s9SidePrefix the branch of every Side Pull Request of the milestone
 	// #1 (M7-Q54 as amended during S7).
-	changeProposalPrefix = "omnigrex/issue-"
-	s9SidePrefix         = "omnigrex/publish/issue-1/"
+	changeProposalPrefix = "omnigrex/w-"
+	s9SidePrefix         = "omnigrex/publish/w-1/"
 )
 
 // issueReader reads the Work Item of the Issue number. It never fails the
@@ -156,7 +155,7 @@ func (items *recordedWorkItems) readIssue(ctx context.Context, number int) (repo
 		if err != nil {
 			return repository.WorkItem{}, err
 		}
-		if subject, err := githubprovider.DecodeSubject(item.Subject); err == nil && subject.Issue.Number == int64(number) {
+		if item.Issue.Number == int64(number) {
 			return item, nil
 		}
 	}

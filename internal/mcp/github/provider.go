@@ -467,7 +467,7 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	expectedHead := provider.currentPublishedHead(scope)
 	pullRequest, err := provider.github.OpenPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, githubapi.OpenPullRequestRequest{
 		Title: arguments.Title, Body: arguments.Body, Head: scope.Branch, Base: scope.DefaultBranch,
-		IssueNumber: int(scope.Issue.Number), Marker: marker,
+		WorkItem: scope.WorkItem, IssueNumber: int(scope.Issue.Number), Marker: marker,
 	})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)

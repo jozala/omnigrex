@@ -12,6 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
@@ -21,7 +22,7 @@ import (
 // (deliveryCredential), and a fresh one otherwise. Within its delivery the
 // reads name the repository as the delivery's event does now.
 func (provider *Integration) Reads(ctx context.Context, delivery string, workItem integration.WorkItemReference) (integration.Reads, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +46,7 @@ func (provider *Integration) Reads(ctx context.Context, delivery string, workIte
 type reads struct {
 	provider   *Integration
 	credential string
-	subject    Subject
+	subject    integration.WorkItemReference
 	workItem   string
 }
 
@@ -78,20 +79,56 @@ func (reads *reads) content() definition.Content {
 // Open reads whether the Issue is open now; an Issue number that names
 // another Issue is an error.
 func (reads *reads) Open(ctx context.Context) (bool, error) {
+	issue, err := reads.issue(ctx)
+	return issue.State == "open", err
+}
+
+// Texts implements integration.Reads: the author is the account that opened
+// the Issue by its login and numeric ID (UI-Q18): a GitHub User, one of the
+// Omnigrex Apps, which is Omnigrex, or any other App or bot. The Issue of a
+// deleted account, which GitHub reports without one, is by the User ghost,
+// as GitHub shows it. NUL characters are removed from both texts, as from
+// what an agent reads (mcp), since PostgreSQL stores none.
+func (reads *reads) Texts(ctx context.Context) (bool, repository.TextRevision, error) {
+	issue, err := reads.issue(ctx)
+	if err != nil || issue.State != "open" {
+		return false, repository.TextRevision{}, err
+	}
+	author := repository.Person{Kind: repository.PersonGitHubUser, Name: issue.User.Login, ExternalID: strconv.FormatInt(issue.User.ID, 10)}
+	switch {
+	case issue.User.Login == "":
+		author.Name, author.ExternalID = "ghost", ""
+	case !humanAuthor(issue.User):
+		apps, err := reads.provider.apps(ctx)
+		if err != nil {
+			return false, repository.TextRevision{}, err
+		}
+		author.Kind = repository.PersonBot
+		if authorKind(issue.User, apps) == authorOmnigrex {
+			author.Kind = repository.PersonOmnigrex
+		}
+	}
+	text := func(value string) string { return strings.ReplaceAll(value, "\x00", "") }
+	return true, repository.TextRevision{Title: text(issue.Title), Description: text(issue.Body), Author: author, At: issue.CreatedAt}, nil
+}
+
+// issue reads the Work Item's Issue; an Issue that is gone, or a number that
+// names another Issue, is integration.ErrPermanent.
+func (reads *reads) issue(ctx context.Context) (githubapi.Issue, error) {
 	repository, issue := reads.subject.Repository, reads.subject.Issue
 	read, err := reads.github().GetIssue(ctx, reads.credential, repository.Owner, repository.Name, int(issue.Number))
 	if err != nil {
 		err = fmt.Errorf("read the state of Issue #%d: %w", issue.Number, err)
 		var apiError *githubapi.APIError
 		if errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone) {
-			return false, gone{err}
+			return githubapi.Issue{}, gone{err}
 		}
-		return false, err
+		return githubapi.Issue{}, err
 	}
 	if read.ID != issue.ID {
-		return false, gone{fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)}
+		return githubapi.Issue{}, gone{fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)}
 	}
-	return read.State == "open", nil
+	return read, nil
 }
 
 // gone is the failure to read a subject that no longer exists as the one
@@ -153,10 +190,8 @@ func changeProposalOf(pullRequest githubapi.PullRequest) integration.ChangePropo
 	return read
 }
 
-// branch is the Work Item's branch, omnigrex/issue-<number>.
-func (reads *reads) branch() string {
-	return BranchPrefix + strconv.FormatInt(reads.subject.Issue.Number, 10)
-}
+// branch is the Work Item's branch.
+func (reads *reads) branch() string { return branch(reads.subject) }
 
 // Branch reads the Pull Requests of the Work Item's branch that the
 // Developer App opened with the Work Item's Omnigrex marker, from the branch
@@ -253,13 +288,13 @@ func (reads *reads) EvidenceState(ctx context.Context, reference json.RawMessage
 // far as the event tells, and, once the Work Item has an association, its
 // associated Pull Request.
 func (provider *Integration) Claims(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return false
 	}
 	reference, err := DecodeChangeProposalReference(changeProposal)
 	if err != nil || reference.Repository.ID != subject.Repository.ID ||
-		reference.HeadRef != "" && reference.HeadRef != BranchPrefix+strconv.FormatInt(subject.Issue.Number, 10) {
+		reference.HeadRef != "" && reference.HeadRef != branch(subject) {
 		return false
 	}
 	if len(association) == 0 {
@@ -285,7 +320,7 @@ func sameChangeProposal(reference ChangeProposalReference, associated PullReques
 // or the Work Item's branch for an association without one, in the Work
 // Item's repository (V5 r1 D12).
 func (provider *Integration) Associated(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return false
 	}
@@ -302,7 +337,7 @@ func (provider *Integration) Associated(workItem integration.WorkItemReference, 
 	}
 	head := associated.HeadRef
 	if head == "" {
-		head = BranchPrefix + strconv.FormatInt(subject.Issue.Number, 10)
+		head = branch(subject)
 	}
 	return reference.HeadRef == head
 }
@@ -319,7 +354,7 @@ func (provider *Integration) Associated(workItem integration.WorkItemReference, 
 // or another one when its Turn was first submitted, has no review evidence
 // at all.
 func (provider *Integration) ObserveReview(ctx context.Context, workItem integration.WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := linkedTo(workItem)
 	if err != nil {
 		return definition.ReviewEvidence{}, err
 	}

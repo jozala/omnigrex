@@ -357,7 +357,7 @@ type probeApplication struct {
 }
 
 func (application *probeApplication) branch() string {
-	return fmt.Sprintf("omnigrex/issue-%d", application.intent.IssueNumber)
+	return fmt.Sprintf("omnigrex/w-%d", application.intent.IssueNumber)
 }
 
 func (application *probeApplication) Describe(context.Context) (turnexecution.Description, error) {

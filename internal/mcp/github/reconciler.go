@@ -148,7 +148,9 @@ func (reconciler *Provider) reconcileOpenPullRequest(ctx context.Context, reconc
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list Pull Requests")
 	}
-	expectedBody := githubapi.JoinBodyParts(request.Body, fmt.Sprintf("Closes #%d", reconciliation.Issue.Number), marker)
+	expectedBody := githubapi.OpenPullRequestRequest{
+		Body: request.Body, WorkItem: reconciliation.WorkItem, IssueNumber: int(reconciliation.Issue.Number), Marker: marker,
+	}.PublishedBody()
 	matches := make([]githubapi.PullRequest, 0, 1)
 	conflict := false
 	for _, pullRequest := range pullRequests {

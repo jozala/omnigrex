@@ -311,7 +311,7 @@ func TestRunOnChangeProposalResumes(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
 				onIssue, issueRun, _ := resumeFrom(t, target, tc.definition, tc.handOff, workItem)
 				onPull, pullRun, read := resumeFrom(t, target, tc.definition, tc.handOff, pullRequest)
-				if onPull.prompt != onIssue.prompt {
+				if stableIDs(onPull.prompt) != stableIDs(onIssue.prompt) {
 					t.Errorf("the prompt of the Turn resumed from the Change Proposal:\n%s\nwant the Issue resume's:\n%s", onPull.prompt, onIssue.prompt)
 				}
 				if !reflect.DeepEqual(onPull.admissions, onIssue.admissions) {
@@ -336,8 +336,8 @@ func TestRunOnChangeProposalResumes(t *testing.T) {
 // label is consumed from the Pull Request.
 func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 	t.Parallel()
-	for name, play := range map[string]func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string){
-		"a closed Issue": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
+	for name, play := range map[string]func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string){
+		"a closed Issue": func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string) {
 			run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 			handOffDevelopment(t, run, maintainer, issue, read)
 			run.CloseIssue(maintainer, issue)
@@ -350,10 +350,10 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 			if item := mustRead(t, read); len(item.Attempts) != 1 {
 				t.Errorf("Attempts = %s, want no Attempt 2 of a closed Issue", described(item.Attempts))
 			}
-			return run, developerComments(t, run, refusedAttempt)
+			return run, mustRead(t, read).ID, developerComments(t, run, refusedAttempt)
 		},
-		"a finishing Turn": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Triggers)
+		"a finishing Turn": func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string) {
+			run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 			var receipts []string
 			scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
 			run.Script(baseline.Developer,
@@ -369,10 +369,10 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
 			settle(run)
-			return run, receipts
+			return run, mustRead(t, read).ID, receipts
 		},
-		"merged work": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Fixing)
+		"merged work": func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string) {
+			run, maintainer, issue, read := v5Run(t, target, v5Fixing)
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
@@ -387,17 +387,17 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 			run.AddLabel(maintainer, where, legacyStartLabel)
 			run.Step()
 			settle(run)
-			return run, developerComments(t, run, refusedAttempt)
+			return run, mustRead(t, read).ID, developerComments(t, run, refusedAttempt)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
-				_, onIssue := play(t, target, workItem)
-				run, onPull := play(t, target, pullRequest)
-				if len(onIssue) != 1 {
-					t.Fatalf("refusals of omnigrex:run on the Issue = %q, want one", onIssue)
+				_, issueRunItem, onIssue := play(t, target, workItem)
+				run, pullRunItem, onPull := play(t, target, pullRequest)
+				if len(onIssue) != 1 || !strings.Contains(onIssue[0], "workflow="+issueRunItem+" ") {
+					t.Fatalf("refusals of omnigrex:run on the Issue = %q, want one that its marker reports for the Work Item %s", onIssue, issueRunItem)
 				}
-				wantRefusals(t, "omnigrex:run on the Change Proposal", onPull, onIssue)
+				wantRefusals(t, "omnigrex:run on the Change Proposal", onPull, []string{strings.ReplaceAll(onIssue[0], issueRunItem, pullRunItem)})
 				if posted := developerCommentsOn(t, run, pullRequest, refusedAttempt); len(posted) != 0 {
 					t.Errorf("refusals on the Pull Request = %q, want them on the Issue only", posted)
 				}

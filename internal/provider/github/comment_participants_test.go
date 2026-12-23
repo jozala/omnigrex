@@ -66,18 +66,17 @@ func participantsProvider(fake *participantsGitHub) *Integration {
 // that shows output, on the Pull Request pullRequest unless it is 0.
 func outputComment(t *testing.T, output string, pullRequest int64) integration.ActionRequest {
 	t.Helper()
-	reference, err := NewSubject(Repository{ID: 1, Owner: "acme", Name: "app"}, Issue{ID: 30, Number: 3}).Reference()
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: Repository{ID: 1, Owner: "acme", Name: "app"}, Issue: Issue{ID: 30, Number: 3}}
 	request := integration.ActionRequest{
 		Kind: ActionComment, Key: "k", WorkItem: reference, Value: "The plan.", IncludeAgentOutput: true, Unredacted: true,
 		Context: integration.ActionContext{AgentOutput: "Planned.", Output: output},
 	}
 	if pullRequest != 0 {
-		if request.ChangeProposal, err = EncodePullRequest(PullRequest{ID: 70, Number: pullRequest}); err != nil {
+		encoded, err := EncodePullRequest(PullRequest{ID: 70, Number: pullRequest})
+		if err != nil {
 			t.Fatal(err)
 		}
+		request.ChangeProposal = encoded
 	}
 	return request
 }

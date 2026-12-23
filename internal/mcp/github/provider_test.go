@@ -235,7 +235,7 @@ func TestProductionPublicationAndReconciliationUseExactConfiguredRemoteURL(t *te
 	reconciliation := mcptest.ReconciliationContext()
 	mutation := mcptest.ReconciliationMutation(mcp.ToolPublishChanges, `{"operation_id":"caller-publish","message":"Publish"}`)
 	mutation.Metadata.ExternalService = "git"
-	mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
+	mutation.Metadata.ExternalResourceID = "9123:omnigrex/w-7"
 	if _, err := reconciler.Reconcile(context.Background(), reconciliation, mutation); err != nil {
 		t.Fatalf("Reconcile(publish_changes) error = %v", err)
 	}
@@ -359,7 +359,7 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 		`{"head":"`+head1+`","branch":"`+scope.Branch+`","changed":true}`)
 	open := mcptest.ReplayMutation("51000000-0000-4000-8000-000000000002", mcp.ToolOpenPR,
 		`{"operation_id":"open-1","title":"Changes","body":"Ready"}`, "github", "9123:"+scope.Branch+":"+scope.DefaultBranch, head1,
-		`{"version":1,"repository_id":9123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/issue-12","status":"OPEN","pull_request_id":654,"node_id":"PR_654","number":23,"html_url":"https://github.com/acme/widgets/pull/23","head_sha":"`+head1+`"}`)
+		`{"version":1,"repository_id":9123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/w-7","status":"OPEN","pull_request_id":654,"node_id":"PR_654","number":23,"html_url":"https://github.com/acme/widgets/pull/23","head_sha":"`+head1+`"}`)
 	for _, replay := range []mcpgithub.PublicationRecord{publish, open} {
 		if err := mcptest.Direct(t, backend).RestoreMutationReplay(context.Background(), mcptest.ReplayInvocation(mcptest.Bind(scope), replay), replay); err != nil {
 			t.Fatalf("RestoreMutationReplay(%s) error = %v", replay.ToolName, err)

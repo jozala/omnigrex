@@ -119,7 +119,7 @@ func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
 // Request was closed without being merged starts no Attempt: review of
 // v5Workflow reactivates on a push to the Change Proposal. The approval
 // completes Attempt 1 on Pull Request #2, which a maintainer closes and then
-// pushes to omnigrex/issue-1. The push is refused with a comment that says
+// pushes to omnigrex/w-1. The push is refused with a comment that says
 // the Pull Request is closed.
 func TestAReactivatingPushOnAClosedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
@@ -352,7 +352,7 @@ func waitingOnAnOpenProposal(t *testing.T, run *scenario.Run, maintainer fakegit
 }
 
 // N3: a Turn without an association adopts the Change Proposal that the
-// Developer App opened from omnigrex/issue-1 with the Work Item's marker
+// Developer App opened from omnigrex/w-1 with the Work Item's marker
 // before it is scoped, so its prompt and open_pr agree. The continuation of
 // development, which opened Pull Request #2 and waited, does not say that
 // the Work Item has no open Change Proposal.

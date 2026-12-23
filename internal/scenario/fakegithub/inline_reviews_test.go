@@ -36,9 +36,9 @@ func (fixture *fixture) getJSON(path string, target any) int {
 func TestAnInlineReviewServesItsCommentsAndRequestsAreRecorded(t *testing.T) {
 	fixture := newFixture(t)
 	writer := fixture.fake.AddUser("wendy", fakegithub.Write)
-	_, err := fixture.fake.PushBranch(writer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hallo!\n"})
+	_, err := fixture.fake.PushBranch(writer, "omnigrex/w-1", map[string]string{"greeting.txt": "Hallo!\n"})
 	fixture.must(err)
-	number, err := fixture.fake.OpenPullRequest(writer, "omnigrex/issue-1", "main", "Add a greeting", "Body.")
+	number, err := fixture.fake.OpenPullRequest(writer, "omnigrex/w-1", "main", "Add a greeting", "Body.")
 	fixture.must(err)
 	if err := fixture.fake.SubmitInlineReview(writer, number, githubapi.ReviewRequestChanges, "Please use English.", fakegithub.ReviewComment{Path: "greeting.txt"}); err == nil {
 		t.Error("SubmitInlineReview() with an incomplete inline comment succeeded")

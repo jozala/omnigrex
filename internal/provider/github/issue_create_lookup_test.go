@@ -55,10 +55,7 @@ func olderIssues(top, count int) []githubapi.Issue {
 // Issue #3 under the key k, on its try.
 func issueCreateRequest(t *testing.T, try int, first time.Time) integration.ActionRequest {
 	t.Helper()
-	reference, err := NewSubject(Repository{ID: 1, Owner: "acme", Name: "app"}, Issue{ID: 30, Number: 3}).Reference()
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: Repository{ID: 1, Owner: "acme", Name: "app"}, Issue: Issue{ID: 30, Number: 3}}
 	return integration.ActionRequest{
 		Kind: ActionIssueCreate, Key: "k", WorkItem: reference, IncludeAgentOutput: true, Try: try, FirstTry: first,
 		Context: integration.ActionContext{AgentOutput: "Planned.", Output: "# Plan"},

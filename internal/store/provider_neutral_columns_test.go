@@ -44,7 +44,9 @@ func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) 
 // Attempt presents its states through its own Definition snapshot's
 // indicators, so it records no presentation labels, and no coordinator
 // table has a column of a GitHub label, Issue, Pull Request, review,
-// installation, or check run, nor a constraint on one.
+// installation, or check run, nor a constraint on one. A Work Item's
+// repository is the core's own (M8 slice S1, UI-Q3), and its Linked Issue is
+// a row of work_item_linked_issues (UI-Q15).
 func TestNoCoordinatorTableHoldsAGitHubShapedColumn(t *testing.T) {
 	schema := embeddedMigrations(t)
 	tables := regexp.MustCompile(`(?m)^CREATE TABLE public\.(coordinator_[a-z_]+) \(`).FindAllStringSubmatch(schema, -1)
@@ -54,7 +56,7 @@ func TestNoCoordinatorTableHoldsAGitHubShapedColumn(t *testing.T) {
 	githubShaped := regexp.MustCompile(`label|github|issue|pull_request|review|installation|check_run|ruleset|repository`)
 	for _, table := range tables {
 		for _, column := range tableColumns(t, schema, table[1]) {
-			if githubShaped.MatchString(column) {
+			if githubShaped.MatchString(column) && table[1]+"."+column != "coordinator_work_items.repository_id" {
 				t.Errorf("%s has the GitHub-shaped column %s", table[1], column)
 			}
 		}

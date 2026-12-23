@@ -271,8 +271,8 @@ func TestTheCoreRequestsItsActionsFromItsProvider(t *testing.T) {
 		t.Errorf("action request keys = %q and %q, want two distinct keys", requests[0].Key, requests[1].Key)
 	}
 	for _, request := range requests {
-		if request.WorkItem.ID != item.ID || !jsonEqual(request.WorkItem.Subject, item.Subject) {
-			t.Errorf("action request %s references the Work Item %s %s, want %s %s", request.Kind, request.WorkItem.ID, request.WorkItem.Subject, item.ID, item.Subject)
+		if (request.WorkItem != integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}) {
+			t.Errorf("action request %s references the Work Item %+v, want that of %+v", request.Kind, request.WorkItem, item)
 		}
 	}
 	if labels := h.issueLabelsOf(issue); !slices.Contains(labels, startedLabel) {
