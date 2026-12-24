@@ -778,3 +778,145 @@ func TestTheSourceHearsOfTheMergeBeforeWhatFollowsIt(t *testing.T) {
 		})
 	}
 }
+
+// checkedDefinition waits for the checks of its Change Proposal, and then for
+// those of the default branch.
+const checkedDefinition = `version: 1
+` + startedByHuman + `stages:
+  develop:
+    profile: developer
+    instructions: Implement the Work Item in one Change Proposal.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      opened:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: proposal.published
+          - omnigrex_event: main.requested
+  ci:
+    kind: github_checks
+    checks:
+      - name: ci
+    deadline: 1h
+    triggers:
+      - omnigrex_event: proposal.published
+    outcomes:
+      passed: {}
+      failed: {}
+  main_checks:
+    kind: github_checks
+    on: default_branch
+    checks: all
+    deadline: 1h
+    triggers:
+      - omnigrex_event: main.requested
+    outcomes:
+      passed:
+        ends_attempt: true
+      failed: {}
+`
+
+// The checks belong to the Code Host, so a github_checks Stage reads those of
+// the Change Proposal and of the default branch without a Linked Issue too.
+func TestChecksAreReadWithoutALinkedIssue(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "checks-without-an-issue", workflowFile(checkedDefinition), "", func(t *testing.T, mirror *mirrorRun) {
+		run := &lifecycleRun{mirror}
+		pass := func(head string) {
+			run.SetCheckSuite(head, "CI", "completed", "success")
+			run.SetCheckRun(head, baseline.CheckName, "completed", "success")
+		}
+		pass(run.GitHub().DefaultBranchHead())
+		run.proposes("opened", meanwhile(run.Run, func() { pass(run.GitHub().Projection().PullRequests[0].HeadSHA) }))
+		run.begin("x", false)
+		run.inState("x", 1, repository.AttemptCompleted)
+		attempt := run.item(1).Attempts[0]
+		for _, stage := range []string{"ci", "main_checks"} {
+			if outcomes := outcomesOf(attempt, stage); !slices.Equal(outcomes, []string{"passed"}) {
+				t.Errorf("the outcomes of %s are %q, want passed", stage, outcomes)
+			}
+		}
+	})
+}
+
+// Ann starts rework in Omnigrex on a Work Item that Bob's label started
+// development on: the label of development goes from the Issue, as it does when
+// another label starts the next Workflow.
+func TestAStartInOmnigrexRemovesTheEarlierBindingLabel(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "start-removes-the-earlier-label", true, func(t *testing.T, run *lifecycleRun) {
+		run.proposes("published")
+		number := run.opened(developmentFlow)
+		labels := func() []string {
+			var names []string
+			for _, label := range run.issue(number).Labels {
+				names = append(names, label.Name)
+			}
+			return names
+		}
+		if !slices.Contains(labels(), bindingLabelOf(developmentFlow)) {
+			t.Fatalf("labels = %q, want the binding label of development", labels())
+		}
+		run.Script(baseline.Developer, scriptedagent.PublishChanges("Shortened the greeting."), scriptedagent.Finish("published", "Shortened it."))
+		run.start(reworkFlow, ann)
+		run.inState(reworkFlow, 2, repository.AttemptCompleted)
+		if slices.ContainsFunc(labels(), func(label string) bool { return strings.HasPrefix(label, bindingLabelOf("")) }) {
+			t.Errorf("labels = %q, want no binding label", labels())
+		}
+	})
+}
+
+// The Workflow of the Work Item starts again only by a resume while the Work
+// Item is open.
+func TestTheWorkflowThatRanStartsAgainOnlyByAResume(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "own-workflow-needs-a-resume", true, func(t *testing.T, run *lifecycleRun) {
+		run.proposes("published")
+		run.opened(developmentFlow)
+		run.inState(developmentFlow, 1, repository.AttemptCompleted)
+		run.wantRefused(developmentFlow, regexp.MustCompile("^the Workflow `development` ran on the Work Item already\\. Resume the work to start it again\\.$"))
+	})
+}
+
+// While GitHub does not answer, the query of the actions of a Work Item whose
+// Attempt runs has what that Attempt offers, and no start, which nothing could
+// admit. Without an ACTIVE Attempt it fails, since the Definitions of the
+// default branch decide what may start (UI-Q41).
+func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
+	t.Parallel()
+	for outcome, state := range map[string]repository.AttemptState{"drafted": repository.AttemptActive, "planned": repository.AttemptCompleted} {
+		lifecycleScenario(t, "actions-while-github-is-down/"+outcome, true, func(t *testing.T, run *lifecycleRun) {
+			run.Script(planner, scriptedagent.FinishWithOutput(outcome, "Planned the greeting.", plan))
+			run.opened(planningFlow)
+			run.inState(planningFlow, 1, state)
+			var down []fakegithub.Fault
+			read := map[string]bool{}
+			for _, request := range run.GitHub().Requests() {
+				if request.Method == http.MethodGet && !read[request.Path] {
+					read[request.Path] = true
+					down = append(down, fakegithub.Fault{Method: http.MethodGet, Path: request.Path, Status: http.StatusServiceUnavailable})
+				}
+			}
+			end := run.GitHub().InjectOutage(down...)
+			defer end()
+			actions, err := run.core.Available(t.Context(), "W-1")
+			if state != repository.AttemptActive {
+				if err == nil {
+					t.Errorf("the actions of W-1 are %+v, want an error", actions)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the actions of W-1: %v, want those of the running Attempt", err)
+			}
+			replan := slices.IndexFunc(actions, func(action configurabletarget.AvailableAction) bool { return action.Name == "replan" })
+			if replan < 0 || !actions[replan].Admissible || slices.ContainsFunc(actions, func(action configurabletarget.AvailableAction) bool {
+				return action.Kind == configurabletarget.ActionStart
+			}) {
+				t.Errorf("the actions of W-1 are %+v, want an admissible replan and no start", actions)
+			}
+		})
+	}
+}
