@@ -244,7 +244,7 @@ A successful MCP transport with `status: rejected` and `publication: not_applied
 A question round is published in the Work Item's conversation; its comment on the Linked Issue follows through [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue), so a missing comment is no sign of a rejected request.
 The durable operation-specific receipt contains a canonical reason and bounded structural position, not human source bodies.
 For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving the exact bodies, options, and recommendations of its questions or using explicit replacement identities.
-For `question_shows_credential`, the agent should instead remove the credential from the question at `question_index`, with its options, or from the introduction when that is 0; the question may keep its identity.
+For `question_shows_credential`, the agent should instead remove the credential from the question at `question_index`, with its options, or from the introduction when that is 0; the question may keep its identity unless the identity shows it.
 `option_limit_exceeded`, `invalid_option_id`, `invalid_option_label`, `duplicate_option`, and `unknown_recommended_option` name what is wrong with the options of the question at `question_index`, counted from 1.
 Do not request another sufficient human answer, approve a technical retry, or repair the database for this condition.
 Identical-operation replay returns the same rejection, not a corrected publication attempt.

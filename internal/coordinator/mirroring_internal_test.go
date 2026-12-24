@@ -1387,18 +1387,20 @@ func TestACredentialOfTheTurnIsNeverMirrored(t *testing.T) {
 	run.config.Repositories.Collaboration = requestedRounds{}
 	accept := func(collaboration.Round) error { return nil }
 	for name, test := range map[string]struct {
-		introduction, body string
-		option             collaboration.Option
-		refused            bool
-		index              int
+		introduction string
+		question     collaboration.Question
+		refused      bool
+		index        int
 	}{
-		"the introduction":    {"About turn-token.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep it"}, true, 0},
-		"a question":          {"About it.", "Keep turn-token?", collaboration.Option{ID: "keep", Label: "Keep it"}, true, 2},
-		"an option's label":   {"About it.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep turn-token"}, true, 2},
-		"an option's ID":      {"About it.", "Keep it?", collaboration.Option{ID: "turn-token", Label: "Keep it"}, true, 2},
-		"nothing of the kind": {"About it.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep it"}, false, 0},
+		"the introduction":    {"About turn-token.", collaboration.Question{ID: "Q2", Body: "Keep it?"}, true, 0},
+		"a question":          {"About it.", collaboration.Question{ID: "Q2", Body: "Keep turn-token?"}, true, 2},
+		"a question's ID":     {"About it.", collaboration.Question{ID: "turn-token", Body: "Keep it?"}, true, 2},
+		"a replaced ID":       {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Replaces: "turn-token"}, true, 2},
+		"an option's label":   {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Options: []collaboration.Option{{ID: "a", Label: "A"}, {ID: "keep", Label: "Keep turn-token"}}}, true, 2},
+		"an option's ID":      {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Options: []collaboration.Option{{ID: "a", Label: "A"}, {ID: "turn-token", Label: "Keep it"}}}, true, 2},
+		"nothing of the kind": {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Options: []collaboration.Option{{ID: "a", Label: "A"}, {ID: "keep", Label: "Keep it"}}}, false, 0},
 	} {
-		_, err := ports.RequestClarification(t.Context(), "round-1", test.introduction, []collaboration.Question{{ID: "Q1", Body: "Which one?"}, {ID: "Q2", Body: test.body, Options: []collaboration.Option{{ID: "a", Label: "A"}, test.option}}}, accept)
+		_, err := ports.RequestClarification(t.Context(), "round-1", test.introduction, []collaboration.Question{{ID: "Q1", Body: "Which one?"}, test.question}, accept)
 		var rejection *collaboration.RequestValidationError
 		if errors.As(err, &rejection) != test.refused || test.refused && *rejection != (collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: test.index}) {
 			t.Errorf("a round with a credential in %s = %v, want it refused: %t, at %d", name, err, test.refused, test.index)

@@ -1461,13 +1461,14 @@ func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.
 // collaboration, every record fenced by the execution's authority.
 
 // RequestClarification rejects a round that shows a credential of the Turn
-// (collaboration.QuestionShowsCredential), also in an option of a question.
+// (collaboration.QuestionShowsCredential), also in an ID or an option of a
+// question.
 func (ports turnPorts) RequestClarification(ctx context.Context, operationID, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	secrets := ports.turnSecrets()
 	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, introduction, questions, func(round collaboration.Round) error {
 		texts := [][]string{{round.Introduction}}
 		for _, question := range round.Questions {
-			shown := []string{question.Body}
+			shown := []string{question.ID, question.Replaces, question.Body}
 			for _, option := range question.Options {
 				shown = append(shown, option.ID, option.Label)
 			}

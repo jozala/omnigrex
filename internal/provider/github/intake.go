@@ -52,9 +52,10 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // removed from a Work Item's Issue has its states presented again
 // (presentation); a human's label, trigger command, review, or push may
 // fire a human trigger of the Work Item's Definition or resume it; every
-// other event completes its delivery with no trigger. Events of Omnigrex's own Apps never reach the
-// core (Q16), and the core receives the actor's repository role as the
-// trigger's permission, which it resolves only when it needs it. The
+// other event completes its delivery with no trigger. Events of Omnigrex's own
+// Apps never reach the core (Q16), except the closing and the reopening of an
+// Issue (decision 0106), and the core receives the actor's repository role as
+// the trigger's permission, which it resolves only when it needs it. The
 // Developer App's credential is resolved once for the whole delivery
 // (deliveryCredential). Every effect of a trigger is idempotent, so a
 // delivery that is delivered again after an effect, because a failure was

@@ -13,7 +13,7 @@ The Stage then waits without a running Turn and continues in a new Turn of the s
 If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
-A question may offer options as a list, and the agent may mark one of them as recommended.
+A question may offer options, which the comment lists after the line "Options:"; if the agent recommends one of them, "(recommended)" follows it.
 The options are suggestions and never limit your answer: name one, change it, or write something else.
 A recommendation is not an answer: a question you leave open stays open, and neither Omnigrex nor the agent takes the recommended option for you.
 A required answer target is never inferred from the round current when the comment is processed.
@@ -29,6 +29,7 @@ Create a new Issue comment with one command on its first nonblank line, then you
 /omnigrex answer R7
 1. Preserve the existing API.
 2. I cannot decide the retention period yet; what evidence would help?
+3. The option "Keep the old API", but only for one release.
 ```
 
 Repository write, maintain, or admin permission is required; a command by anyone else, or by a bot or GitHub App, is ignored without an acknowledgment.

@@ -56,9 +56,9 @@ An answer to a single question without an option and a text is refused instead o
 An amendment is free text whatever it amends: agents see the unchanged answer with its options and the amendment as an input of its own.
 On GitHub, a question's body stays Markdown, and its options are a list of their own under the line "Options:", because GitHub would add them to a list at the end of the body otherwise.
 A label stands there in a code span, so it shows exactly as written and forms no link, mention, or checkbox, and the recommended option carries the word in bold after the code span, which no label can imitate.
-A label with an Omnigrex marker is refused on GitHub like a question with one.
+A round with an Omnigrex marker in a label is refused before it is recorded, like one with a marker in a question.
 The comment that mirrors answers to single questions names each question by its number in the comment with the round, because that comment does not show the IDs, and shows a chosen option by its label in a code span.
-A credential of the Turn in the label or the ID of an option refuses the round like one in the question ([decision 0106](0106-own-work-items-in-omnigrex.md)).
+A credential of the Turn in the ID of a question, in the ID that it replaces, or in the label or the ID of an option refuses the round like one in the text of the question ([decision 0106](0106-own-work-items-in-omnigrex.md)).
 
 ## Omnigrex 2.0
 Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
