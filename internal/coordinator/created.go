@@ -95,12 +95,12 @@ func (coordinator *Coordinator) create(ctx context.Context, source repository.Wo
 // runWorkItemAction runs request, a work_item_create or a
 // work_item_description_update action on item, once under its key. Neither needs
 // a Linked Issue.
-func (coordinator *Coordinator) runWorkItemAction(ctx context.Context, item repository.WorkItem, options string, request integration.ActionRequest) error {
+func (coordinator *Coordinator) runWorkItemAction(ctx context.Context, item repository.WorkItem, request integration.ActionRequest) error {
 	description := coordinator.descriptionOf(request)
 	if request.Kind == definition.ActionWorkItemDescriptionUpdate {
 		return coordinator.describe(ctx, item.ID, description, request.Key)
 	}
-	chosen, err := definition.DecodeCreationOptions(options)
+	chosen, err := definition.DecodeCreationOptions(request.Options)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errPermanent, err)
 	}

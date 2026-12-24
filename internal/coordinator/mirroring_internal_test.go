@@ -1703,6 +1703,15 @@ func TestSavingAnAgentsTextIsNoEditOfIt(t *testing.T) {
 	}
 }
 
+// The provider sizes an action with the members that it will run with (decision
+// 0096).
+func TestTheRequestsOfAnOutcomeHaveTheirOptions(t *testing.T) {
+	requests := actionRequests(integration.WorkItemReference{}, []definition.Action{{Kind: "fake_deliver", Options: `{"channel":"production"}`}}, integration.ActionContext{})
+	if len(requests) != 1 || requests[0].Options != `{"channel":"production"}` {
+		t.Errorf("requests = %+v, want one with its options", requests)
+	}
+}
+
 // A secret that quoting a summary changes would not be found in the description
 // before it gets to the Issue, so the description leaves it out at once.
 func TestAQuotedSecretStaysOutOfTheIssue(t *testing.T) {
@@ -1713,9 +1722,9 @@ func TestAQuotedSecretStaysOutOfTheIssue(t *testing.T) {
 		Key: "planned-1", Kind: definition.ActionWorkItemDescriptionUpdate, IncludeAgentOutput: true, Unredacted: true,
 		Context: integration.ActionContext{AgentOutput: "The key is " + secret + "."},
 	}
-	run.must(run.runWorkItemAction(t.Context(), run.item(), "{}", request))
+	run.must(run.runWorkItemAction(t.Context(), run.item(), request))
 	request.Key, request.Context = "planned-2", integration.ActionContext{Output: "The key is " + secret + "."}
-	run.must(run.runWorkItemAction(t.Context(), run.item(), "{}", request))
+	run.must(run.runWorkItemAction(t.Context(), run.item(), request))
 	run.wantRevisions("alice: Greet/Hello", "Omnigrex: Greet/The agent reported:\n\n> The key is [REDACTED].", "Omnigrex: Greet/The key is "+secret+".")
 	run.drain()
 	if shown := run.provider.issue.description; shown != "The key is [REDACTED]." {
@@ -1776,8 +1785,9 @@ func TestTheTitleOfACreatedWorkItemIsCut(t *testing.T) {
 	run := mirroringOf(t, false)
 	source := run.item()
 	source.Texts[0].Title = strings.Repeat("ż", MaxTitle)
-	run.must(run.runWorkItemAction(t.Context(), source, `{"title_prefix":"Plan: "}`, integration.ActionRequest{
-		Key: "planned-1", Kind: definition.ActionWorkItemCreate, Value: "The plan.",
+	run.must(run.runWorkItemAction(t.Context(), source, integration.ActionRequest{
+		Options: `{"title_prefix":"Plan: "}`,
+		Key:     "planned-1", Kind: definition.ActionWorkItemCreate, Value: "The plan.",
 	}))
 	id, err := run.config.Repositories.WorkItems.Numbered(t.Context(), source.Number+1)
 	run.must(err)

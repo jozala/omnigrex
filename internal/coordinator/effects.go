@@ -407,10 +407,10 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		request := integration.ActionRequest{
 			Key: effect.ID, WorkItem: referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
-			Context: actionContext, ChangeProposal: effect.ChangeProposal,
+			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
 		}
 		if own {
-			return coordinator.runWorkItemAction(ctx, item, effect.Options, request)
+			return coordinator.runWorkItemAction(ctx, item, request)
 		}
 		return coordinator.perform(ctx, request)
 	}

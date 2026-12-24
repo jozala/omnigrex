@@ -299,6 +299,10 @@ type ActionRequest struct {
 	// of Context instead of the redacted one (LL3), so the zero value takes
 	// the redacted text.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	// Options are the kind's own members of a Definition action's context
+	// form (definition.ContextForm.Members), as the action's canonical JSON
+	// object, or "" for none (decision 0096).
+	Options string
 	// Context is the action context of a Definition action, which every
 	// such action receives whatever its kind; each kind decides what of it
 	// it uses (plan section 3.8). It is empty for a consumption.
