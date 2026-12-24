@@ -35,12 +35,26 @@ func (items coordinatorWorkItems) CreateFrom(ctx context.Context, creation repos
 	err := coordinatorConversation(items).locked(ctx, creation.Source, "the creation of a Work Item", func(tx pgx.Tx) error {
 		var err error
 		if creation.Link != nil {
-			first, err := startableTx(ctx, tx, *creation.Link, creation.Limit)
+			first, err := startedTx(ctx, tx, *creation.Link)
 			if err != nil {
 				return err
 			}
 			if first != "" {
 				item, _, err = loadWorkItemTx(ctx, tx, first, false)
+				return err
+			}
+		}
+		if creation.Admit != nil {
+			source, _, err := loadWorkItemTx(ctx, tx, creation.Source, false)
+			if err != nil {
+				return err
+			}
+			if err := creation.Admit(source); err != nil {
+				return err
+			}
+		}
+		if creation.Link != nil {
+			if err := startableTx(ctx, tx, *creation.Link, creation.Limit); err != nil {
 				return err
 			}
 		}
@@ -64,26 +78,28 @@ func (items coordinatorWorkItems) CreateFrom(ctx context.Context, creation repos
 	return item, created, nil
 }
 
-// startableTx returns the Work Item that the source of link started under its
-// key, if any, and otherwise checks that the source may start another one into
-// the link's Workflow.
-func startableTx(ctx context.Context, tx pgx.Tx, link repository.StartedWorkItem, limit int) (string, error) {
+// startedTx returns the Work Item that the source of link started under its key,
+// or "" for none.
+func startedTx(ctx context.Context, tx pgx.Tx, link repository.StartedWorkItem) (string, error) {
 	var first string
 	err := tx.QueryRow(ctx, `SELECT work_item_id FROM coordinator_started_work_items WHERE source_work_item_id = $1 AND key = $2`, link.Source, link.Key).Scan(&first)
-	if err == nil {
-		return first, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("read the Started Work Item %s of Work Item %s: %w", link.Key, link.Source, err)
 	}
+	return first, nil
+}
+
+// startableTx checks that the source of link may start another Work Item into
+// the link's Workflow.
+func startableTx(ctx context.Context, tx pgx.Tx, link repository.StartedWorkItem, limit int) error {
 	var count int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM coordinator_started_work_items WHERE source_work_item_id = $1 AND workflow = $2`, link.Source, link.Workflow).Scan(&count); err != nil {
-		return "", fmt.Errorf("count the Started Work Items of Work Item %s: %w", link.Source, err)
+		return fmt.Errorf("count the Started Work Items of Work Item %s: %w", link.Source, err)
 	}
 	if count >= limit {
-		return "", fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
+		return fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
 	}
-	return "", nil
+	return nil
 }
 
 func linkStartedTx(ctx context.Context, tx pgx.Tx, link repository.StartedWorkItem) error {

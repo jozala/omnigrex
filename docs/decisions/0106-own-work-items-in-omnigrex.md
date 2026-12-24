@@ -61,6 +61,8 @@ A Workflow creates Work Items in Omnigrex too, with `work_item_create` or a Disp
 The new Issue names the other one in the block that Omnigrex adds, becomes its sub-issue, and gets the labels that the action or the call names.
 A sub-issue that GitHub refuses for good is given up without giving up the link of the Issue, and the next change of the created Work Item tries it again.
 Issues that wait at once are created in the order of their Work Items, so that a "Depends on" line can name an Issue; it names `W-<n>` when that Work Item has none.
+An action that writes the description that the Work Item already has adds a revision too, which repeats the author, so a retry of the action is recognized and leaves what a person wrote since.
+`create_work_item` starts nothing when its Turn's activation ended, by a closing or a Human Handoff, before the one write that creates the Work Item.
 One rare case takes the simple option (accepted, UI-Q42).
 A binding label that a person adds to a created Issue before Omnigrex recorded its number binds the Issue to a new Work Item; the created one goes on without an Issue and shows the failure.
 

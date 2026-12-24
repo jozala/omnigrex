@@ -28,6 +28,10 @@ type Creation struct {
 	// is how many the source may start into the link's Workflow.
 	Link  *StartedWorkItem
 	Limit int
+	// Admit, unless it is nil, refuses the creation with its error, by the
+	// source as it is stored when the creation is, before anything of it is
+	// (M7-Q22). It is not asked for a link that the source has already.
+	Admit func(source WorkItem) error
 	// Entry is the entry that tells of the created Work Item of number in the
 	// conversation of the source.
 	Entry func(number int64) Entry

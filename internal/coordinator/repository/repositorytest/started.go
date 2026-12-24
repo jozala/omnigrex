@@ -134,6 +134,45 @@ func RunStartedWorkItems(t *testing.T, open Open) {
 		}
 		wantNothingCreated(t, repositories, "source-1", "started-2", 1)
 	})
+	t.Run("TheSourceAsItIsStoredAdmitsTheCreation", func(t *testing.T) {
+		repositories := open(t)
+		create(t, repositories, "source-1")
+		errClosed := errors.New("the source is closed")
+		admitted := func(id, key string) repository.Creation {
+			creation := creationOf("source-1", id, key)
+			creation.Limit = 2
+			creation.Admit = func(source repository.WorkItem) error {
+				if source.ID != "source-1" || source.Closed {
+					return errClosed
+				}
+				return nil
+			}
+			return creation
+		}
+		createFrom(t, repositories, admitted("started-1", "S1"))
+		source, err := repositories.WorkItems.Get(t.Context(), "source-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		source.Closed = true
+		if _, err := repositories.WorkItems.Save(t.Context(), source); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := repositories.WorkItems.CreateFrom(t.Context(), admitted("started-2", "S2")); !errors.Is(err, errClosed) {
+			t.Errorf("CreateFrom() of a source that admits nothing error = %v, want its reason", err)
+		}
+		wantNothingCreated(t, repositories, "source-1", "started-2", 1)
+		// The key names a Work Item already, whatever the source admits by now.
+		if again, created, err := repositories.WorkItems.CreateFrom(t.Context(), admitted("started-3", "S1")); err != nil || created || again.ID != "started-1" {
+			t.Errorf("CreateFrom() of the key again = (%s, %t, %v), want started-1", again.ID, created, err)
+		}
+		// The reason not to admit it comes before the limit.
+		full := admitted("started-4", "S4")
+		full.Limit = 1
+		if _, _, err := repositories.WorkItems.CreateFrom(t.Context(), full); !errors.Is(err, errClosed) {
+			t.Errorf("CreateFrom() over the limit error = %v, want the source's reason first", err)
+		}
+	})
 	t.Run("CreationsAtTheSameTimeKeepTheKeyAndTheLimit", func(t *testing.T) {
 		repositories := open(t)
 		create(t, repositories, "source-1")

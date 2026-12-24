@@ -37,6 +37,8 @@ type creation struct {
 	start *attemptStart
 	link  *repository.StartedWorkItem
 	limit int
+	// admit refuses the creation by the source as the write finds it, or is nil.
+	admit func(source repository.WorkItem) error
 }
 
 // create creates the Work Item of made in the repository of source, with what
@@ -72,7 +74,7 @@ func (coordinator *Coordinator) create(ctx context.Context, source repository.Wo
 	}
 	item.Entries = []repository.Entry{entry(how, source.Number)}
 	stored, created, err := coordinator.config.Repositories.WorkItems.CreateFrom(ctx, repository.Creation{
-		Source: source.ID, Item: item, Link: made.link, Limit: made.limit,
+		Source: source.ID, Item: item, Link: made.link, Limit: made.limit, Admit: made.admit,
 		Entry: func(number int64) repository.Entry { return entry(told, number) },
 	})
 	if err != nil {
@@ -163,11 +165,12 @@ func (ports turnPorts) CreateWorkItem(ctx context.Context, request createworkite
 	if err != nil {
 		return createworkitem.Started{}, fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
 	}
-	started, err := coordinator.startWorkItem(ctx, source, request, repository.Person{Kind: repository.PersonAgent, Name: ports.turn.Profile}, ports.turnSecrets())
+	started, err := ports.startWorkItem(ctx, source, request)
 	var refusal createworkitem.Refusal
-	if err != nil && !errors.As(err, &refusal) {
+	var rejection *mcp.CallRejection
+	if err != nil && !errors.As(err, &refusal) && !errors.As(err, &rejection) {
 		// The agent reads only that the call failed.
-		coordinator.config.Logger.WarnContext(ctx, "create_work_item created no Work Item; the agent is told to call again",
+		coordinator.config.Logger.WarnContext(ctx, "create_work_item failed; a call again with its key finds the Work Item or creates it",
 			"source_work_item", source.ID, "key", request.Key, "workflow", request.Workflow, "error", coordinator.redact(err.Error(), ports.turnSecrets()...))
 	}
 	return started, err
@@ -185,8 +188,8 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 	return ports.coordinator.startedWorkItem(ctx, ports.turn.WorkItem, request)
 }
 
-// startWorkItem creates the Work Item of request, which author wrote, from
-// source, and starts its Workflow (M7 plan section 3.2). A key that already
+// startWorkItem creates the Work Item of request, which the Turn's agent wrote,
+// from source, and starts its Workflow (M7 plan section 3.2). A key that already
 // names a Work Item returns it, whatever the default branch says by now, and is
 // refused with other content (M7-Q6). A call is refused with the reason before
 // anything is created when a key that it depends on names no Work Item that
@@ -197,8 +200,10 @@ func (ports recoveryPorts) StartedWorkItem(ctx context.Context, request createwo
 //
 // The first Attempt starts at the default-branch commit that was checked, and
 // the Pinned plans are the chain of source as it stands now (pinsOf). All of it
-// is one write (create). The effect worker then runs the effects.
-func (coordinator *Coordinator) startWorkItem(ctx context.Context, source repository.WorkItem, request createworkitem.Request, author repository.Person, secrets []string) (createworkitem.Started, error) {
+// is one write (create), which also refuses a call whose Turn's activation ended
+// since the call was admitted. The effect worker then runs the effects.
+func (ports turnPorts) startWorkItem(ctx context.Context, source repository.WorkItem, request createworkitem.Request) (createworkitem.Started, error) {
+	coordinator, secrets := ports.coordinator, ports.turnSecrets()
 	var none createworkitem.Started
 	if started, found, err := coordinator.startedWorkItem(ctx, source.ID, request); found || err != nil {
 		return started, err
@@ -255,8 +260,9 @@ func (coordinator *Coordinator) startWorkItem(ctx context.Context, source reposi
 		return none, err
 	}
 	created, first, err := coordinator.create(ctx, source, creation{
-		key: "started:" + request.Key, title: title, description: body, author: author, labels: request.Labels, start: &start, limit: limit,
-		link: &repository.StartedWorkItem{Source: source.ID, Key: request.Key, Content: content, DependsOn: request.DependsOn, Pins: pins},
+		key: "started:" + request.Key, title: title, description: body, labels: request.Labels, start: &start, limit: limit, admit: ports.admits,
+		author: repository.Person{Kind: repository.PersonAgent, Name: ports.turn.Profile},
+		link:   &repository.StartedWorkItem{Source: source.ID, Key: request.Key, Content: content, DependsOn: request.DependsOn, Pins: pins},
 	})
 	switch {
 	case errors.Is(err, repository.ErrStartLimit):

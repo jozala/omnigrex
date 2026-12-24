@@ -755,8 +755,8 @@ type WorkItems interface {
 	// true. A source that holds a link of the same key already, or a Work Item
 	// of the same ID, is a repeated creation, also when both came at once: it
 	// stores nothing and returns the first Work Item with false. A new link
-	// over the creation's limit is ErrStartLimit, and an unknown source
-	// ErrNotFound.
+	// over the creation's limit is ErrStartLimit, an unknown source ErrNotFound,
+	// and one that the creation's Admit refuses its error.
 	CreateFrom(ctx context.Context, creation Creation) (item WorkItem, created bool, err error)
 	// Get returns the Work Item, or ErrNotFound.
 	Get(ctx context.Context, id string) (WorkItem, error)

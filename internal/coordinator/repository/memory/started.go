@@ -34,27 +34,34 @@ func (items workItems) CreateFrom(_ context.Context, creation repository.Creatio
 	}
 	items.store.mutex.Lock()
 	defer items.store.mutex.Unlock()
-	if _, found := items.store.workItems[creation.Source]; !found {
+	source, found := items.store.workItems[creation.Source]
+	if !found {
 		return repository.WorkItem{}, false, fmt.Errorf("Work Item %s: %w", creation.Source, repository.ErrNotFound)
 	}
 	id, link := creation.Item.ID, creation.Link
 	if link != nil {
 		if stored, found := items.store.link(link.Source, link.Key); found {
 			id = stored.WorkItem
-		} else {
-			count := 0
-			for _, stored := range items.store.started {
-				if stored.Source == link.Source && stored.Workflow == link.Workflow {
-					count++
-				}
-			}
-			if count >= creation.Limit {
-				return repository.WorkItem{}, false, fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
-			}
 		}
 	}
 	if stored, found := items.store.workItems[id]; found {
 		return stored.Clone(), false, nil
+	}
+	if creation.Admit != nil {
+		if err := creation.Admit(source.Clone()); err != nil {
+			return repository.WorkItem{}, false, err
+		}
+	}
+	if link != nil {
+		count := 0
+		for _, stored := range items.store.started {
+			if stored.Source == link.Source && stored.Workflow == link.Workflow {
+				count++
+			}
+		}
+		if count >= creation.Limit {
+			return repository.WorkItem{}, false, fmt.Errorf("Work Item %s into Workflow %s: %w", link.Source, link.Workflow, repository.ErrStartLimit)
+		}
 	}
 	created, err := items.create(creation.Item)
 	if err != nil {
