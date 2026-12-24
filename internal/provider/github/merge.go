@@ -57,9 +57,9 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 		}
 		return evaluation.wait(unread, nil)
 	}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return evaluation.handOff(repository.HandoffMergeRefused, "The Work Item has no Linked Issue on GitHub.")
+		return evaluation.handOff(repository.HandoffMergeRefused, "The Work Item has no GitHub repository.")
 	}
 	target := subject.Repository
 	credential, err := provider.credential(ctx, target)
@@ -87,10 +87,11 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
 }
 
-// issueClosed reads whether the Issue of the request's Work Item is closed, and
-// not only waits for its reopening (EvaluationRequest.Reopened).
+// issueClosed reads whether the Linked Issue of the request's Work Item, if it
+// has one, is closed, and not only waits for its reopening
+// (EvaluationRequest.Reopened).
 func (provider *Integration) issueClosed(ctx context.Context, credential string, request integration.EvaluationRequest) (bool, error) {
-	if request.Reopened {
+	if request.Reopened || !linked(request.WorkItem) {
 		return false, nil
 	}
 	subject := request.WorkItem

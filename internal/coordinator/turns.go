@@ -823,12 +823,23 @@ func (application *application) workItem(ctx context.Context) (integration.WorkI
 	return referenceOf(item), nil
 }
 
+// reference is item as its provider references it, with the Linked Issue that
+// it had when the Turn was requested, so that a recovery of the Turn renders
+// what the Turn did.
+func (turn Turn) reference(item repository.WorkItem) integration.WorkItemReference {
+	reference := referenceOf(item)
+	reference.Issue = turn.Issue
+	return reference
+}
+
 // launchState is what Launch resolved for the hooks of the launch: the Work
-// Item as its provider references it, the Agent Profile, its Role Policy, the
+// Item as the Turn references it, whether the merge of its Change Proposal
+// closes its Linked Issue, the Agent Profile, its Role Policy, the
 // Stage, and the head and base branches of the Change Proposal the Turn works
 // on, if any.
 type launchState struct {
 	workItem         integration.WorkItemReference
+	closesIssue      bool
 	profile          agentprofile.Profile
 	policy           role.Policy
 	stage            definition.Stage
@@ -917,7 +928,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
-	launch := &launchState{workItem: referenceOf(state.item), profile: profile, policy: policy, stage: state.stage, reads: reads}
+	launch := &launchState{workItem: turn.reference(state.item), closesIssue: state.definition.ClosesOnMerge(), profile: profile, policy: policy, stage: state.stage, reads: reads}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		read, err := reads.ChangeProposal(ctx, proposal.Reference)
 		if err != nil {
@@ -1019,6 +1030,9 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 func (application *application) work(workItem integration.WorkItemReference, launch *launchState) integration.TurnWork {
 	turn := application.turn
 	work := integration.TurnWork{WorkItem: workItem, Sources: turn.sources(), TriggerInput: turn.TriggerInput}
+	if launch != nil {
+		work.ClosesIssue = launch.closesIssue
+	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		work.ChangeProposal, work.Head = proposal.Reference, proposal.Head
 	}

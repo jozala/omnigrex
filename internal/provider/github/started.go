@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
@@ -40,9 +41,9 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 			return fmt.Sprintf("the label %s is the indicator label of %s in the Workflow `%s`, which Omnigrex presents", label, indicator.owner, start.Definition.Name())
 		}
 	}
-	subject, err := linkedTo(start.Source)
+	subject, err := inRepository(start.Source)
 	if err != nil {
-		return "the Source Work Item is not a GitHub Issue"
+		return "the Source Work Item has no GitHub repository"
 	}
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: string(start.Source.ID), OperationID: startOperation(start.Key)})
 	if err != nil {
@@ -63,12 +64,12 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 // marker: the body rendered like a Stage output, whose mentions stay live only
 // for the logins of live (M7-Q22, decision 0093), and then, in the block of
 // what Omnigrex adds (addedBlock), a "Started from #N" line that links the
-// Source Issue and a "Depends on #N" line for each Started Work Item it depends
+// Source Issue, or names a Source Work Item without one, and a "Depends on #N" line for each Started Work Item it depends
 // on, in the start's order (M7-Q40).
 // The lines carry no marker and nothing GitHub mirrors, such as a
 // dependency of the Issue: depends_on is shown, not enforced (M7-Q64).
 func startedBody(source integration.WorkItemReference, start integration.WorkItemStart, live mentionable) (string, error) {
-	lines := []string{fmt.Sprintf("Started from #%d.", source.Issue.Number)}
+	lines := []string{fmt.Sprintf("Started from %s.", nameOf(source))}
 	for _, dependency := range start.DependsOn {
 		subject, err := linkedTo(dependency)
 		if err != nil {
@@ -94,11 +95,7 @@ func startedBody(source integration.WorkItemReference, start integration.WorkIte
 // newest Issues (createdIssue), as a retry of github_issue_create does, so
 // a lost response never creates a second.
 func (provider *Integration) StartWorkItem(ctx context.Context, start integration.WorkItemStart) (Issue, error) {
-	subject, err := linkedTo(start.Source)
-	if err != nil {
-		return Issue{}, err
-	}
-	source, err := provider.issue(ctx, "", start.Source, 0)
+	subject, source, err := provider.sourceOf(ctx, start.Source)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -117,6 +114,28 @@ func (provider *Integration) StartWorkItem(ctx context.Context, start integratio
 	return Issue{ID: created.ID, Number: int64(created.Number)}, nil
 }
 
+// sourceOf is the Source Work Item with its Linked Issue, whose number is 0
+// when it has none.
+func (provider *Integration) sourceOf(ctx context.Context, workItem integration.WorkItemReference) (integration.WorkItemReference, issueOf, error) {
+	subject, err := inRepository(workItem)
+	if err != nil {
+		return subject, issueOf{}, err
+	}
+	credential, err := provider.credential(ctx, subject.Repository)
+	return subject, issueOf{
+		provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue",
+	}, err
+}
+
+// nameOf names a Work Item in a text on GitHub: by its Linked Issue, which
+// GitHub links, or by its own name.
+func nameOf(workItem integration.WorkItemReference) string {
+	if linked(workItem) {
+		return fmt.Sprintf("#%d", workItem.Issue.Number)
+	}
+	return repository.WorkItemName(workItem.Number)
+}
+
 // FindStartedWorkItem implements integration.Provider: it looks for the
 // Issue of the reserved start among the repository's newest Issues back to
 // the reservation (createdIssue), as StartWorkItem does on a call again,
@@ -125,7 +144,7 @@ func (provider *Integration) FindStartedWorkItem(ctx context.Context, start inte
 	if start.Reserved.IsZero() {
 		return Issue{}, false, fmt.Errorf("find the Started Work Item %s: the start was never reserved", start.Key)
 	}
-	source, err := provider.issue(ctx, "", start.Source, 0)
+	_, source, err := provider.sourceOf(ctx, start.Source)
 	if err != nil {
 		return Issue{}, false, err
 	}
@@ -151,13 +170,17 @@ func (provider *Integration) LinkStartedWorkItem(ctx context.Context, start inte
 	if err != nil {
 		return "", err
 	}
-	link := fmt.Sprintf("Omnigrex started #%d from this Issue in the Workflow `%s`.", created.Issue.Number, start.Workflow)
+	link := fmt.Sprintf("Omnigrex started #%d from this %s in the Workflow `%s`.", created.Issue.Number, subjectNoun(start.Source), start.Workflow)
 	return provider.report(ctx, start.Source, startOperation(start.Key), link)
 }
 
 // report comments text on the Source Issue once under operation, and returns
-// the comment's text.
+// the comment's text. The conversation alone tells it for a Source Work Item
+// without a Linked Issue.
 func (provider *Integration) report(ctx context.Context, workItem integration.WorkItemReference, operation, text string) (string, error) {
+	if !linked(workItem) {
+		return text, nil
+	}
 	source, err := provider.issue(ctx, "", workItem, 0)
 	if err != nil {
 		return "", permanent(err)
@@ -173,7 +196,7 @@ func (provider *Integration) report(ctx context.Context, workItem integration.Wo
 // App may no longer comment on, or that refuses the comment as GitHub
 // refuses one on a locked conversation (422), is integration.ErrPermanent.
 func (provider *Integration) ReportOpenStarted(ctx context.Context, report integration.OpenStartedReport) (string, error) {
-	lines := []string{"This Issue was closed, but closing it closes none of the Work Items that Omnigrex started from it. These stay open and continue:", ""}
+	lines := []string{"This " + subjectNoun(report.Source) + " was closed, but closing it closes none of the Work Items that Omnigrex started from it. These stay open and continue:", ""}
 	for _, open := range report.Open {
 		started, err := linkedTo(open.Started)
 		if err != nil {
@@ -188,10 +211,11 @@ func (provider *Integration) ReportOpenStarted(ctx context.Context, report integ
 // NestStartedWorkItem implements integration.Provider: it adds the Started
 // Work Item's Issue as a sub-issue of the Source Issue through the App that
 // links it, by the Issue's ID (M7-Q64). Only the link is mirrored: a
-// dependency is not, so no Issue dependency is created.
+// dependency is not, so no Issue dependency is created. A Source Work Item
+// without a Linked Issue has nothing to nest it in.
 func (provider *Integration) NestStartedWorkItem(ctx context.Context, start integration.StartedLink) error {
 	created, err := linkedTo(start.Started)
-	if err != nil {
+	if err != nil || !linked(start.Source) {
 		return err
 	}
 	source, err := provider.issue(ctx, "", start.Source, 0)
@@ -209,13 +233,15 @@ func (provider *Integration) NestStartedWorkItem(ctx context.Context, start inte
 // mentions only the human participants of the Source Issue.
 func (issue issueOf) createStarted(ctx context.Context, subject integration.WorkItemReference, start integration.WorkItemStart, operation string) (githubapi.Issue, error) {
 	repository, github := issue.repository, issue.provider.config.GitHub
-	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
-	if err != nil {
-		return githubapi.Issue{}, fmt.Errorf("read the comments of Issue #%d: %w", issue.number, err)
-	}
-	live, err := issue.participants(ctx, comments)
-	if err != nil {
-		return githubapi.Issue{}, err
+	var live mentionable
+	if linked(subject) {
+		comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+		if err != nil {
+			return githubapi.Issue{}, fmt.Errorf("read the comments of Issue #%d: %w", issue.number, err)
+		}
+		if live, err = issue.participants(ctx, comments); err != nil {
+			return githubapi.Issue{}, err
+		}
 	}
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: string(start.Source.ID), OperationID: operation})
 	if err != nil {

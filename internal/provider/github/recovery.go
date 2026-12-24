@@ -26,7 +26,7 @@ import (
 // against the Work Item it names, and the clarification group its
 // reservations against the Work Item's collaboration.
 func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.MutationRecovery, error) {
-	subject, err := linkedTo(turn.WorkItem)
+	subject, err := inRepository(turn.WorkItem)
 	if err != nil {
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: %w", mcp.ErrInvalidMutationReconciliation, err)
 	}
@@ -34,7 +34,7 @@ func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.Mutati
 		WorkflowID: turn.WorkItem.ID, Role: turn.Role,
 		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
 		WorkItem:   repository.WorkItemName(subject.Number),
-		Issue:      mcpgithub.IssueScope{ID: subject.Issue.ID, Number: subject.Issue.Number},
+		Issue:      closedIssue(subject, turn.ClosesIssue),
 	}
 	if len(turn.ChangeProposal) != 0 {
 		proposal, err := DecodePullRequest(turn.ChangeProposal)

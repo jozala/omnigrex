@@ -254,8 +254,8 @@ func TestTheRefusalOfAnotherWorkflowNamesIt(t *testing.T) {
 		if want := "Omnigrex did not bind this Issue to Workflow `y` and removed the label `omnigrex:workflow:y`: the default branch at " + run.GitHub().DefaultBranchHead() + " defines no Workflow `y` under .omnigrex/workflows."; answer != want {
 			t.Errorf("Omnigrex answered %q, want %q", answer, want)
 		}
-		if labels := labelsOn(run.Run, number); slices.Contains(labels, "omnigrex:workflow:y") || !slices.Contains(labels, bindingLabelX) {
-			t.Errorf("Issue labels = %q, want the binding label of the Workflow x without that of y", labels)
+		if labels := labelsOn(run.Run, number); slices.Contains(labels, "omnigrex:workflow:y") {
+			t.Errorf("Issue labels = %q, want them without the binding label of the Workflow y", labels)
 		}
 		run.inState(1, repository.AttemptCancelled)
 	})

@@ -146,9 +146,9 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 		read.handoff = &integration.Handoff{Cause: cause, Detail: detail}
 		return read, nil
 	}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return handedOff(repository.HandoffChecksUnreadable, "The Work Item has no Linked Issue on GitHub.")
+		return handedOff(repository.HandoffChecksUnreadable, "The Work Item has no GitHub repository.")
 	}
 	if len(request.ChangeProposal) == 0 {
 		return handedOff(repository.HandoffChecksUnreadable, "The Work Item has no Change Proposal whose checks to read.")
@@ -234,9 +234,9 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 // leaves it unread. A read that fails is an unavailableRead naming it.
 func (provider *Integration) readDefaultBranchChecks(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) (checksRead, error) {
 	read := checksRead{head: request.Head, started: request.Started}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The Work Item has no Linked Issue on GitHub."}
+		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The Work Item has no GitHub repository."}
 		return read, nil
 	}
 	state, err := DecodeChecksState(request.State)

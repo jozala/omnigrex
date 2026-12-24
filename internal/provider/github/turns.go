@@ -25,11 +25,15 @@ func branch(workItem integration.WorkItemReference) string {
 func branchName(number int64) string { return strings.ToLower(repository.WorkItemName(number)) }
 
 // CollaborationChannel implements integration.Provider: a Work Item's
-// collaboration is on its Issue (decision 0055).
+// collaboration is on its Linked Issue (decision 0055), and without one on a
+// channel of the Work Item alone, which no comment reaches.
 func (provider *Integration) CollaborationChannel(_ context.Context, workItem integration.WorkItemReference) (repository.CollaborationChannel, error) {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return repository.CollaborationChannel{}, err
+	}
+	if !linked(subject) {
+		return repository.CollaborationChannel{Provider: identity.Name, ID: "work-items/" + subject.ID}, nil
 	}
 	return identity.IssueChannel(subject.Repository.ID, subject.Issue.ID)
 }
@@ -39,7 +43,7 @@ func (provider *Integration) CollaborationChannel(_ context.Context, workItem in
 // its default branch at its current commit, and starts on the Work Item's
 // branch.
 func (provider *Integration) Repository(ctx context.Context, workItem integration.WorkItemReference, redact func(string)) (turnexecution.Repository, error) {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return turnexecution.Repository{}, err
 	}
@@ -65,7 +69,7 @@ func (provider *Integration) Repository(ctx context.Context, workItem integratio
 // RepositoryCredential implements integration.Provider: the Developer App's
 // credential of the Issue's repository.
 func (provider *Integration) RepositoryCredential(ctx context.Context, workItem integration.WorkItemReference) (string, error) {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return "", err
 	}
@@ -81,7 +85,7 @@ func (provider *Integration) RepositoryCredential(ctx context.Context, workItem 
 // (V5 r2 E5). A Turn that takes no review reads nothing. The reads use the
 // credential of the launch's reads, when the prompt has them.
 func (provider *Integration) TurnContent(ctx context.Context, opened integration.Reads, work integration.TurnWork) (integration.TurnContent, error) {
-	subject, err := linkedTo(work.WorkItem)
+	subject, err := inRepository(work.WorkItem)
 	if err != nil {
 		return integration.TurnContent{}, err
 	}
@@ -149,7 +153,7 @@ func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]str
 func (provider *Integration) DescribeLoss(loss integration.ChangeProposalLoss) (string, error) {
 	switch {
 	case loss.Adopted:
-		subject, err := linkedTo(loss.WorkItem)
+		subject, err := inRepository(loss.WorkItem)
 		if err != nil {
 			return "", err
 		}

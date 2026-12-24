@@ -411,7 +411,7 @@ var toolCatalog = []mcp.ToolDefinition{
 	{Name: mcp.ToolPublishChanges, Description: "Publish a clean, fully committed workspace history to the scoped branch. The optional message is an audit summary, not a commit message.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "message": mcp.StringSchema(1, 4096),
 	}, "operation_id"), Class: mcp.MutationTool},
-	{Name: mcp.ToolOpenPR, Description: "Open the scoped branch as a Pull Request linked to the Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
+	{Name: mcp.ToolOpenPR, Description: "Open the scoped branch as a Pull Request for the current Work Item. Omnigrex adds the lines that name the Work Item and link its Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "title": mcp.StringSchema(1, 256), "body": mcp.StringSchema(1, 65536),
 	}, "operation_id", "title", "body"), Class: mcp.MutationTool},
 	{Name: mcp.ToolSubmitReview, Description: "Submit a native review for the scoped Pull Request head.", InputSchema: mcp.ObjectSchema(map[string]any{

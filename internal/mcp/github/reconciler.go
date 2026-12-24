@@ -486,7 +486,7 @@ func validReconciliationScope(policies role.PolicyCatalog, reconciliation reconc
 	}
 	valid := reconciliation.WorkflowID != "" && granted &&
 		reconciliation.Repository.ID > 0 && validRepositoryPart(reconciliation.Repository.Owner) && validRepositoryPart(reconciliation.Repository.Name) &&
-		reconciliation.Issue.ID > 0 && reconciliation.Issue.Number > 0 && reconciliation.Turn.ID != "" && reconciliation.Turn.AgentParticipantID != "" && reconciliation.Turn.ExecutionEpoch > 0 &&
+		reconciliation.Issue.valid() && reconciliation.Turn.ID != "" && reconciliation.Turn.AgentParticipantID != "" && reconciliation.Turn.ExecutionEpoch > 0 &&
 		validArtifactOperationID(mutation.ID) && mutation.AgentTurnID == reconciliation.Turn.ID && mutation.ExecutionEpoch == reconciliation.Turn.ExecutionEpoch && mutation.InvocationNumber > 0 &&
 		(mutation.State == mcp.MutationUnknown || mutation.State == mcp.MutationReconciling || mutation.State == mcp.MutationSucceeded) &&
 		mutation.OperationID != "" && len(mutation.Request) != 0

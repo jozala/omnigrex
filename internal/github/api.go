@@ -217,21 +217,24 @@ type OpenPullRequestRequest struct {
 	Head  string
 	Base  string
 	// WorkItem is the reference of the Work Item that the Pull Request is
-	// for, such as W-12, and IssueNumber the Issue its merge closes.
+	// for, such as W-12, and IssueNumber the Issue its merge closes, or 0.
 	WorkItem    string
 	IssueNumber int
 	Marker      string
 }
 
 // PublishedBody is the body that the Pull Request is opened with: the given
-// body, the lines that name its Work Item and close its Issue, and the
-// marker.
+// body, the lines that name its Work Item and close its Issue, if it closes
+// one, and the marker.
 func (request OpenPullRequestRequest) PublishedBody() string {
-	workItem := ""
+	workItem, closes := "", ""
 	if request.WorkItem != "" {
 		workItem = "Work Item: " + request.WorkItem
 	}
-	return JoinBodyParts(request.Body, workItem, fmt.Sprintf("Closes #%d", request.IssueNumber), request.Marker)
+	if request.IssueNumber != 0 {
+		closes = fmt.Sprintf("Closes #%d", request.IssueNumber)
+	}
+	return JoinBodyParts(request.Body, workItem, closes, request.Marker)
 }
 
 // ListPullRequestsRequest selects an exact same-repository head branch and an optional base branch.
@@ -1466,7 +1469,7 @@ func (client *APIClient) OpenPullRequest(ctx context.Context, installationToken,
 	if strings.TrimSpace(input.Title) == "" || !validGitRefName(input.Head) || !validGitRefName(input.Base) || input.Head == input.Base {
 		return PullRequest{}, &ConfigurationError{Cause: ErrInvalidPullRequest}
 	}
-	if input.IssueNumber <= 0 {
+	if input.IssueNumber < 0 {
 		return PullRequest{}, &ConfigurationError{Cause: ErrInvalidIssueNumber}
 	}
 	if !validMarker(input.Marker) {

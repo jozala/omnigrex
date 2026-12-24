@@ -30,6 +30,10 @@ func (provider *Integration) Refuse(ctx context.Context, refusal integration.Ref
 	} else {
 		body = fmt.Sprintf("Omnigrex did not start a new Attempt of Workflow `%s`: %s", refusal.Workflow, bounded(attemptReason(refusal, label), maxReportedReason))
 	}
+	if !linked(refusal.WorkItem) {
+		// The conversation alone tells it, also for a label on the Pull Request.
+		return body, nil
+	}
 	issue, err := provider.issue(ctx, refusal.Delivery, refusal.WorkItem, 0)
 	if err != nil {
 		return "", err

@@ -134,9 +134,9 @@ func (provider *Integration) evaluatePublish(ctx context.Context, request integr
 		}
 		return evaluation.wait(unread, errors.New("the coordinator could not read what the Stage needs"))
 	}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return evaluation.handOff("The Work Item has no Linked Issue on GitHub.")
+		return evaluation.handOff("The Work Item has no GitHub repository.")
 	}
 	evaluation.subject = subject
 	credential, err := provider.credential(ctx, subject.Repository)
@@ -260,14 +260,18 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 
 // linkSidePullRequest posts the comment on the Work Item's Issue that links
 // the Side Pull Request of the state, once by its marker, and returns its
-// text, or the evaluation that postpones or ends the poll instead, which
+// text, which the conversation alone holds without a Linked Issue, or the evaluation that postpones or ends the poll instead, which
 // records the state with the head the activation pushed, so the next poll
 // posts it again without writing anew.
 func (provider *Integration) linkSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) (string, *integration.Evaluation) {
 	subject, state := evaluation.subject, evaluation.state
+	noun := subjectNoun(subject)
+	link := fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this %s to `%s` from the Stage `%s`. It is not this %s's Change Proposal.",
+		state.PullRequest, noun, state.Path, evaluation.stage.Name(), noun)
+	if !linked(subject) {
+		return link, nil
+	}
 	issue := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
-	link := fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this Issue to `%s` from the Stage `%s`. It is not this Issue's Change Proposal.",
-		state.PullRequest, state.Path, evaluation.stage.Name())
 	posted, err := issue.comment(ctx, evaluation.request.WorkItem.ID, sidePullRequestLinkOperation(state.PullRequest), fixedText(link))
 	if err != nil {
 		decided := evaluation.waitOrRefused("the posting of the comment that links the Side Pull Request", err)
@@ -372,9 +376,13 @@ func (write planWrite) onOpen(ctx context.Context, evaluation publishEvaluation,
 // and closes nothing (M7-Q54).
 func sidePullRequestBody(evaluation publishEvaluation, path string) string {
 	workItem := repository.WorkItemName(evaluation.subject.Number)
-	return fmt.Sprintf("Omnigrex publishes revision P%d of the plan of %s, the Work Item of #%d, to `%s` from the Stage `%s`.\n\n"+
-		"This Side Pull Request is not the Change Proposal of %s: merging it publishes the plan and does not close the Issue.",
-		evaluation.state.Revision, workItem, evaluation.subject.Issue.Number, path, evaluation.stage.Name(), workItem)
+	named, closes := workItem, workItem
+	if linked(evaluation.subject) {
+		named, closes = fmt.Sprintf("%s, the Work Item of #%d,", workItem, evaluation.subject.Issue.Number), "the Issue"
+	}
+	return fmt.Sprintf("Omnigrex publishes revision P%d of the plan of %s to `%s` from the Stage `%s`.\n\n"+
+		"This Side Pull Request is not the Change Proposal of %s: merging it publishes the plan and does not close %s.",
+		evaluation.state.Revision, named, path, evaluation.stage.Name(), workItem, closes)
 }
 
 // onNewBranch writes the plan when no Side Pull Request is open: the

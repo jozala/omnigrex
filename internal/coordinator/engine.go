@@ -945,7 +945,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		}
 		engine.enqueueAction(handoff.Activation, listOnHandoff, position, action)
 	}
-	if closing != "" {
+	if closing != "" && engine.item.Issue.ID != 0 {
 		engine.enqueue(closing, listIssueState, 0, effectApplyIssueState, "")
 	}
 	engine.project()

@@ -21,7 +21,7 @@ import (
 // (deliveryCredential), and a fresh one otherwise. Within its delivery the
 // reads name the repository as the delivery's event does now.
 func (provider *Integration) Reads(ctx context.Context, delivery string, workItem integration.WorkItemReference) (integration.Reads, error) {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +287,7 @@ func (reads *reads) EvidenceState(ctx context.Context, reference json.RawMessage
 // far as the event tells, and, once the Work Item has an association, its
 // associated Pull Request.
 func (provider *Integration) Claims(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return false
 	}
@@ -319,7 +319,7 @@ func sameChangeProposal(reference ChangeProposalReference, associated PullReques
 // or the Work Item's branch for an association without one, in the Work
 // Item's repository (V5 r1 D12).
 func (provider *Integration) Associated(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return false
 	}
@@ -353,7 +353,7 @@ func (provider *Integration) Associated(workItem integration.WorkItemReference, 
 // or another one when its Turn was first submitted, has no review evidence
 // at all.
 func (provider *Integration) ObserveReview(ctx context.Context, workItem integration.WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error) {
-	subject, err := linkedTo(workItem)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return definition.ReviewEvidence{}, err
 	}

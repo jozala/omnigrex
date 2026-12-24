@@ -363,7 +363,8 @@ func recordedError(err error) string {
 // execution platform. Every effect is idempotent, so a try whose result was
 // lost is run again safely: the provider runs an action idempotently under
 // the effect's ID, its key (Q14), and a Turn request is submitted under its
-// fixed ID.
+// fixed ID. An action on the Linked Issue does nothing for a Work Item without
+// one (UI-Q14).
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
 	switch effect.Kind {
 	case effectCompleteAttempt:
@@ -389,6 +390,11 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.reportOpenStarted(ctx, item, effect)
 	}
 	if effect.Kind != effectSubmitTurn {
+		if item.Issue.ID == 0 && !effect.OnChangeProposal {
+			coordinator.config.Logger.InfoContext(ctx, "skipped an action on the Linked Issue: the Work Item has none",
+				"work_item", item.ID, "attempt", effect.Attempt, "effect", effect.ID, "kind", effect.Kind)
+			return nil
+		}
 		actionContext, err := coordinator.actionContext(ctx, item, effect)
 		if err != nil {
 			return err

@@ -14,14 +14,37 @@ type Repository = repository.CodeRepository
 // Issue is a GitHub Issue, as the Linked Issue of a Work Item.
 type Issue = repository.LinkedIssue
 
-// linkedTo checks that workItem names its GitHub repository and its Linked
-// Issue there, which every operation of the provider on a Work Item needs,
-// and returns it.
+// inRepository checks that workItem names its GitHub repository, which every
+// operation of the provider on a Work Item needs, and returns it.
+func inRepository(workItem integration.WorkItemReference) (integration.WorkItemReference, error) {
+	if workItem.Repository.ID <= 0 {
+		return integration.WorkItemReference{}, fmt.Errorf("the Work Item %s has no GitHub repository", workItem.ID)
+	}
+	return workItem, nil
+}
+
+// linkedTo checks that workItem also names its Linked Issue, which only an
+// operation on that Issue needs (UI-Q15).
 func linkedTo(workItem integration.WorkItemReference) (integration.WorkItemReference, error) {
-	if workItem.Repository.ID <= 0 || workItem.Issue.ID <= 0 || workItem.Issue.Number <= 0 {
+	if workItem.Repository.ID <= 0 || !linked(workItem) {
 		return integration.WorkItemReference{}, fmt.Errorf("the Work Item %s has no Linked Issue on GitHub", workItem.ID)
 	}
 	return workItem, nil
+}
+
+// linked reports whether workItem has a Linked Issue.
+func linked(workItem integration.WorkItemReference) bool {
+	return workItem.Issue.ID > 0 && workItem.Issue.Number > 0
+}
+
+// subjectNoun is how a text of Omnigrex calls what it is about: the Linked
+// Issue that the text is a comment on, or the Work Item without one, whose
+// conversation alone holds the text.
+func subjectNoun(workItem integration.WorkItemReference) string {
+	if linked(workItem) {
+		return "Issue"
+	}
+	return "Work Item"
 }
 
 // ChangeProposalReference is the provider's reference of the Change

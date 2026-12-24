@@ -1201,7 +1201,7 @@ func validToolScope(policy role.Policy, scope TurnScope) bool {
 	valid := scope.WorkflowID != "" && scope.AgentParticipantID != "" && scope.AgentSessionID != "" && scope.AgentTurnID != "" &&
 		scope.ExecutionEpoch > 0 && policy.Role == scope.Role &&
 		scope.Repository.ID > 0 && validRepositoryPart(scope.Repository.Owner) && validRepositoryPart(scope.Repository.Name) &&
-		scope.Issue.ID > 0 && scope.Issue.Number > 0 && scope.Issue.Number <= int64(^uint(0)>>1) &&
+		scope.Issue.valid() &&
 		ValidBranchResourceName(scope.Branch) && ValidBranchResourceName(scope.DefaultBranch) && validRevision(scope.HeadSHA) && !scope.TurnCreatedAt.IsZero()
 	if !valid || scope.PullRequest != nil && (scope.PullRequest.ID <= 0 || scope.PullRequest.Number <= 0 || scope.PullRequest.Number > int64(^uint(0)>>1)) {
 		return false

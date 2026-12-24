@@ -965,6 +965,9 @@ type ChangeProposalLoss struct {
 // works on it (V5 r2 E5), with the numbers of the Change Proposals from it
 // that were closed without being merged (Branch.Closed).
 //
+// ClosesIssue tells that the merge of the Work Item's Change Proposal closes
+// its Linked Issue, if it has one, as the Workflow does by default (UI-Q30).
+//
 // Sources are the input sources of the Turn's Stage, whose entries the
 // provider renders (TurnContent.Inputs), and TriggerInput is the
 // provider's record of what the activation's trigger supplied to them
@@ -975,6 +978,7 @@ type TurnWork struct {
 	Head           string
 	BranchHead     string
 	Closed         []int64
+	ClosesIssue    bool
 	Sources        []string
 	TriggerInput   json.RawMessage
 }
@@ -1063,14 +1067,16 @@ type ConversationPorts interface {
 }
 
 // TurnRecovery is what the mutation recovery of a recovered Turn is built
-// from (Provider.Recovery): the Work Item, the Change Proposal the Turn
-// worked on at its pinned head, if any, the Turn's Role under the current
+// from (Provider.Recovery): the Work Item, whether the merge of its Change
+// Proposal closes its Linked Issue (TurnWork.ClosesIssue), the Change Proposal
+// the Turn worked on at its pinned head, if any, the Turn's Role under the current
 // Role Policy, the recovered execution's scope without a capability
 // context, the core's recovery ports, the platform's persisted publication
 // evidence of the reservation, if it has any, and the reservation being
 // reconciled.
 type TurnRecovery struct {
 	WorkItem       WorkItemReference
+	ClosesIssue    bool
 	ChangeProposal json.RawMessage
 	Head           string
 	Role           role.ID

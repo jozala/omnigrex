@@ -179,7 +179,7 @@ type boundPorts interface {
 }
 
 // Capabilities implements integration.Provider: the GitHub Scope of the
-// Turn's Issue in its repository, on the Change Proposal it works on with
+// Turn's Work Item in its repository, on the Change Proposal it works on with
 // the head branch its launch read, or else on the Work Item's branch, which
 // exists when the Turn works on its existing head (V5 r2 E5), and the
 // GitHub ports around the core's.
@@ -187,7 +187,7 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 	if turn.Ports == nil {
 		return nil, nil, errors.New("the Turn's capabilities need the core's ports")
 	}
-	subject, err := linkedTo(turn.Work.WorkItem)
+	subject, err := inRepository(turn.Work.WorkItem)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -195,7 +195,7 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 		WorkflowID: turn.Work.WorkItem.ID, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: turn.RoleDisplayName,
 		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
 		WorkItem:   repository.WorkItemName(subject.Number),
-		Issue:      mcpgithub.IssueScope{ID: subject.Issue.ID, Number: subject.Issue.Number},
+		Issue:      closedIssue(subject, turn.Work.ClosesIssue),
 		Branch:     branch(subject), DefaultBranch: turn.DefaultBranch, HeadSHA: turn.Revision, TurnCreatedAt: turn.CreatedAt,
 	}
 	ports := turnPorts{TurnPorts: turn.Ports, platform: turn.Platform}
@@ -213,6 +213,15 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 		scope.BranchExists, scope.HeadSHA = true, turn.Work.BranchHead
 	}
 	return turnContext{github: scope}, ports, nil
+}
+
+// closedIssue is the Issue that the merge of the Work Item's Pull Request
+// closes, if closes.
+func closedIssue(workItem integration.WorkItemReference, closes bool) mcpgithub.IssueScope {
+	if !closes {
+		return mcpgithub.IssueScope{}
+	}
+	return mcpgithub.IssueScope(workItem.Issue)
 }
 
 // turnContext is the capability context of a Turn: its GitHub Scope, whose

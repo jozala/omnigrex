@@ -1765,10 +1765,10 @@ func TestAPIClientRejectsInvalidRequestsAsPermanentConfigurationErrors(t *testin
 			},
 		},
 		{
-			name:  "Pull Request without linked Issue",
+			name:  "Pull Request with a negative Issue number",
 			cause: githubapi.ErrInvalidIssueNumber,
 			call: func() error {
-				_, err := client.OpenPullRequest(context.Background(), "token", "acme", "widgets", githubapi.OpenPullRequestRequest{Title: "title", Head: "feature", Base: "main"})
+				_, err := client.OpenPullRequest(context.Background(), "token", "acme", "widgets", githubapi.OpenPullRequestRequest{Title: "title", Head: "feature", Base: "main", IssueNumber: -1})
 				return err
 			},
 		},

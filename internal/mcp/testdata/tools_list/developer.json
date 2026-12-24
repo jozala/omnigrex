@@ -468,7 +468,7 @@
   },
   {
     "name": "open_pr",
-    "description": "Open the scoped branch as a Pull Request linked to the Issue.",
+    "description": "Open the scoped branch as a Pull Request for the current Work Item. Omnigrex adds the lines that name the Work Item and link its Issue.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
