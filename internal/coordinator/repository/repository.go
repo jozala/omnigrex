@@ -712,8 +712,9 @@ type Effect struct {
 	// ChangeProposal is the provider's opaque reference of that Change
 	// Proposal, so every try acts on the same one. An action queued while the
 	// Work Item had none has no reference until the action comes next, which
-	// resolves it once. If there is none then either, the action is SKIPPED,
-	// never run, retried, or escalated. Neither changes otherwise.
+	// resolves it once. If there is none then either, or the Work Item has no
+	// Linked Issue, the action is SKIPPED, never run, retried, or escalated.
+	// Neither changes otherwise.
 	OnChangeProposal bool
 	ChangeProposal   json.RawMessage
 }

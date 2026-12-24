@@ -252,7 +252,7 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 		}
 		var skipped []repository.Effect
 		var failure error
-		if item.Issue.ID != 0 && unsettled(item.Effects[index]) {
+		if unsettled(item.Effects[index]) {
 			if skipped, failure = coordinator.settleTargets(ctx, &item); failure == nil {
 				index, due = item.NextDueEffect(now)
 			}
@@ -272,7 +272,7 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 		if err != nil {
 			return none, repository.Effect{}, false, nil, fmt.Errorf("claim the next effect of Work Item %s: %w", workItem, err)
 		}
-		coordinator.logSkipped(ctx, workItem, skipped)
+		coordinator.logSkipped(ctx, item, skipped)
 		if !due {
 			return none, repository.Effect{}, false, nil, nil
 		}
@@ -401,8 +401,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	}
 	if effect.Kind != effectSubmitTurn {
 		if item.Issue.ID == 0 {
-			coordinator.config.Logger.InfoContext(ctx, "skipped an action: the Work Item has no Linked Issue",
-				"work_item", item.ID, "attempt", effect.Attempt, "effect", effect.ID, "kind", effect.Kind)
+			coordinator.logSkipped(ctx, item, []repository.Effect{effect})
 			return nil
 		}
 		actionContext, err := coordinator.actionContext(ctx, item, effect)

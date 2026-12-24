@@ -541,6 +541,100 @@ func TestAPullRequestWithoutALinkedIssueTakesNoCollaboration(t *testing.T) {
 	}
 }
 
+// earlyDefinition acts on its Change Proposal before there is one: with the
+// outcome that starts development, and when it hands off.
+const earlyDefinition = `version: 1
+` + startedByHuman + `on_handoff:
+  - github_comment: Help is needed.
+    on: change_proposal
+  - github_label_add: work:stuck
+    on: change_proposal
+    ignore_failure: true
+stages:
+  plan:
+    profile: planner
+    instructions: Plan the Work Item.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      planned:
+        kind: plan_published
+        actions:
+          - github_comment: Planned.
+            on: change_proposal
+          - github_label_add: work:planned
+            on: change_proposal
+            ignore_failure: true
+          - omnigrex_event: plan.ready
+      blocked:
+        kind: blocked
+  develop:
+    profile: developer
+    instructions: Implement the Work Item in one Change Proposal.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: plan.ready
+    outcomes:
+      published:
+        kind: change_proposal_published
+        ends_attempt: true
+`
+
+// An action on the Change Proposal that comes next while there is none is
+// skipped, and what follows it runs. Without a Linked Issue it is skipped
+// whether there is one or not (UI-Q14), so Omnigrex does not look for it: the
+// Attempt that hands off and the one after it go on.
+func TestAnActionOnAMissingChangeProposalIsSkippedWithoutALinkedIssue(t *testing.T) {
+	t.Parallel()
+	for name, linked := range map[string]bool{"linked": true, "unlinked": false} {
+		mirrorScenario(t, "acts-before-the-change-proposal/"+name, workflowFile(earlyDefinition), "", func(t *testing.T, mirror *mirrorRun) {
+			run := &lifecycleRun{mirror}
+			searches := func() int {
+				count := 0
+				for _, request := range run.GitHub().Requests() {
+					if request.Method == http.MethodGet && request.Path == pullsAPI {
+						count++
+					}
+				}
+				return count
+			}
+			// skipped are the kinds of the skipped effects of the Attempt.
+			skipped := func(attempt int) []string {
+				var kinds []string
+				for _, effect := range run.item(1).Effects {
+					if effect.Attempt == attempt && effect.OnChangeProposal && effect.State == repository.EffectSkipped && effect.Tries == 0 {
+						kinds = append(kinds, effect.Kind)
+					}
+				}
+				return kinds
+			}
+			both := []string{"github_comment", "github_label_add"}
+
+			before := 0
+			run.Script(planner, meanwhile(run.Run, func() { before = searches() }), scriptedagent.Finish("blocked", "Which language?"))
+			run.begin("x", linked)
+			settleForADay(run.Run)
+			run.inState("x", 1, repository.AttemptHumanHandoff)
+			if !slices.Equal(skipped(1), both) {
+				t.Errorf("the skipped actions of on_handoff are %q, want %q", skipped(1), both)
+			}
+			if searched := searches() != before; searched != linked {
+				t.Errorf("Omnigrex looked for the Change Proposal: %t, want %t", searched, linked)
+			}
+
+			run.Script(planner, scriptedagent.FinishWithOutput("planned", "Planned the greeting.", plan))
+			run.proposes("published")
+			run.resume()
+			settleForADay(run.Run)
+			run.inState("x", 2, repository.AttemptCompleted)
+			if !slices.Equal(skipped(2), both) {
+				t.Errorf("the skipped actions of the outcome are %q, want %q", skipped(2), both)
+			}
+		})
+	}
+}
+
 // proposalText is the text of the one Pull Request.
 func (run *lifecycleRun) proposalText() string {
 	run.t.Helper()
