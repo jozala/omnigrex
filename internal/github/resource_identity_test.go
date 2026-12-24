@@ -17,9 +17,8 @@ import (
 // movedGitHub answers every request for acme/widgets, whose ID is 1 and which is
 // called current now, with a redirect of status to target, and serves the Issue
 // that the path names, or #17, of the repository name there, or redirects it to
-// further. It records the
-// writes that reach a target. A broken one answers for the repository without
-// saying which it is.
+// further. It records the writes that reach a target. A broken one answers for
+// the repository without saying which it is.
 type movedGitHub struct {
 	status                int
 	target, current, name string
