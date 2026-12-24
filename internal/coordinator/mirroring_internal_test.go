@@ -1723,6 +1723,53 @@ func TestAQuotedSecretStaysOutOfTheIssue(t *testing.T) {
 	}
 }
 
+// Somebody who links an existing Issue to a created Work Item, whose own could
+// not be created, decides where that Issue belongs: it is nested nowhere.
+func TestALinkedIssueOfACreatedWorkItemIsNotNested(t *testing.T) {
+	run := mirroringOf(t, false)
+	source := run.item()
+	source.Issue = repository.LinkedIssue{ID: 30, Number: 3}
+	created, _, err := run.create(t.Context(), source, creation{key: "planned-1", title: "Plan: Greet", description: "The plan.", author: repository.OmnigrexPerson})
+	run.must(err)
+	run.reference = referenceOf(created)
+	run.provider.fail = func(string) error { return errGone }
+	run.drain()
+	if failures := run.failures(); len(failures) != 1 {
+		t.Fatalf("failures = %+v, want the creation of the Issue given up", failures)
+	}
+
+	run.provider.fail = nil
+	run.provider.existing = integration.ExistingIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}}
+	run.did(run.LinkIssue(t.Context(), run.reference.ID, 7, run.anew()))
+	run.drain()
+	if item := run.item(); item.Issue.Number != 7 || len(run.provider.nestings) != 0 {
+		t.Errorf("the Issue is #%d, nested under %v, want #7, nested nowhere", item.Issue.Number, run.provider.nestings)
+	}
+}
+
+// list_work_items leaves out a key in depends_on that names no Work Item, as the
+// upgrade may leave one (UI-Q42).
+func TestTheListLeavesOutADependencyWithoutAWorkItem(t *testing.T) {
+	run := mirroringOf(t, false)
+	source := run.item()
+	for _, link := range []repository.StartedWorkItem{{Key: "S1"}, {Key: "S3", DependsOn: []string{"S2", "S1"}}} {
+		item := repository.WorkItem{ID: "started-" + link.Key, Repository: source.Repository, Texts: source.Texts, Workflow: "slice"}
+		link.Source, link.WorkItem, link.Workflow, link.Content = source.ID, item.ID, item.Workflow, strings.Repeat("a", 64)
+		_, _, err := run.config.Repositories.WorkItems.CreateFrom(t.Context(), repository.Creation{
+			Source: source.ID, Item: item, Link: &link, Limit: 5,
+			Entry: func(int64) repository.Entry {
+				return repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson, At: conversationStart, Text: link.Key, Operation: link.Key}
+			},
+		})
+		run.must(err)
+	}
+	listed, err := run.listStarted(t.Context(), source.ID)
+	run.must(err)
+	if len(listed) != 2 || !slices.Equal(listed[0].DependsOn, []string{listed[1].WorkItem}) {
+		t.Errorf("listStarted() = %+v, want S3 to depend on S1 alone", listed)
+	}
+}
+
 // The title of a created Work Item is that of its source after the prefix, cut
 // to the length that every title has.
 func TestTheTitleOfACreatedWorkItemIsCut(t *testing.T) {

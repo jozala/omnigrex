@@ -74,7 +74,11 @@ func (coordinator *Coordinator) listStarted(ctx context.Context, source string) 
 		}
 		listed = append(listed, started)
 	}
-	for _, started := range listed {
+	// The upgrade to Work Items that Workflows create left out the links that no
+	// Work Item was made for, which a later one may still depend on.
+	for index := range listed {
+		started := &listed[index]
+		started.DependsOn = slices.DeleteFunc(started.DependsOn, func(key string) bool { return names[key] == "" })
 		for index, key := range started.DependsOn {
 			started.DependsOn[index] = names[key]
 		}

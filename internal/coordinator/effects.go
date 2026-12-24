@@ -50,9 +50,7 @@ var errNothingSubmitted = errors.New("the activation ended before its Turn was s
 
 // ProcessEffects runs the effects and the projection job of at most one
 // Work Item that is due, then continues at most maxResumed Work Items
-// whose waiting activation was answered, and then completes the Started
-// Work Items that their create_work_item call left unbound, when that is
-// due (completeStarted), and reports whether it found any.
+// whose waiting activation was answered, and reports whether it found any.
 // Every call makes progress on both, and a Work Item whose continuation
 // fails never holds up another's effects or continuation: the failure is
 // reported after the others ran. An effect that fails is recorded with its
