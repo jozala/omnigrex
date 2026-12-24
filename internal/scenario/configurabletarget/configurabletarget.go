@@ -29,7 +29,6 @@ import (
 	"maps"
 	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -542,14 +541,19 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 }
 
 // deliveredInput is one human input line of a Turn's prompt: the input's
-// ID, and the ID and questions of the round it answers, if it answers one,
-// such as an answer and unlike a steering message.
-var deliveredInput = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\)(?: answers round \S+ \(id (\S+), questions ([^)]+)\))?\.$`)
+// ID, and the ID and quoted questions of the round it answers, if it answers
+// one, such as an answer and unlike a steering message. An amendment has the ID
+// of its round, if it has one, and no questions.
+var (
+	deliveredInput  = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\)(?: answers round \S+ \(id (\S+), questions (".+")\)| amends \S+(?: of round \S+ \(id (\S+)\))?)?\.$`)
+	quotedQuestions = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+)
 
 // assess binds AssessInput: one assess_human_input of every human input the
 // prompt delivers, each with disposition (changed when "") and explanation,
 // and, unless the disposition is uncertain, one resolve_clarification of each
-// answered round, whose every question the round's answers resolve.
+// answered round, whose every question the round's answers and their
+// amendments resolve.
 func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scriptedagent.ToolCall, error) {
 	matches := deliveredInput.FindAllStringSubmatch(prompt, -1)
 	if len(matches) == 0 {
@@ -564,14 +568,20 @@ func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scrip
 	answers := map[string][]any{}
 	questions := map[string][]string{}
 	for _, match := range matches {
-		input, round := match[1], match[2]
+		input, round := match[1], match[2]+match[4]
 		assessments = append(assessments, map[string]any{"input_id": input, "evidence_ids": []any{input}, "disposition": disposition, "explanation": explanation})
 		if round == "" || !resolve {
 			continue
 		}
-		if _, seen := questions[round]; !seen {
+		if match[3] != "" && questions[round] == nil {
 			rounds = append(rounds, round)
-			questions[round] = strings.Split(match[3], ", ")
+			for _, quoted := range quotedQuestions.FindAllString(match[3], -1) {
+				question, err := strconv.Unquote(quoted)
+				if err != nil {
+					return nil, fmt.Errorf("read the question %s of the prompt: %w", quoted, err)
+				}
+				questions[round] = append(questions[round], question)
+			}
 		}
 		answers[round] = append(answers[round], input)
 	}

@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -339,9 +341,45 @@ func (issue issueOf) mirroredText(ctx context.Context, entry integration.Mirrore
 	case entry.Author.Kind == repository.PersonAgent:
 		return boundedText(withoutMarkers(entry.Text), signature, marker), nil
 	}
-	text := strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(entry.Text)))))
+	text := ownWords(entry.Text)
+	if len(entry.Answers) != 0 {
+		text = answersText(entry.Round, entry.Answers)
+	}
 	text = githubapi.JoinBodyParts("**"+displayName(entry.Author.Name)+"** in Omnigrex:", text)
 	return boundedText(text, issue.provider.link(entry.WorkItem), marker), nil
+}
+
+// ownWords is text as a person wrote it, without what reads as an Omnigrex
+// marker or would not show.
+func ownWords(text string) string {
+	return strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(text)))))
+}
+
+// answersText is the text of answers to single questions of round. The
+// questions go by the numbers that the comment with the round gives them, and
+// a chosen option by its label, as that comment shows it.
+func answersText(round collaboration.Round, answers []collaboration.QuestionAnswer) string {
+	parts := []string{"Answers to " + round.Reference + ":"}
+	var open []string
+	for index, question := range round.Questions {
+		number := strconv.Itoa(index + 1)
+		at := slices.IndexFunc(answers, func(answer collaboration.QuestionAnswer) bool { return answer.QuestionID == question.ID })
+		if at < 0 {
+			open = append(open, number)
+			continue
+		}
+		answered := "**Question " + number + ":**"
+		for _, option := range question.Options {
+			if option.ID == answers[at].Option {
+				answered += " " + githubapi.CodeSpan(strings.TrimSpace(option.Label))
+			}
+		}
+		parts = append(parts, answered, closeFence(ownWords(answers[at].Text)))
+	}
+	if len(open) != 0 {
+		parts = append(parts, "**Left open:** question "+strings.Join(open, ", "))
+	}
+	return githubapi.JoinBodyParts(parts...)
 }
 
 // boundedText is text and then footer, with text truncated visibly when they

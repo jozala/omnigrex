@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -31,7 +32,10 @@ func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in collaborati
 	id := fmt.Sprintf("A00000000-0000-4000-8000-%012d", f.calls)
 	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
 }
-func (f *collaborationFixture) RepositoryCredential(context.Context, string, string, int64) (string, error) {
+func (f *collaborationFixture) RepositoryCredential(_ context.Context, _, _ string, repositoryID int64) (string, error) {
+	if repositoryID != 1 {
+		return "", fmt.Errorf("the credential reaches the repository %d, want 1 alone", repositoryID)
+	}
 	return "fixture", nil
 }
 func (f *collaborationFixture) CanDecideWorkItem(context.Context, string, string, string, string, int64) (bool, error) {
@@ -85,7 +89,7 @@ func TestIssueCommandsQueueOnceAndReconcileAcknowledgment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(f.state.Inputs) != 1 || f.state.Inputs[0] != original {
+	if len(f.state.Inputs) != 1 || !reflect.DeepEqual(f.state.Inputs[0], original) {
 		t.Fatal("edit or deletion rewrote history")
 	}
 }

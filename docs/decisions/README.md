@@ -61,7 +61,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0052: Carry current Human Handoff publication across tracking revisions](0052-carry-current-handoff-publication-across-tracking-revisions.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-10-28 |
 | [0053: Export live budget observations in the orchestrator](0053-export-live-budget-observations-in-the-orchestrator.md) | Accepted; budget handoff counter replaced by [0088](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) | 2026-10-27 |
 | [0054: Designate manual pre-1.0 product releases](0054-manual-product-releases.md) | Accepted | 2026-10-30 |
-| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-11-01 |
+| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record; amended 2026-12-23 for the options of questions | 2026-11-01 |
 | [0056: Bound collaboration prompt projections without truncating history](0056-bound-collaboration-prompt-projections.md) | Accepted | 2026-11-01 |
 | [0057: Fence retrieval-only input on durable read coverage](0057-fence-retrieval-only-input-on-durable-read-coverage.md) | Accepted | 2026-11-01 |
 | [0058: Retain paired planning checkpoints in collaboration](0058-retain-paired-planning-checkpoints-in-collaboration.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-11-03 |

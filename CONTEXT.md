@@ -16,6 +16,13 @@ The one ordered, permanent list of what people, bots, agents, and Omnigrex said 
 It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, and refusals, but no state changes, and Reviews are not in it yet.
 _Avoid_: Issue comments, timeline, activity log, chat
 
+**Question round**:
+One or more questions that an agent asks a human together, with a permanent reference such as R3.
+The tools and older records call it a clarification round.
+A question may offer options, one of them recommended; an answer takes either one text for the whole round, or a chosen option, a text, or both for single questions.
+The recommendation is not an answer, and a question that nobody answered stays open.
+_Avoid_: Form, survey, poll
+
 **Linked Issue**:
 The Issue on the Code Host that mirrors a Work Item: its title, description, and state in both directions, what people say and do, and what agents and Omnigrex say, but no outcome summaries, Stage outputs, or plans.
 An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.
@@ -112,11 +119,11 @@ The built-in final state of a Workflow Attempt that an outcome with `ends_attemp
 _Avoid_: Merged, done
 
 **Closed Work Item**:
-A Work Item whose Issue is closed: closing ended it, no Attempt is active, and nothing starts one.
+A Work Item that was closed in Omnigrex or on its Linked Issue: closing ended it, no Attempt is active, and nothing starts one.
 _Avoid_: Cancelled Workflow, archived
 
 **Dormant Work Item**:
-A Work Item whose Issue was reopened after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
+A Work Item that was reopened, in Omnigrex or on its Linked Issue, after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
 _Avoid_: Paused, waiting
 
 **Review Cycle**:

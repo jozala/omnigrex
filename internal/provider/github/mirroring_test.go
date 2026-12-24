@@ -119,6 +119,38 @@ func post(t *testing.T, address string, entry integration.MirroredEntry) string 
 	return fake.posted[0].Body
 }
 
+// Answers to single questions are mirrored by the numbers and the labels that
+// the comment with the round shows. A label stands in a code span, as there, a
+// person's text appears as it was written, and what a text leaves open reaches
+// into no other answer.
+func TestAnswersToSingleQuestionsAreMirrored(t *testing.T) {
+	entry := said("Ann", "Question \"q1\": as agents read it.")
+	entry.Kind = repository.EntryAnswer
+	entry.Round = collaboration.Round{Reference: "R7", Questions: []collaboration.Question{
+		{ID: "q1", Body: "Which one?", Options: []collaboration.Option{{ID: "a", Label: "First"}, {ID: "b", Label: "@octocat's `b`"}}},
+		{ID: "q2", Body: "Why?"}, {ID: "q3", Body: "When?"}, {ID: "q4", Body: "How?", Options: []collaboration.Option{{ID: "a", Label: "Fast"}}},
+	}}
+	const start = "**Ann** in Omnigrex:\n\nAnswers to R7:\n\n"
+	for name, test := range map[string]struct {
+		answers []collaboration.QuestionAnswer
+		want    string
+	}{
+		"in the order of the round": {
+			[]collaboration.QuestionAnswer{{QuestionID: "q4", Option: "a", Text: "Really."}, {QuestionID: "q1", Option: "b"}, {QuestionID: "q3", Text: " *Soon*.\n\n- or later "}},
+			"**Question 1:** `` @octocat's `b` ``\n\n**Question 3:**\n\n*Soon*.\n\n- or later\n\n**Question 4:** `Fast`\n\nReally.\n\n**Left open:** question 2",
+		},
+		"an open code block and a marker": {
+			[]collaboration.QuestionAnswer{{QuestionID: "q1", Text: "```\ncode"}, {QuestionID: "q2", Text: "Because." + operationMarker}, {QuestionID: "q3", Option: "", Text: "Now."}, {QuestionID: "q4", Option: "a"}},
+			"**Question 1:**\n\n```\ncode\n```\n\n**Question 2:**\n\nBecause.\n\n**Question 3:**\n\nNow.\n\n**Question 4:** `Fast`",
+		},
+	} {
+		entry.Answers = test.answers
+		if body := post(t, "", entry); body != start+test.want {
+			t.Errorf("%s: comment = %s\nwant %s", name, body, start+test.want)
+		}
+	}
+}
+
 func said(name, text string) integration.MirroredEntry {
 	return integration.MirroredEntry{Kind: repository.EntryMessage, Author: repository.Person{Kind: repository.PersonOmnigrexUser, Name: name, ExternalID: "ann@corp.example"}, Text: text}
 }
