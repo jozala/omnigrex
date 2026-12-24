@@ -327,6 +327,21 @@ func TestSavingTheIssueOfAnAgentsTextIsNoEdit(t *testing.T) {
 	}
 }
 
+// A zero-width space that Omnigrex did not put after an at sign is text like any
+// other, so its edit is one (UI-Q5).
+func TestAnEditOfAZeroWidthSpaceIsKept(t *testing.T) {
+	t.Parallel()
+	const text = "Use `const v = \"abcd\"` for @mallory."
+	creatingScenario(t, "zero-width-space", func(t *testing.T, run *creatingRun) {
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", planSummary, text))
+		number := run.opened(describingFlow)
+		edited := strings.Replace(run.issue(number).Body, "abcd", "ab\u200bcd", 1)
+		run.EditIssueBody(run.bob, number, edited)
+		run.settled()
+		run.wantDescriptions("W-1", unlinkedDescription, text, edited)
+	})
+}
+
 // The quoted detail of a Human Handoff has a comment that it leaves open. The
 // output after it stands whole in the Work Item and on its Issue (decision 0093).
 func TestAnOpenCommentInAQuoteLeavesTheOutputWhole(t *testing.T) {

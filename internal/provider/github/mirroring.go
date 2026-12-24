@@ -131,7 +131,8 @@ func (*Integration) IsTitle(text integration.IssueText, shown string) bool {
 // IsDescription implements integration.Provider. An Issue shows what an agent
 // wrote as publicDescription renders it, whichever mentions that kept live, or as
 // it is where a person wrote the same. Saving an Issue on GitHub changes the ends
-// of its lines, which makes no other text of it.
+// of its lines, which makes no other text of it. Any other difference is an edit,
+// also a zero-width space that breaks no mention.
 func (*Integration) IsDescription(text integration.IssueText, shown string) bool {
 	if text.Is(shown, func(description string) string { return writtenDescription(withoutControlCharacters(description)) }) {
 		return true
@@ -139,11 +140,8 @@ func (*Integration) IsDescription(text integration.IssueText, shown string) bool
 	if !text.Agent {
 		return false
 	}
-	plain := func(description string) string {
-		return strings.TrimSpace(strings.ReplaceAll(withoutControlCharacters(description), zeroWidthSpace, ""))
-	}
-	shown = plain(shown)
-	return shown == plain(markdown(text.Text, nil)) || shown == plain(markdown(text.Public, nil))
+	unmentioned := strings.TrimSpace(breakMentions(withoutControlCharacters(shown), nil))
+	return unmentioned == strings.TrimSpace(markdown(text.Text, nil)) || unmentioned == strings.TrimSpace(markdown(text.Public, nil))
 }
 
 // shown is which of texts live is, by is, since updated, or live itself when it

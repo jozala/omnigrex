@@ -784,18 +784,22 @@ func TestADescriptionIsRecognizedAsItIsRendered(t *testing.T) {
 		shown string
 		want  bool
 	}{
-		"rendered":                     {known, rendered, true},
-		"with every mention broken":    {known, markdown(text, nil), true},
-		"saved":                        {known, strings.ReplaceAll(rendered, "\n", "\r\n") + "\r\n", true},
-		"as it is":                     {known, text, true},
-		"without the secret":           {secret, "The key is [REDACTED].", true},
-		"with the secret":              {secret, "The key is s3cret.", true},
-		"with a person's comment":      {known, rendered + "\n<!-- mine -->", false},
-		"with other words":             {known, rendered + " Soon.", false},
-		"a person's":                   {integration.IssueText{Text: text, Public: text}, strings.ReplaceAll(text, "\n", "\r\n") + "\r\n", true},
-		"a person's, as if an agent's": {integration.IssueText{Text: text, Public: text}, rendered, false},
-		"one that renders to nothing":  {agentText("<!-- later -->"), "", true},
-		"a summary, quoted":            {agentText("> Ask " + provider.Quotable("@alice") + "."), "> Ask @" + zeroWidthSpace + "alice.", true},
+		"rendered":                      {known, rendered, true},
+		"with every mention broken":     {known, markdown(text, nil), true},
+		"saved":                         {known, strings.ReplaceAll(rendered, "\n", "\r\n") + "\r\n", true},
+		"as it is":                      {known, text, true},
+		"without the secret":            {secret, "The key is [REDACTED].", true},
+		"with the secret":               {secret, "The key is s3cret.", true},
+		"with a person's comment":       {known, rendered + "\n<!-- mine -->", false},
+		"with other words":              {known, rendered + " Soon.", false},
+		"with a zero-width space added": {agentText("Use `\"abcd\"`."), "Use `\"ab" + zeroWidthSpace + "cd\"`.", false},
+		"with a zero-width space gone":  {agentText("Use `\"ab" + zeroWidthSpace + "cd\"`."), "Use `\"abcd\"`.", false},
+		"a reference to an at sign":     {agentText("Ask &commat;alice."), "Ask &commat;" + zeroWidthSpace + "alice.", true},
+		"rendered without the secret":   {integration.IssueText{Text: "Ask @alice for s3cret.", Public: "Ask @alice for [REDACTED].", Agent: true}, "Ask @" + zeroWidthSpace + "alice for [REDACTED].", true},
+		"a person's":                    {integration.IssueText{Text: text, Public: text}, strings.ReplaceAll(text, "\n", "\r\n") + "\r\n", true},
+		"a person's, as if an agent's":  {integration.IssueText{Text: text, Public: text}, rendered, false},
+		"one that renders to nothing":   {agentText("<!-- later -->"), "", true},
+		"a summary, quoted":             {agentText("> Ask " + provider.Quotable("@alice") + "."), "> Ask @" + zeroWidthSpace + "alice.", true},
 	} {
 		if got := provider.IsDescription(test.text, test.shown); got != test.want {
 			t.Errorf("%s: IsDescription(%q) = %t, want %t", name, test.shown, got, test.want)
