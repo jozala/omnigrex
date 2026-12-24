@@ -71,8 +71,9 @@ func TestDescriptionUpdateWithoutTextRestoresFromItsSnapshot(t *testing.T) {
 // The template's continue comment invites /omnigrex implement only while
 // the implementation has not started, since a second one after it started
 // hands the Work Item to a human (M6-Q15), and development's instructions
-// name the published plan as the requirement and, when no plan was
-// published, the opener's description (M6-Q13, plan section 3.6).
+// name the published plan as the requirement, together with what humans
+// wrote in the conversation, and, when no plan was published, the opener's
+// description in its place (M6-Q13, plan section 3.6).
 func TestPlannedTemplateWordsTheContinueCommentAndTheRequirement(t *testing.T) {
 	document := templateDocument(t, plannedTemplatePath)
 	actions, _ := member(t, document, "stages.planning.outcomes.planned")["actions"].([]any)
@@ -86,7 +87,7 @@ func TestPlannedTemplateWordsTheContinueCommentAndTheRequirement(t *testing.T) {
 		}
 	}
 	instructions, _ := member(t, document, "stages.development")["instructions"].(string)
-	for _, want := range []string{"plan that Omnigrex published in the description of the Work Item", "requirement", "if no plan was published", "opener"} {
+	for _, want := range []string{"plan that Omnigrex published in the description of the Work Item", "requirement together with what humans wrote in its conversation", "if no plan was published", "opener"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("development instructions %q do not say %q", instructions, want)
 		}

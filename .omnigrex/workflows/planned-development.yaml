@@ -91,8 +91,9 @@ stages:
     profile: developer
     instructions: >-
       Implement the plan that Omnigrex published in the description of the
-      Work Item, which is the requirement; if no plan was published there,
-      the description as the Work Item's opener wrote it is the requirement.
+      Work Item, which is the requirement together with what humans wrote in
+      its conversation; if no plan was published there, the description as the
+      Work Item's opener wrote it takes the plan's place.
       Open one Change Proposal.
     inputs: [work_item]
     status: {github_label: omnigrex:developing}

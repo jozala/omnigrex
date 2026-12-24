@@ -6,7 +6,7 @@ description: Implement or revise an Omnigrex Work Item with behavior-focused tes
 
 ## Understand
 
-Read the Work Item or Issue, relevant comments, and existing code and tests before editing.
+Read the Work Item with its conversation, or the Issue with its comments, and existing code and tests before editing.
 Identify the required observable behaviors, affected interfaces, and how each will be verified.
 Use repository instructions, domain terminology, and applicable ADRs as the source of conventions and test commands.
 Resolve routine implementation choices from existing patterns; report a blocker when an unanswered question materially changes required behavior or architecture.
