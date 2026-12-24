@@ -105,16 +105,20 @@ A Definition with one of these former names is invalid, so doctor fails and ever
 No command checks prepared Definitions completely: only [repository preflight](health-and-diagnostics.md#repository-preflight) does, on the default branch and with the new version running.
 So find as much as you can before you take the earlier version down.
 
-1. Write the schema of the new version, and validate every Definition against it with a JSON Schema validator:
+1. Write the schema of the new version, and validate every Definition against it with a JSON Schema validator, here [check-jsonschema](https://check-jsonschema.readthedocs.io/) in the checkout of the repository:
 
    ```sh
    docker run --rm --platform linux/amd64 'REGISTRY/ORCHESTRATOR@sha256:DIGEST' workflow-schema > workflow-definition.schema.json
+   check-jsonschema --schemafile workflow-definition.schema.json .omnigrex/workflows/*.yaml
    ```
 
-   It finds the former names of the table above, except the placeholders.
-2. Search the publish Stages for `{issue}` and `{source_issue}`, which the schema accepts in `path` and `message`.
+   Another validator must read YAML 1.2: one that reads YAML 1.1 takes the key `on` for `true` and rejects valid files.
+
+   The schema finds the former names of the table above, except the placeholders.
+2. Search the publish Stages for `{issue}` and `{source_issue}`, which the schema accepts in `path` and `message`, and for `#{work_item}`, which gives `#w-12`.
 3. Check by hand what the schema does not see:
    - Every Definition has a Stage on `workflow.started`, and something sends every event that a Stage subscribes to.
+   - Every [`omnigrex_action`](#from-github_command-to-omnigrex_action) has a `description`, no `on` or `actor`, and a name that no other action of its Definition has.
    - `.omnigrex/team/` has every Agent Profile that a Stage names, with a Role that may declare the Stage's outcomes.
    - `.omnigrex/workflows/` has every Workflow that a `started_by` names, and [nothing but Definitions](../reference/repository-configuration.md#workflow-definition-files).
 

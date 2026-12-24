@@ -57,7 +57,7 @@ Compare the effective images and platform with the selected Release, with the co
 Pull with `docker pull --platform=linux/amd64` also every image that the `.omnigrex/environment.yaml` of a managed repository will name.
 The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), and the new directory exists already, so copy its content with `sudo cp -Rp /path/to/legacy/secrets/. secrets/`.
 Compare the files with `sudo ls -ln secrets/`, because `docker compose config` does not notice a missing one.
-Reconcile them with [deployment configuration](../reference/deployment-configuration.md):
+Reconcile the `.env` values with [deployment configuration](../reference/deployment-configuration.md):
 
 - `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` is removed; set `OMNIGREX_PARTICIPANT_RETENTION_DURATION` instead if you had changed the 30-day default.
 - `OMNIGREX_TERMINAL_CORROBORATION_DURATION` is removed with the legacy terminal verification.
@@ -70,6 +70,7 @@ A removed setting that is still present in `.env` is ignored.
 If an earlier fresh installation left `omnigrex/w-*` or `omnigrex/publish/w-*` branches in a managed repository, first remove its [leftover branches](upgrades.md#leftover-branches).
 For Microsandbox, first pull into the fresh native home, which holds no image, the Pi image and every image that the `.omnigrex/environment.yaml` of a managed repository will name, as [Provision exact images](backends.md#provision-exact-images) describes.
 Start the selected bundle on the fresh storage, as [installation](installation.md#6-start-the-selected-bundle) describes, with ingress still closed, but leave the `doctor` command until the prepared changes are merged.
+With a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) again if the volume with the sign-in is new.
 Let the repository owners merge their prepared changes, and require readiness and a repository doctor with every line `PASS` for each managed repository.
 Then reopen ingress, write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
 Do not redeliver a webhook from before the cutover, because an old one of a label could start work.
