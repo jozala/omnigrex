@@ -267,8 +267,8 @@ var errNothingWritten = errors.New("the Code Host accepted the write of the Issu
 // the Work Item as mirrored read it, and, if that was about it, whether it is
 // closed, and links the Issue to a Work Item that has none. What somebody else
 // gave the Issue is applied (applyIssueTexts). When Omnigrex heard of the Issue
-// since it read the Work Item, the response may be older than that, so the next
-// write looks again. What the Issue still lacks is requested again, unless this
+// since it read the Work Item, the response may be older than that, so it does
+// not decide whether the state still waits, and the next write looks again. What the Issue still lacks is requested again, unless this
 // write brought nothing forward (errNothingWritten).
 func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repository.WorkItem, written integration.WrittenIssue, state bool) error {
 	_, err := coordinator.change(ctx, mirrored.ID, func(item *repository.WorkItem) error {
@@ -279,8 +279,8 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 			}
 		}
 		heard := mirrored.Issue.ID != 0 && item.Mirror.Changes != mirrored.Mirror.Changes
-		if state {
-			item.Mirror.StateWaits = heard || item.Closed != written.Closed
+		if state && !heard {
+			item.Mirror.StateWaits = item.Closed != written.Closed
 		}
 		forward := heard || item.Mirror.StateWaits != mirrored.Mirror.StateWaits || len(item.Texts) != len(mirrored.Texts)
 		for _, field := range issueTexts {

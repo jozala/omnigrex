@@ -1399,6 +1399,43 @@ func TestAStateThatOvertakesAResponseLeavesBothSidesAlike(t *testing.T) {
 	}
 }
 
+// An act in Omnigrex stands only until Omnigrex sees it on the Issue (decision
+// 0106). Ann reopens a closed Work Item, and Omnigrex hears of its own write
+// before the response to it. The opposite act of alice on the Issue after that is
+// one of its own, which stands, and so does it the other way round.
+func TestAnActAfterTheSeenOneOfOmnigrexStands(t *testing.T) {
+	for _, reopening := range []bool{true, false} {
+		run := mirroringOf(t, true)
+		last, seen, opposite := run.Close, "closed", "reopened"
+		if reopening {
+			run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+			run.drain()
+			last, seen, opposite = run.Reopen, opposite, seen
+		}
+		hear := func(action string, actor repository.Person) {
+			_, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: action, Actor: actor, Delivery: action + "-webhook"})
+			run.must(err)
+		}
+		run.did(last(t.Context(), run.reference.ID, run.anew()))
+		run.provider.answered = func() { hear(seen, repository.OmnigrexPerson) }
+		for range 10 {
+			if run.provider.answered != nil {
+				_, err := run.Mirror(t.Context())
+				run.must(err)
+			}
+		}
+		if run.provider.answered != nil || run.provider.closed == reopening {
+			t.Fatalf("the Issue is closed: %t, want Omnigrex's act written and heard of", run.provider.closed)
+		}
+		run.provider.closed = reopening
+		hear(opposite, conversationAuthor)
+		run.drain()
+		if item := run.item(); item.Closed != reopening || run.provider.closed != reopening || item.Mirror.StateWaits {
+			t.Errorf("the Work Item is closed: %t, and the Issue: %t, want alice's later act on both: %t", item.Closed, run.provider.closed, reopening)
+		}
+	}
+}
+
 // A Work Item that nobody started runs no Workflow, so it subscribes nothing.
 func TestAWorkItemThatNobodyStartedSubscribesNothing(t *testing.T) {
 	run := mirroringOf(t, true)
