@@ -36,11 +36,6 @@ func (provider *Integration) Present(ctx context.Context, presentation integrati
 	if len(presentation.Attempts) == 0 {
 		return errors.New("the presentation has no Attempt")
 	}
-	if !linked(presentation.WorkItem) {
-		// Nothing shows the labels until the Work Item gets its Linked Issue,
-		// which has them presented again.
-		return nil
-	}
 	attempt := presentation.Attempts[len(presentation.Attempts)-1]
 	if !attempt.Restored {
 		return errors.New("the presentation has no Definition of the latest Attempt")

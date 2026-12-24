@@ -138,7 +138,9 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // active Stages, whether an active activation of the ACTIVE Attempt waits
 // for a human answer or the ACTIVE Attempt is idle, and its ending state.
 // An earlier Attempt whose snapshot cannot be restored is presented
-// without it, so it never blocks the presentation of the latest one.
+// without it, so it never blocks the presentation of the latest one. Without a
+// Linked Issue nothing shows them, which is logged when there is one to show,
+// until the Work Item gets its Issue and is presented again (UI-Q14).
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	presentation := integration.Presentation{WorkItem: referenceOf(item)}
 	latest := len(item.Attempts) - 1
@@ -152,6 +154,13 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 				"attempt", item.Attempts[index].Number, "error", err)
 		}
 		presentation.Attempts = append(presentation.Attempts, presented)
+	}
+	if item.Issue.ID == 0 {
+		if len(presentation.Attempts[latest].Shown()) != 0 {
+			coordinator.config.Logger.InfoContext(ctx, "skipped the state indicators: the Work Item has no Linked Issue",
+				"work_item", item.ID, "attempt", item.Attempts[latest].Number)
+		}
+		return nil
 	}
 	return coordinator.config.Provider.Present(ctx, presentation)
 }

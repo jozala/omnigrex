@@ -342,6 +342,39 @@ func TestAnActionOnTheIssueIsSkippedWithoutOne(t *testing.T) {
 	})
 }
 
+// The state indicators of a Work Item without a Linked Issue are skipped and
+// logged, and shown once an Issue is linked (UI-Q14).
+func TestStateIndicatorsAreSkippedWithoutALinkedIssue(t *testing.T) {
+	t.Parallel()
+	const waiting = "omnigrex:waiting-for-input"
+	document := strings.Replace(askingDefinition, "stages:\n", "states:\n  waiting_for_input: {github_label: "+waiting+"}\nstages:\n", 1)
+	reviewScenario(t, "indicators-without-an-issue", document, func(t *testing.T, reviewed *reviewedRun) {
+		run := &lifecycleRun{&mirrorRun{conversationRun: reviewed.conversationRun, core: reviewed.observed.Operations()}}
+		skipped := func() int {
+			count := 0
+			for _, record := range reviewed.observed.CoordinatorLogs() {
+				if record.Message == "skipped the state indicators: the Work Item has no Linked Issue" && record.Attrs["work_item"] == run.item(1).ID && record.Attrs["attempt"] == "1" {
+					count++
+				}
+			}
+			return count
+		}
+		run.create(false)
+		run.Script(baseline.Developer, scriptedagent.Finish("needs_input", "Which language?"))
+		run.start("x", ann)
+		before := skipped()
+		if before == 0 {
+			t.Errorf("logs = %+v, want the skipped indicators", reviewed.observed.CoordinatorLogs())
+		}
+		number := run.openIssueAfter(run.GitHub(), 1, unlinkedTitle, unlinkedDescription)
+		run.must(run.core.LinkIssue(t.Context(), ann, "W-1", number))
+		run.settled()
+		if labels := labelsOn(run.Run, number); !slices.Contains(labels, waiting) || skipped() != before {
+			t.Errorf("labels of the linked Issue = %q after %d more skips, want %s and none", labels, skipped()-before, waiting)
+		}
+	})
+}
+
 // askingDefinition is one Stage that asks a question and then waits, and an
 // action on the open Change Proposal.
 const askingDefinition = `version: 1
