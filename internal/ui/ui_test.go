@@ -1,0 +1,126 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/turnexecution"
+)
+
+// The scenarios of internal/scenario/configurabletarget cover the API and the
+// identity over the real coordinator. These tests cover what only the handler
+// decides.
+
+type noProvider struct{ integration.Provider }
+
+func (noProvider) DefinitionProvider() definition.Provider { return definition.Provider{} }
+
+type failingUsers struct{}
+
+func (failingUsers) See(context.Context, repository.User) (repository.User, error) {
+	return repository.User{}, errors.New("the store is away")
+}
+
+// handlerOf is a handler over repositories alone, and its log.
+func handlerOf(t *testing.T, repositories repository.Repositories, application fstest.MapFS) (http.Handler, *bytes.Buffer) {
+	t.Helper()
+	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://mcp.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, err := coordinator.New(coordinator.Config{
+		Repositories: repositories, Policies: role.BuiltinPolicyCatalog(), Roles: role.BuiltinCatalog(), Provider: noProvider{},
+		Sessions: struct{ coordinator.Sessions }{}, Turns: struct{ turnexecution.TurnRequests }{}, Results: struct{ turnexecution.ResultDeliveries }{},
+		Route: coordinator.ResultRoute, Gateway: gateway, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	config := Config{
+		Coordinator: core, Logger: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Identity: Identity{UserHeader: "Remote-User", NameHeader: "Remote-Name", EmailHeader: "Remote-Email"},
+	}
+	if application != nil {
+		config.Application = application
+	}
+	return NewHandler(config), &log
+}
+
+func get(t *testing.T, handler http.Handler, path string, headers map[string]string) *http.Response {
+	t.Helper()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://omnigrex.example"+path, nil)
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response.Result()
+}
+
+func TestAFailureIsLoggedWithoutThePerson(t *testing.T) {
+	repositories := memory.New()
+	repositories.Users = failingUsers{}
+	handler, log := handlerOf(t, repositories, nil)
+	response := get(t, handler, "/api/me", map[string]string{"Remote-User": "ann", "Remote-Name": "Ann Nowak", "Remote-Email": "a.nowak@corp.example"})
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusInternalServerError || !strings.HasPrefix(string(body), `{"error":`) {
+		t.Errorf("GET /api/me without the store = %d %q, want 500 with an error", response.StatusCode, body)
+	}
+	if !strings.Contains(log.String(), "the store is away") {
+		t.Errorf("the log is %q, want why the request failed", log)
+	}
+	for _, private := range []string{"ann", "Ann", "Nowak", "corp.example"} {
+		if strings.Contains(log.String(), private) {
+			t.Errorf("the log %q names the person with %q", log, private)
+		}
+	}
+}
+
+func TestAnswersCarryTheirHeaders(t *testing.T) {
+	handler, _ := handlerOf(t, memory.New(), fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}, "assets/index-1a2b.js": {Data: []byte("1")}})
+	ann := map[string]string{"Remote-User": "ann"}
+	for _, tc := range []struct {
+		path    string
+		headers map[string]string
+		status  int
+		cache   string
+	}{
+		{"/", ann, http.StatusOK, "no-cache"},
+		{"/assets/index-1a2b.js", ann, http.StatusOK, "public, max-age=31536000, immutable"},
+		{"/assets/gone.js", ann, http.StatusNotFound, ""},
+		{"/api/me", ann, http.StatusOK, "no-store"},
+		{"/api/me", nil, http.StatusUnauthorized, "no-store"},
+		{"/", nil, http.StatusUnauthorized, ""},
+	} {
+		response := get(t, handler, tc.path, tc.headers)
+		if response.StatusCode != tc.status || response.Header.Get("Cache-Control") != tc.cache {
+			t.Errorf("GET %s as %v = %d with Cache-Control %q, want %d with %q", tc.path, tc.headers, response.StatusCode, response.Header.Get("Cache-Control"), tc.status, tc.cache)
+		}
+		if policy := response.Header.Get("Content-Security-Policy"); !strings.Contains(policy, "default-src 'self'") || !strings.Contains(policy, "frame-ancestors 'none'") {
+			t.Errorf("GET %s has the Content-Security-Policy %q, want nothing from elsewhere and no frame", tc.path, policy)
+		}
+		if response.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("GET %s lacks X-Content-Type-Options", tc.path)
+		}
+	}
+}
