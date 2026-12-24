@@ -47,7 +47,7 @@ The continue comment therefore invites `/omnigrex implement` only while the impl
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 
 The `development` Stage takes the `work_item` input, so its prompt quotes the description with the plan.
-The `work_item` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the description of the Work Item is the requirement, or, if no plan was published there, the description as the Work Item's opener wrote it.
+The `work_item` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the description of the Work Item is the requirement together with what humans wrote in the conversation, and, if no plan was published there, the description as the Work Item's opener wrote it takes its place.
 Keep that rule, or one like it, when you change the instructions.
 The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions name the description of the Work Item as the requirement also when Omnigrex wrote it, so their agents read the current plan as the requirement, together with what humans wrote in the conversation.
 
@@ -94,11 +94,18 @@ If a replan after the implementation started should only inform the later Stages
 ## Keep the plan in a comment
 
 To keep the description as the human wrote it, publish the plan as a comment instead.
-Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan that `get_plan` returns:
+Replace the description update and the continue comment with one `github_comment` that appends the plan.
+The description then holds the request and never the plan, so change also every instruction that takes the description for the plan, those of `planning`, `development`, `ci_fix`, `review`, and `review_fix`, and point it at the plan that `get_plan` returns:
 
 ```yaml
 stages:
   planning:
+    instructions: >-
+      Investigate the Work Item and write an implementation plan.
+      Its description holds the request.
+      After an earlier plan, which get_plan returns, what humans wrote in the
+      conversation since then is the feedback to address.
+      Your plan replaces the earlier one, so carry over what still holds.
     # ...
     outcomes:
       planned:
@@ -114,12 +121,20 @@ stages:
               include_agent_output: true
   development:
     profile: developer
-    instructions: Implement the plan that get_plan returns, which is the requirement, and open one Change Proposal.
+    instructions: Implement the plan that get_plan returns, which is the requirement together with what humans wrote in the conversation, and open one Change Proposal.
     inputs: [work_item]
     triggers:
       - omnigrex_action: implement
         description: Start the implementation of the plan.
 ```
+
+In `ci_fix`, `review`, and `review_fix`, replace the last sentence of the instructions, which names the description as the requirement, with this one:
+
+```text
+The requirement is the plan that get_plan returns, together with what humans wrote in the Work Item's conversation.
+```
+
+Otherwise the Reviewer judges the change against the request in the description instead of the plan.
 
 The comment is for the people on the Linked Issue; a Work Item without one skips it.
 The `work_item` input names the plan revision without its text, whatever its length, and the Developer reads it with `get_plan`.

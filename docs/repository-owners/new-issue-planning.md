@@ -24,7 +24,7 @@ The Definition declares `omnigrex:planning` as the Stage's status, and the indic
 2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans a question or declare itself blocked.
 3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 4. The `work_item_create` action creates the new Work Item with the title of the planned one and the plan as its description; no Workflow runs on it.
-5. The template's comment says how to continue, and the Attempt is COMPLETED.
+5. The template's comment on the Linked Issue says how to continue, and the Attempt is COMPLETED; without a Linked Issue the comment is skipped.
 6. When the planned Work Item has a Linked Issue, Omnigrex creates one for the new Work Item a moment later through the Developer App, with the labels you configure and a "Planned in #N" line below the plan, and adds it to the planned Issue as a sub-issue, so both link each other.
 
 The planned Work Item stays open with its Issue; Omnigrex never closes it.

@@ -62,6 +62,17 @@ Filename changes preserve identity when `name` remains unchanged.
 Do not put secrets or a directory README among the Profiles.
 See [configuration examples](../repository-owners/configure-agents.md).
 
+## Workflow Definition files
+
+- The file `.omnigrex/workflows/<name>.yaml` names the Workflow: `<name>` is lowercase words of letters and digits joined by hyphens, starts with a letter, and has at most 32 characters.
+- A file has at most 64 KiB and holds exactly one YAML document, without anchors, aliases, or duplicate keys.
+- A Stage, an outcome, and a Profile that a Stage names have a name of at most 64 characters; those of Stages and outcomes are lowercase letters, digits, and underscores that start with a letter.
+- An agent Stage runs once per Attempt unless `max_activations_per_attempt`, from 1 to 1000, allows more: its default is 1, so a Stage in a loop, such as a CI repair, needs it.
+  The next activation moves the Work Item to Human Handoff, unless the Stage [routes its exhausted budget](#routing-an-exhausted-budget).
+
+One invalid file makes every Workflow of the repository unusable.
+[`omnigrex workflow-schema`](commands.md#workflow-schema) writes the schema of all members, and the sections below explain them.
+
 ## State indicators
 
 A Definition declares how the Issue shows the Work Item's states.
@@ -310,9 +321,20 @@ Plan revisions and pins are kept as long as their Work Item's records, also afte
 
 ## Outcome guidance and published output
 
+Every outcome of an agent Stage has one of these kinds, which says who may declare it with which evidence:
+
+| Kind | Roles that declare it | Evidence and effect |
+| --- | --- | --- |
+| `change_proposal_published` | Developer | The open Change Proposal stands at the head that this Turn published |
+| `review_approved`, `review_changes_requested` | Reviewer | The Reviewer's own [Review](#reviews) with that verdict of the current head |
+| `plan_published` | Planner | The plan as the Stage output, which becomes the next [plan revision](#other-definition-rules) |
+| `done` | Developer, Reviewer, Dispatcher | None |
+| `needs_human_input` | Every Role | A question that waits for its answer; the Stage waits too, and goes on with the answer |
+| `blocked` | Every Role | None; the Work Item moves to Human Handoff with the summary as the reason |
+
 An agent Stage's outcome may carry a `description` of 1 to 1000 characters that says when to declare it.
 The Turn's prompt lists every outcome of its Stage as `- <name> (<kind>)`, followed by `: <description>` on the same line when the outcome has one.
-A `github_checks` or `github_merge` outcome takes no description, since no agent declares it.
+A `github_checks`, `github_merge`, or `repository_publish` outcome takes no description, since no agent declares it.
 
 ```yaml
 outcomes:
@@ -347,7 +369,7 @@ Logs never show the output.
 
 Omnigrex posts the [notice of every Human Handoff](#mirroring-to-the-linked-issue) itself, with its cause and the agent's output, so a `github_comment` in `on_handoff` is only for something to say beside it.
 `include_agent_output` is valid in an agent Stage's outcome actions and in `on_handoff`, `include_handoff_cause` only in `on_handoff`, and `redact` only beside one of them.
-A `github_checks` or `github_merge` outcome, `on_start`, `on_limit_exhausted`, and `on_cancel` have no agent output, and a Definition that asks for it there is rejected.
+A `github_checks`, `github_merge`, or `repository_publish` outcome, `on_start`, `on_limit_exhausted`, and `on_cancel` have no agent output, and a Definition that asks for it there is rejected.
 An `omnigrex_event` action in an agent Stage's outcome actions carries the outcome's summary and Stage output to the prompt of the Stage it activates, redacted unless the action sets the sibling member `redact: false`, as in `{omnigrex_event: proposal.published, redact: false}`; it takes `redact` nowhere else.
 
 The comment appends the explanation, the quoted detail, and the agent output after its text.
