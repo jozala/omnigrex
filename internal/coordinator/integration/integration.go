@@ -791,9 +791,9 @@ type Provider interface {
 	// failure and never retries it or hands off for it.
 	NestStartedWorkItem(ctx context.Context, link StartedLink) error
 	// PostEntry posts an entry of a conversation on the Linked Issue, or on
-	// its Change Proposal, once under its key (UI-Q17, Q26, Q33). A failure that no retry cures, such as an
-	// Issue that refuses comments, is ErrPermanent, as for every method of
-	// mirroring.
+	// its Change Proposal, once under its key (UI-Q17, Q26, Q33). A failure
+	// that no retry cures, such as an Issue that refuses comments, is
+	// ErrPermanent, as for every method of mirroring.
 	PostEntry(ctx context.Context, entry MirroredEntry) error
 	// WriteIssue brings what write names of the Linked Issue to the state of
 	// the Work Item and leaves the rest of the Issue as it is.
