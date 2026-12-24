@@ -76,7 +76,7 @@ An edit on the Issue tells Omnigrex only the text that was edited, so another on
 When both sides changed the same text meanwhile, the last write wins as always, so the Work Item's text can lose and stay in its history.
 A Work Item and an Issue of which only one was closed or reopened are left apart: Omnigrex records from the webhooks that they differ, without reading the Issue, apart from a closing or reopening in Omnigrex that waits to be written.
 That record asks for no write, an edit of a text leaves it, and neither a merge Stage nor a state that was deferred takes the difference for a new closing.
-A person's act on the Issue takes the state that the Issue has then: closing or reopening it applies to the Work Item, and a binding label or `omnigrex:run` on an open Issue reopens a closed Work Item and starts it.
+A person's act on the Issue takes the state that the Issue has then: closing or reopening it applies to the Work Item, and a binding label, `omnigrex:run`, or another trigger that starts work, on an open Issue, reopens a closed Work Item with that start.
 Closing or reopening the Work Item in Omnigrex, and the closing after a merge, write the state to the Issue as always.
 A missed webhook leaves that record wrong until one of these acts, so a merge Stage may end a Work Item for a closing that Omnigrex never heard of (accepted, UI-Q42).
 A Turn that was requested before the switch keeps the Issue that its request names, so its pull request may still close that Issue with `Closes #N`, and its recovery finds what it did.
