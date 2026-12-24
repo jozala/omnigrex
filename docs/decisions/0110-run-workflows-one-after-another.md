@@ -27,7 +27,7 @@ A start in Omnigrex removes the binding label of the earlier Workflow and adds n
 The `merged` outcome ends its Attempt at once, so that an action that fails for good neither hands the work off nor keeps it open; from then on the Work Item counts as closed for everything that would start work, and it is closed once the actions ran or were given up.
 No Stage starts after `merged`, so a Workflow that goes on after its merge needs `close_on_merge: false`.
 A merge that Omnigrex did not make is learned from the event of the pull request, and only for the pull request that the Work Item has recorded.
-When that event is lost, or the pull request was merged before an outcome recorded it, the Work Item stays open until a person closes it, unless a merge Stage's poll finds the merge or GitHub closes the Issue (accepted, UI-Q42).
+When that event is lost, or the pull request was merged before an outcome recorded it, the Work Item stays open until a person closes it, unless the poll of a merge Stage or a checks Stage finds the merge or GitHub closes the Issue (accepted, UI-Q42).
 So it does when a Human Handoff ends a merge Stage between such an event and the poll that the event made due, and the Work Item has no Linked Issue (accepted, UI-Q42).
 A person who merges at a head that nobody approved closes the Work Item too, and the Attempt is cancelled instead of handed off.
 The Definition of the latest Attempt decides whether a merge closes the Work Item and whether the pull request says `Closes #<n>`; that line names the Issue that was linked when the Turn was requested, so an Issue linked later is closed by Omnigrex alone.

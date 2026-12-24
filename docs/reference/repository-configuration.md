@@ -727,7 +727,7 @@ When the Change Proposal head moves while the Stage waits, the evaluation restar
 A move of the base branch that changes the head's base or test merge commit restarts the registration grace of a base branch that requires no check in the same way.
 The required checks of `checks: required` do not change during an activation: a check that branch protection starts or stops requiring later counts only for the next activation.
 The Work Item's Change Proposal records the head branch, the base branch, and the repository that the Developer opened the Pull Request with, and they never change afterwards.
-When a poll finds the Pull Request closed, merged, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`, even when that happened before the Stage's first poll or during an earlier repair.
+When a poll finds the Pull Request closed without being merged, merged while the Workflow has `close_on_merge: false`, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`, even when that happened before the Stage's first poll or during an earlier repair.
 When the checks can never be read, because the Stage is missing from the Attempt's Definition snapshot, the Work Item has no Change Proposal, the Work Item's Issue or Change Proposal reference cannot be decoded, or the checks state that Omnigrex recorded for the activation cannot be decoded, the Stage moves the Work Item to Human Handoff at once with cause `CHECKS_UNREADABLE`.
 A GitHub read that fails, such as a server error, only delays the decision to a later poll.
 When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
@@ -860,8 +860,8 @@ The Definition that decides is the one the Attempt runs with, or the latest Atte
   The actions of `merged` then run, and the Work Item is closed after them, also when one of them failed for good, which is only logged.
   No Stage starts after `merged`, so a Workflow that goes on after its merge, such as with a `github_checks` Stage on the default branch, needs `close_on_merge: false`.
 - When somebody else merges the Pull Request that the Work Item has recorded as its Change Proposal, GitHub's webhook tells Omnigrex, which closes the Work Item and cancels an active Attempt.
-  While a `github_merge` Stage polls, its next poll, due at once, finds the merge: at the approved head it ends with `merged`, and at another head the Attempt is cancelled.
-  When that webhook is lost, the Work Item stays open until a person closes it, unless a poll finds the merge or GitHub closes the Issue.
+  While a `github_merge` Stage polls, its next poll, due at once, finds the merge: at the approved head it ends with `merged`, and at another head the Attempt is cancelled, as it is when a `github_checks` Stage's poll finds the merge first.
+  When that webhook is lost, the Work Item stays open until a person closes it, unless a poll of a `github_merge` Stage, or of a `github_checks` Stage on the Change Proposal, finds the merge, or GitHub closes the Issue.
 
 A Pull Request that is closed without a merge closes nothing.
 With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more, and an action whose Stage works on the open Change Proposal is refused; each reason says that the Change Proposal was merged.

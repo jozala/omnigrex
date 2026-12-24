@@ -132,6 +132,32 @@ func TestAMergeAtAnotherHeadCloses(t *testing.T) {
 	}
 }
 
+// Bob merges the Change Proposal while a github_checks Stage waits for its
+// checks: W-1 is closed and its Attempt cancelled, not handed off, whether the
+// event of the merge comes before the next poll or both are due at once, when
+// the memory platform polls first and PostgreSQL applies the event first.
+func TestAMergeWhileChecksAreAwaitedCloses(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]bool{"event-before-the-poll": true, "both-due-at-once": false} {
+		mirrorScenario(t, "merge-while-checks-are-awaited/"+name, v3Files(v4Workflow), "", func(t *testing.T, mirror *mirrorRun) {
+			run := &lifecycleRun{mirror}
+			scriptProposal(run.Run)
+			number := run.openIssueAfter(run.GitHub(), 0, unlinkedTitle, unlinkedDescription)
+			run.bind(run.GitHub(), number, bindingLabelX)
+			run.SetCheckRun(proposalHead(t, run.Run), baseline.CheckName, "in_progress", "")
+			run.inState("x", 1, repository.AttemptActive)
+			run.GitHub().KeepReferencedIssuesOpen()
+			run.MergePullRequest(run.bob, run.proposal())
+			if before {
+				run.Step()
+			}
+			run.AdvanceClock(baseline.CIPollInterval)
+			run.settled()
+			run.wantClosed("x", number, repository.AttemptCancelled)
+		})
+	}
+}
+
 // Bob merges the Change Proposal of an Attempt in Human Handoff: W-1 is closed,
 // the conversation says who merged, and the Handoff stays recorded. A merge
 // that is delivered again after Carl reopened W-1 closes nothing.
