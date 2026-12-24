@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -91,7 +90,6 @@ func TestPersonTakesOverWhatTheProxySends(t *testing.T) {
 		if !run.read(proxied, personPath, annSigned, &first) {
 			return
 		}
-		run.AdvanceClock(time.Hour)
 		if !run.read(proxied, personPath, map[string]string{"Remote-User": "ann", "Remote-Name": "Ann Kowalska"}, &renamed) {
 			return
 		}
