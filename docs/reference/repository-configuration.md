@@ -366,7 +366,7 @@ actions:
   - work_item_description_update: {include_agent_output: true}
 ```
 
-It takes the members of `github_comment`, but its `text` is optional, so `{include_agent_output: true}` makes the description the Stage output alone, or, when the declaration has no output, the summary quoted.
+It takes the members of `github_comment`, but its `text` is optional, so `{include_agent_output: true}` makes the description the Stage output alone, or, when the declaration has no output or one that would show nothing, such as only an HTML comment, the summary quoted.
 It must write something: an object without `text` sets `include_agent_output` or `include_handoff_cause`, and an empty description, such as the agent output in `on_handoff` after a Human Handoff that no declaration caused, leaves the description as it is.
 It may stand wherever `github_comment` may, with the same rules for `include_agent_output`, `include_handoff_cause`, `redact`, and `ignore_failure`, but it takes no `on`.
 Omnigrex keeps every description as a revision with its author, so what the action replaces, such as an edit that a person made while the agent worked, stays in the Work Item's history.
@@ -375,6 +375,7 @@ The Work Item needs no Linked Issue.
 One that it has follows through [mirroring](#mirroring-to-the-linked-issue), which renders the description like a Stage output in a comment, so nothing waits for GitHub, and a write that GitHub refuses shows as a failure on the Work Item instead of a Human Handoff.
 `complete_stage` sizes a Stage output under it as under a comment, less 4,096 bytes that are kept free for the marked block, and rejects one that would not fit, also without a Linked Issue.
 With `redact: false` the Work Item holds the agent's text as written, while its Issue never gets the deployment's credentials.
+Two exceptions change that text in the Work Item too: a quoted summary or Human Handoff detail has its mentions broken and its HTML comments shown as text, and a text in which this would hide a credential from the redaction is stored without the credential.
 
 `work_item_create` creates a Work Item in the same repository, on which no Workflow runs until a person starts one.
 It takes the members of `github_comment` except `on`, may stand wherever `github_comment` may, and, like `work_item_description_update`, its `text` is optional but it must write something.

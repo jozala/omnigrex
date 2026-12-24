@@ -49,8 +49,9 @@ A top-level fenced code block that an output leaves open is closed so the marker
 The first writes a revision of the description as Omnigrex, so what it replaces stays in the Work Item's history, and the second creates a Work Item on which no Workflow runs, which needs no Issue.
 Both store what the agent wrote without secrets, or as written with `redact: false`, and the Issue never gets the deployment's credentials.
 The rules above for mentions, commands, and HTML comments apply when it is written on the Issue, where a summary in a description is quoted without escaping `&` and `<`, because the description is Markdown for other readers too.
-What a description quotes, a summary or a Human Handoff's detail, has its mentions broken already in the Work Item, because the Issue could not tell it from an output, which keeps its participants' mentions.
-When breaking a mention would hide one of the deployment's credentials from the redaction, the Work Item stores the text without it, also with `redact: false`.
+What a description quotes, a summary or a Human Handoff's detail, is made safe by itself already in the Work Item, because the Issue could not tell it from an output, which keeps its participants' mentions: its mentions are broken, and its HTML comments show as text, so none can put a mention together or hide what follows the quote.
+An output of which nothing would show, such as only an HTML comment, gives way to the summary, as in a comment.
+When making a quote safe would hide one of the deployment's credentials from the redaction, the Work Item stores the text without it, also with `redact: false`.
 A write that GitHub refuses no longer moves the Work Item to Human Handoff; the failure shows on it.
 The created Issue links back with its "Planned in #N" line below the plan, and the Issue it was planned in shows it as a sub-issue, so Omnigrex posts no linking comment.
 Because GitHub follows a moment later, a comment that points to the plan may stand on the Issue before the plan does.

@@ -15,7 +15,9 @@ func (plainWords) ExplainCause(cause repository.HandoffCause) string {
 	return "Stopped: " + string(cause)
 }
 
-func (plainWords) WithoutMentions(text string) string { return strings.ReplaceAll(text, "@", "(at)") }
+func (plainWords) Quotable(text string) string { return strings.ReplaceAll(text, "@", "(at)") }
+
+func (plainWords) ShowsOutput(output string) bool { return strings.TrimSpace(output) != "" }
 
 // The description that an action writes holds its text and what of the context
 // the action includes, as a comment has them: the output, or without one the

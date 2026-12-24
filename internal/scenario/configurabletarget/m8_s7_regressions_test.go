@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"regexp"
 	"slices"
@@ -259,7 +260,7 @@ func TestASummaryAsADescriptionMentionsNobody(t *testing.T) {
 		files[".omnigrex/team/dispatcher.md"] = dispatcherProfile
 		mirrorScenario(t, action, files, "", func(t *testing.T, mirrored *mirrorRun) {
 			run := &creatingRun{&lifecycleRun{mirrored}}
-			run.Script(dispatcher, scriptedagent.Finish("dispatched", "Ask @alice, please."))
+			run.Script(dispatcher, scriptedagent.Finish("dispatched", "Ask @alice or &comm<!-- gap -->at;alice, please."))
 			number := run.openIssueAfter(run.GitHub(), 1, unlinkedTitle, unlinkedDescription)
 			run.bind(run.GitHub(), number, bindingLabelX)
 			settle(run.Run)
@@ -269,7 +270,7 @@ func TestASummaryAsADescriptionMentionsNobody(t *testing.T) {
 				item = run.created(1)[0]
 			}
 			body := run.issue(item.LinkedIssue).Body
-			if strings.Contains(body, "@alice") || !strings.Contains(body, "The agent reported:\n\n> Ask @\u200balice, please.") {
+			if strings.Contains(html.UnescapeString(body), "@alice") || !strings.Contains(body, "The agent reported:\n\n> Ask @\u200balice or ") {
 				t.Errorf("the body of #%d = %q, want the summary without a mention", item.LinkedIssue, body)
 			}
 			texts := len(run.itemOf(item.Reference).Texts)
@@ -324,6 +325,40 @@ func TestSavingTheIssueOfAnAgentsTextIsNoEdit(t *testing.T) {
 			run.wantDescriptions(created.Reference, text)
 		})
 	}
+}
+
+// The quoted detail of a Human Handoff has a comment that it leaves open. The
+// output after it stands whole in the Work Item and on its Issue (decision 0093).
+func TestAnOpenCommentInAQuoteLeavesTheOutputWhole(t *testing.T) {
+	t.Parallel()
+	const definition = `version: 1
+on_handoff:
+  - ` + workItemDescriptionUpdate + `: {include_handoff_cause: true, include_agent_output: true}
+stages:
+  dispatch:
+    profile: dispatcher
+    instructions: Report.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      blocked:
+        kind: blocked
+`
+	files := workflowFile(definition)
+	files[".omnigrex/team/dispatcher.md"] = dispatcherProfile
+	mirrorScenario(t, "open-comment", files, "", func(t *testing.T, mirrored *mirrorRun) {
+		run := &creatingRun{&lifecycleRun{mirrored}}
+		run.Script(dispatcher, scriptedagent.FinishWithOutput("blocked", "Blocked: the file has an open <!-- in it", plan))
+		number := run.openIssueAfter(run.GitHub(), 1, unlinkedTitle, unlinkedDescription)
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		texts := run.itemOf("W-1").Texts
+		stored, body := texts[len(texts)-1].Description, visible(run.issue(number).Body)
+		if len(texts) != 2 || !strings.HasSuffix(stored, "\n\n"+plan) || !strings.HasSuffix(strings.TrimSpace(body), "\n\n"+plan) {
+			t.Errorf("the Work Item says %q and the Issue %q, want both to end with the whole output", stored, body)
+		}
+	})
 }
 
 // wantDescriptions checks the revisions of the description of the Work Item

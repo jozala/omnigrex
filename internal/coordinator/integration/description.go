@@ -9,14 +9,15 @@ import (
 // DescriptionWords are what a Provider contributes to a description.
 type DescriptionWords interface {
 	ExplainCause(cause repository.HandoffCause) string
-	WithoutMentions(text string) string
+	Quotable(text string) string
+	ShowsOutput(output string) bool
 }
 
 // Description is the description of a Work Item that an action writes: its value
 // and what of its context it includes, as a comment has them, in plain Markdown.
-// What it quotes, a summary or a Human Handoff's detail, mentions nobody
-// already here, since a provider that publishes the description cannot tell it
-// from an output, which may mention an Issue's participants (decision 0093). The
+// What it quotes, a summary or a Human Handoff's detail, is made safe already
+// here, since a provider that publishes the description cannot tell it from an
+// output, which may mention an Issue's participants (decision 0093). The
 // provider neutralizes everything else where it publishes it.
 func (request ActionRequest) Description(words DescriptionWords) string {
 	context := request.Context
@@ -36,7 +37,7 @@ func (request ActionRequest) Description(words DescriptionWords) string {
 		if text = strings.TrimSpace(text); text == "" {
 			return ""
 		}
-		return "> " + strings.ReplaceAll(words.WithoutMentions(text), "\n", "\n> ")
+		return "> " + strings.ReplaceAll(words.Quotable(text), "\n", "\n> ")
 	}
 	add(request.Value)
 	explained := request.IncludeHandoffCause && context.HandoffCause != ""
@@ -45,7 +46,7 @@ func (request ActionRequest) Description(words DescriptionWords) string {
 	}
 	switch {
 	case !request.IncludeAgentOutput:
-	case strings.TrimSpace(output) != "":
+	case words.ShowsOutput(output):
 		add(output)
 	// The detail of a blocked declaration already quotes its summary.
 	case strings.TrimSpace(summary) != "" && !(explained && strings.Contains(detail, summary)):

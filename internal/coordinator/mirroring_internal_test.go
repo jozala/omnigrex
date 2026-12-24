@@ -112,9 +112,9 @@ func (*mirroringProvider) IsDescription(text integration.IssueText, shown string
 
 func (*mirroringProvider) ExplainCause(cause repository.HandoffCause) string { return string(cause) }
 
-func (*mirroringProvider) WithoutMentions(text string) string {
-	return strings.ReplaceAll(text, "@", "(at)")
-}
+func (*mirroringProvider) Quotable(text string) string { return strings.ReplaceAll(text, "@", "(at)") }
+
+func (*mirroringProvider) ShowsOutput(output string) bool { return strings.TrimSpace(output) != "" }
 
 // shownOf is which of texts live is, by is, since updated.
 func shownOf(texts []integration.IssueText, live string, updated time.Time, is func(integration.IssueText, string) bool) integration.ShownText {

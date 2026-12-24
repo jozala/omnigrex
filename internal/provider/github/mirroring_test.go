@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"slices"
 	"strings"
@@ -794,7 +795,7 @@ func TestADescriptionIsRecognizedAsItIsRendered(t *testing.T) {
 		"a person's":                   {integration.IssueText{Text: text, Public: text}, strings.ReplaceAll(text, "\n", "\r\n") + "\r\n", true},
 		"a person's, as if an agent's": {integration.IssueText{Text: text, Public: text}, rendered, false},
 		"one that renders to nothing":  {agentText("<!-- later -->"), "", true},
-		"a summary, quoted":            {agentText("> Ask " + provider.WithoutMentions("@alice") + "."), "> Ask @" + zeroWidthSpace + "alice.", true},
+		"a summary, quoted":            {agentText("> Ask " + provider.Quotable("@alice") + "."), "> Ask @" + zeroWidthSpace + "alice.", true},
 	} {
 		if got := provider.IsDescription(test.text, test.shown); got != test.want {
 			t.Errorf("%s: IsDescription(%q) = %t, want %t", name, test.shown, got, test.want)
@@ -813,6 +814,50 @@ func TestADescriptionOfASummaryMentionsNobody(t *testing.T) {
 	request.Context.RedactedOutput = "Ask @alice."
 	if got := publicDescription(agentText(request.Description(&Integration{})), live); got != "Ask @alice." {
 		t.Errorf("description of an output = %q, want its mention kept", got)
+	}
+}
+
+// Nothing in a quote changes what follows it, and no mention in it comes back
+// once the description is rendered, whatever a comment, a marker, or a control
+// character stands between (decision 0093).
+func TestAQuoteInADescriptionIsSafeByItself(t *testing.T) {
+	const output = "# Plan\n\nAsk @alice.\n\n```\n<!-- kept -->\n```"
+	live := mentionable{"alice": true}
+	for _, words := range []string{
+		"Ask &comm<!-- gap -->at;alice.", "Ask &com<!-- omnigrex -->mat;alice.", "Ask &#6<!-- x -->4;alice.", "Ask &comm<\x01!-- gap -->at;alice.", "Ask &comm\x01at;alice.",
+		"The file has an open <!-- in it", "```\nAn open <!-- in a fence of @alice", "One <!-- comment\nof two --> lines", "An open <<!-- omnigrex -->!-- after a marker", `An escaped \<!--`,
+	} {
+		for name, request := range map[string]integration.ActionRequest{
+			"a summary": {IncludeAgentOutput: true, Context: integration.ActionContext{RedactedAgentOutput: words}},
+			"a detail with an output": {IncludeHandoffCause: true, IncludeAgentOutput: true, Context: integration.ActionContext{
+				HandoffCause: repository.HandoffBlocked, RedactedHandoffDetail: words, RedactedAgentOutput: "Blocked.", RedactedOutput: output,
+			}},
+		} {
+			description := request.Description(&Integration{})
+			body := publicDescription(agentText(description), live)
+			quote := body
+			if name != "a summary" {
+				var found bool
+				if quote, found = strings.CutSuffix(body, "\n\n"+output); !found || !strings.HasSuffix(description, "\n\n"+output) {
+					t.Errorf("%s: %q becomes %q on the Issue, want it to end with the whole output", name, description, body)
+				}
+			}
+			if strings.Contains(html.UnescapeString(quote), "@alice") {
+				t.Errorf("%s: %q becomes %q on the Issue, want nobody mentioned in the quote", name, words, quote)
+			}
+			if !(&Integration{}).IsDescription(agentText(description), body) {
+				t.Errorf("%s: the Issue shows %q, want it recognized as %q", name, body, description)
+			}
+		}
+	}
+}
+
+// An output of which nothing shows gives way to the summary, as in a comment
+// (M6-Q20).
+func TestADescriptionOfAnOutputThatShowsNothingIsTheSummary(t *testing.T) {
+	request := integration.ActionRequest{IncludeAgentOutput: true, Context: integration.ActionContext{RedactedAgentOutput: "Planned it.", RedactedOutput: "<!-- nothing -->"}}
+	if got, want := request.Description(&Integration{}), "The agent reported:\n\n> Planned it."; got != want {
+		t.Errorf("description = %q, want %q", got, want)
 	}
 }
 

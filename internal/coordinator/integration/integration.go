@@ -792,9 +792,12 @@ type Provider interface {
 	// linked, such as a closed one or a Change Proposal, is an error that says
 	// why.
 	ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (ExistingIssue, error)
-	// WithoutMentions is Markdown text that mentions nobody, wherever a provider
-	// publishes it.
-	WithoutMentions(text string) string
+	// Quotable is text as a description quotes it, which is safe by itself:
+	// wherever a provider publishes the description, it mentions nobody and
+	// changes nothing of what follows it.
+	Quotable(text string) string
+	// ShowsOutput reports whether an Issue shows anything of output.
+	ShowsOutput(output string) bool
 	// IsTitle and IsDescription report whether the title or the description
 	// that an Issue shows, without what the provider added to it, is text as the
 	// provider writes it. They alone decide whether a text there is Omnigrex's

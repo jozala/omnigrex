@@ -38,8 +38,15 @@ var causeExplanations = map[repository.HandoffCause]string{
 // ExplainCause implements integration.Provider.
 func (*Integration) ExplainCause(cause repository.HandoffCause) string { return explainCause(cause) }
 
-// WithoutMentions implements integration.Provider.
-func (*Integration) WithoutMentions(text string) string { return breakMentions(text, nil) }
+// Quotable implements integration.Provider. Its comments stay, as in a quote of
+// a github_comment (quoted), but none of them opens: a rendering that left one
+// out could put a mention together, or leave out what follows the quote.
+func (*Integration) Quotable(text string) string {
+	return breakMentions(strings.ReplaceAll(withoutControlCharacters(text), "<!--", "<"+zeroWidthSpace+"!--"), nil)
+}
+
+// ShowsOutput implements integration.Provider.
+func (*Integration) ShowsOutput(output string) bool { return markdown(output, nil) != "" }
 
 // explainCause explains cause, also one that causeExplanations does not know.
 func explainCause(cause repository.HandoffCause) string {
