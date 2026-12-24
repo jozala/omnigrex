@@ -17,8 +17,8 @@ The Reviewer's Review is still posted as a native review, and is recorded once t
 A person's Review from the UI is posted on the pull request as a comment under their name.
 The trigger `review: approved | changes_requested` replaces `github_pull_request_review`.
 
-### What the implementation settled (2026-12-23)
-
+## Amendment (2026-12-23)
+The implementation settled what the decision left open:
 The evidence of a review outcome is the latest Review of the declaring activation on the associated Change Proposal, which must have the verdict on the head that Omnigrex reads then; the review watermark is gone.
 `submit_review` records the Review before it reports success, and recovery records it before it settles a call whose response was lost.
 Before it reserves or posts a review, it applies the check of the record itself, so a review that could not be recorded, such as one with an inline comment without a text, is refused with what to correct, and nothing reaches GitHub.

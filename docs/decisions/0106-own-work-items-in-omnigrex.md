@@ -78,7 +78,8 @@ A Work Item and an Issue of which only one was closed or reopened are left apart
 This is another record than that of a state which waits to be written: it asks for no write, an edit of a text leaves it, and neither a merge Stage nor a state that was deferred takes the difference for a new closing.
 A state that still waited to be written, or was given up, when it was turned off becomes left apart too, and is never written by itself.
 A person's closing or reopening of the Issue then applies the state that the Issue has at that moment to the Work Item.
-What starts an Attempt on the Issue or on the Change Proposal, such as a binding label or `omnigrex:run`, goes by that state too: on an open Issue it reopens a closed Work Item, and on a closed one it starts none.
+A label or a command that starts an Attempt, such as a binding label on the Issue, or `omnigrex:run` on the Issue or on the Change Proposal, goes by that state too: on an open Issue it reopens a closed Work Item, and on a closed one it starts none.
+A review, a push, and what a person does in Omnigrex go by the Work Item alone.
 An Attempt that is active goes on whatever the Issue shows, so what a permitted person asks of it on a closed Issue counts, as an answer there does.
 Closing or reopening the Work Item in Omnigrex, and the closing after a merge, write the state to the Issue as always.
 A missed webhook leaves that record wrong until one of these acts, so a merge Stage may end a Work Item for a closing that Omnigrex never heard of (accepted, UI-Q42).
