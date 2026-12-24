@@ -441,7 +441,7 @@ func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts
 		switch {
 		case says(current):
 			if clear {
-				*held = repository.MirroredText{Revision: max(held.Revision, wrote), At: texts.Updated}
+				*held = repository.MirroredText{Revision: wrote, At: texts.Updated}
 			}
 			if texts.Author != unknownPerson && !slices.ContainsFunc(item.Texts[wrote-1:], func(revision repository.TextRevision) bool { return revision.Author != unknownPerson }) {
 				won = append(won, field)
