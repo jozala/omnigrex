@@ -50,24 +50,14 @@ var omnigrexMarker = regexp.MustCompile(`\s*<!-- omnigrex:v1 [^>]*-->`)
 // unmarked is text without the Omnigrex markers it carries.
 func unmarked(text string) string { return omnigrexMarker.ReplaceAllString(text, "") }
 
-// originLines are the lines with which Omnigrex starts the Issue of a Started
-// Work Item: they link the Issues of its Source Work Item and of those it
-// depends on (startedBody).
-var originLines = regexp.MustCompile(`^Started from #[0-9]+\.(\r?\n|$)(Depends on #[0-9]+\.(\r?\n|$))*\s*`)
-
 // texts are the title and description of issue, written by its opener. They
-// leave out what Omnigrex adds to an Issue's body: its markers, and, on
-// the Issue of a Started Work Item, the lines that link its Source.
+// leave out what Omnigrex adds to an Issue's body (addedBlock).
 func (provider *Integration) texts(ctx context.Context, issue githubapi.Issue) (repository.TextRevision, error) {
 	author, err := provider.person(ctx, issue.User)
 	if err != nil {
 		return repository.TextRevision{}, err
 	}
-	description := unmarked(stored(issue.Body))
-	if author.Kind == repository.PersonOmnigrex {
-		description = originLines.ReplaceAllString(description, "")
-	}
-	return repository.TextRevision{Title: stored(issue.Title), Description: description, Author: author, At: issue.CreatedAt, Updated: issue.UpdatedAt}, nil
+	return repository.TextRevision{Title: stored(issue.Title), Description: description(stored(issue.Body)), Author: author, At: issue.CreatedAt, Updated: issue.UpdatedAt}, nil
 }
 
 // commentEntry is the entry that ingests comment, and, for a comment that an
@@ -244,16 +234,23 @@ func (intake *Intake) claimedBy(ctx context.Context, pullRequest githubapi.Issue
 }
 
 // IngestEdit implements webhook.Conversation: the author of the revision is
-// who edited the Issue, now when GitHub tells no time.
+// who edited the Issue, and only what the edit changed is told. An edit by
+// Omnigrex is one only when an action of a Workflow described the Issue
+// (replaceBody): what it writes there otherwise is what the Work Item says
+// already.
 func (intake *Intake) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
-	texts, err := intake.provider.texts(ctx, event.Issue)
-	if err != nil || texts.Title == "" {
+	editor, err := intake.provider.person(ctx, event.Editor)
+	if err != nil || editor.Kind == repository.PersonOmnigrex && !describes(event) {
 		return err
 	}
-	if texts.Author, err = intake.provider.person(ctx, event.Editor); err != nil {
-		return err
+	texts := integration.IssueTexts{Author: editor, Updated: event.Issue.UpdatedAt}
+	if title := stored(event.Issue.Title); event.TitleEdited && title != "" {
+		texts.Title = &title
 	}
-	texts.At = event.Issue.UpdatedAt
+	if event.BodyBefore != nil {
+		body := description(stored(event.Issue.Body))
+		texts.Description = &body
+	}
 	return intake.core.EditTexts(ctx, integration.WorkItemReference{Repository: Repository(event.Repository), Issue: Issue{ID: event.Issue.ID, Number: int64(event.Issue.Number)}}, texts)
 }
 

@@ -81,7 +81,7 @@ func TestARecoveredTurnHandsOffTurnFailed(t *testing.T) {
 		if admissions := run.Effects().Admissions; len(admissions) != 1 {
 			t.Errorf("admissions = %+v, want the one lost Turn, never retried", admissions)
 		}
-		wantIssue(t, run, sortedLabels([]string{humanHandoffLabel, bindingLabelX}), 0)
+		wantIssue(t, run, sortedLabels([]string{humanHandoffLabel, bindingLabelX}), 1)
 	})
 }
 
@@ -254,7 +254,7 @@ func TestARefusalHandsOffWhileAnotherActivationIsActive(t *testing.T) {
 		if countLines(mutations, labelAddition("work:development-limit")) != 1 || countLines(mutations, labelAddition("work:review-limit")) != 0 {
 			t.Errorf("Omnigrex mutations = %q, want development's on_limit_exhausted label once and none of review's", mutations)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:development-limit"}), 0)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:development-limit"}), 1)
 	})
 }
 
@@ -334,7 +334,7 @@ func TestAFailedActionQueuedBeforeAHandoffDoesNotBlockItsHooks(t *testing.T) {
 		if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 			t.Errorf("on_handoff comments = %q, want one", bodies)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:handed-off", "work:limit"}), 1)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:handed-off", "work:limit"}), 2)
 	})
 }
 
@@ -374,7 +374,7 @@ func TestAFailingHookActionDoesNotStopTheNextOne(t *testing.T) {
 				if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 					t.Errorf("on_handoff comments = %q, want one", bodies)
 				}
-				wantIssue(t, run, sortedLabels(tc.labels), 1)
+				wantIssue(t, run, sortedLabels(tc.labels), 2)
 			})
 		})
 	}
@@ -496,7 +496,7 @@ func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 	if review := attempt.Activations[1]; review.Stage != "review" || review.Outcome != "" || attempt.Handoff.Activation != review.ID {
 		t.Errorf("review activation %+v, Handoff %+v, want the review without an outcome, named by the Handoff", review, attempt.Handoff)
 	}
-	wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel}), 0)
+	wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel}), 1)
 }
 
 // T7 (red): while the Attempt is ACTIVE, the projection removes a Human

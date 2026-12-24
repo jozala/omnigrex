@@ -78,9 +78,9 @@ func TestARetriedSubmissionIsTheSameRequestAfterARepositoryRename(t *testing.T) 
 	}
 	h.permissions.APIClient = client
 	credential := h.config.Provider.Credential
-	h.config.Provider.Credential = func(ctx context.Context, owner, repository string) (string, error) {
+	h.config.Provider.Credential = func(ctx context.Context, owner, repository string, id int64) (string, error) {
 		renamed.asked = append(renamed.asked, "credential "+owner+"/"+repository)
-		return credential(ctx, owner, repository)
+		return credential(ctx, owner, repository, id)
 	}
 	turns := &lostAcceptances{TurnRequests: h.turns}
 	now := time.Now()

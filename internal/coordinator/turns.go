@@ -1409,16 +1409,26 @@ func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.
 // The clarification group's ports record and read the Work Item's
 // collaboration, every record fenced by the execution's authority.
 
+// RequestClarification rejects a round that shows a credential of the Turn
+// (collaboration.QuestionShowsCredential).
 func (ports turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, questions, preflight)
+	secrets := ports.turnSecrets()
+	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, questions, func(round collaboration.Round) error {
+		texts := []string{round.Introduction}
+		for _, question := range round.Questions {
+			texts = append(texts, question.Body)
+		}
+		for index, text := range texts {
+			if slices.ContainsFunc(secrets, func(secret string) bool { return secret != "" && strings.Contains(text, secret) }) {
+				return &collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: index}
+			}
+		}
+		return preflight(round)
+	})
 }
 
 func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
 	return ports.coordinator.confirmQuestions(ctx, ports.turn, workflowID, roundID, source)
-}
-
-func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-	return ports.coordinator.config.Repositories.Collaboration.SaveArtifact(ctx, ports.fence, ports.turn.WorkItem, id, artifact)
 }
 
 func (ports turnPorts) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {

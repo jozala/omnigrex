@@ -101,9 +101,6 @@ type GitHub struct {
 	Calls                        []GitHubCall
 	OpenCredential               string
 	OpenRequest                  githubapi.OpenPullRequestRequest
-	IssueCommentCredential       string
-	IssueCommentNumber           int
-	IssueCommentRequest          githubapi.CommentRequest
 	PullRequestCommentCredential string
 	PullRequestCommentNumber     int
 	PullRequestCommentRequest    githubapi.CommentRequest
@@ -289,14 +286,6 @@ func (api *GitHub) OpenPullRequest(_ context.Context, credential, _, _ string, r
 		head = HeadSHA
 	}
 	return githubapi.PullRequest{ID: 654, NodeID: "PR_654", Number: 23, State: "open", HTMLURL: "https://github.test/acme/widgets/pull/23", Head: githubapi.PullRequestBranch{Ref: request.Head, SHA: head}, Base: githubapi.PullRequestBranch{Ref: request.Base, SHA: HeadSHA}}, nil
-}
-
-func (api *GitHub) CreateIssueComment(_ context.Context, credential, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	api.IssueCommentCredential, api.IssueCommentNumber, api.IssueCommentRequest = credential, number, request
-	if api.MutationErr != nil {
-		return githubapi.IssueComment{}, api.MutationErr
-	}
-	return githubapi.IssueComment{ID: 701, NodeID: "IC_701", HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-701"}, nil
 }
 
 func (api *GitHub) CreatePullRequestComment(_ context.Context, credential, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {

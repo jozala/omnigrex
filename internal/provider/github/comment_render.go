@@ -112,6 +112,9 @@ func (*Integration) FitOutput(requests []integration.ActionRequest) error {
 		if err != nil {
 			return err
 		}
+		if request.Kind == ActionDescriptionUpdate {
+			marker = roomForAdded(marker)
+		}
 		if _, err := render(request, marker, nil); err != nil {
 			return err
 		}

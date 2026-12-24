@@ -280,6 +280,7 @@ func wantNoOmnigrexEffect(t *testing.T, run *scenario.Run) {
 
 // wantIssue checks the Work Item Issue's labels and that it has exactly
 // reports Omnigrex comments, all by the Developer App, and no other comment.
+// The mirrored notice of a Human Handoff is one of them (UI-Q33).
 func wantIssue(t *testing.T, run *scenario.Run, labels []string, reports int) {
 	t.Helper()
 	issue := projectedIssue(t, run.Effects())

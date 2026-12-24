@@ -200,7 +200,7 @@ func newHarness(t *testing.T) *harness {
 	h.config = configurabletarget.Composition{
 		Provider: githubprovider.Config{
 			GitHub: h.permissions,
-			Credential: func(ctx context.Context, _, _ string) (string, error) {
+			Credential: func(ctx context.Context, _, _ string, _ int64) (string, error) {
 				return credentials.token(ctx, scenario.DeveloperApp)
 			},
 			Apps:           apps(developerBot, reviewerBot),

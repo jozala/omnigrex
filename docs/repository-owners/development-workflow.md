@@ -57,9 +57,9 @@ Every agent Stage takes the `work_item` input, so its prompt quotes the Work Ite
 Every agent Stage's instructions name the Issue description as the requirement, together with the human comments, also when Omnigrex wrote the description, such as a plan that a [planning Workflow](planning-workflow.md) published, since the agents' built-in guidance otherwise treats Omnigrex-authored text as context.
 The `ci_fix`, `review`, and `review_fix` instructions carry the repair and fix-loop guidance: a CI repair reads the failing checks' diagnostics and keeps earlier review findings addressed, a review of a changed head checks the earlier findings again, and a fix addresses every finding and says in its summary what changed since the review.
 The Developer's and the Reviewer's own guidance, which Omnigrex adds to every Stage they run, requires a fresh mergeability check against the default branch before a Change Proposal is declared published or approved; see [Stage inputs](../reference/repository-configuration.md#stage-inputs) for what a Stage's prompt can carry.
-Every Human Handoff posts the comment of the Workflow's `on_handoff` hook on the Issue.
-The comment sets `include_handoff_cause` and `include_agent_output`, so after its text it explains why the work stopped, quotes the detail, and for a `blocked` outcome quotes the agent's reason, without the deployment's credentials.
-Add `redact: false` to the comment only if your repository must see the agent's text exactly as written; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+Omnigrex posts a notice of every Human Handoff on the Issue, so the Workflow needs no `on_handoff` comment for it.
+The notice says how to resume, explains why the work stopped, quotes the detail, and for a `blocked` outcome shows the agent's reason, without the deployment's credentials; see [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
+Add a `github_comment` to `on_handoff` only to say something beside the notice, such as whom to ask in your team.
 
 A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
 Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).

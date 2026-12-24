@@ -419,9 +419,12 @@ func TestOutcomeActionRetryExhaustionFailsClosed(t *testing.T) {
 			t.Errorf("the failing action was called %d times in two days and %d times a day later, want a few bounded retries and then none", exhausted, hits())
 		}
 		for _, line := range omnigrexMutations(run.Effects()) {
-			if strings.Contains(line, "work:announced") || line == report {
+			if strings.Contains(line, "work:announced") {
 				t.Errorf("Omnigrex mutation %s ran after an earlier action failed for good", line)
 			}
+		}
+		if comments, notices := countLines(omnigrexMutations(run.Effects()), report), len(developerComments(t, run, handoffNotice)); comments != 1 || notices != 1 {
+			t.Errorf("Omnigrex comments = %d, %d of them Human Handoff notices, want the notice alone: the comment action follows the failed one", comments, notices)
 		}
 		if labels := issueLabelsOf(run); slices.Contains(labels, "work:published") || slices.Contains(labels, "work:started") {
 			t.Errorf("Issue labels = %q, want the removal applied and the failing addition not", labels)

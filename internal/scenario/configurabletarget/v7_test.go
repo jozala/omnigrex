@@ -98,7 +98,7 @@ var (
 		Files: map[string]string{
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
-			".omnigrex/workflows/x.yaml":  withStates(v7BlockedWorkflow, legacyStates),
+			".omnigrex/workflows/x.yaml":  withStates(noticeOnly(v7BlockedWorkflow), legacyStates),
 		},
 	}
 )
@@ -464,13 +464,13 @@ var roundReference = regexp.MustCompile(`\bR\d+\b`)
 // latestRound returns the round reference of the latest Omnigrex comment.
 func latestRound(t *testing.T, run *scenario.Run) string {
 	t.Helper()
-	bodies := omnigrexCommentBodies(t, run)
+	bodies := developerComments(t, run, "## Questions")
 	if len(bodies) == 0 {
 		t.Fatal("no Omnigrex comment names a round")
 	}
 	reference := roundReference.FindString(bodies[len(bodies)-1])
 	if reference == "" {
-		t.Fatalf("the latest Omnigrex comment %q names no round", bodies[len(bodies)-1])
+		t.Fatalf("the latest question comment %q names no round", bodies[len(bodies)-1])
 	}
 	return reference
 }
@@ -612,7 +612,7 @@ func TestABlockedOutcomeHandsOff(t *testing.T) {
 				if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 					t.Errorf("on_handoff comments = %q, want one", bodies)
 				}
-				wantIssue(t, run, []string{needsHumanLabel, bindingLabelX}, 1)
+				wantIssue(t, run, []string{needsHumanLabel, bindingLabelX}, 2)
 			})
 		})
 	}

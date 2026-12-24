@@ -13,11 +13,12 @@ An installation that already runs the configurable coordinator, but on an earlie
 
 - To quiesce it, ask users to stop adding binding labels `omnigrex:workflow:<name>` and `omnigrex:run`, and let every running Attempt complete or stop in a Human Handoff, or close its Issue.
 - The Developer App already has the **Push** subscription; keep it, also when you roll back, because the earlier configurable release needs it too.
-  A rollback also needs the Workflow Definitions, Agent Profiles, and repository skills from before the cutover, because that release rejects the input `work_item`, the new placeholders, the [declared actions](upgrades.md#declared-actions-instead-of-commands), and the trigger `review`, and has the former tools.
+  A rollback also needs the Workflow Definitions, Agent Profiles, and repository skills from before the cutover, because that release rejects the input `work_item`, the new placeholders, the [declared actions](upgrades.md#declared-actions-instead-of-commands), and the trigger `review`, has the former tools, and tells of a Human Handoff only through the `github_comment` in `on_handoff`.
 - The repositories already have Workflow Definitions and Agent Profiles; change them for the [renamed input and agent tools](upgrades.md#renamed-input-and-agent-tools): the Stage input `issue` is now `work_item`, and the tools `get_issue`, `list_issue_comments`, and `comment_on_issue` are now `get_work_item`, `list_conversation`, and `post_message`.
   Change them for the [review trigger and review tool](upgrades.md#review-trigger-and-review-tool) too: the trigger `github_pull_request_review` is now `review`, and the tool `list_pull_request_reviews` is now `list_reviews`.
   In the Definitions, also replace the [removed placeholders](upgrades.md#placeholders-of-publish-stages) of publish Stages, and every `github_command` trigger with a [declared action](upgrades.md#declared-actions-instead-of-commands).
   Merge these changes when you deploy the new release, not before, also in a repository without a publish Stage, because the earlier release rejects `work_item`, `omnigrex_action`, and `review`.
+  Then also remove the comment that repeats the [Human Handoff notice](upgrades.md#human-handoff-notices).
 - An Issue with unfinished work still carries its binding label, which starts nothing by itself: close its pull request without merging it, then remove the label and add it again.
 
 ## Before you start

@@ -34,6 +34,7 @@ func (store *Store) CoordinatorRepositories() repository.Repositories {
 	return repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
 		StartedWorkItems: coordinatorStarted{store: store}, Conversation: coordinatorConversation{store: store},
+		Mirroring: coordinatorMirroring{store: store},
 	}
 }
 
@@ -178,13 +179,16 @@ WHERE (code_repositories.owner, code_repositories.name) IS DISTINCT FROM (EXCLUD
 	if err := tx.QueryRow(ctx, `
 INSERT INTO coordinator_work_items (
     id, repository_id, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
-    projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant
+    projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant,
+    mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 RETURNING number`,
 		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
-		projection.LastError, projection.Failed, created.Closed, created.Dormant).Scan(&created.Number); err != nil {
+		projection.LastError, projection.Failed, created.Closed, created.Dormant,
+		created.Mirror.Changes, created.Mirror.Title.Revision, optionalTime(created.Mirror.Title.At), created.Mirror.Description.Revision,
+		optionalTime(created.Mirror.Description.At), created.Mirror.StateWaits, optionalTime(created.Mirror.Asked)).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
@@ -303,6 +307,15 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 	if err := repository.Validate(&stored, item, snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	if item.Issue != stored.Issue {
+		owner, err := linkIssueTx(ctx, tx, item.ID, item.Issue)
+		if err != nil {
+			return repository.WorkItem{}, err
+		}
+		if owner != item.ID {
+			return repository.WorkItem{}, fmt.Errorf("the Issue %d belongs to Work Item %s: %w", item.Issue.ID, owner, repository.ErrExists)
+		}
+	}
 	saved := item
 	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	projection := saved.Projection
@@ -310,11 +323,14 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
-    closed = $11, dormant = $12, workflow = $13, updated_at = clock_timestamp()
+    closed = $11, dormant = $12, workflow = $13, mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
+    mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
 		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
-		saved.Closed, saved.Dormant, saved.Workflow); err != nil {
+		saved.Closed, saved.Dormant, saved.Workflow, saved.Mirror.Changes,
+		saved.Mirror.Title.Revision, optionalTime(saved.Mirror.Title.At), saved.Mirror.Description.Revision, optionalTime(saved.Mirror.Description.At),
+		saved.Mirror.StateWaits, optionalTime(saved.Mirror.Asked)); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -355,6 +371,9 @@ func snapshotsStoredTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem)
 // reads back.
 func storedPrecision(item repository.WorkItem) repository.WorkItem {
 	item = item.Clone()
+	for _, at := range []*time.Time{&item.Mirror.Title.At, &item.Mirror.Description.At, &item.Mirror.Asked} {
+		*at = at.Truncate(time.Microsecond)
+	}
 	item.Projection.NotBefore = item.Projection.NotBefore.Truncate(time.Microsecond)
 	item.Projection.ClaimedUntil = item.Projection.ClaimedUntil.Truncate(time.Microsecond)
 	for index := range item.Texts {
@@ -407,7 +426,8 @@ func optionalBytes(value string) any {
 // new): new Participants, every Attempt with its current state and Human
 // Handoff record, every activation with its current state, declaration,
 // and Turn grant, new events, new or changed effects, new revisions of its
-// title and description, and the entries the change adds to its conversation.
+// title and description, the entries the change adds to its conversation, and
+// the start of its mirroring.
 func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem, next repository.WorkItem) error {
 	known, knownTexts := 0, 0
 	if stored != nil {
@@ -415,14 +435,19 @@ func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem
 	}
 	for index, text := range next.Texts[knownTexts:] {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at, source_updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			next.ID, knownTexts+index, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At, optionalTime(text.Updated)); err != nil {
+INSERT INTO work_item_revisions (work_item_id, "position", title, description, author_kind, author_name, author_external_id, written_at, source_updated_at, operation)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			next.ID, knownTexts+index, text.Title, text.Description, string(text.Author.Kind), text.Author.Name, text.Author.ExternalID, text.At, optionalTime(text.Updated), text.Operation); err != nil {
 			return fmt.Errorf("store the title and description of Work Item %s: %w", next.ID, err)
 		}
 	}
 	for _, entry := range repository.EntriesOf(stored, next, time.Now()) {
 		if _, err := recordEntryTx(ctx, tx, next.ID, entry); err != nil {
+			return err
+		}
+	}
+	if next.Mirrored() && (stored == nil || !stored.Mirrored()) {
+		if err := startMirroringTx(ctx, tx, next.ID); err != nil {
 			return err
 		}
 	}
@@ -597,7 +622,7 @@ INSERT INTO coordinator_effects (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17, $18, $19, NULLIF($20, ''), $21)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
     state = EXCLUDED.state, tries = EXCLUDED.tries, not_before = EXCLUDED.not_before, claimed_until = EXCLUDED.claimed_until,
-    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at, first_try = EXCLUDED.first_try`,
+    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at, first_try = EXCLUDED.first_try, change_proposal = EXCLUDED.change_proposal`,
 			next.ID, position, effect.ID, effect.Attempt, effect.Activation, effect.Kind, effect.Value, string(effect.State), effect.Tries,
 			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt),
 			effect.IgnoreFailure, effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted,
@@ -608,11 +633,13 @@ ON CONFLICT (work_item_id, "position") DO UPDATE SET
 	return nil
 }
 
-// sameStoredEffect reports whether an effect's stored row needs no write.
+// sameStoredEffect reports whether an effect's stored row needs no write. The
+// Change Proposal that it names never changes, so only whether it names one is
+// compared.
 func sameStoredEffect(stored, next repository.Effect) bool {
 	return stored.State == next.State && stored.Tries == next.Tries && stored.NotBefore.Equal(next.NotBefore) &&
 		stored.ClaimedUntil.Equal(next.ClaimedUntil) && stored.LastError == next.LastError && stored.FinishedAt.Equal(next.FinishedAt) &&
-		stored.FirstTry.Equal(next.FirstTry)
+		stored.FirstTry.Equal(next.FirstTry) && (len(stored.ChangeProposal) == 0) == (len(next.ChangeProposal) == 0)
 }
 
 // loadWorkItemTx reads one Work Item aggregate; forUpdate locks its Work Item
@@ -624,18 +651,21 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (
 	}
 	var item repository.WorkItem
 	var changeProposal []byte
-	var notBefore, claimedUntil *time.Time
+	var notBefore, claimedUntil, titleAt, descriptionAt, askedAt *time.Time
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
 SELECT item.id, item.number, repository.id, repository.owner, repository.name, COALESCE(linked.issue_id, 0), COALESCE(linked.issue_number, 0),
        workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
-       projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant
+       projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant,
+       mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at
 FROM coordinator_work_items AS item
 JOIN code_repositories AS repository ON repository.id = item.repository_id
 LEFT JOIN work_item_linked_issues AS linked ON linked.work_item_id = item.id
 WHERE item.id = $1`+lock, id).
 		Scan(&item.ID, &item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Issue.ID, &item.Issue.Number, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
-			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant)
+			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant,
+			&item.Mirror.Changes, &item.Mirror.Title.Revision, &titleAt, &item.Mirror.Description.Revision, &descriptionAt, &item.Mirror.StateWaits, &askedAt)
+	item.Mirror.Title.At, item.Mirror.Description.At, item.Mirror.Asked = timeOrZero(titleAt).UTC(), timeOrZero(descriptionAt).UTC(), timeOrZero(askedAt).UTC()
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.WorkItem{}, false, nil
@@ -647,14 +677,14 @@ WHERE item.id = $1`+lock, id).
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
 	rows, err := tx.Query(ctx, `
-SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
+SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at, operation FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the title and description of Work Item %s: %w", id, err)
 	}
 	item.Texts, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.TextRevision, error) {
 		var text repository.TextRevision
 		var updated *time.Time
-		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At, &updated)
+		err := row.Scan(&text.Title, &text.Description, &text.Author.Kind, &text.Author.Name, &text.Author.ExternalID, &text.At, &updated, &text.Operation)
 		text.At, text.Updated = text.At.UTC(), timeOrZero(updated).UTC()
 		return text, err
 	})

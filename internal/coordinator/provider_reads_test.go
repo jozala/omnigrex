@@ -83,11 +83,11 @@ func (h *harness) counting() *countedRequests {
 	}
 	h.permissions.APIClient = client
 	credential := h.config.Provider.Credential
-	h.config.Provider.Credential = func(ctx context.Context, owner, repository string) (string, error) {
+	h.config.Provider.Credential = func(ctx context.Context, owner, repository string, id int64) (string, error) {
 		counted.mutex.Lock()
 		counted.paths = append(counted.paths, "credential "+owner+"/"+repository)
 		counted.mutex.Unlock()
-		return credential(ctx, owner, repository)
+		return credential(ctx, owner, repository, id)
 	}
 	apps, developer := h.config.Provider.Apps, h.config.Provider.DeveloperLogin
 	h.config.Provider.Apps = func(ctx context.Context) ([]string, error) {

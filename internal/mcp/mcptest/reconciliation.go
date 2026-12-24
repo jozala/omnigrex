@@ -310,10 +310,6 @@ func (api *ReconciliationGitHub) OpenPullRequest(ctx context.Context, credential
 	return api.Backend().OpenPullRequest(ctx, credential, owner, repository, request)
 }
 
-func (api *ReconciliationGitHub) CreateIssueComment(ctx context.Context, credential, owner, repository string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	return api.Backend().CreateIssueComment(ctx, credential, owner, repository, number, request)
-}
-
 func (api *ReconciliationGitHub) CreatePullRequestComment(ctx context.Context, credential, owner, repository string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	return api.Backend().CreatePullRequestComment(ctx, credential, owner, repository, number, request)
 }

@@ -62,12 +62,16 @@ type appCredentials struct {
 	client *githubapi.APIClient
 }
 
-func (apps appCredentials) token(ctx context.Context, slug string) (string, error) {
+func (apps appCredentials) token(ctx context.Context, slug string, repositoryID int64) (string, error) {
+	var repositoryIDs []int64
+	if repositoryID != 0 {
+		repositoryIDs = []int64{repositoryID}
+	}
 	app, found := apps.github.App(slug)
 	if !found {
 		return "", fmt.Errorf("memorytarget: unknown App %q", slug)
 	}
-	minted, err := apps.client.CreateInstallationToken(ctx, apps.github.AppJWT(slug), app.InstallationID)
+	minted, err := apps.client.CreateInstallationToken(ctx, apps.github.AppJWT(slug), app.InstallationID, repositoryIDs...)
 	if err != nil {
 		return "", err
 	}
@@ -91,5 +95,5 @@ func (apps appCredentials) repositoryToken(ctx context.Context, repository mcpgi
 	if !apps.github.HasRepository(repository.Owner, repository.Name) {
 		return "", fmt.Errorf("memorytarget: no installation on repository %s/%s", repository.Owner, repository.Name)
 	}
-	return apps.token(ctx, slug)
+	return apps.token(ctx, slug, repository.ID)
 }

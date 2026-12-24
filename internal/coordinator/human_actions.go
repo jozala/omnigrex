@@ -146,6 +146,9 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation); err != nil || repeated {
 			return first, err
 		}
+		if len(item.Attempts) == 0 {
+			return ActionResult{Reason: notStarted}, nil
+		}
 		reads, err := coordinator.reads(ctx, "", referenceOf(item))
 		if err != nil {
 			return ActionResult{}, err
@@ -176,6 +179,10 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 	}
 	return ActionResult{}, fmt.Errorf("apply the Human Action %s to Work Item %s: %w", operation, workItem, repository.ErrStale)
 }
+
+// notStarted is why a Work Item that nobody started, which runs no Workflow,
+// admits no action that moves one.
+const notStarted = "nobody started the Work Item yet, so it has no work that this could move."
 
 // Comment adds a message of the submission's person to the Work Item's
 // conversation, whatever its state (UI-Q10).
@@ -320,6 +327,10 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 	if err != nil {
 		return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
+	if len(item.Attempts) == 0 {
+		actions := []AvailableAction{{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)}, {Name: ActionComment, Admissible: true}}
+		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
+	}
 	reads, err := coordinator.reads(ctx, "", referenceOf(item))
 	if err != nil {
 		return nil, err
@@ -370,6 +381,9 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 // item as it is now (UI-Q12): every accepted one adds an activation or an
 // Attempt, or ends the Attempt, and so changes the key.
 func actionKey(item repository.WorkItem, name string) string {
+	if len(item.Attempts) == 0 {
+		return name
+	}
 	latest := item.Attempts[len(item.Attempts)-1]
 	return fmt.Sprintf("%s:%s:%s", name, latest.State, latest.Activations[len(latest.Activations)-1].ID)
 }

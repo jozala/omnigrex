@@ -276,11 +276,16 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 			added.Attempt = 2
 			item.Effects = append(item.Effects, added)
 		}},
-		// An action on the Change Proposal names the one it acts on, or
-		// is SKIPPED, and its target never changes (phase-two V10).
+		// An action on the Change Proposal that took effect names the one it
+		// acted on, and its target never changes once it names one (phase-two
+		// V10).
 		{"ChangeProposalActionNamesItsChangeProposal", withEventsAndEffects, func(item *repository.WorkItem) {
-			item.Effects = append(item.Effects, onChangeProposal("effect-3", repository.EffectPending, nil))
+			item.Effects = []repository.Effect{item.Effects[0], done(item.Effects[1]), done(onChangeProposal("effect-3", repository.EffectPending, nil))}
 		}},
+		{"ANamedChangeProposalIsImmutable", withChangeProposalAction, func(item *repository.WorkItem) {
+			item.Effects[2].ChangeProposal = json.RawMessage(`{"integration":"test","number":3}`)
+		}},
+		{"ANamedChangeProposalStays", withChangeProposalAction, func(item *repository.WorkItem) { item.Effects[2].ChangeProposal = nil }},
 		{"OnlyAChangeProposalActionNamesOne", withEventsAndEffects, func(item *repository.WorkItem) {
 			added := effect("effect-3", "github_comment", "Done.", repository.EffectPending)
 			added.ChangeProposal = changeProposalReference
@@ -504,6 +509,28 @@ func withEventsAndEffects(repositories repository.Repositories, t *testing.T, it
 	retry.NotBefore, retry.ClaimedUntil = effectsEpoch.Add(2*time.Minute), effectsEpoch.Add(time.Minute)
 	item.Effects = []repository.Effect{done, retry}
 	return saved(t, repositories, item)
+}
+
+// done is effect once it took effect.
+func done(effect repository.Effect) repository.Effect {
+	effect.State, effect.FinishedAt = repository.EffectDone, effectsEpoch
+	return effect
+}
+
+// withChangeProposalAction stores withEventsAndEffects with an action that was
+// queued without the Change Proposal it acts on, and names it since.
+func withChangeProposalAction(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
+	item = withEventsAndEffects(repositories, t, item)
+	item.Effects = append(item.Effects, onChangeProposal("effect-3", repository.EffectPending, nil))
+	item = saved(t, repositories, item)
+	item.Effects[2].ChangeProposal = changeProposalReference
+	item = saved(t, repositories, item)
+	stored, err := repositories.WorkItems.Get(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEventsAndEffects(t, "Get() after the Change Proposal was named", stored, item)
+	return item
 }
 
 // withFailedEffect stores Attempt 1 with its active development activation

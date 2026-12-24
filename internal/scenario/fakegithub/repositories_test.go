@@ -5,8 +5,11 @@ package fakegithub_test
 // between repositories.
 
 import (
+	"errors"
+	"net/http"
 	"testing"
 
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
@@ -47,5 +50,38 @@ func TestAnAddedRepositorySharesTheInstallation(t *testing.T) {
 	}
 	if _, err := fixture.fake.AddRepository("gadgets", repositoryID+2, nil); err == nil {
 		t.Error("AddRepository() of an existing name succeeded, want an error")
+	}
+}
+
+// A token that was limited to one repository answers for no other one, whose
+// existence it does not even tell, and no token reaches a repository that the
+// App is not installed on.
+func TestALimitedTokenReachesItsRepositoryOnly(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	alice := fixture.fake.AddUser("alice", fakegithub.Write)
+	gadgets, err := fixture.fake.AddRepository("gadgets", repositoryID+1, map[string]string{"README.md": "gadgets\n"})
+	fixture.must(err)
+	_, err = fixture.fake.CreateIssue(alice, "Of widgets", "")
+	fixture.must(err)
+	_, err = gadgets.CreateIssue(alice, "Of gadgets", "")
+	fixture.must(err)
+
+	jwt := fixture.fake.AppJWT(developerApp)
+	for id, readable := range map[int64]string{repositoryID: repository, repositoryID + 1: "gadgets"} {
+		limited, err := fixture.client.CreateInstallationToken(t.Context(), jwt, installationID, id)
+		fixture.must(err)
+		for _, name := range []string{repository, "gadgets"} {
+			_, err := fixture.client.GetIssue(t.Context(), limited.Token, owner, name, 1)
+			var refused *githubapi.APIError
+			if name == readable && err != nil || name != readable && (!errors.As(err, &refused) || refused.StatusCode != http.StatusNotFound) {
+				t.Errorf("reading %s with a token for %s = %v", name, readable, err)
+			}
+		}
+	}
+	_, err = fixture.client.CreateInstallationToken(t.Context(), jwt, installationID, repositoryID+2)
+	var refused *githubapi.APIError
+	if !errors.As(err, &refused) || refused.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("a token for a repository without the App = %v, want it refused as unprocessable", err)
 	}
 }

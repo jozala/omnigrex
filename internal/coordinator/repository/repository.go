@@ -57,6 +57,7 @@ type Repositories struct {
 	Collaboration    Collaboration
 	StartedWorkItems StartedWorkItems
 	Conversation     Conversation
+	Mirroring        Mirroring
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -126,6 +127,7 @@ type WorkItem struct {
 	Repository     CodeRepository
 	Issue          LinkedIssue
 	Texts          []TextRevision
+	Mirror         Mirror
 	Workflow       string
 	Revision       int64
 	Closed         bool
@@ -697,10 +699,10 @@ type Effect struct {
 	// OnChangeProposal marks an action on the Work Item's current Change
 	// Proposal instead of its subject (plan section 3.8), and
 	// ChangeProposal is the provider's opaque reference of that Change
-	// Proposal, resolved when the action was queued, so every try acts on
-	// the same one. An action queued while the Work Item had none has no
-	// reference and is SKIPPED at once, never run, retried, or escalated.
-	// Neither changes once queued.
+	// Proposal, so every try acts on the same one. An action queued while the
+	// Work Item had none has no reference until the action comes next, which
+	// resolves it once. If there is none then either, the action is SKIPPED,
+	// never run, retried, or escalated. Neither changes otherwise.
 	OnChangeProposal bool
 	ChangeProposal   json.RawMessage
 }
@@ -761,7 +763,9 @@ type WorkItems interface {
 	WithChangeProposal(ctx context.Context, repository int64, members json.RawMessage) (string, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
-	// that breaks an invariant of the aggregate is ErrInvalid.
+	// that breaks an invariant of the aggregate is ErrInvalid. Linking an
+	// Issue that belongs to another Work Item, or to a Started Work Item, is
+	// ErrExists.
 	Save(ctx context.Context, item WorkItem) (WorkItem, error)
 	// SaveFenced is Save while fence, a live Turn execution's authority,
 	// still holds, so an execution that lost its authority records nothing.
@@ -1166,8 +1170,9 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 }
 
 // validateIdentity checks what a Work Item is, which never changes once it
-// is stored: its number, repository, Linked Issue, and the revisions of its
-// texts, to which an edit only appends (UI-Q5).
+// is stored: its number, repository, the Linked Issue once it has one
+// (UI-Q15), and the revisions of its texts, to which an edit only appends
+// (UI-Q5); and what is known of its mirror.
 func validateIdentity(stored *WorkItem, next WorkItem) error {
 	if next.Repository.ID <= 0 || next.Repository.Owner == "" || next.Repository.Name == "" {
 		return invalid("a Work Item belongs to one repository, with its ID, owner, and name")
@@ -1183,13 +1188,19 @@ func validateIdentity(stored *WorkItem, next WorkItem) error {
 			return invalid("a revision of a title and description has a title, an author with a known kind and a name, and a time")
 		}
 	}
+	if min(next.Mirror.Title.Revision, next.Mirror.Description.Revision) < 0 || max(next.Mirror.Title.Revision, next.Mirror.Description.Revision) > len(next.Texts) || next.Mirror.Changes < 0 {
+		return invalid("the Linked Issue holds a recorded revision of the title and description, or none")
+	}
 	if stored == nil {
 		if next.Number != 0 {
 			return invalid("the repository numbers a new Work Item")
 		}
 		return nil
 	}
-	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || next.Issue != stored.Issue ||
+	if next.Mirror.Changes < stored.Mirror.Changes || !stored.Mirror.Asked.IsZero() && !next.Mirror.Asked.Equal(stored.Mirror.Asked) {
+		return invalid("the changes to mirror only grow, and the time a new Issue was asked for never changes")
+	}
+	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || stored.Issue != (LinkedIssue{}) && next.Issue != stored.Issue ||
 		len(next.Texts) < len(stored.Texts) || !slices.EqualFunc(next.Texts[:len(stored.Texts)], stored.Texts, sameText) {
 		return invalid("the number, repository, Linked Issue, and recorded texts of a Work Item never change")
 	}
@@ -1724,8 +1735,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if len(effect.ChangeProposal) != 0 && (!effect.OnChangeProposal || !json.Valid(effect.ChangeProposal)) {
 			return invalid("only an action on the Change Proposal names one, in JSON")
 		}
-		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State != EffectSkipped {
-			return invalid("an action on the Change Proposal names the one it acts on, or is SKIPPED")
+		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State == EffectDone {
+			return invalid("an action on the Change Proposal that is DONE names the one it acted on")
 		}
 		if effect.Kind == EffectKindStopTurn {
 			// The stop lane keeps its own order, and no stop is skipped.
@@ -1767,7 +1778,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
-			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options || !sameTarget(after, before) {
+			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options ||
+			!sameTarget(after, before) && (!after.OnChangeProposal || !before.OnChangeProposal || len(before.ChangeProposal) != 0) {
 			return invalid("an effect's identity and order never change")
 		}
 		if !before.FirstTry.IsZero() && !after.FirstTry.Equal(before.FirstTry) {

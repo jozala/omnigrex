@@ -2,9 +2,7 @@ package github
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -62,10 +60,11 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 }
 
 // startedBody is the body of a Started Work Item's Issue without its
-// marker: a "Started from #N" line that links the Source Issue, a
-// "Depends on #N" line for each Started Work Item it depends on, in the
-// start's order (M7-Q40), and the body rendered like a Stage output, whose
-// mentions stay live only for the logins of live (M7-Q22, decision 0093).
+// marker: the body rendered like a Stage output, whose mentions stay live only
+// for the logins of live (M7-Q22, decision 0093), and then, in the block of
+// what Omnigrex adds (addedBlock), a "Started from #N" line that links the
+// Source Issue and a "Depends on #N" line for each Started Work Item it depends
+// on, in the start's order (M7-Q40).
 // The lines carry no marker and nothing GitHub mirrors, such as a
 // dependency of the Issue: depends_on is shown, not enforced (M7-Q64).
 func startedBody(source integration.WorkItemReference, start integration.WorkItemStart, live mentionable) (string, error) {
@@ -77,7 +76,8 @@ func startedBody(source integration.WorkItemReference, start integration.WorkIte
 		}
 		lines = append(lines, fmt.Sprintf("Depends on #%d.", subject.Issue.Number))
 	}
-	return githubapi.JoinBodyParts(strings.Join(lines, "\n"), markdown(start.Body, live)), nil
+	added, err := block(start.Source.ID, strings.Join(lines, "\n"))
+	return githubapi.JoinBodyParts(markdown(start.Body, live), added), err
 }
 
 // StartWorkItem implements integration.Provider (M7 plan section 3.2): it
@@ -163,11 +163,7 @@ func (provider *Integration) report(ctx context.Context, workItem integration.Wo
 		return "", permanent(err)
 	}
 	posted, err := source.comment(ctx, workItem.ID, operation, fixedText(text))
-	var apiError *githubapi.APIError
-	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusUnprocessableEntity {
-		return "", fmt.Errorf("%w: %w", integration.ErrPermanent, err)
-	}
-	return posted, permanent(err)
+	return posted, lasting(err)
 }
 
 // ReportOpenStarted implements integration.Provider (M7-Q72): it comments

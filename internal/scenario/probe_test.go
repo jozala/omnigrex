@@ -150,8 +150,22 @@ func (probe *probeCoordinator) receivedDeliveries() []string {
 	return slices.Clone(probe.received)
 }
 
+// comment comments on the Issue of intent with the marker of operation.
+func (probe *probeCoordinator) comment(ctx context.Context, intent probeIntent, operation, text string) error {
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: probeWorkflowID(intent.IssueNumber), OperationID: operation})
+	if err != nil {
+		return err
+	}
+	token, err := probe.token(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = probe.ports.GitHub.CreateIssueComment(ctx, token, intent.Owner, intent.Name, int(intent.IssueNumber), githubapi.CommentRequest{Body: text, Marker: marker})
+	return err
+}
+
 func (probe *probeCoordinator) token(ctx context.Context) (string, error) {
-	return probe.ports.Credential(ctx, scenario.DeveloperApp)
+	return probe.ports.Credential(ctx, scenario.DeveloperApp, 0)
 }
 
 func (probe *probeCoordinator) HandleDelivery(ctx context.Context, delivery webhook.Delivery) error {
@@ -276,15 +290,7 @@ func (probe *probeCoordinator) remind(ctx context.Context) (bool, error) {
 	if due == nil {
 		return false, nil
 	}
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: probeWorkflowID(due.intent.IssueNumber), OperationID: "probe-reminder"})
-	if err != nil {
-		return false, err
-	}
-	token, err := probe.token(ctx)
-	if err != nil {
-		return false, err
-	}
-	if _, err := probe.ports.GitHub.CreateIssueComment(ctx, token, due.intent.Owner, due.intent.Name, int(due.intent.IssueNumber), githubapi.CommentRequest{Body: "Probe reminder.", Marker: marker}); err != nil {
+	if err := probe.comment(ctx, due.intent, "probe-reminder", "Probe reminder."); err != nil {
 		return false, err
 	}
 	probe.mutex.Lock()
@@ -437,7 +443,7 @@ func (hooks *probeHooks) RegisterCapabilities(expiresAt time.Time) (turnexecutio
 	}
 	registration, err := application.probe.ports.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: scope,
-		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority(), probe: application.probe},
+		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority(), probe: application.probe, intent: application.intent},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -456,10 +462,12 @@ func (hooks *probeHooks) Materialize(_ context.Context, materialization turnexec
 // probeTurnPorts are the registration ports the GitHub group needs for
 // publish_changes and post_message. The probe keeps no publication recovery
 // state: it accepts every proposed tip and only remembers it for assertions.
-// It keeps no conversation either.
+// It keeps no conversation either: it posts a message on the Issue at once,
+// as the coordinator does later.
 type probeTurnPorts struct {
 	authority execution.TurnAuthority
 	probe     *probeCoordinator
+	intent    probeIntent
 }
 
 func (ports probeTurnPorts) Authority() execution.TurnAuthority { return ports.authority }
@@ -471,8 +479,10 @@ func (ports probeTurnPorts) RecordProposedPublicationTip(_ context.Context, _ st
 	return nil
 }
 
-func (probeTurnPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
-
-func (probeTurnPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+func (ports probeTurnPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
 	return nil
+}
+
+func (ports probeTurnPorts) RecordMessage(ctx context.Context, operation, text string, _ int64) error {
+	return ports.probe.comment(ctx, ports.intent, operation, text)
 }

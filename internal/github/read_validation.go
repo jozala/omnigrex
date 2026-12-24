@@ -2,25 +2,28 @@ package github
 
 import "strings"
 
-func validateIssueResponse(issue Issue, number int, htmlPath string) error {
+func validateIssueResponse(issue Issue, number int) error {
 	switch {
 	case issue.ID <= 0:
 		return validationError("invalid_id", "issue.id")
 	case issue.NodeID == "":
 		return validationError("missing_field", "issue.node_id")
 	case issue.Number != number:
-		return validationError("identity_mismatch", "issue.number")
+		return otherIssue("issue.number")
 	case strings.TrimSpace(issue.Title) == "":
 		return validationError("missing_field", "issue.title")
 	case !validIssueState(issue.State):
 		return validationError("invalid_state", "issue.state")
 	case !validResponseURL(issue.HTMLURL):
 		return validationError("invalid_url", "issue.html_url")
-	case !resourcePathMatches(issue.HTMLURL, htmlPath):
-		return validationError("identity_mismatch", "issue.html_url")
 	default:
 		return nil
 	}
+}
+
+// otherIssue tells that a response is about another Issue by its member field.
+func otherIssue(field string) error {
+	return &diagnosticError{cause: ErrOtherResource, detail: FailureDiagnostics{Reason: "identity_mismatch", Field: field}}
 }
 
 func validateGraphQLRepositoryIdentity(actual *graphQLRepositoryIdentity, owner, repository, id string) error {

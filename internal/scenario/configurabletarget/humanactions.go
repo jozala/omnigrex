@@ -47,6 +47,17 @@ const (
 	ActionSteer    ActionKind = "steer"
 )
 
+// The operations of slice S3 (Operations), which Act runs too. The Issue to link
+// is the HumanAction.Target, and so is the new title of an edit, whose Text is
+// the new description.
+const (
+	ActionEdit        ActionKind = "edit"
+	ActionClose       ActionKind = "close"
+	ActionReopen      ActionKind = "reopen"
+	ActionCreateIssue ActionKind = "create issue"
+	ActionLinkIssue   ActionKind = "link issue"
+)
+
 // ActionResult is what became of a HumanAction.
 type ActionResult struct {
 	// Accepted reports that the core admitted the action. Reason is why it
@@ -149,6 +160,20 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 		result, err = core.ResumeWork(ctx, id, submission)
 	case ActionComment:
 		result, err = core.Comment(ctx, id, submission)
+	case ActionEdit:
+		result, err = core.ReplaceTexts(ctx, id, action.Target, action.Text, submission)
+	case ActionClose:
+		result, err = core.Close(ctx, id, submission)
+	case ActionReopen:
+		result, err = core.Reopen(ctx, id, submission)
+	case ActionCreateIssue:
+		result, err = core.CreateIssue(ctx, id, submission)
+	case ActionLinkIssue:
+		number, invalid := strconv.ParseInt(action.Target, 10, 64)
+		if invalid != nil {
+			return ActionResult{}, invalid
+		}
+		result, err = core.LinkIssue(ctx, id, number, submission)
 	default:
 		result, err = core.GiveInput(ctx, id, string(action.Kind), action.Target, submission)
 	}

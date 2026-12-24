@@ -251,6 +251,10 @@ type Deployment struct {
 	// infrastructure cause is retried before the Human Handoff
 	// (OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT); 0 retries nothing.
 	InfrastructureRetryLimit int
+	// UIAddress is the address of the Omnigrex UI, which the mirrored
+	// entries and the Issue of a Work Item link to (OMNIGREX_UI_URL,
+	// UI-Q43); without it they carry no link.
+	UIAddress string
 }
 
 // TargetFactory builds a target in an environment.

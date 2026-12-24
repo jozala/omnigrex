@@ -379,7 +379,7 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 			meanwhile(run, func() { run.AddLabel(maintainer, issue, legacyStartLabel) }),
 			scriptedagent.Hook(func(ctx context.Context) error {
 				item, err := read(ctx)
-				whileLive, receipts = item, developerComments(t, run, legacyStartLabel)
+				whileLive, receipts = item, developerComments(t, run, refusedAttempt)
 				return err
 			}),
 			scriptedagent.PublishChanges("Polished the greeting after the handoff."),

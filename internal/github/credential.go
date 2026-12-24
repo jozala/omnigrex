@@ -37,7 +37,7 @@ func ReviewerAppPermissions() InstallationPermissions {
 type RepositoryInstallationAPI interface {
 	ResolveRepositoryInstallation(context.Context, string, string, string) (int64, error)
 	VerifyRepositoryInstallation(context.Context, string, int64, string, string) error
-	CreateInstallationToken(context.Context, string, int64) (InstallationToken, error)
+	CreateInstallationToken(context.Context, string, int64, ...int64) (InstallationToken, error)
 }
 
 // RepositoryInstallationCredentialProvider resolves a repository's App installation and returns a cached token.
@@ -64,8 +64,12 @@ func NewRepositoryInstallationCredentialProvider(appJWT AppJWTProvider, api Repo
 	}, nil
 }
 
-// RepositoryCredential returns a short-lived installation token for the named repository.
-func (provider *RepositoryInstallationCredentialProvider) RepositoryCredential(ctx context.Context, owner, repository string) (credential string, err error) {
+// RepositoryCredential returns a short-lived installation token for the named
+// repository. It is limited to the repository with repositoryID, so nothing is
+// written to another repository that took the name over after a rename. A caller
+// that knows only the name passes 0, and the token then reaches every repository
+// of the installation.
+func (provider *RepositoryInstallationCredentialProvider) RepositoryCredential(ctx context.Context, owner, repository string, repositoryID int64) (credential string, err error) {
 	if provider == nil || provider.appJWT == nil || provider.api == nil || provider.tokens == nil {
 		return "", errors.New("repository installation credential provider is not configured")
 	}
@@ -82,7 +86,7 @@ func (provider *RepositoryInstallationCredentialProvider) RepositoryCredential(c
 	if err != nil {
 		return "", fmt.Errorf("resolve GitHub repository installation: %w", err)
 	}
-	credential, err = provider.tokens.Token(ctx, installationID)
+	credential, err = provider.tokens.RepositoryToken(ctx, installationID, repositoryID)
 	if err != nil {
 		return "", fmt.Errorf("create GitHub repository installation credential: %w", err)
 	}
@@ -139,13 +143,20 @@ func (provider *RepositoryInstallationCredentialProvider) VerifyRepositoryInstal
 }
 
 type secretSafeError struct {
-	message  string
-	metadata SafeErrorMetadata
+	message     string
+	metadata    SafeErrorMetadata
+	diagnostics FailureDiagnostics
 }
 
 func (err secretSafeError) Error() string { return err.message }
 func (err secretSafeError) SafeErrorMetadata() SafeErrorMetadata {
 	return err.metadata
+}
+
+// Unwrap returns the diagnostics of the failure alone, whose fields are
+// allowlisted (SafeFailureDiagnostics).
+func (err secretSafeError) Unwrap() error {
+	return &diagnosticError{detail: err.diagnostics, response: true}
 }
 
 func redactSecret(err error, secret string) error {
@@ -154,7 +165,7 @@ func redactSecret(err error, secret string) error {
 	}
 	message := err.Error()
 	message = strings.ReplaceAll(message, secret, "[REDACTED]")
-	return secretSafeError{message: message, metadata: ExtractSafeErrorMetadata(err)}
+	return secretSafeError{message: message, metadata: ExtractSafeErrorMetadata(err), diagnostics: SafeFailureDiagnostics(err)}
 }
 
 type credentialSafeTokenRequester struct {
@@ -162,8 +173,8 @@ type credentialSafeTokenRequester struct {
 	requiredPermissions InstallationPermissions
 }
 
-func (requester credentialSafeTokenRequester) CreateInstallationToken(ctx context.Context, appJWT string, installationID int64) (InstallationToken, error) {
-	token, err := requester.api.CreateInstallationToken(ctx, appJWT, installationID)
+func (requester credentialSafeTokenRequester) CreateInstallationToken(ctx context.Context, appJWT string, installationID int64, repositoryIDs ...int64) (InstallationToken, error) {
+	token, err := requester.api.CreateInstallationToken(ctx, appJWT, installationID, repositoryIDs...)
 	if err != nil {
 		return InstallationToken{}, redactSecret(err, appJWT)
 	}

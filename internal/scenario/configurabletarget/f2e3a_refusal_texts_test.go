@@ -83,7 +83,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 			settle(run)
 			wantRefusals(t, "resume", developerComments(t, run, refusedAttempt), []string{refusal(mustRead(t, read).ID,
 				"its Change Proposal, Pull Request #2, was merged, so no Stage works on it again. Open a new Issue for further work.",
-				"attempt-refused-d0000000-0000-4000-8000-000000000009")})
+				"attempt-refused-d0000000-0000-4000-8000-000000000010")})
 		})
 	})
 	t.Run("a push on a merged association", func(t *testing.T) {
@@ -148,7 +148,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 				settle(run)
 				wantRefusals(t, tc.label, receipts, []string{refusal(mustRead(t, read).ID,
 					"the Turn that the Human Handoff of Attempt 1 stopped is still finishing. "+tc.again,
-					"attempt-refused-d0000000-0000-4000-8000-000000000011")})
+					"attempt-refused-d0000000-0000-4000-8000-000000000012")})
 			})
 		})
 	}

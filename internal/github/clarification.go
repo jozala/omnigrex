@@ -9,19 +9,13 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 )
 
-type ClarificationAPI interface {
-	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	ListIssueComments(context.Context, string, string, string, int) ([]IssueComment, error)
-}
-
-// ClarificationPublisher is the GitHub Issue adapter for outbound collaboration.
-// Source IDs, reply syntax, credentials and exact marker matching stay here.
+// ClarificationPublisher publishes question rounds in the conversation of
+// their Work Item, which holds them itself: a round is published once it is
+// confirmed there, and the coordinator then mirrors it to the Linked Issue
+// (RenderClarification). It only checks that a comment can hold the round,
+// signed and with a marker as long as Marker.
 type ClarificationPublisher struct {
-	API               ClarificationAPI
-	Credential        func(context.Context) (string, error)
-	Owner, Repository string
-	IssueNumber       int
-	Marker            Marker
+	Marker Marker
 }
 
 func clarificationBody(round collaboration.Round) string {
@@ -42,101 +36,40 @@ func clarificationBody(round collaboration.Round) string {
 	return body.String()
 }
 
-func (p ClarificationPublisher) body(message collaboration.PublicationMessage) (string, string, error) {
-	if message.Artifact != nil {
-		return message.Artifact.Body, "", nil
-	}
-	body := clarificationBody(message.Round)
-	inspection := InspectMarkers(body)
-	if inspection.Untrusted || len(inspection.Markers) > 0 {
-		return "", "", ErrUntrustedMarkerText
-	}
-	marker, err := RenderMarker(p.Marker)
-	if err != nil {
-		return "", "", err
-	}
-	signed := AppendSignature(body, message.Signature)
-	if err = CheckPostedBodyLength(signed, marker); err != nil {
-		if errors.Is(err, ErrPostedBodyTooLong) {
-			return "", "", fmt.Errorf("%w: %w", collaboration.ErrPublicationTooLarge, err)
-		}
-		return "", "", err
-	}
-	return signed, marker, nil
+// RenderClarification is the text of the comment that asks the questions of
+// round on an Issue, without its marker.
+func RenderClarification(round collaboration.Round, signature string) string {
+	return AppendSignature(clarificationBody(round), signature)
 }
+
 func (p ClarificationPublisher) Validate(message collaboration.PublicationMessage) error {
 	if message.WorkflowID != "" && message.WorkflowID != p.Marker.WorkflowID {
 		return collaboration.ErrInvalid
 	}
-	_, _, err := p.body(message)
+	body := RenderClarification(message.Round, message.Signature)
+	if inspection := InspectMarkers(body); inspection.Untrusted || len(inspection.Markers) > 0 {
+		return fmt.Errorf("%w: %w", collaboration.ErrInvalid, ErrUntrustedMarkerText)
+	}
+	marker, err := RenderMarker(p.Marker)
 	if err != nil {
+		return fmt.Errorf("%w: %w", collaboration.ErrInvalid, err)
+	}
+	if err := CheckPostedBodyLength(body, marker); errors.Is(err, ErrPostedBodyTooLong) {
+		return fmt.Errorf("%w: %w: %w", collaboration.ErrInvalid, collaboration.ErrPublicationTooLarge, err)
+	} else if err != nil {
 		return fmt.Errorf("%w: %w", collaboration.ErrInvalid, err)
 	}
 	return nil
 }
-func (p ClarificationPublisher) Publish(ctx context.Context, message collaboration.PublicationMessage) (collaboration.Source, error) {
-	body, marker, err := p.body(message)
-	if err != nil {
-		return collaboration.Source{}, err
-	}
-	credential, err := p.Credential(ctx)
-	if err != nil {
-		return collaboration.Source{}, err
-	}
-	comment, err := p.API.CreateIssueComment(ctx, credential, p.Owner, p.Repository, p.IssueNumber, CommentRequest{Body: body, Marker: marker})
-	if err != nil {
-		return collaboration.Source{}, err
-	}
-	if comment.ID <= 0 || comment.NodeID == "" || comment.HTMLURL == "" {
-		return collaboration.Source{}, ErrInvalidAPIResponse
-	}
-	return collaboration.Source{Channel: "github", ID: fmt.Sprint(comment.ID), URL: comment.HTMLURL}, nil
-}
-func (p ClarificationPublisher) Reconcile(ctx context.Context, message collaboration.PublicationMessage) (collaboration.Source, bool, error) {
-	body, marker, err := p.body(message)
-	if err != nil {
-		return collaboration.Source{}, false, err
-	}
-	credential, err := p.Credential(ctx)
-	if err != nil {
-		return collaboration.Source{}, false, err
-	}
-	comments, err := p.API.ListIssueComments(ctx, credential, p.Owner, p.Repository, p.IssueNumber)
-	if err != nil {
-		return collaboration.Source{}, false, err
-	}
-	expected := JoinBodyParts(body, marker)
-	if message.Artifact != nil {
-		expected = message.Artifact.Body
-	}
-	var match *IssueComment
-	for _, comment := range comments {
-		inspection := InspectMarkers(comment.Body)
-		owns := false
-		for _, m := range inspection.Markers {
-			if m == p.Marker {
-				owns = true
-			}
-		}
-		if !owns {
-			continue
-		}
-		if inspection.Untrusted || comment.Body != expected || match != nil || comment.ID <= 0 || comment.NodeID == "" || comment.HTMLURL == "" {
-			return collaboration.Source{}, false, nil
-		}
-		c := comment
-		match = &c
-	}
-	if match == nil {
-		return collaboration.Source{}, false, nil
-	}
-	return collaboration.Source{Channel: "github", ID: fmt.Sprint(match.ID), URL: match.HTMLURL}, true, nil
+
+// Publish publishes the reserved round, which the conversation holds.
+func (ClarificationPublisher) Publish(_ context.Context, message collaboration.PublicationMessage) (collaboration.Source, error) {
+	return collaboration.Source{Channel: "omnigrex", ID: message.Round.ID}, nil
 }
 
-func (p ClarificationPublisher) Render(message collaboration.PublicationMessage) (collaboration.RenderedPublication, error) {
-	body, marker, err := p.body(message)
-	if message.Artifact != nil {
-		return *message.Artifact, err
-	}
-	return collaboration.RenderedPublication{Body: JoinPostedBody(body, marker), Marker: marker}, err
+// Reconcile finds every reserved round, since nothing outside Omnigrex holds
+// it.
+func (p ClarificationPublisher) Reconcile(ctx context.Context, message collaboration.PublicationMessage) (collaboration.Source, bool, error) {
+	source, err := p.Publish(ctx, message)
+	return source, err == nil, err
 }

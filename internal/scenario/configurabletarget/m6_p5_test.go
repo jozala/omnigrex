@@ -221,7 +221,9 @@ func wantOneIssueCreatedAndLinked(t *testing.T, run *scenario.Run) githubapi.Iss
 		t.Errorf("the Developer App's Issue creations = %+v, want one", creations)
 	}
 	created := onlyCreatedIssue(t, run)
-	links := slices.DeleteFunc(backLinks(t, run, created.Number), startedReport.MatchString)
+	links := slices.DeleteFunc(backLinks(t, run, created.Number), func(body string) bool {
+		return startedReport.MatchString(body) || strings.HasPrefix(body, handoffNotice)
+	})
 	if len(links) != 1 {
 		t.Errorf("the source Issue's comments that link to #%d = %q, want one", created.Number, links)
 	}
@@ -230,7 +232,8 @@ func wantOneIssueCreatedAndLinked(t *testing.T, run *scenario.Run) githubapi.Iss
 
 // startedReport matches the marker of the report that a closure of a
 // Source Work Item's Issue posts on its open Started Work Items (M7-Q72),
-// which links to them but is no linking comment.
+// which links to them but is no linking comment, as the notice of a Human
+// Handoff may.
 var startedReport = regexp.MustCompile(`operation=\S+:started\.\d+:\d+ -->`)
 
 // wantSourceIssueOpen checks that the source Issue is open and that no

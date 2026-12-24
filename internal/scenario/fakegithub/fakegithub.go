@@ -221,6 +221,8 @@ type installation struct {
 type token struct {
 	app       *installation
 	expiresAt time.Time
+	// repositories are the IDs that the token is limited to, or empty.
+	repositories []int64
 }
 
 type comment struct {

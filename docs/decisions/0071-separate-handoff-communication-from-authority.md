@@ -40,4 +40,5 @@ Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
 Omnigrex 2.0 keeps the rule that no transition or qualification policy reads agent prose, and it replaces the communication mechanism.
 Instead of an optional communication context in the blocked terminal intent, an agent blocks with `complete_stage(blocked, summary)`, and the bounded summary is the Human Handoff's reason ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)).
 Instead of an Orchestrator-rendered artifact association and continuation, the Definition's `on_handoff` hook actions publish the Handoff comment ([decision 0083](0083-own-workflow-states-and-project-them-on-github.md)), which may append the Handoff's cause and the agent's summary as quoted, neutralized text instead of safe Markdown ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)); the template's comment says how to resume.
+Since [decision 0106](0106-own-work-items-in-omnigrex.md), Omnigrex posts that notice itself.
 Entries 2 and 11 of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md) record the changed comment text.

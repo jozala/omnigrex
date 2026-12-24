@@ -52,7 +52,7 @@ func TestOpenReportsAGoneIssueAsPermanent(t *testing.T) {
 			t.Parallel()
 			config := completeConfig(t)
 			config.GitHub = issueGitHub{issue: read.issue, err: read.err}
-			config.Credential = func(context.Context, string, string) (string, error) { return "installation-token", nil }
+			config.Credential = func(context.Context, string, string, int64) (string, error) { return "installation-token", nil }
 			provider, err := githubprovider.New(config)
 			if err != nil {
 				t.Fatal(err)
@@ -103,7 +103,7 @@ func TestTextsNameWhoOpenedTheIssue(t *testing.T) {
 			t.Parallel()
 			config := completeConfig(t)
 			config.GitHub = issueGitHub{issue: githubapi.Issue{ID: 7001, Number: 1, State: read.state, Title: "Gr\x00eet", Body: "Say \x00hello.\n", User: read.user, CreatedAt: opened}}
-			config.Credential = func(context.Context, string, string) (string, error) { return "installation-token", nil }
+			config.Credential = func(context.Context, string, string, int64) (string, error) { return "installation-token", nil }
 			config.Apps = func(context.Context) ([]string, error) {
 				return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
 			}

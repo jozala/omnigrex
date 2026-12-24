@@ -43,7 +43,7 @@ func (failingSave) Save(context.Context, repository.WorkItem) (repository.WorkIt
 // publishingProvider wrote texts into the description of its subject.
 type publishingProvider struct {
 	integration.Provider
-	texts repository.TextRevision
+	texts integration.IssueTexts
 }
 
 func (provider publishingProvider) Act(context.Context, integration.ActionRequest) (integration.Published, error) {
@@ -129,8 +129,9 @@ func TestIngestReportsAFailedLookupOfTheHolder(t *testing.T) {
 // An action whose published description is not stored fails, and its next try
 // stores it (UI-Q5).
 func TestAnActionReportsAnUnstoredDescription(t *testing.T) {
+	plan := "Plan"
 	coordinator, _, reference := conversing(t)
-	coordinator.config.Provider = publishingProvider{texts: repository.TextRevision{Title: "Greet", Description: "Plan", Author: repository.OmnigrexPerson}}
+	coordinator.config.Provider = publishingProvider{texts: integration.IssueTexts{Description: &plan, Author: repository.OmnigrexPerson}}
 	stored := coordinator.config.Repositories.WorkItems
 	coordinator.config.Repositories.WorkItems = failingSave{stored}
 	request := integration.ActionRequest{WorkItem: reference, Key: "effect-1"}

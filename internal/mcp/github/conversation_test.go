@@ -77,6 +77,50 @@ func TestAPostedCommentIsRecordedOrItsOutcomeIsUnknown(t *testing.T) {
 	}
 }
 
+// A message is posted once Omnigrex recorded it, so it needs neither GitHub nor
+// a credential (UI-Q41), and recovery records it again under its operation: an
+// interrupted call never has to be looked for.
+func TestAMessageIsPostedAndRecoveredWithoutGitHub(t *testing.T) {
+	unavailable := errors.New("GitHub is unavailable")
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		Policies: role.BuiltinPolicyCatalog(), GitHub: &mcptest.GitHub{MutationErr: unavailable}, Credentials: &mcptest.Credentials{Err: unavailable},
+		Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := &conversationPorts{}
+	result, err := mcptest.Direct(t, provider).Execute(t.Context(), mcp.Invocation{
+		Name: mcp.ToolPostMessage, Arguments: json.RawMessage(`{"operation_id":"message-1","body":"Update"}`), Scope: mcptest.Bind(mcptest.ToolScope(role.Reviewer)),
+		Class: mcp.MutationTool, OperationID: "message-1", Ports: ports,
+	})
+	if want := []recordedMessage{{"message-1", "Update", 0}}; err != nil || string(result) != `{"posted":true}` || !slices.Equal(ports.messages, want) {
+		t.Errorf("Execute() = %s, %v with messages %+v, want %+v", result, err, ports.messages, want)
+	}
+
+	reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{Err: unavailable}, &mcptest.ReconciliationPublications{})
+	mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"caller-key","body":"Update"}`)
+	for name, metadata := range map[string]mcp.MutationMetadata{
+		"of the Work Item": {ExternalService: "omnigrex", ExternalResourceID: "workflow-1"},
+		"of another one":   {ExternalService: "omnigrex", ExternalResourceID: "workflow-2"},
+	} {
+		mutation.Metadata = metadata
+		ports := &conversationPorts{}
+		reconciler.Conversation = ports
+		recovered, err := reconciler.Reconcile(t.Context(), mcptest.ReconciliationContext(), mutation)
+		if metadata.ExternalResourceID == "workflow-2" {
+			if !errors.Is(err, mcp.ErrInvalidMutationReconciliation) || len(ports.messages) != 0 {
+				t.Errorf("%s: Reconcile() = %+v, %v with messages %+v, want it refused", name, recovered, err, ports.messages)
+			}
+			continue
+		}
+		if want := []recordedMessage{{mcptest.ReconciliationMutationID, "Update", 0}}; err != nil || recovered.Disposition != mcp.ReconciliationFound ||
+			string(recovered.Result) != string(result) || !slices.Equal(ports.messages, want) {
+			t.Errorf("%s: Reconcile() = %+v, %v with messages %+v, want %+v found", name, recovered, err, ports.messages, want)
+		}
+	}
+}
+
 // Recovery records the message of the comment it finds, on its Pull Request,
 // before it settles the call, so a failed record leaves the call to the next
 // try.

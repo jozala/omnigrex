@@ -291,13 +291,13 @@ func EntriesOf(stored *WorkItem, next WorkItem, now time.Time) []Entry {
 	}
 	for _, attempt := range next.Attempts {
 		if attempt.Handoff != nil && !handoffs[attempt.Number] {
-			entry := Entry{
-				Kind: EntryHandoff, Author: OmnigrexPerson, At: attempt.Handoff.At, Attempt: attempt.Number,
-				Operation: fmt.Sprintf("handoff-%d", attempt.Number), Activation: attempt.Handoff.Activation,
-			}
+			entry := Entry{Kind: EntryHandoff, Author: OmnigrexPerson, At: attempt.Handoff.At, Attempt: attempt.Number, Activation: attempt.Handoff.Activation}
 			if entry.At.IsZero() {
 				entry.At = now
 			}
+			// A database that was restored from a backup counts its Attempts on
+			// from there, so the number alone names two Human Handoffs.
+			entry.Operation = fmt.Sprintf("handoff-%d-%d", attempt.Number, entry.At.UnixMicro())
 			entries = append(entries, entry)
 		}
 	}

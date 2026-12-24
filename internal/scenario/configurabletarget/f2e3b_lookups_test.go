@@ -35,9 +35,9 @@ func (github countedDefaultBranch) ResolveDefaultBranch(ctx context.Context, cre
 func (counted *lookups) countPreparation(config *configurabletarget.Composition) {
 	provider := &config.Provider
 	credential := provider.Credential
-	provider.Credential = func(ctx context.Context, owner, repository string) (string, error) {
+	provider.Credential = func(ctx context.Context, owner, repository string, id int64) (string, error) {
 		counted.add("developer credential " + owner + "/" + repository)
-		return credential(ctx, owner, repository)
+		return credential(ctx, owner, repository, id)
 	}
 	provider.GitHub = countedDefaultBranch{GitHub: provider.GitHub, counted: counted}
 }
