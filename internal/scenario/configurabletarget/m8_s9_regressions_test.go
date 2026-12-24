@@ -13,6 +13,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -173,9 +174,14 @@ func TestAnActOnAnIssueThatWasLeftApartCounts(t *testing.T) {
 	})
 }
 
+// reviewedEndingWorkflow is endingWorkflow, which a person's Review that
+// requests changes starts again too.
+var reviewedEndingWorkflow = strings.Replace(endingWorkflow,
+	"    triggers:\n", "    triggers:\n      - review: changes_requested\n        reactivates: [completed]\n", 1)
+
 // On the Pull Request of a Work Item that was left apart from its Issue, a label
 // or a command that starts an Attempt goes by the state of the Issue too. A
-// start in Omnigrex goes by the Work Item alone.
+// review there and a start in Omnigrex go by the Work Item alone.
 func TestAStartElsewhereThanOnAnIssueThatWasLeftApart(t *testing.T) {
 	t.Parallel()
 	const name = "integration-back-on-syncs-new-activity/left apart/"
@@ -200,6 +206,24 @@ func TestAStartElsewhereThanOnAnIssueThatWasLeftApart(t *testing.T) {
 			wantComments(t, run.mirrored(number)[before:], holds("the Issue is closed"))
 		})
 	}
+	settingScenario(t, name+"bob's review of the open W-1", workflowFile(reviewedEndingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("the Issue", proposal)
+		run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
+		run.SubmitReview(run.bob, run.proposal(), githubapi.ReviewRequestChanges, "Greet them twice.")
+		run.settled()
+		run.wantStates("after bob's review", number, false, true)
+		run.inState("x", 2, repository.AttemptCompleted)
+	})
+	settingScenario(t, name+"bob's review of the closed W-1", workflowFile(reviewedEndingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("W-1", proposal)
+		run.SubmitReview(run.bob, run.proposal(), githubapi.ReviewRequestChanges, "Greet them twice.")
+		run.settled()
+		run.wantStates("after bob's review", number, true, false)
+		run.inState("x", 1, repository.AttemptCompleted)
+		if !run.item(1).Mirror.LeftApart {
+			t.Error("W-1 and its Issue no longer count as left apart after bob's review, want that unchanged")
+		}
+	})
 	resume := configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: ann}
 	settingScenario(t, name+"Ann resumes the open W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
 		number := run.leftApart("the Issue")
