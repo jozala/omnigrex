@@ -594,11 +594,14 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 }
 
 // closedTo reports whether event, which starts an Attempt unless one is active,
-// finds item closed. An event on an Issue that was left apart goes by the state
-// that the Issue has now (UI-Q42): on an open one it reopens item, which commit
-// stores with the start, and on a closed one it starts no Attempt.
+// finds item closed. A label, a command, or a resume that people make on the
+// Issue or on the Change Proposal goes by the state that the Issue has now when
+// item was left apart from it (UI-Q42): on an open one it reopens item, which
+// commit stores with the start, and on a closed one it starts no Attempt. What a
+// person does in Omnigrex, a review, and a push go by item alone.
 func (coordinator *Coordinator) closedTo(ctx context.Context, reads integration.Reads, event humanEvent, item *repository.WorkItem) (bool, error) {
-	if _, active := item.ActiveAttempt(); active || !item.Mirror.LeftApart || event.workItem.Issue.ID == 0 || closing(*item) {
+	collaboration := event.workItem.Issue.ID != 0 || event.onChangeProposal
+	if _, active := item.ActiveAttempt(); active || !item.Mirror.LeftApart || !collaboration || closing(*item) {
 		return item.Closed, nil
 	}
 	open, err := reads.Open(ctx)

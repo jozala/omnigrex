@@ -173,6 +173,55 @@ func TestAnActOnAnIssueThatWasLeftApartCounts(t *testing.T) {
 	})
 }
 
+// On the Pull Request of a Work Item that was left apart from its Issue, a label
+// or a command that starts an Attempt goes by the state of the Issue too. A
+// start in Omnigrex goes by the Work Item alone.
+func TestAStartElsewhereThanOnAnIssueThatWasLeftApart(t *testing.T) {
+	t.Parallel()
+	const name = "integration-back-on-syncs-new-activity/left apart/"
+	proposal := scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked.")
+	for _, ask := range []string{legacyStartLabel, talkCommand} {
+		settingScenario(t, name+ask+" on the Pull Request of the closed W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+			number := run.leftApart("W-1", proposal)
+			run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
+			run.asks(run.proposal(), ask)
+			run.wantStates("after bob's "+ask, number, false, false)
+			run.inState("x", 2, repository.AttemptCompleted)
+			if run.item(1).Mirror.LeftApart {
+				t.Error("W-1 and its Issue still count as left apart after bob's start, want that ended")
+			}
+		})
+		settingScenario(t, name+ask+" on the Pull Request of the open W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+			number := run.leftApart("the Issue", proposal)
+			before := len(run.mirrored(number))
+			run.asks(run.proposal(), ask)
+			run.wantStates("after bob's "+ask, number, false, true)
+			run.inState("x", 1, repository.AttemptCompleted)
+			wantComments(t, run.mirrored(number)[before:], holds("the Issue is closed"))
+		})
+	}
+	resume := configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: ann}
+	settingScenario(t, name+"Ann resumes the open W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("the Issue")
+		run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
+		run.acts(resume)
+		run.settled()
+		run.wantStates("after Ann's resume", number, false, true)
+		run.inState("x", 2, repository.AttemptCompleted)
+	})
+	settingScenario(t, name+"Ann resumes the closed W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("W-1")
+		refused := resume
+		refused.Key = "resume-1"
+		if result, err := run.core.Act(t.Context(), "W-1", refused); err != nil || result.Accepted || !strings.Contains(result.Reason, "the Work Item is closed") {
+			t.Errorf("resuming the closed W-1 = %+v, %v, want it refused because W-1 is closed", result, err)
+		}
+		run.settled()
+		run.wantStates("after Ann's resume", number, true, false)
+		run.inState("x", 1, repository.AttemptCompleted)
+	})
+}
+
 // A Review of the closed W-1 leaves it closed, also one that is refused for
 // its unknown verdict, whether W-1 was left apart from its Issue or not.
 func TestAReviewLeavesTheClosedWorkItemClosed(t *testing.T) {
