@@ -25,9 +25,8 @@ type ListFilter struct {
 
 // ListedWorkItem is what a list of Work Items tells of one (UI-Q23), so that it
 // reads no whole Work Item: its number, its repository, its latest title and
-// Workflow, its Change Proposal, when its latest Attempt started, and the
-// Outcome of the latest Stage that evaluated the checks of the Change Proposal,
-// one of ChecksOutcomes, or "" before there is one.
+// Workflow, its Change Proposal, its last checks, and when its latest Attempt
+// started.
 //
 // The others tell what goes on in an ACTIVE latest Attempt: ActiveStage is the
 // Stage of its active activation, or else of its first queued one, WaitsForInput
@@ -38,13 +37,12 @@ type ListedWorkItem struct {
 	Repository                CodeRepository
 	Title, Workflow           string
 	ChangeProposal            json.RawMessage
+	LastChecks                LastChecks
 	Started                   time.Time
-	ChecksOutcome             string
 	ActiveStage               string
 	WaitsForInput, Completing bool
 }
 
-// ChecksOutcomes are the names of the outcomes with which a Stage that evaluates
-// the checks of the Change Proposal's head ends. They tell it from the other
-// evaluated Stage on that head, which merges it.
+// ChecksOutcomes are what an evaluation of checks can come to. They tell it from
+// the other evaluated Stage on the head of a Change Proposal, which merges it.
 var ChecksOutcomes = []string{"passed", "failed", "timed_out"}

@@ -143,6 +143,12 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		checks := activation.Checks
 		checks.Head, checks.Started, checks.State = evaluation.Head, evaluation.Started, slices.Clone(evaluation.State)
 		checks.ClaimedUntil = time.Time{}
+		// The overview tells the verdict on the Change Proposal that the poll
+		// read, also one for which the Stage defines no outcome (UI-Q23). An
+		// evaluation of another head, such as the default branch's, is none.
+		if !checks.ProviderHead && slices.Contains(repository.ChecksOutcomes, evaluation.Verdict) {
+			item.LastChecks = repository.LastChecks{Outcome: evaluation.Verdict, ChangeProposal: slices.Clone(request.ChangeProposal)}
+		}
 		// The poll's own read of the Change Proposal is the live head
 		// against which an outcome that dequeues checks a queued request's
 		// revision (Q15, V5 r1 D1, V5 r2 E3): whenever that read succeeded,

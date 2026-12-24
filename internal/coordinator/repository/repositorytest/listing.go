@@ -1,6 +1,7 @@
 package repositorytest
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -122,12 +123,7 @@ func runListing(t *testing.T, binding Binding) {
 				return saved(t, repositories, item)
 			}, repository.ListedWorkItem{Completing: true}},
 			"running checks": {checksActivation, repository.ListedWorkItem{ActiveStage: "ci"}},
-			"failed checks":  {endedUnrecordedActivation, repository.ListedWorkItem{ChecksOutcome: "failed"}},
-			"failed checks of the default branch": {func(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
-				item = withChecksActivation(withAttempt(repositories, t, item, repository.AttemptActive))
-				item.Attempts[0].Activations[1].Checks.ProviderHead = true
-				return saved(t, repositories, endChecks(saved(t, repositories, item)))
-			}, repository.ListedWorkItem{}},
+			"ended checks":   {endedUnrecordedActivation, repository.ListedWorkItem{}},
 		} {
 			t.Run(name, func(t *testing.T) {
 				repositories := binding.Open(t)
@@ -137,6 +133,57 @@ func runListing(t *testing.T, binding Binding) {
 					t.Errorf("List() = %+v, want %+v", got, tc.want)
 				}
 			})
+		}
+	})
+
+	// The checks of the first Attempt failed, and those of the second passed
+	// before a merge that conflicted.
+	t.Run("ListTellsTheLatestOfEach", func(t *testing.T) {
+		repositories := binding.Open(t)
+		last := func(outcome, number string) repository.LastChecks {
+			return repository.LastChecks{Outcome: outcome, ChangeProposal: json.RawMessage(`{"integration":"test","number":` + number + `}`)}
+		}
+		item := endedUnrecordedActivation(repositories, t, create(t, repositories, "work-item-1"))
+		item.Attempts[0].State, item.LastChecks = repository.AttemptCompleted, last("failed", "2")
+		item = saved(t, repositories, item)
+
+		second := attemptOf(2, testDefinition.Hash, repository.AttemptActive, "3")
+		second.Started = started
+		second.Activations[0].State = repository.ActivationEnded
+		declare(&second.Activations[0])
+		for _, evaluated := range []struct{ id, stage, outcome string }{{"activation-4", "ci", "passed"}, {"activation-5", "merge", "conflicted"}} {
+			checks := checksEvaluation()
+			checks.ClaimedUntil = time.Time{}
+			second.Activations = append(second.Activations, repository.Activation{
+				ID: evaluated.id, Stage: evaluated.stage, Trigger: "proposal.published", State: repository.ActivationEnded, Checks: &checks,
+				Outcome: evaluated.outcome, OutcomeHead: checks.Head, OutcomeSummary: "Decided.", OutcomeOperation: "checks-" + evaluated.id,
+			})
+		}
+		item.Attempts = append(item.Attempts, second)
+		text := item.Texts[0]
+		text.Title, text.Operation = "A better title", "edit-1"
+		item.Texts = append(item.Texts, text)
+		item.ChangeProposal, item.LastChecks = changeProposalReference, last("passed", "3")
+		item = saved(t, repositories, item)
+
+		got := one(t, repositories, active)
+		if !sameJSONValue(got.ChangeProposal, changeProposalReference) || !sameJSONValue(got.LastChecks.ChangeProposal, item.LastChecks.ChangeProposal) {
+			t.Errorf("List() tells the Change Proposal %s and checks of %s, want %s and %s", got.ChangeProposal, got.LastChecks.ChangeProposal, changeProposalReference, item.LastChecks.ChangeProposal)
+		}
+		if got.Title != "A better title" || !got.Started.Equal(started) || got.LastChecks.Outcome != "passed" || got.ActiveStage != "" {
+			t.Errorf("List() = %+v, want the title, the start, and the checks of the second Attempt, which is idle", got)
+		}
+		if read, err := repositories.WorkItems.Get(t.Context(), item.ID); err != nil || read.LastChecks.Outcome != "passed" || !sameJSONValue(read.LastChecks.ChangeProposal, item.LastChecks.ChangeProposal) {
+			t.Errorf("Get() = (last checks %+v, %v), want %+v", read.LastChecks, err, item.LastChecks)
+		}
+		for name, broken := range map[string]repository.LastChecks{
+			"an outcome of no checks": last("conflicted", "3"), "no Change Proposal": {Outcome: "passed"}, "no outcome": last("", "3"),
+		} {
+			next := item.Clone()
+			next.LastChecks = broken
+			if _, err := repositories.WorkItems.Save(t.Context(), next); !errors.Is(err, repository.ErrInvalid) {
+				t.Errorf("Save() of last checks with %s error = %v, want ErrInvalid", name, err)
+			}
 		}
 	})
 

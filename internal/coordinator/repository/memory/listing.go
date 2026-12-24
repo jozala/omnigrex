@@ -40,14 +40,10 @@ func listed(item repository.WorkItem) repository.ListedWorkItem {
 	row := repository.ListedWorkItem{
 		Number: item.Number, Repository: item.Repository, Title: item.Texts[len(item.Texts)-1].Title, Workflow: item.Workflow,
 		ChangeProposal: bytes.Clone(item.ChangeProposal),
+		LastChecks:     repository.LastChecks{Outcome: item.LastChecks.Outcome, ChangeProposal: bytes.Clone(item.LastChecks.ChangeProposal)},
 	}
-	for _, attempt := range item.Attempts {
-		row.Started = attempt.Started
-		for _, activation := range attempt.Activations {
-			if activation.Checks != nil && !activation.Checks.ProviderHead && slices.Contains(repository.ChecksOutcomes, activation.Outcome) {
-				row.ChecksOutcome = activation.Outcome
-			}
-		}
+	if len(item.Attempts) != 0 {
+		row.Started = item.Attempts[len(item.Attempts)-1].Started
 	}
 	attempt, active := item.ActiveAttempt()
 	if !active {

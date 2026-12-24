@@ -43,7 +43,7 @@ func runUsers(t *testing.T, binding Binding) {
 	})
 	t.Run("AUserHasAnIDANameAndATime", func(t *testing.T) {
 		users := binding.Open(t).Users
-		for _, user := range []repository.User{{Name: "Ann", FirstSeen: first}, {ID: "ann", FirstSeen: first}, {ID: "ann", Name: "Ann"}} {
+		for _, user := range []repository.User{{Name: "Ann", FirstSeen: first}, {ID: "ann", FirstSeen: first}, {ID: "ann", Name: "Ann"}, {ID: "ann\x00", Name: "Ann", FirstSeen: first}} {
 			if _, err := users.See(t.Context(), user); !errors.Is(err, repository.ErrInvalid) {
 				t.Errorf("See(%+v) error = %v, want ErrInvalid", user, err)
 			}

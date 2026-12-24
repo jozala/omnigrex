@@ -63,8 +63,8 @@ type OverviewItem struct {
 	// ChangeProposal is the name of the Change Proposal, and
 	// ChangeProposalURL the link to it, as the provider gives both.
 	ChangeProposal, ChangeProposalURL string
-	// CIOutcome is the Outcome of the latest Stage that evaluated the checks
-	// of the Change Proposal.
+	// CIOutcome is what the checks of the Change Proposal last came to, one of
+	// repository.ChecksOutcomes, or "" before the first ones ended.
 	CIOutcome string
 	// Started is when the latest Attempt started.
 	Started time.Time
@@ -106,7 +106,10 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 		}
 		if len(item.ChangeProposal) != 0 {
 			row.ChangeProposal, row.ChangeProposalURL = coordinator.config.Provider.NameChangeProposal(item.ChangeProposal)
-			row.CIOutcome = item.ChecksOutcome
+			// The last checks may be those of a Change Proposal that this one replaced.
+			if checked, _ := coordinator.config.Provider.NameChangeProposal(item.LastChecks.ChangeProposal); checked == row.ChangeProposal {
+				row.CIOutcome = item.LastChecks.Outcome
+			}
 		}
 		overview = append(overview, row)
 	}
