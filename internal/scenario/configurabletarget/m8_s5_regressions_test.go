@@ -363,3 +363,47 @@ func TestAReviewThatNobodyCanRecordIsNotPosted(t *testing.T) {
 			configurabletarget.InlineComment{Path: fakegithub.PublicationFile, StartLine: 1, Line: 1, Side: "RIGHT", Text: "Nice."})))
 	})
 }
+
+// While GitHub cannot tell the head of the pull request, carol's Review is an
+// error and records nothing, so that her verdict is not lost: submitted again
+// under the same key, it judges the head and starts its Stage (UI-Q26, Q41).
+func TestACoreReviewDuringAnOutageIsSubmittedAgain(t *testing.T) {
+	t.Parallel()
+	const text = "Greet them by name."
+	reviewScenario(t, "core-review-during-an-outage", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		run.react()
+		submission := configurabletarget.ReviewSubmission{Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictChangesRequested, Text: text}
+		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: reviewedPullPath, Status: http.StatusServiceUnavailable})
+		if review, err := run.observed.SubmitReview(t.Context(), "W-1", submission); err == nil {
+			t.Errorf("a Review during the outage = %+v, want an error", review)
+		}
+		run.settled()
+		run.wantReviews()
+		run.wantStages("the outage", nil...)
+		end()
+
+		_, err := run.observed.SubmitReview(t.Context(), "W-1", submission)
+		run.must(err)
+		run.settled()
+		run.wantReviews(recorded(carol, configurabletarget.VerdictChangesRequested, run.reviewed().HeadSHA, text))
+		run.wantStages("the repeated Review", "respond")
+	})
+}
+
+// What no store can hold in the text and the inline comments of a person's
+// Review is left out or replaced, and the Review is recorded.
+func TestACoreReviewIsRecordedInValidText(t *testing.T) {
+	t.Parallel()
+	reviewScenario(t, "core-review-in-valid-text", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		_, err := run.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{
+			Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictNone, Text: "A\x00 text\xff.",
+			Comments: []configurabletarget.InlineComment{{Path: "docs/\x00greeting\xff.md", StartLine: 1, Line: 1, Side: "RIGHT", Text: "A\x00 remark\xff."}},
+		})
+		run.must(err)
+		run.settled()
+		run.wantReviews(recorded(carol, configurabletarget.VerdictNone, run.reviewed().HeadSHA, "A text\uFFFD.",
+			configurabletarget.InlineComment{Path: "docs/greeting\uFFFD.md", StartLine: 1, Line: 1, Side: "RIGHT", Text: "A remark\uFFFD."}))
+	})
+}
