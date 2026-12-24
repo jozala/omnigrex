@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -526,4 +528,153 @@ func TestAPullRequestWithoutALinkedIssueTakesNoCollaboration(t *testing.T) {
 			}
 		})
 	}
+}
+
+// proposalText is the text of the one Pull Request.
+func (run *lifecycleRun) proposalText() string {
+	run.t.Helper()
+	pulls := run.pullRequestsOf(run.GitHub(), scenario.Repository)
+	if len(pulls) != 1 {
+		run.t.Fatalf("Pull Requests = %q, want the one Change Proposal", describedPulls(pulls))
+	}
+	return pulls[0].Body
+}
+
+// proposalWrites counts the times that Omnigrex changed the text of the Pull
+// Request.
+func (run *lifecycleRun) proposalWrites() int {
+	run.t.Helper()
+	writes := 0
+	for _, mutation := range run.GitHub().Mutations() {
+		if mutation.Method == http.MethodPatch && mutation.Path == issuePathOf(run.proposal()) && omnigrexApp.MatchString(mutation.Actor) {
+			writes++
+		}
+	}
+	return writes
+}
+
+// resume resumes W-1 through the core as Ann, and runs to quiescence.
+func (run *lifecycleRun) resume() {
+	run.t.Helper()
+	result, err := run.core.Act(run.t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: ann, Key: uuid.NewString()})
+	if run.must(err); !result.Accepted {
+		run.t.Fatalf("resuming W-1 = %+v, want it accepted", result)
+	}
+	run.settled()
+}
+
+// An Attempt whose Workflow keeps the Work Item open takes the line that closes
+// the Linked Issue out of the text of the open Change Proposal, which an
+// earlier Attempt opened to close it: the merge then closes neither the Issue
+// nor W-1 (UI-Q30, Q50). Everything else in the text stays, with what Bob wrote
+// into it.
+func TestAWorkflowThatKeepsTheWorkItemOpenTakesTheClosingLineOut(t *testing.T) {
+	t.Parallel()
+	const written = "Merge this after lunch.\r\n\r\nCloses the discussion of #2.\r\n\r\n"
+	for name, play := range map[string]struct {
+		// workflow follows development. starts starts it.
+		workflow string
+		starts   func(run *lifecycleRun, number int)
+	}{
+		"another Workflow in Omnigrex": {keptFlow, func(run *lifecycleRun, _ int) { run.start(keptFlow, ann) }},
+		"another Workflow by label": {handmergedFlow, func(run *lifecycleRun, number int) {
+			run.AddLabel(run.bob, number, bindingLabelOf(handmergedFlow))
+			run.settled()
+		}},
+		"the same Workflow with a new Definition": {developmentFlow, func(run *lifecycleRun, _ int) {
+			run.CommitDefaultBranch(run.bob, map[string]string{".omnigrex/workflows/" + developmentFlow + ".yaml": developmentDefinition(staysOpen, "develop")})
+			run.resume()
+		}},
+	} {
+		lifecycleScenario(t, "takes-the-closing-line-out/"+name, true, func(t *testing.T, run *lifecycleRun) {
+			run.proposes("published")
+			number := run.opened(developmentFlow)
+			run.inState(developmentFlow, 1, repository.AttemptCompleted)
+			before := run.proposalText()
+			run.must(run.GitHub().EditPullRequestBody(run.bob, run.proposal(), written+before))
+
+			run.Script(baseline.Developer, scriptedagent.PublishChanges("Shortened the greeting."), scriptedagent.Finish("published", "Shortened it."))
+			if play.workflow == keptFlow {
+				run.approves()
+			}
+			play.starts(run, number)
+			run.inState(play.workflow, 2, repository.AttemptCompleted)
+			if want := written + strings.Replace(before, fmt.Sprintf("Closes #%d\n\n", number), "", 1); before == want || run.proposalText() != want {
+				t.Errorf("the text of the Change Proposal is\n%q\nwant\n%q", run.proposalText(), want)
+			}
+			if writes := run.proposalWrites(); writes != 1 {
+				t.Errorf("Omnigrex wrote the text %d times, want once", writes)
+			}
+
+			if play.workflow != keptFlow {
+				run.MergePullRequest(run.bob, run.proposal())
+				run.settled()
+			}
+			if pull := run.GitHub().Projection().PullRequests[0]; !pull.Merged {
+				t.Fatalf("Pull Request = %+v, want it merged", pull)
+			}
+			if run.item(1).Closed || run.issue(number).State != "open" {
+				t.Errorf("after the merge W-1 is closed: %t, and Issue #%d is %s; want both open (UI-Q30)", run.item(1).Closed, number, run.issue(number).State)
+			}
+		})
+	}
+}
+
+// Taking the line out is tried again after a lost response, which then finds it
+// gone and writes nothing, and hands nothing off while GitHub refuses it: the
+// Workflow goes on without it.
+func TestAFailureToTakeTheClosingLineOutStopsNothing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fault  fakegithub.Fault
+		writes int
+		closes []int
+	}{
+		"a lost response": {fakegithub.Fault{Status: http.StatusBadGateway, AfterApply: true, Times: 1}, 1, nil},
+		"every try fails": {fakegithub.Fault{Status: http.StatusBadGateway, Times: -1}, 0, []int{linkedIssue}},
+	} {
+		lifecycleScenario(t, "fails-to-take-the-closing-line-out/"+name, true, func(t *testing.T, run *lifecycleRun) {
+			run.proposes("published")
+			run.opened(developmentFlow)
+			tc.fault.Method, tc.fault.Path = http.MethodPatch, issuePathOf(run.proposal())
+			hits := run.GitHub().InjectFault(tc.fault)
+			run.Script(baseline.Developer, scriptedagent.PublishChanges("Shortened the greeting."), scriptedagent.Finish("published", "Shortened it."))
+			run.start(handmergedFlow, ann)
+			settleForADay(run.Run)
+			run.inState(handmergedFlow, 2, repository.AttemptCompleted)
+			if hits() == 0 || run.proposalWrites() != tc.writes {
+				t.Errorf("the change of the text failed %d times and was written %d times, want at least one failure and %d writes", hits(), run.proposalWrites(), tc.writes)
+			}
+			run.wantProposal(tc.closes...)
+		})
+	}
+}
+
+// A Change Proposal without the line costs no write, and a Workflow that closes
+// the Work Item adds none: Omnigrex then closes the Work Item and its Issue
+// itself.
+func TestAWorkflowThatClosesTheWorkItemLeavesTheTextOfTheChangeProposal(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "leaves-the-text-without-the-closing-line", true, func(t *testing.T, run *lifecycleRun) {
+		run.proposes("published")
+		number := run.opened(handmergedFlow)
+		again := func() {
+			run.Script(baseline.Developer, scriptedagent.PublishChanges("Shortened the greeting."), scriptedagent.Finish("published", "Shortened it."))
+		}
+		again()
+		run.resume()
+		run.inState(handmergedFlow, 2, repository.AttemptCompleted)
+		again()
+		run.start(developmentFlow, ann)
+		run.inState(developmentFlow, 3, repository.AttemptCompleted)
+		run.wantProposal()
+		if writes := run.proposalWrites(); writes != 0 {
+			t.Errorf("Omnigrex wrote the text of the Change Proposal %d times, want never", writes)
+		}
+		run.MergePullRequest(run.bob, run.proposal())
+		run.settled()
+		if !run.item(1).Closed || run.issue(number).State != "closed" {
+			t.Errorf("after the merge W-1 is closed: %t, and Issue #%d is %s; want both closed", run.item(1).Closed, number, run.issue(number).State)
+		}
+	})
 }

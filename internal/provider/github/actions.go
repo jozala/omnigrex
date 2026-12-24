@@ -34,7 +34,9 @@ import (
 // the Work Item's Issue once (createIssue).
 //
 // The removal of a binding (integration.ActionUnbind) removes the earlier
-// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. For a
+// Work Item that its Workflow keeps open (integration.ActionKeepOpen), it takes
+// the line that closes the Issue out of the Pull Request's body. A
 // safety report (integration.ActionSafetyReport) is one Omnigrex comment
 // under the report's key, or, for a Work Item without a Linked Issue, a text
 // that its conversation alone holds.
@@ -104,6 +106,8 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 		return integration.Published{}, issue.remove(ctx, label)
 	case integration.ActionUnbind:
 		return integration.Published{}, issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
+	case integration.ActionKeepOpen:
+		return integration.Published{}, issue.removeClosingLine(ctx)
 	case ActionComment:
 		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
 		if err != nil {
@@ -289,6 +293,25 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 		return nil
 	}
 	return issue.remove(ctx, name)
+}
+
+// removeClosingLine takes the line with which Omnigrex closes the Work Item's
+// Issue out of the body of the Pull Request. A try whose response was lost
+// leaves nothing to write.
+func (issue issueOf) removeClosingLine(ctx context.Context) error {
+	repository := issue.repository
+	pullRequest, err := issue.provider.config.GitHub.GetPullRequest(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+	if err != nil {
+		return fmt.Errorf("read the %s: %w", issue.noun, err)
+	}
+	body := githubapi.WithoutClosingLine(pullRequest.Body, int(issue.workItemIssue))
+	if body == pullRequest.Body {
+		return nil
+	}
+	if _, err := issue.provider.config.GitHub.UpdateIssue(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), githubapi.IssueUpdate{Body: &body}); err != nil {
+		return fmt.Errorf("take the closing line out of the %s: %w", issue.noun, err)
+	}
+	return nil
 }
 
 // comment posts a comment on the Issue once, with the Omnigrex marker of

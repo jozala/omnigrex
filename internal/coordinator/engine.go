@@ -111,6 +111,9 @@ const (
 	// first activation of a dormant Work Item that a binding of another
 	// Workflow bound again.
 	listUnbind = "unbind"
+	// listKeepOpen names the request that the merge of the Change Proposal,
+	// which an earlier Attempt opened, does not close the subject.
+	listKeepOpen = "keep_open"
 	// listRetry names the Turn submission of a retry, with the retry
 	// request's suffix after the activation's ID.
 	listRetry = "retry%s"

@@ -232,7 +232,7 @@ func (request OpenPullRequestRequest) PublishedBody() string {
 		workItem = "Work Item: " + request.WorkItem
 	}
 	if request.IssueNumber != 0 {
-		closes = fmt.Sprintf("Closes #%d", request.IssueNumber)
+		closes = closingLine(request.IssueNumber)
 	}
 	return JoinBodyParts(request.Body, workItem, closes, request.Marker)
 }

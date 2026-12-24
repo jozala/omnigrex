@@ -930,7 +930,10 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // as a binding that does not bind does. A start of another Workflow binds
 // the Work Item to it (rebound) in the write that starts the
 // Attempt, whose first effect removes the earlier Workflow's binding from
-// the subject. A start of a Workflow whose started_by does not list human is
+// the subject. An Attempt that keeps the Work Item open after a merge asks the
+// provider for that on the open Change Proposal (integration.ActionKeepOpen)
+// before it does anything else with it, and goes on when that fails for good.
+// A start of a Workflow whose started_by does not list human is
 // refused, its binding consumed, unless it restarts a
 // Started Work Item in the Workflow it was started into (M7-Q23, Q71, Q77).
 // on is the default branch's Definition, or nil to load it.
@@ -1043,6 +1046,12 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 			starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
 		}
 		starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
+	}
+	if !loaded.ClosesOnMerge() && len(next.ChangeProposal) != 0 && next.Issue.ID != 0 {
+		starting.enqueue(id, listKeepOpen, 0, integration.ActionKeepOpen, "")
+		keepOpen := &next.Effects[len(next.Effects)-1]
+		keepOpen.IgnoreFailure = true
+		starting.target(keepOpen, true)
 	}
 	starting.start(0)
 	return admission{

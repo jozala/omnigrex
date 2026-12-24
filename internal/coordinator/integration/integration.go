@@ -245,6 +245,14 @@ const ActionConsume = "consume"
 // gone is no failure.
 const ActionUnbind = "unbind"
 
+// ActionKeepOpen is the kind of the request (ActionRequest) for a Work Item that
+// its Workflow keeps open after a merge: the provider takes what it wrote into
+// the request's ChangeProposal to close the subject by its merge out again,
+// which an earlier Attempt opened it with (UI-Q30, Q50). Nothing that someone
+// else wrote changes. A Change Proposal without it is no failure and costs no
+// write.
+const ActionKeepOpen = "keep_open"
+
 // ActionSafetyReport is the kind of the request (ActionRequest) that
 // publishes the safety report of an irreversible platform Job of one of the
 // Work Item's Turns (decision 0074): the Job exhausted its attempts and
