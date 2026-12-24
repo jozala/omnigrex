@@ -29,7 +29,7 @@ Session retention never removes a Work Item's coordinator records: its plan revi
 The [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) of a Work Item is kept forever.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
-Their retention countdown starts after Issue closure, not after an individual Turn finishes or a Change Proposal becomes ready.
+Their retention countdown starts when the Work Item is closed, not after an individual Turn finishes or a Change Proposal becomes ready.
 There is no separate log retention setting or size quota; monitor disk capacity because complete logs can contain substantial primary-execution output.
 
 ## Protect images and bindings

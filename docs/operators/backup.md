@@ -119,7 +119,8 @@ Back up `.env`, secrets, compatibility artifacts, deployed commit, and every ref
 Include the orchestrator-only subscription credential directory using [its stopped-writer backup procedure](provider-authentication.md#renewal-and-storage).
 Do not put them in the same unencrypted directory as operational exports.
 
-Restart the unchanged deployment, run repository preflight, then reopen ingress and human-trigger admission:
+When a procedure that replaces the installation sent you here, go back to it now and do not restart.
+Otherwise restart the unchanged deployment, run repository preflight, then reopen ingress and human-trigger admission:
 
 ```sh
 docker compose up -d --wait orchestrator

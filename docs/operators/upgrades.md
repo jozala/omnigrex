@@ -28,30 +28,50 @@ Deploy the new version and merge the changed files in one step: each version rej
 
 1. **Prepare the repositories.**
    For every managed repository, prepare a pull request with the [changes to its Definitions, Profiles, and skills](#what-to-change-in-your-definitions-profiles-and-skills), and do not merge it yet.
-2. **Finish the running work.**
+   When the new Release has another Pi image than your installation, a repository with a [development environment](../repository-owners/development-environments.md) of its own needs an image that is built from the new one: qualify and provision it, and put its new digest into the same pull request, as [Runtime Profile image change](#runtime-profile-image-change) describes.
+2. **Prepare the deployment** in a directory of its own, from the files of the new Release, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
+   - Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, never from your earlier `.env`: with the earlier images the earlier version starts on the empty database, and the new version then needs another empty one.
+   - Leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty, because the results of the earlier images can keep the new version from starting.
+   - Carry over your other values, the files in `secrets/`, and the Compose files of your own, such as those for storage or [agent guidance](agent-policy.md), which `COMPOSE_FILE` must name again.
+     The GitHub Apps stay as they are, with their permissions, subscriptions, and keys.
+   - Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so people can go on working through GitHub.
+   - Search your own [agent guidance](agent-policy.md), `common.md` and the files in `roles/` of `OMNIGREX_AGENT_INSTRUCTIONS_DIR`, for the renamed tools and the other points of [the list that nothing reports](#what-nothing-reports), and change it in the new directory.
+     Every agent gets this text from the first start on, and preflight passes whatever it says.
+3. **Finish the running work.**
    Ask people to stop adding binding labels and `omnigrex:run`.
    Let every running Attempt complete or stop in a Human Handoff, or close its Issue.
    The new installation knows nothing of the earlier Work Items, their plans, and their Agent Sessions, so finish a milestone with its slices if you can.
-3. **Stop and back up.**
-   Stop the installation as [Stop writers](backup.md#stop-writers) describes, and create a coordinated [recovery set](backup.md) with the configuration, the secrets, the deployed commit, and every image digest.
+4. **Stop, back up, and take down the earlier version.**
+   Stop it as [Stop writers](backup.md#stop-writers) describes, which closes ingress first, and create a coordinated [recovery set](backup.md#create-the-coordinated-recovery-set) with the configuration, the secrets, the deployed commit, and every image digest.
    It is the only way back.
-4. **Provide fresh storage**, as [the legacy cutover](omnigrex-2-cutover.md#3-provide-fresh-storage) describes, and never use the earlier database again with the new version.
-5. **Remove leftover branches** of an earlier fresh installation of this version, as [Leftover branches](#leftover-branches) describes.
+   Do not restart the deployment, with which that section ends.
+   Run `docker compose down` in the earlier deployment directory with its `COMPOSE_FILE` instead: it stops PostgreSQL too and keeps the volumes.
+5. **Provide fresh storage**, as [Replace a legacy installation](omnigrex-2-cutover.md#3-provide-fresh-storage) describes, and never use the earlier database again with the new version.
+6. **Remove leftover branches** of an earlier fresh installation of this version, as [Leftover branches](#leftover-branches) describes.
    The release before this one names its branches `omnigrex/issue-<number>`, which no new Work Item uses.
-6. **Deploy the new version**, with the deployment files that [installation](installation.md) describes, and carry over the values of your `.env`.
-   The GitHub Apps stay as they are, with their permissions, subscriptions, and keys.
-   Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so people can go on working through GitHub.
-7. **Merge the prepared pull requests** right after it, and run [repository preflight](health-and-diagnostics.md#repository-preflight) for every managed repository: every line must be `PASS`.
-8. **Verify** the installation as [Verify and hand over](installation.md#7-verify-and-hand-over) describes, and reopen ingress.
-9. **Start unfinished work again.**
-   An Issue still has its binding label, which starts nothing by itself: close its pull request without merging it, then remove the label and add it again.
-   The new Work Item takes over the title, the description, and the comments of the Issue, and works on a new branch.
+7. **Start the new version** from its directory, with ingress still closed, as [Start the selected bundle](installation.md#6-start-the-selected-bundle) describes, for Microsandbox with the pull into its fresh native home.
+   Check first that the effective configuration names the images of the new Release, with the command that [installation](installation.md#4-configure-apps-secrets-and-ingress) shows, because an exported variable overrides `.env`.
+   With a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) again if the volume with the sign-in is new.
+8. **Merge the prepared pull requests** right after it, and run [repository preflight](health-and-diagnostics.md#repository-preflight) for every managed repository: every line must be `PASS`.
+   Check [liveness and readiness](health-and-diagnostics.md#liveness-and-readiness) too.
+9. **Reopen ingress and verify it.**
+   Write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
+   Do not redeliver a webhook from before the upgrade, because an old one of a binding label starts work.
+   GitHub does not repeat what it could not deliver while ingress was closed, so a label that somebody added meanwhile started nothing: remove it and add it again.
+10. **Start unfinished work again.**
+    An Issue still has its binding label, which starts nothing by itself.
+    Reopen the Issue if you closed it in step 3, close its pull request without merging it, then remove the label and add it again.
+    The new Work Item takes over the title, the description, and the comments of the Issue, and works on a new branch.
 
-To roll back, stop the new version, [restore](restore.md) the recovery set with the previous release and its configuration, and revert the merged pull requests in the same step.
+To roll back, close ingress and take the new version down with `docker compose down`.
+Close the pull requests from its branches `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>`, and delete those branches, because the restored version does not know them.
+Then [restore](restore.md) the recovery set with the previous release and its configuration, and revert the merged pull requests of step 8 in the same step.
+Reopen the earlier pull requests that you closed in step 10 before people resume their Work Items.
 
 ### What to change in your Definitions, Profiles, and skills
 
 Copy the shipped files that you use again: all five Workflow Definitions of this repository's [`.omnigrex/workflows/`](../../.omnigrex/workflows/) changed, and in [`.omnigrex/team/`](../../.omnigrex/team/) the Profiles `dispatcher.md`, `planner.md`, and `integrity-reviewer.md`.
+If your repository took over the skills `omnigrex-code-review` or `omnigrex-implementation` of [`.agents/skills/`](../../.agents/skills/), copy them again too.
 In files of your own, make the following changes.
 
 A Definition with one of these former names is invalid, so doctor fails and every binding of the repository is rejected:
@@ -66,7 +86,9 @@ A Definition with one of these former names is invalid, so doctor fails and ever
 | `github_label` in `started_by` | [`human`](../reference/repository-configuration.md#started-work-items) | Only there: `github_label` triggers and indicators stay as they are |
 | Placeholders `{issue}` and `{source_issue}` of a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) | `{work_item}` and `{source_work_item}` | Their value is `w-12` instead of `12`, so write `#{issue}` as `{work_item}`, without the `#`; a plan goes to another path than before, such as `docs/plans/milestone-w-12.md`, and files that are published already stay where they are |
 
-Nothing reports the following, so search the Definitions, the Agent Profiles, and the [repository skills](../repository-owners/repository-skills.md) for them:
+#### What nothing reports
+
+Search the Definitions, the Agent Profiles, the [repository skills](../repository-owners/repository-skills.md), and the operator's own [agent guidance](agent-policy.md) for the following:
 
 1. Add the top-level member [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge) to a Definition whose Work Items must stay open after their pull request was merged, whoever merges it.
    A Definition whose `merged` outcome starts a further Stage needs it, because nothing starts after the merge without it.
@@ -83,6 +105,15 @@ Nothing reports the following, so search the Definitions, the Agent Profiles, an
    `list_work_items` returns `state` instead of `issue_state` and names in `depends_on` instead of keys, and the plans of `get_plan` have the member `work_item` instead of `issue`.
 7. Change a comment that points to the linking comment of a created Issue, because the created Issue is a [sub-issue](../reference/repository-configuration.md#the-issue-of-a-created-work-item) instead.
    It has no binding label either, so change a search or an automation that looks for one.
+8. Change names in free text and outside Omnigrex, such as in instructions, the filters of CI workflows, and rulesets:
+
+   | Former | Now |
+   | --- | --- |
+   | Published milestone plan `docs/plans/milestone-<issue>.md` | `docs/plans/milestone-w-<n>.md` |
+   | Work Item branch `omnigrex/issue-<number>` | `omnigrex/w-<n>` |
+   | Publish Stage branch `omnigrex/publish/issue-<number>/<stage>` | `omnigrex/publish/w-<n>/<stage>` |
+
+The operator's alerts and dashboards may need a change too: the metrics keep their names, but the `tool` attribute of `omnigrex.tool.calls` and `omnigrex.tool.duration` has the new tool names, and log messages about Started Work Items and about the end of a Work Item were removed or reworded, as were tables and columns of the coordinator, so compare what you match with [Observability](../observability/application.md).
 
 The evidence of a review changes too: a review outcome needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage, so one that somebody submits by hand as the Reviewer App no longer counts.
 An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.

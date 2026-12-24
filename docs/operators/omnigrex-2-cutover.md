@@ -25,12 +25,21 @@ Then stop accepting webhooks at ingress, stop the orchestrator, and prove that n
 
 Create a coordinated recovery set with [Back up an installation](backup.md), including `.env`, secrets, compatibility artifacts, the deployed commit, and every image digest.
 This recovery set is the only way back to the legacy release; keep it until the new installation has run real work.
+Do not restart the deployment, with which the backup procedure ends.
+Run `docker compose down` in the legacy deployment directory with its `COMPOSE_FILE` instead: it stops PostgreSQL too, whose volume cannot be removed while a container has it, and keeps the volumes.
 
 ## 3. Provide fresh storage
 
 The new installation needs fresh PostgreSQL, runtime-state, workspace, and tool volumes, and for Microsandbox a fresh native home and namespace, as the [supported baseline](requirements.md#supported-release-baseline) requires.
 The default volume and network names are fixed, so a new installation in the same Compose project would reuse the volumes of the earlier one.
 Either remove those volumes once the recovery set is verified, or keep them and override every storage, network, and native namespace name as for a [parallel installation](installation.md#2-stage-deployment-files).
+To remove them, name each one, here with the default names, and for Microsandbox also `omnigrex-microsandbox`:
+
+```sh
+docker volume rm omnigrex-postgres omnigrex-runtime-state omnigrex-workspaces omnigrex-mise
+```
+
+Never use `docker compose down -v` for it, because that also removes `omnigrex-provider-auth`, the volume with the [ChatGPT sign-in](provider-authentication.md#renewal-and-storage), which the new installation can go on using.
 Deleting the earlier state is your decision; afterwards the recovery set is the only copy.
 Never point the new installation at the earlier database.
 
@@ -41,7 +50,8 @@ The permissions of both Apps and their installations are unchanged, and the App 
 
 ## 5. Update the deployment configuration
 
-Stage the release's deployment files as [installation](installation.md) describes, and carry over the legacy `.env` values that still apply.
+Stage the release's deployment files in a directory of its own, as [installation](installation.md#2-stage-deployment-files) describes, and carry over the legacy `.env` values that still apply, the files in `secrets/`, and Compose files of your own.
+Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the [selected Release](installation.md#3-resolve-and-provision-images) instead, and leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty: the legacy images would start the legacy release on the fresh database.
 Reconcile them with [deployment configuration](../reference/deployment-configuration.md):
 
 - `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` is removed; set `OMNIGREX_PARTICIPANT_RETENTION_DURATION` instead if you had changed the 30-day default.
@@ -53,8 +63,11 @@ A removed setting that is still present in `.env` is ignored.
 ## 6. Start and verify
 
 If an earlier fresh installation left `omnigrex/w-*` or `omnigrex/publish/w-*` branches in a managed repository, first remove its [leftover branches](upgrades.md#leftover-branches).
-Start the selected bundle on the fresh storage and verify it as [Verify and hand over](installation.md#7-verify-and-hand-over) describes: readiness, repository doctor with every line `PASS` for each managed repository, and a real webhook delivery answered with HTTP `202 Accepted`.
-Then reopen ingress and ask each repository's users to start one small Work Item with its binding label, as [Your first Work Item](../users/first-work-item.md) describes.
+Start the selected bundle on the fresh storage, as [installation](installation.md#6-start-the-selected-bundle) describes, with ingress still closed.
+Let the repository owners merge their prepared changes, and require readiness and a repository doctor with every line `PASS` for each managed repository.
+Then reopen ingress, write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
+Do not redeliver a webhook from before the cutover, because an old one of a label could start work.
+Then ask each repository's users to start one small Work Item with its binding label, as [Your first Work Item](../users/first-work-item.md) describes.
 
 ## Prepare the repositories
 
@@ -79,5 +92,7 @@ For further work on a legacy change that was already merged, open a new Issue in
 
 ## Roll back
 
-To return to the legacy release, stop the new installation, then [restore](restore.md) the legacy recovery set with the previous release and its configuration.
+To return to the legacy release, close ingress and take the new installation down with `docker compose down`.
+Close the pull requests from its branches `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>`, and delete those branches, because the legacy release does not know them.
+Then [restore](restore.md) the legacy recovery set with the previous release and its configuration.
 Remove the **Push** subscription from the Developer App, because the legacy release's repository doctor requires the exact legacy event set.
