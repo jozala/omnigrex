@@ -340,7 +340,7 @@ const (
 // (Provider.Claims). No event concerns a Work Item that nobody started, which
 // runs no Workflow, and no label, command, or resume made on the Change Proposal
 // of a Work Item without a Linked Issue concerns it, since these belong to the
-// collaboration on GitHub (UI-Q14); a push and a review belong to the Code Host.
+// GitHub collaboration (UI-Q14); a push and a review belong to the Code Host.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
 	named, onChangeProposal := event.workItem, event.workItem.Issue.ID == 0 && event.workItem.Number == 0
 	if onChangeProposal {
@@ -444,6 +444,21 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 // it. An occurrence that already requested an activation, delivered again,
 // changes nothing more but its label's consumption.
 func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, on *governing) (admission, error) {
+	if _, active := item.ActiveAttempt(); item.Mirror.LeftApart && event.workItem.Issue.ID != 0 && !active {
+		// What a person does on an Issue that was left apart goes by the state
+		// that the Issue has now (UI-Q42): the start of work on an open one
+		// reopens the Work Item with it, and a closed one starts none.
+		open, err := reads.Open(ctx)
+		if err != nil {
+			return admission{}, err
+		}
+		if open && item.Closed {
+			reopen(&item)
+		} else if !open {
+			item.Closed = true
+		}
+		item.Mirror.LeftApart = false
+	}
 	item.Closed = ended(item)
 	if event.kind == triggerBinding {
 		return coordinator.admitStart(ctx, reads, event, item, on)

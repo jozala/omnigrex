@@ -72,6 +72,13 @@ func (mirroring mirroring) Lanes(_ context.Context, workItem string) ([]reposito
 func (mirroring mirroring) Retire(context.Context) error {
 	mirroring.store.mutex.Lock()
 	defer mirroring.store.mutex.Unlock()
+	for id, item := range mirroring.store.workItems {
+		if item.Mirror.StateWaits {
+			item.Mirror.StateWaits, item.Mirror.LeftApart = false, true
+			item.Revision++
+			mirroring.store.workItems[id] = item
+		}
+	}
 	for id, lanes := range mirroring.store.lanes {
 		for index := range lanes {
 			lane, latest := &lanes[index], int64(0)

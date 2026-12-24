@@ -406,9 +406,12 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 
 // recordIssueState records the state of the Work Item's subject, as
 // applyIssueState applies it, without running the Work Item's effects, and
-// reports whether the Work Item exists. While the collaboration on GitHub is
+// reports whether the Work Item exists. While GitHub collaboration is
 // off, only whether the two differ is recorded, as cause tells it, without
-// reading the Issue: such a closing or reopening is never applied (UI-Q42).
+// reading the Issue (Mirror.LeftApart). Such a difference is never applied by
+// itself: a cause without a value, which is nobody's act on the Issue, changes
+// nothing then, and somebody's closing or reopening applies the state that the
+// Issue has now (UI-Q42).
 func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem integration.WorkItemReference, cause integration.Trigger) (bool, error) {
 	id := workItem.ID
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
@@ -419,10 +422,10 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 	if coordinator.config.CollaborationOff {
 		_, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
 			differs := item.Closed != (cause.Value == "closed")
-			if item.Mirror.StateWaits == differs {
+			if item.Mirror.LeftApart == differs && !item.Mirror.StateWaits {
 				return errUnchanged
 			}
-			item.Mirror.StateWaits = differs
+			item.Mirror.StateWaits, item.Mirror.LeftApart = false, differs
 			return nil
 		})
 		return true, err
@@ -433,6 +436,9 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 		if err != nil {
 			return true, fmt.Errorf("read Work Item %s: %w", id, err)
+		}
+		if item.Mirror.LeftApart && cause.Value == "" {
+			return true, nil
 		}
 		reads, err := coordinator.reads(ctx, "", workItem)
 		if err != nil {
@@ -448,18 +454,20 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			cause.Actor = repository.Person{}
 		}
 		next := item.Clone()
+		next.Mirror.LeftApart = false
 		deferred, merging := false, false
-		waiting := item.Mirror.StateWaits
+		waiting, agree := item.Mirror.StateWaits, open != item.Closed
 		switch {
-		case open != item.Closed && !waiting:
-			// The two agree.
+		case agree && !waiting && !item.Mirror.LeftApart:
 			return true, nil
-		case waiting:
-			// Omnigrex's own closing or reopening stands until the Issue shows
-			// it. The change has a write look at the Issue again: the response to
-			// one that runs now may be older than this state (recordWritten).
-			next.Mirror.StateWaits = open == item.Closed
-			next.Mirror.Changes++
+		case agree || waiting:
+			if waiting {
+				// Omnigrex's own closing or reopening stands until the Issue shows
+				// it. The change has a write look at the Issue again: the response
+				// to one that runs now may be older than this state (recordWritten).
+				next.Mirror.StateWaits = !agree
+				next.Mirror.Changes++
+			}
 			if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); errors.Is(err, repository.ErrStale) {
 				continue
 			} else if err != nil {

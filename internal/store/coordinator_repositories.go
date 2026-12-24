@@ -190,16 +190,16 @@ INSERT INTO coordinator_work_items (
     id, repository_id, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
     projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant,
     mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at,
-    mirror_nest_waits
+    mirror_nest_waits, mirror_left_apart
 )
-VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 RETURNING number`,
 		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
 		projection.LastError, projection.Failed, created.Closed, created.Dormant,
 		created.Mirror.Changes, created.Mirror.Title.Revision, optionalTime(created.Mirror.Title.At), created.Mirror.Description.Revision,
 		optionalTime(created.Mirror.Description.At), created.Mirror.StateWaits, optionalTime(created.Mirror.Asked),
-		created.Mirror.NestWaits).Scan(&created.Number); err != nil {
+		created.Mirror.NestWaits, created.Mirror.LeftApart).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if parent := created.Mirror.Parent; parent.ID != 0 {
@@ -339,13 +339,13 @@ UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
     closed = $11, dormant = $12, workflow = NULLIF($13, ''), mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
-    mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, mirror_nest_waits = $21, updated_at = clock_timestamp()
+    mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, mirror_nest_waits = $21, mirror_left_apart = $22, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
 		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
 		saved.Closed, saved.Dormant, saved.Workflow, saved.Mirror.Changes,
 		saved.Mirror.Title.Revision, optionalTime(saved.Mirror.Title.At), saved.Mirror.Description.Revision, optionalTime(saved.Mirror.Description.At),
-		saved.Mirror.StateWaits, optionalTime(saved.Mirror.Asked), saved.Mirror.NestWaits); err != nil {
+		saved.Mirror.StateWaits, optionalTime(saved.Mirror.Asked), saved.Mirror.NestWaits, saved.Mirror.LeftApart); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -673,7 +673,7 @@ SELECT item.id, item.number, repository.id, repository.owner, repository.name, C
        COALESCE(workflow, ''), revision, change_proposal, projection_requested, projection_projected, projection_tries,
        projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant,
        mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at,
-       COALESCE(parent.parent_issue_id, 0), COALESCE(parent.parent_issue_number, 0), mirror_nest_waits, parent.labels
+       COALESCE(parent.parent_issue_id, 0), COALESCE(parent.parent_issue_number, 0), mirror_nest_waits, parent.labels, mirror_left_apart
 FROM coordinator_work_items AS item
 JOIN code_repositories AS repository ON repository.id = item.repository_id
 LEFT JOIN work_item_linked_issues AS linked ON linked.work_item_id = item.id
@@ -682,7 +682,7 @@ WHERE item.id = $1`+lock, id).
 		Scan(&item.ID, &item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Issue.ID, &item.Issue.Number, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
 			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant,
 			&item.Mirror.Changes, &item.Mirror.Title.Revision, &titleAt, &item.Mirror.Description.Revision, &descriptionAt, &item.Mirror.StateWaits, &askedAt,
-			&item.Mirror.Parent.ID, &item.Mirror.Parent.Number, &item.Mirror.NestWaits, &item.IssueLabels)
+			&item.Mirror.Parent.ID, &item.Mirror.Parent.Number, &item.Mirror.NestWaits, &item.IssueLabels, &item.Mirror.LeftApart)
 	item.Mirror.Title.At, item.Mirror.Description.At, item.Mirror.Asked = timeOrZero(titleAt).UTC(), timeOrZero(descriptionAt).UTC(), timeOrZero(askedAt).UTC()
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {

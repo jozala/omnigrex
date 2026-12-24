@@ -84,6 +84,11 @@ WHERE lane.work_item_id = waiting.id AND lane.lane IN ($1, $2)
 		string(repository.MirrorConversation), string(repository.MirrorIssue)); err != nil {
 		return fmt.Errorf("retire what waits to be mirrored to the Linked Issues: %w", err)
 	}
+	if _, err := mirroring.store.pool.Exec(ctx, `
+UPDATE coordinator_work_items SET mirror_state_waits = false, mirror_left_apart = true, revision = revision + 1, updated_at = clock_timestamp()
+WHERE mirror_state_waits`); err != nil {
+		return fmt.Errorf("leave the states that wait to be mirrored to the Linked Issues apart: %w", err)
+	}
 	return nil
 }
 

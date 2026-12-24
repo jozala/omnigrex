@@ -404,7 +404,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	_, err = coordinator.config.Turns.Submit(ctx, request)
 	if errors.Is(err, turnexecution.ErrTurnRequestConflict) && effect.Tries > 1 && state.item.Issue.ID != 0 {
 		// The Work Item may have got its Linked Issue, which never changes, or
-		// the collaboration on GitHub was turned off or on, after an earlier
+		// GitHub collaboration was turned off or on, after an earlier
 		// try whose response was lost: the Turn that was accepted then has the
 		// other of the Linked Issue and none.
 		if turn.Issue.ID == 0 {

@@ -90,10 +90,9 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 }
 
 // issueClosed reads whether the Linked Issue of the request's Work Item, if it
-// has one, is closed, and not only waits for its reopening
-// (EvaluationRequest.Reopened).
+// has one, is closed, unless that ends nothing (EvaluationRequest.StaysOpen).
 func (provider *Integration) issueClosed(ctx context.Context, credential string, request integration.EvaluationRequest) (bool, error) {
-	if request.Reopened || !linked(request.WorkItem) {
+	if request.StaysOpen || !linked(request.WorkItem) {
 		return false, nil
 	}
 	subject := request.WorkItem

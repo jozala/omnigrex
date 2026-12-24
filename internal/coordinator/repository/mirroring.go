@@ -16,10 +16,13 @@ type Mirror struct {
 	// from the other.
 	Title, Description MirroredText
 	// StateWaits tells that the Work Item was closed or reopened in Omnigrex,
-	// and that the Issue is not known to have that state since, or that one of
-	// the two was closed or reopened alone while the collaboration on GitHub
-	// was off.
+	// and that the Issue is not known to have that state since.
 	StateWaits bool
+	// LeftApart tells that one of the two was closed or reopened alone while
+	// GitHub collaboration was off, so that they differ, as far as the
+	// webhooks told. It asks for no write, and holds until somebody closes or
+	// reopens one of them again, or starts work on the open Issue (UI-Q42).
+	LeftApart bool
 	// Asked is when somebody asked for a new Issue for the Work Item, or zero.
 	Asked time.Time
 	// Parent is the Linked Issue that the Source Work Item had when a Workflow
@@ -43,8 +46,7 @@ type MirroredText struct {
 func (item WorkItem) Mirrored() bool { return item.Issue.ID != 0 || !item.Mirror.Asked.IsZero() }
 
 // Reopening reports whether the Work Item is open and its Linked Issue may
-// still be closed, since it was reopened in Omnigrex, or since the Issue was
-// closed while the collaboration on GitHub was off. That Issue counts as open
+// still be closed, since it was reopened in Omnigrex. That Issue counts as open
 // then, also once its reopening was given up.
 func (item WorkItem) Reopening() bool { return item.Mirror.StateWaits && !item.Closed }
 
@@ -104,6 +106,8 @@ type Mirroring interface {
 	// Retire hands every lane to a Linked Issue as if all that it has to
 	// handle were handled, also what a retry or a claim holds back and the
 	// conversation of a Work Item that has no Issue yet. The Reviews keep
-	// waiting, and what was given up still shows.
+	// waiting, and what was given up still shows. A state that waits to be
+	// written (Mirror.StateWaits), also one that was given up, is left apart
+	// instead (Mirror.LeftApart).
 	Retire(ctx context.Context) error
 }

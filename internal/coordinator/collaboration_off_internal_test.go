@@ -27,7 +27,7 @@ func (run *mirroringRun) quiet(when string) {
 	}
 }
 
-// What waits when the collaboration on GitHub is turned off, also for a retry,
+// What waits when GitHub collaboration is turned off, also for a retry,
 // and what happens then, is never written. What happens after it is on again is,
 // with the texts as they are then (UI-Q42).
 func TestNothingOfTheTimeWithTheCollaborationOffIsCaughtUp(t *testing.T) {
@@ -67,8 +67,8 @@ func TestNothingOfTheTimeWithTheCollaborationOffIsCaughtUp(t *testing.T) {
 
 // Ann edits the description and closes the Work Item while the collaboration is
 // off. The first edit after it is on again, here one of alice on the Issue,
-// brings the two together: the Issue gets what Ann wrote and is closed.
-func TestTheNextEditBringsBothSidesTogether(t *testing.T) {
+// brings the Issue to what Ann wrote, and leaves the states apart.
+func TestTheNextEditBringsTheTextsTogether(t *testing.T) {
 	run := mirroringOf(t, true)
 	run.config.CollaborationOff = true
 	run.replace("Greet", "Hello to all", 7200)
@@ -81,8 +81,102 @@ func TestTheNextEditBringsBothSidesTogether(t *testing.T) {
 	run.drain()
 	run.wantAlike()
 	run.wantRevisions("alice: Greet/Hello", "Ann: Greet/Hello to all", "alice: Greet everybody/Hello to all")
-	if !run.provider.closed || !run.item().Closed || run.item().Mirror.StateWaits {
-		t.Errorf("the Issue is closed: %t, want it closed as the Work Item", run.provider.closed)
+	run.wantApart("after alice's edit", true, false)
+}
+
+// wantApart checks that the Work Item and the Issue are closed or not as given,
+// and that Omnigrex knows that they were left apart.
+func (run *mirroringRun) wantApart(when string, workItem, issue bool) {
+	run.t.Helper()
+	item := run.item()
+	if item.Closed != workItem || run.provider.closed != issue || !item.Mirror.LeftApart || item.Mirror.StateWaits {
+		run.t.Errorf("%s, the Work Item is closed: %t, with %+v, and the Issue: %t, want %t and %t, left apart", when, item.Closed, item.Mirror, run.provider.closed, workItem, issue)
+	}
+}
+
+// alice edits both texts on the Issue while the collaboration is off. Her edit
+// of one of them after it is on again tells only that one, and Ann's next edit
+// in Omnigrex, which writes the Issue, takes over the other (UI-Q42).
+func TestAnEditOnTheIssueBringsOnlyItsOwnText(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.onIssue("Greet all", "Hello to all", 7200)
+	run.deliver(run.onIssue("", "Hello, everybody", 14400))
+	run.drain()
+	run.wantRevisions("alice: Greet/Hello", "alice: Greet/Hello, everybody")
+
+	run.replace("Greet", "Hello, you", 20000)
+	run.drain()
+	run.wantAlike()
+	run.wantRevisions("alice: Greet/Hello", "alice: Greet/Hello, everybody", "Ann: Greet/Hello, you", "unknown: Greet all/Hello, you")
+}
+
+// Ann and later alice change the title, each on their side, while the
+// collaboration is off. When Ann's next edit writes the Issue, the later title
+// wins, and hers stays in the history (UI-Q42).
+func TestTheLaterOfTwoMissedEditsWins(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.config.CollaborationOff = true
+	run.replace("Greet all", "Hello", 7200)
+	run.onIssue("Greet everybody", "", 14400)
+	run.quiet("while it is off")
+	run.config.CollaborationOff = false
+	run.quiet("after it is on again")
+
+	run.replace("Greet all", "Hello, you", 200000)
+	run.drain()
+	run.wantAlike()
+	run.wantRevisions("alice: Greet/Hello", "Ann: Greet all/Hello", "Ann: Greet all/Hello, you", "unknown: Greet everybody/Hello, you")
+}
+
+// A Work Item without an Issue that was closed and reopened, when a new Issue
+// waited to be created, is not left apart from the Issue that it gets later.
+func TestALaterIssueIsNotLeftApart(t *testing.T) {
+	for name, get := range map[string]func(run *mirroringRun) (ActionResult, error){
+		"created": func(run *mirroringRun) (ActionResult, error) {
+			return run.CreateIssue(t.Context(), run.reference.ID, run.anew())
+		},
+		"linked": func(run *mirroringRun) (ActionResult, error) {
+			run.provider.existing = integration.ExistingIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}}
+			return run.LinkIssue(t.Context(), run.reference.ID, 7, run.anew())
+		},
+	} {
+		run := mirroringOf(t, false)
+		run.provider.fail = func(string) error { return errOutage }
+		run.did(run.CreateIssue(t.Context(), run.reference.ID, run.anew()))
+		run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+		run.did(run.Reopen(t.Context(), run.reference.ID, run.anew()))
+		run.drain()
+		run.config.CollaborationOff, run.provider.fail = true, nil
+		run.quiet("while it is off")
+		run.config.CollaborationOff = false
+		run.did(get(run))
+		run.drain()
+		if item := run.item(); item.Issue.Number != 7 || item.Mirror.LeftApart || item.Mirror.StateWaits {
+			t.Errorf("%s: the Work Item has the Issue #%d and %+v, want #7 and nothing left apart", name, item.Issue.Number, item.Mirror)
+		}
+	}
+}
+
+// Ann closes the Work Item while GitHub fails, and then the collaboration is
+// turned off, before the closing is written or after it was given up. It is not
+// written later either, and alice's next act on the Issue counts (UI-Q42).
+func TestAStateThatWaitedToBeWrittenIsLeftApart(t *testing.T) {
+	for name, waited := range map[string]time.Duration{"waiting": 0, "given up": 24 * time.Hour} {
+		run := mirroringOf(t, true)
+		run.provider.fail = func(string) error { return errOutage }
+		run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+		for range maxEffectTries {
+			run.drain()
+			run.now = run.now.Add(waited)
+		}
+		run.config.CollaborationOff, run.provider.fail = true, nil
+		run.quiet("while it is off")
+		run.config.CollaborationOff = false
+		run.quiet("after it is on again")
+		run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet all", "Hello", run.anew()))
+		run.drain()
+		run.wantAlike()
+		run.wantApart(name+": after Ann's edit", true, false)
 	}
 }
 
@@ -108,10 +202,10 @@ func TestAnIssueAskedForBeforeTheCollaborationIsOffIsNotCreatedLater(t *testing.
 	run.wantPosted("Asked for a Linked Issue.")
 }
 
-// Neither an Issue is created nor one linked while the collaboration on GitHub
+// Neither an Issue is created nor one linked while GitHub collaboration
 // is off, and the refusal says why in a person's words (UI-Q13).
 func TestNoIssueIsLinkedWhileTheCollaborationIsOff(t *testing.T) {
-	const reason = "this Omnigrex installation does not work with GitHub Issues: its collaboration on GitHub is turned off."
+	const reason = "GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked."
 	run := mirroringOf(t, false)
 	run.config.CollaborationOff = true
 	created, err := run.CreateIssue(t.Context(), run.reference.ID, run.anew())
@@ -123,16 +217,17 @@ func TestNoIssueIsLinkedWhileTheCollaborationIsOff(t *testing.T) {
 	}
 }
 
-// Whatever is closed and reopened on either side while the collaboration on
-// GitHub is off, in any order and also told twice, changes only that side and
+// Whatever is closed and reopened on either side while GitHub
+// collaboration is off, in any order and also told twice, changes only that side and
 // reads no Issue. Omnigrex knows whether the two differ then, so that it takes
 // none of it for a closing or a reopening later: only what alice does on the
-// Issue after it is on again reaches the Work Item (UI-Q42).
+// Issue after it is on again reaches the Work Item, also when a webhook was
+// missed (UI-Q42).
 func TestStatesChangedWithTheCollaborationOffStayApart(t *testing.T) {
-	const inOmnigrex, onIssue, twice = "in Omnigrex", "on the Issue", "on the Issue, told twice"
+	const inOmnigrex, onIssue, twice, missed = "in Omnigrex", "on the Issue", "on the Issue, told twice", "on the Issue, not told"
 	orders := [][]string{nil}
 	for from := 0; len(orders[from]) < 4; from++ {
-		for _, side := range []string{inOmnigrex, onIssue, twice} {
+		for _, side := range []string{inOmnigrex, onIssue, twice, missed} {
 			orders = append(orders, append(slices.Clone(orders[from]), side))
 		}
 	}
@@ -140,7 +235,7 @@ func TestStatesChangedWithTheCollaborationOffStayApart(t *testing.T) {
 		t.Run(strings.Join(order, ", "), func(t *testing.T) {
 			run := mirroringOf(t, true)
 			run.config.CollaborationOff = true
-			run.provider.reading = func() { t.Error("Omnigrex read the Issue while the collaboration on GitHub is off") }
+			run.provider.reading = func() { t.Error("Omnigrex read the Issue while GitHub collaboration is off") }
 			hear := func(times int) {
 				cause := integration.Trigger{Value: "reopened", Actor: conversationAuthor, Delivery: fmt.Sprintf("delivery-%d", run.now.Unix())}
 				if run.now = run.now.Add(time.Second); run.provider.closed {
@@ -169,28 +264,28 @@ func TestStatesChangedWithTheCollaborationOffStayApart(t *testing.T) {
 			run.config.CollaborationOff, run.provider.reading = false, nil
 			run.quiet("after it is on again")
 			item, shown := run.item(), run.provider.closed
-			if item.Closed != closed || item.Mirror.StateWaits != (closed != shown) || item.Reopening() != (!closed && shown) {
+			if item.Closed != closed || item.Mirror.StateWaits || !slices.Contains(order, missed) && item.Mirror.LeftApart != (closed != shown) {
 				t.Fatalf("the Work Item is closed: %t, with %+v, and the Issue: %t, want it closed: %t, and known whether they differ", item.Closed, item.Mirror, shown, closed)
 			}
 
 			run.provider.closed = !shown
 			hear(1)
 			run.drain()
-			if item := run.item(); item.Closed != !shown || run.provider.closed != !shown || item.Mirror.StateWaits {
+			if item := run.item(); item.Closed != !shown || run.provider.closed != !shown || item.Mirror.StateWaits || item.Mirror.LeftApart {
 				t.Errorf("the Work Item is closed: %t, and the Issue: %t, want alice's new act on both: %t", item.Closed, run.provider.closed, !shown)
 			}
 		})
 	}
 }
 
-// While the collaboration on GitHub is off, the core treats a linked Work Item as
+// While GitHub collaboration is off, the core treats a linked Work Item as
 // one without an Issue also where it neither acts nor mirrors: a Work Item that
 // is created from it asks for no Issue, an agent reads of none, and the state of
 // the Issue that a Human Handoff left to apply is not applied.
 func TestALinkedWorkItemHasNoIssueWhileTheCollaborationIsOff(t *testing.T) {
 	run := mirroringOf(t, true)
 	run.config.CollaborationOff = true
-	run.alter(func(item *repository.WorkItem) { item.Mirror.StateWaits = true })
+	run.alter(func(item *repository.WorkItem) { item.Mirror.LeftApart = true })
 	item := run.item()
 
 	created, _, err := run.create(t.Context(), item, creation{key: "planned-1", title: "Plan: Greet", description: "The plan.", author: repository.OmnigrexPerson, labels: []string{"plan"}})
@@ -202,7 +297,7 @@ func TestALinkedWorkItemHasNoIssueWhileTheCollaborationIsOff(t *testing.T) {
 		t.Errorf("an agent reads of the Linked Issue #%d, want of none", shown.LinkedIssue)
 	}
 	run.must(run.runEffect(t.Context(), item, repository.Effect{Kind: effectApplyIssueState}))
-	if after := run.item(); after.Closed || !after.Mirror.StateWaits || after.Issue != item.Issue {
+	if after := run.item(); after.Closed || !after.Mirror.LeftApart || after.Issue != item.Issue {
 		t.Errorf("the Work Item is closed: %t, with %+v and the Issue %+v, want it as it was", after.Closed, after.Mirror, after.Issue)
 	}
 }

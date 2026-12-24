@@ -382,7 +382,7 @@ func TestARetriedSubmissionIsTheSameRequestAfterAnIssueWasLinked(t *testing.T) {
 	}
 }
 
-// The collaboration on GitHub is turned off or on between an accepted submission,
+// GitHub collaboration is turned off or on between an accepted submission,
 // whose response was lost, and its retry: the retry is the same request too,
 // although the Work Item has its Linked Issue in only one of the two.
 func TestARetriedSubmissionIsTheSameRequestAfterTheCollaborationWasSwitched(t *testing.T) {

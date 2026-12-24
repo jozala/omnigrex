@@ -34,7 +34,7 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 	request := integration.EvaluationRequest{
 		WorkItem: coordinator.referenceOf(item), ChangeProposal: item.ChangeProposal, Stage: claimed.Stage,
 		Head: checks.Head, Started: checks.Started, Deadline: checks.Deadline, State: checks.State, Now: coordinator.config.Now,
-		Reopened: item.Reopening(),
+		StaysOpen: item.Reopening() || item.Mirror.LeftApart,
 	}
 	var evaluation integration.Evaluation
 	request.Unread = integration.UnreadChecks

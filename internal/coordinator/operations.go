@@ -150,12 +150,15 @@ func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, sub
 }
 
 // requestStateWrite requests that the Linked Issue, if any, gets the state of
-// the Work Item, which was just closed or reopened. While the collaboration on
-// GitHub is off, it only records whether the two differ now, so that a
-// difference from that time is never taken for a closing or reopening of the
-// Issue later (UI-Q42).
+// the Work Item, which was just closed or reopened. While GitHub
+// collaboration is off, it only records whether the two differ now (UI-Q42).
 func (coordinator *Coordinator) requestStateWrite(item *repository.WorkItem) {
-	item.Mirror.StateWaits = item.Mirrored() && !(coordinator.config.CollaborationOff && item.Mirror.StateWaits)
+	mirror := &item.Mirror
+	if coordinator.config.CollaborationOff {
+		mirror.LeftApart, mirror.StateWaits = item.Mirrored() && !mirror.LeftApart && !mirror.StateWaits, false
+		return
+	}
+	mirror.LeftApart, mirror.StateWaits = false, item.Mirrored()
 	coordinator.requestIssueWrite(item)
 }
 
@@ -176,11 +179,11 @@ func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string
 }
 
 // admitsLink refuses to link an Issue to a Work Item that has one, or for
-// which one is being created, and to any while the collaboration on GitHub is
+// which one is being created, and to any while GitHub collaboration is
 // off.
 func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.WorkItem) error {
 	if coordinator.config.CollaborationOff {
-		return refusal("this Omnigrex installation does not work with GitHub Issues: its collaboration on GitHub is turned off.")
+		return refusal("GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked.")
 	}
 	name := repository.WorkItemName(item.Number)
 	if item.Issue.ID != 0 {
@@ -219,7 +222,8 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 		}
 		issue = existing.Issue
 		item.Issue = issue
-		item.Mirror.Title, item.Mirror.Description, item.Mirror.StateWaits = repository.MirroredText{}, repository.MirroredText{}, false
+		item.Mirror.Title, item.Mirror.Description = repository.MirroredText{}, repository.MirroredText{}
+		item.Mirror.StateWaits, item.Mirror.LeftApart = false, false
 		// The Issue is a person's, who decides where it belongs.
 		item.Mirror.NestWaits = false
 		coordinator.requestIssueWrite(item)

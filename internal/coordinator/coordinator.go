@@ -125,7 +125,7 @@ type Config struct {
 	// triggers to the core (Receive). Its Definition provider declares the
 	// presentation labels that every Attempt records until V12.
 	Provider integration.Provider
-	// CollaborationOff turns the collaboration on GitHub off (UI-Q13): the
+	// CollaborationOff turns GitHub collaboration off (UI-Q13): the
 	// core treats every Work Item as one without a Linked Issue (issueOf), and
 	// asks for nothing to be written to one.
 	CollaborationOff bool
@@ -228,8 +228,8 @@ func (coordinator *Coordinator) reads(ctx context.Context, delivery string, work
 	return coordinator.config.Provider.Reads(ctx, delivery, workItem)
 }
 
-// issueOf is the Linked Issue of item, or none. While the collaboration on
-// GitHub is off, no Work Item has one, whatever is stored (UI-Q42).
+// issueOf is the Linked Issue of item, or none. While GitHub
+// collaboration is off, no Work Item has one, whatever is stored (UI-Q42).
 func (coordinator *Coordinator) issueOf(item repository.WorkItem) repository.LinkedIssue {
 	if coordinator.config.CollaborationOff {
 		return repository.LinkedIssue{}
@@ -240,7 +240,7 @@ func (coordinator *Coordinator) issueOf(item repository.WorkItem) repository.Lin
 // withoutIssue is why issueOf returns none, for the log.
 func (coordinator *Coordinator) withoutIssue() string {
 	if coordinator.config.CollaborationOff {
-		return "the collaboration on GitHub is off"
+		return "GitHub collaboration is off"
 	}
 	return "the Work Item has no Linked Issue"
 }

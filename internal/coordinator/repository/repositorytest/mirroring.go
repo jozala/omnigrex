@@ -87,7 +87,7 @@ func RunMirroring(t *testing.T, open Open) {
 		item.Issue = issueOf(2)
 		item.Mirror = repository.Mirror{
 			Changes: 1, Title: repository.MirroredText{Revision: 1, At: writtenAt}, Description: repository.MirroredText{Revision: 1, At: writtenAt.Add(time.Second)},
-			StateWaits: true, Asked: writtenAt.Add(-time.Minute),
+			LeftApart: true, Asked: writtenAt.Add(-time.Minute),
 		}
 		saved := save(t, repositories, item)
 		if id, err := repositories.WorkItems.Linked(t.Context(), issueOf(2).ID); err != nil || id != item.ID {
@@ -226,7 +226,7 @@ func RunMirroring(t *testing.T, open Open) {
 		item.Issue = issueOf(1)
 		item.Mirror = repository.Mirror{
 			Changes: 2, Title: repository.MirroredText{Revision: 1, At: precise}, Description: repository.MirroredText{Revision: 1, At: precise.Add(time.Second)},
-			StateWaits: true, Asked: precise.Add(time.Minute),
+			StateWaits: true, LeftApart: true, Asked: precise.Add(time.Minute),
 		}
 		created, err := repositories.WorkItems.Create(t.Context(), item)
 		if err != nil {
@@ -236,7 +236,7 @@ func RunMirroring(t *testing.T, open Open) {
 		if err != nil || got.Mirror != created.Mirror {
 			t.Errorf("Get() = %+v, %v, want what Create() returned, %+v", got.Mirror, err, created.Mirror)
 		}
-		if mirror := got.Mirror; mirror.Changes != 2 || !mirror.StateWaits || mirror.Title.Revision != 1 || mirror.Description.Revision != 1 ||
+		if mirror := got.Mirror; mirror.Changes != 2 || !mirror.StateWaits || !mirror.LeftApart || mirror.Title.Revision != 1 || mirror.Description.Revision != 1 ||
 			precise.Sub(mirror.Title.At) >= time.Microsecond || precise.Add(time.Second).Sub(mirror.Description.At) >= time.Microsecond || precise.Add(time.Minute).Sub(mirror.Asked) >= time.Microsecond {
 			t.Errorf("Mirror = %+v, want %+v to the microsecond", mirror, item.Mirror)
 		}
@@ -304,12 +304,12 @@ func RunMirroring(t *testing.T, open Open) {
 			t.Errorf("Due() of one = (%+v, %v), want one", lanes, err)
 		}
 	})
-	// With the collaboration on GitHub off, nothing that waits for a Linked
+	// With GitHub collaboration off, nothing that waits for a Linked
 	// Issue is caught up later (UI-Q42, M8 slice S9).
 	t.Run("WhatWaitsForALinkedIssueIsRetired", func(t *testing.T) {
 		repositories := open(t)
 		linked, asked, idle := createWithIssue(t, repositories, "work-item-1", 1), createUnlinked(t, repositories, "work-item-2"), createWithIssue(t, repositories, "work-item-3", 3)
-		linked.Mirror.Changes, asked.Mirror = 2, repository.Mirror{Changes: 1, Asked: now}
+		linked.Mirror.Changes, linked.Mirror.StateWaits, asked.Mirror = 2, true, repository.Mirror{Changes: 1, Asked: now}
 		linked, asked = save(t, repositories, linked), save(t, repositories, asked)
 		for _, id := range []string{linked.ID, asked.ID} {
 			review := omnigrexEntry("review")
@@ -351,6 +351,17 @@ func RunMirroring(t *testing.T, open Open) {
 		}
 		if got := lane(t, repositories, idle.ID, repository.MirrorConversation); got != untouched {
 			t.Errorf("a lane with nothing to handle = %+v, want %+v", got, untouched)
+		}
+		apart := linked.Mirror
+		apart.StateWaits, apart.LeftApart = false, true
+		if got, err := repositories.WorkItems.Get(t.Context(), linked.ID); err != nil || got.Mirror != apart {
+			t.Errorf("the Mirror of a state that waited = %+v, %v, want %+v", got.Mirror, err, apart)
+		}
+		if _, err := repositories.WorkItems.Save(t.Context(), linked); !errors.Is(err, repository.ErrStale) {
+			t.Errorf("Save() of the Work Item from before error = %v, want ErrStale", err)
+		}
+		if got, err := repositories.WorkItems.Get(t.Context(), idle.ID); err != nil || got.Mirror != idle.Mirror || got.Revision != idle.Revision {
+			t.Errorf("a Work Item whose state did not wait = %+v at revision %d, %v, want it unchanged", got.Mirror, got.Revision, err)
 		}
 		record(t, repositories, linked.ID, omnigrexEntry("new"))
 		wantLanesDue(t, "after a new entry", repositories, now, "work-item-1 CONVERSATION", "work-item-1 REVIEWS", "work-item-2 REVIEWS")

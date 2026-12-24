@@ -24,7 +24,7 @@ import (
 // failure then shows on the Work Item (MirroringFailures) and is logged. It is no
 // error of the worker; only a repository failure is.
 //
-// While the collaboration on GitHub is off, it posts only the Reviews and
+// While GitHub collaboration is off, it posts only the Reviews and
 // retires everything else that waits, so that nothing of that time is caught up
 // later (UI-Q42).
 func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
@@ -363,7 +363,7 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 		}
 		heard := mirrored.Issue.ID != 0 && item.Mirror.Changes != mirrored.Mirror.Changes
 		if state && !heard {
-			item.Mirror.StateWaits = item.Closed != written.Closed
+			item.Mirror.StateWaits, item.Mirror.LeftApart = item.Closed != written.Closed, false
 		}
 		forward := heard || item.Mirror.StateWaits != mirrored.Mirror.StateWaits || len(item.Texts) != len(mirrored.Texts)
 		for _, field := range issueTexts {
@@ -428,8 +428,8 @@ func (coordinator *Coordinator) change(ctx context.Context, id string, apply fun
 }
 
 // requestIssueWrite requests a write of the Linked Issue if it differs from
-// the Work Item as far as Omnigrex knows, and reports whether it does. While the
-// collaboration on GitHub is off, it requests none.
+// the Work Item as far as Omnigrex knows, and reports whether it does. While
+// GitHub collaboration is off, it requests none.
 func (coordinator *Coordinator) requestIssueWrite(item *repository.WorkItem) bool {
 	if coordinator.config.CollaborationOff || !item.Mirrored() || !titleText.waits(*item) && !descriptionText.waits(*item) && !item.Mirror.StateWaits {
 		return false
