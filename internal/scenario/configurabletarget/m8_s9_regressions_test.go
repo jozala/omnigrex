@@ -75,17 +75,21 @@ func (run *settingRun) wantStates(when string, number int, workItem, issue bool)
 	}
 }
 
-// endingWorkflow is talkingWorkflow whose Attempt ends with its Stage.
-var endingWorkflow = strings.Replace(talkingWorkflow, "        kind: done\n", "        kind: done\n        ends_attempt: true\n", 1)
+// endingWorkflow is talkingWorkflow whose Attempt ends with its Stage, and whose
+// command starts it again.
+var endingWorkflow = strings.NewReplacer(
+	"        kind: done\n", "        kind: done\n        ends_attempt: true\n",
+	"        description: Talk once more.\n", "        description: Talk once more.\n        reactivates: [completed]\n",
+).Replace(talkingWorkflow)
 
 // leftApart leaves W-1, whose Stage ended, and its Linked Issue in different
-// states: closed is closed while the collaboration is off, the other
-// is open, and then the collaboration is on again. It returns the number of the
-// Issue.
-func (run *settingRun) leftApart(closed string) int {
+// states: closed is closed while the collaboration is off, the other is open,
+// and then the collaboration is on again. The one Turn does first before it
+// ends. It returns the number of the Issue.
+func (run *settingRun) leftApart(closed string, first ...scriptedagent.Intent) int {
 	run.t.Helper()
 	number := run.create(true)
-	run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked."))
+	run.Script(baseline.Developer, append(first, scriptedagent.Finish("talked", "Talked."))...)
 	run.start("x", ann)
 	run.turned(false)
 	if closed == "W-1" {
@@ -99,6 +103,21 @@ func (run *settingRun) leftApart(closed string) int {
 	return number
 }
 
+// asks has bob add the label ask on the Issue or Pull Request number, or give
+// the command ask there.
+func (run *settingRun) asks(number int, ask string) {
+	run.t.Helper()
+	if strings.HasPrefix(ask, "/") {
+		run.Comment(run.bob, number, ask)
+	} else {
+		run.AddLabel(run.bob, number, ask)
+	}
+	run.settled()
+}
+
+// talkCommand is the command that runs the action of talkingWorkflow.
+const talkCommand = "/omnigrex talk"
+
 // A Work Item and its Linked Issue were left in different states while the
 // collaboration was off. What bob does on the Issue once it is on again is new
 // and counts by the state that the Issue has then, and nothing writes the state
@@ -106,30 +125,28 @@ func (run *settingRun) leftApart(closed string) int {
 func TestAnActOnAnIssueThatWasLeftApartCounts(t *testing.T) {
 	t.Parallel()
 	const name = "integration-back-on-syncs-new-activity/left apart/"
-	for _, label := range []string{bindingLabelX, legacyStartLabel} {
-		settingScenario(t, name+label+" on the open Issue of the closed W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+	for _, ask := range []string{bindingLabelX, legacyStartLabel, talkCommand} {
+		settingScenario(t, name+ask+" on the open Issue of the closed W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
 			number := run.leftApart("W-1")
 			run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
-			run.bind(run.GitHub(), number, label)
-			run.settled()
-			run.wantStates("after bob's "+label, number, false, false)
+			run.asks(number, ask)
+			run.wantStates("after bob's "+ask, number, false, false)
 			run.inState("x", 2, repository.AttemptCompleted)
 			if run.item(1).Mirror.LeftApart {
 				t.Error("W-1 and its Issue still count as left apart after bob's start, want that ended")
 			}
 			wantComments(t, run.mirrored(number), didBy(ann, "started"), holds(talkedText), holds(talkedText))
 		})
-		settingScenario(t, name+label+" on the closed Issue of the open W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+		settingScenario(t, name+ask+" on the closed Issue of the open W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
 			number := run.leftApart("the Issue")
-			run.AddLabel(run.bob, number, label)
-			run.settled()
-			run.wantStates("after bob's "+label, number, false, true)
+			run.asks(number, ask)
+			run.wantStates("after bob's "+ask, number, false, true)
 			run.inState("x", 1, repository.AttemptCompleted)
 			// The label of its own Workflow belongs to an open Work Item, so it is
 			// no request that is refused.
 			comments := []func(string) string{didBy(ann, "started"), holds(talkedText)}
-			if label == legacyStartLabel {
-				comments = append(comments, holds("closed"))
+			if ask != bindingLabelX {
+				comments = append(comments, holds("the Issue is closed"))
 			}
 			wantComments(t, run.mirrored(number), comments...)
 		})
