@@ -2,10 +2,11 @@
 
 ## Document status
 
-**Status: proposed.**
+**Status: in delivery; implementation was authorized on 2026-12-23.**
+Merged into the integration branch `native-work-items` so far: S1 (#332), S2 (#334), S3 (#338), S4 (#337), S5 (#340), S6 (#341), S7 (#342), S8 (#339), and S9 (#343).
 Mariusz settled the design from 2026-12-21 to 2026-12-23 in the [design record](native-work-items-and-ui-design-record.md), which M8 shares with [M9, the Omnigrex UI](m9-omnigrex-ui.md); this document cites it as "(UI-Q12)".
 The record states every approved clause, and this plan never narrows one.
-Implementation, releases, and deployments are not authorized.
+Releases and deployments are not authorized.
 This file is the authoritative copy of the M8 plan.
 
 ## 1. Context and scope
@@ -189,7 +190,7 @@ Baseline changes after S1 go into new migrations.
 
 ### 4.2 Delivery process
 
-Every slice follows the slice delivery process: its own worktree and branch from the integration branch `native-work-items` (UI-Q54); ATDD tests written from this plan and the design record, red, and committed first; implementation that leaves those tests untouched; independent integrity and correctness reviews against the record; fix rounds until no important finding remains, with a stop after three; and a draft PR merged after CI passes, with or without per-PR approval as Mariusz authorizes.
+Every slice follows the slice delivery process: its own worktree and branch from the integration branch `native-work-items` (UI-Q54); ATDD tests written from this plan and the design record, red, and committed first; implementation that leaves those tests untouched; independent integrity and correctness reviews against the record; fix rounds until no important finding remains, with a stop after eight (authorized on 2026-12-23); and a draft PR merged after CI passes, with or without per-PR approval as Mariusz authorizes.
 `mise run check` and the narrowest tests run for every slice, and `mise run test-integration` for slices that change PostgreSQL or Docker-backed behavior.
 
 The integration branch carries M8 and M9, takes in `main` often, and reaches `main` through one pull request after M9 is qualified (UI-Q54).
