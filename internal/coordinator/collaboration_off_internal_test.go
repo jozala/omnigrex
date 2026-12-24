@@ -174,6 +174,19 @@ func TestOnlyAnActEndsThatTheStatesAreApart(t *testing.T) {
 	}
 }
 
+// While the actions of a merge run, the Work Item counts as closed, and the open
+// Issue of one that was left apart, which is not even read, reopens nothing.
+func TestAMergeThatEndsIsNotUndoneByAStart(t *testing.T) {
+	run := mirroringOf(t, true)
+	item := run.item()
+	item.Closed, item.Mirror.LeftApart = true, true
+	item.Attempts = []repository.Attempt{{Number: 1, State: repository.AttemptCompleted}}
+	item.Effects = []repository.Effect{{Attempt: 1, Kind: effectCloseWorkItem, State: repository.EffectPending}}
+	if closed, err := run.closedTo(t.Context(), nil, humanEvent{kind: triggerResume, workItem: run.reference}, &item); err != nil || !closed || !item.Closed {
+		t.Errorf("closedTo() = %t, %v, want the Work Item closed to the start", closed, err)
+	}
+}
+
 // Ann's closing still waits to be written when the collaboration is turned off,
 // and before the worker retired it, she reopens the Work Item, or alice closes
 // the Issue too. The two agree then, so nothing is left apart.

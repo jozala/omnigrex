@@ -224,7 +224,7 @@ func TestACrashBetweenTheReopeningAndTheStartStartsOnce(t *testing.T) {
 	if err := run.StepOthers(t.Context()); !errors.Is(err, errStopped) {
 		t.Fatalf("handling the label = %v, want Omnigrex stopped at its second write", err)
 	}
-	if item := read(); item.Closed || !item.Dormant || item.Workflow != "x" || len(item.Attempts) != 1 {
+	if item := read(); item.Closed || item.Mirror.LeftApart || !item.Dormant || item.Workflow != "x" || len(item.Attempts) != 1 {
 		t.Fatalf("after the crash, W-1 is closed: %t, of the Workflow %s, with the Attempts %s, want it reopened and not started", item.Closed, item.Workflow, described(item.Attempts))
 	}
 	if err := composed.restart(composed.configure); err != nil {
@@ -280,6 +280,17 @@ func TestAnActiveAttemptGoesOnWhateverTheIssueShows(t *testing.T) {
 		}
 		run.wantStates("after the command", number, false, true)
 		run.inState("x", 1, repository.AttemptActive)
+
+		// Another Workflow is refused because of that Attempt, and not as on a
+		// closed Issue.
+		run.AddLabel(run.bob, number, bindingLabelY)
+		run.settled()
+		run.wantStates("after the label of another Workflow", number, false, true)
+		run.inState("x", 1, repository.AttemptActive)
+		comments := run.mirrored(number)
+		if refusal := comments[len(comments)-1]; !strings.Contains(refusal, "is active") {
+			t.Errorf("the refusal of another Workflow = %q, want it to name the active Attempt", refusal)
+		}
 	})
 }
 
