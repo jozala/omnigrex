@@ -16,6 +16,7 @@ For a personal installation you may have all three responsibilities.
 | Task | Guide |
 | --- | --- |
 | Configure App permissions and installations | [GitHub Apps](github-apps.md) |
+| Turn the collaboration on GitHub Issues off or on | [Collaboration on GitHub](github-collaboration.md) |
 | Place or rotate credentials | [Secrets](secrets.md) |
 | Sign in with ChatGPT or select OpenAI API-key authentication | [Provider authentication](provider-authentication.md) |
 | Understand execution and native storage constraints | [Backends](backends.md) |

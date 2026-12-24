@@ -78,6 +78,7 @@ services:
       OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE: /run/secrets/omnigrex-github-reviewer-private-key
       OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE: /run/secrets/omnigrex-github-webhook-secret
       OMNIGREX_UI_URL: "${OMNIGREX_UI_URL:-}"
+      OMNIGREX_GITHUB_COLLABORATION: "${OMNIGREX_GITHUB_COLLABORATION:-on}"
       OMNIGREX_PROVIDER_CREDENTIALS_FILE: /run/secrets/omnigrex-provider-credentials
       OMNIGREX_OPENAI_AUTH_MODE: "${OMNIGREX_OPENAI_AUTH_MODE:-api_key}"
       OMNIGREX_PROVIDER_AUTH_ROOT: /var/lib/omnigrex/provider-auth
