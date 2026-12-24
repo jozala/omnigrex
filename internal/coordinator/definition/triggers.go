@@ -242,7 +242,7 @@ func (trigger stageTrigger) occurrence() string {
 func triggerSchema() map[string]any {
 	properties := map[string]any{
 		memberActor: map[string]any{
-			"description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role.",
+			"description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex, once a later release brings its UI, needs no role.",
 			"type":        "string", "enum": []any{ActorWrite, ActorMaintain, ActorAdmin},
 		},
 		memberReactivates: map[string]any{

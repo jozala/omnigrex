@@ -675,10 +675,10 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // A required Stage input that the Turn would not have fails the submission
 // for good, before any Runtime Process launches, whatever its source: the
 // triggering event, the Change Proposal, or a source that the activation's
-// trigger input does not supply (integration.TriggerInput, Provider.SuppliedInputs), such
-// as a command's text that a resume cannot give a Stage the Definition
-// changed to require it. The Issue and a literal every activation has, and
-// a resumed activation without an open Change Proposal works on none and
+// trigger input does not supply (integration.TriggerInput,
+// Provider.SuppliedInputs), such as a command's text that a resume cannot give
+// a Stage the Definition changed to require it. The Issue and a literal every
+// activation has, and a resumed activation without an open Change Proposal works on none and
 // opens one (V5 r2 E5). The first agent Turn since a resume from Human Handoff,
 // and its retries, receive the Human Handoff record of the interrupted Attempt
 // (resumedHandoff), on a new Participant identity marked as such (decision 8 of

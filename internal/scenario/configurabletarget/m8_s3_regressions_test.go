@@ -28,8 +28,9 @@ import (
 // closing-waits-for-nothing (UI-Q41): on_cancel acts on the Change Proposal,
 // which only GitHub knows while the Work Item has recorded none. Ann answers the
 // agent's question and closes the Work Item while GitHub answers nothing about
-// Pull Requests, and both succeed at once, without a request to GitHub. When GitHub is back, the action looks for the Change Proposal, finds
-// none, and is skipped, and the next one runs.
+// Pull Requests, and both succeed at once, without a request to GitHub. When
+// GitHub is back, the action looks for the Change Proposal, finds none, and is
+// skipped, and the next one runs.
 func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 	t.Parallel()
 	const left = "Omnigrex left this Issue."

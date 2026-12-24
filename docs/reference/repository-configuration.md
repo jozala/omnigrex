@@ -526,7 +526,7 @@ While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigr
 When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item meanwhile, so their order stays.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
 The failure stays on the Work Item with its cause and time until mirroring works again; until the UI shows it, the operator finds it in the [log](../observability/application.md).
-An entry that was given up stays off the Issue; the conversation in Omnigrex is complete.
+An entry that was given up stays off the Issue or the pull request; the conversation in Omnigrex is complete.
 
 ## Workflow triggers
 
@@ -557,7 +557,7 @@ triggers:
 
 `actor` is the lowest repository role that may fire the trigger: `write`, the default, `maintain`, or `admin`.
 Omnigrex reads the actor's repository `role_name`, and a custom repository role counts only as the legacy permission GitHub reports for it, `read`, `write`, or `admin`.
-Omnigrex checks a role only for what people do on GitHub: a person who gives a [Review](#reviews) or runs an [action](#declared-actions) in Omnigrex itself needs none.
+Omnigrex checks a role only for what people do on GitHub: a person who gives a [Review](#reviews) or runs an [action](#declared-actions) in Omnigrex itself, once a later release brings its UI, needs none.
 An event that an actor below the policy causes on GitHub is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
 `reactivates` names the finished Attempt states from which the trigger starts a new Attempt at its Stage, as [Resume and reactivation](#resume-and-reactivation) describes: a non-empty list of unique states, `completed` and `human_handoff`, or `true` for both.
 `false`, the default, reactivates from neither.

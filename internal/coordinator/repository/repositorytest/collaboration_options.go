@@ -117,6 +117,13 @@ func runCollaborationOptions(t *testing.T, binding Binding) {
 		if stored := c.input(t, receipt); len(stored.Answers) != 1 || stored.Answers[0].Option != "pl" {
 			t.Errorf("the stored answers after a change of the command = %+v, want the option as it was chosen", stored.Answers)
 		}
+		read := c.state(t)
+		deface(read.Rounds[0].Questions)
+		read.Rounds[0].Introduction, read.Inputs[0].Answers[0].Option = "Changed", "en"
+		wantStored("a state that was read")
+		if again := c.state(t); again.Rounds[0].Introduction != "" || again.Inputs[0].Answers[0].Option != "pl" {
+			t.Errorf("Get() after a change of what it returned before = %+v, want the round and the answer as stored", again)
+		}
 	})
 	t.Run("AnInvalidOptionLeavesNoRound", func(t *testing.T) {
 		c := collaborate(t, binding, repository.AttemptActive, "development", false)

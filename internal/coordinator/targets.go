@@ -18,9 +18,10 @@ import (
 // 0021). Without one the effect ends SKIPPED: it never runs, consumes no try,
 // and never escalates, whatever its ignore_failure. A Work Item without a
 // Linked Issue takes no action on its Change Proposal (runEffect), so every
-// such effect ends SKIPPED without a read. It returns the skipped effects. The effect worker calls it when such an effect comes next
-// (claimEffect), and not the change that queues it, so that no change waits for
-// the Code Host (UI-Q41).
+// such effect ends SKIPPED without a read. It returns the skipped effects. The
+// effect worker calls it when such an effect comes next (claimEffect), and not
+// the change that queues it, so that no change waits for the Code Host
+// (UI-Q41).
 func (coordinator *Coordinator) settleTargets(ctx context.Context, item *repository.WorkItem) ([]repository.Effect, error) {
 	var branch integration.Branch
 	if item.Issue.ID != 0 {
