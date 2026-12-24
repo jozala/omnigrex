@@ -10,16 +10,22 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
-// startMirroring starts the lanes of item once it is mirrored. Callers hold
-// the mutex and recorded the entries of the write before.
+// startMirroring starts the lanes that item does not have yet, those to its
+// Linked Issue once it is mirrored. Callers hold the mutex and recorded the
+// entries of the write before.
 func (shared *store) startMirroring(item repository.WorkItem) {
-	if !item.Mirrored() || shared.lanes[item.ID] != nil {
-		return
+	lanes := shared.lanes[item.ID]
+	if len(lanes) == 0 {
+		lanes = []repository.MirrorJob{{WorkItem: item.ID, Lane: repository.MirrorReviews}}
 	}
-	shared.lanes[item.ID] = []repository.MirrorJob{
-		{WorkItem: item.ID, Lane: repository.MirrorConversation, Handled: int64(len(shared.conversations[item.ID]))},
-		{WorkItem: item.ID, Lane: repository.MirrorIssue},
+	if item.Mirrored() && len(lanes) == 1 {
+		lanes = []repository.MirrorJob{
+			{WorkItem: item.ID, Lane: repository.MirrorConversation, Handled: int64(len(shared.conversations[item.ID]))},
+			{WorkItem: item.ID, Lane: repository.MirrorIssue},
+			lanes[0],
+		}
 	}
+	shared.lanes[item.ID] = lanes
 }
 
 type mirroring struct{ store *store }
@@ -33,11 +39,18 @@ func (mirroring mirroring) Due(_ context.Context, now time.Time, limit int) ([]r
 	for id, lanes := range mirroring.store.lanes {
 		item := mirroring.store.workItems[id]
 		for _, lane := range lanes {
-			last := item.Mirror.Changes
-			if lane.Lane == repository.MirrorConversation {
-				last = int64(len(mirroring.store.conversations[id]))
+			conversation, waits := mirroring.store.conversations[id], false
+			switch lane.Lane {
+			case repository.MirrorConversation:
+				waits = item.Issue.ID != 0 && int64(len(conversation)) > lane.Handled
+			case repository.MirrorIssue:
+				waits = item.Mirror.Changes > lane.Handled
+			case repository.MirrorReviews:
+				waits = slices.ContainsFunc(conversation, func(entry repository.Entry) bool {
+					return entry.Position > lane.Handled && entry.ReviewsInOmnigrex()
+				})
 			}
-			if last > lane.Handled && (lane.Lane == repository.MirrorIssue || item.Issue.ID != 0) && !lane.NotBefore.After(now) && !lane.ClaimedUntil.After(now) {
+			if waits && !lane.NotBefore.After(now) && !lane.ClaimedUntil.After(now) {
 				due = append(due, lane)
 			}
 		}

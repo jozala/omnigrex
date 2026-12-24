@@ -40,7 +40,7 @@ That time counts towards the deadline of a Stage that polls GitHub, such as a me
 In the other direction no line is added, because Omnigrex closes the Work Item and its Issue itself.
 While the Workflow keeps the Work Item open, `open_pr` refuses a title or text that closes the Linked Issue.
 A closing keyword in a commit message, in a text that a person edited, or in one that an agent wrote while an earlier Workflow closed the Issue still makes GitHub close the Issue, which ends the Work Item (accepted, UI-Q42).
-On a Work Item without a Linked Issue, every label and comment action is skipped and logged, also one on the pull request, and what Omnigrex would comment, such as a refusal, stands in the conversation alone.
+On a Work Item without a Linked Issue, every label and comment action is skipped and logged, also one on the pull request, and what Omnigrex would comment, such as a refusal, stands in the conversation alone; only a Review that a person gives in Omnigrex is still posted on the pull request that it judged ([decision 0109](0109-own-reviews-in-omnigrex.md)).
 A label, a command, or `omnigrex:run` on the pull request of such a Work Item does nothing and is logged, while pushes and reviews still count, because they belong to the Code Host.
 The Source Work Item hears of `merged` first, then of the end of an Attempt that the merge cancelled, and then of the closing.
 

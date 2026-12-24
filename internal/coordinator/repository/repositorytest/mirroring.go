@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -129,8 +130,8 @@ func RunMirroring(t *testing.T, open Open) {
 	t.Run("MirroringStartsAfterTheEntriesOfTheLink", func(t *testing.T) {
 		repositories := open(t)
 		item := createUnlinked(t, repositories, "work-item-1")
-		if lanes, err := repositories.Mirroring.Lanes(t.Context(), item.ID); err != nil || len(lanes) != 0 {
-			t.Errorf("Lanes() without a Linked Issue = (%+v, %v), want none", lanes, err)
+		if lanes, err := repositories.Mirroring.Lanes(t.Context(), item.ID); err != nil || !slices.Equal(lanes, []repository.MirrorJob{{WorkItem: item.ID, Lane: repository.MirrorReviews}}) {
+			t.Errorf("Lanes() without a Linked Issue = (%+v, %v), want the one of its Reviews alone", lanes, err)
 		}
 		item.Issue, item.Entries = issueOf(1), []repository.Entry{omnigrexEntry("link")}
 		item = save(t, repositories, item)
@@ -160,6 +161,35 @@ func RunMirroring(t *testing.T, open Open) {
 		if got := lane(t, repositories, item.ID, repository.MirrorConversation); got.Handled != 1 {
 			t.Errorf("the conversation is handled up to %d, want up to the entry before the Issue was asked for, 1", got.Handled)
 		}
+	})
+	t.Run("AReviewOfAChangeProposalWaitsForNoIssue", func(t *testing.T) {
+		repositories := open(t)
+		item := createUnlinked(t, repositories, "work-item-1")
+		review := func(operation string, by repository.PersonKind, proposal int64) repository.Entry {
+			entry := omnigrexEntry(operation)
+			entry.Kind, entry.Author.Kind, entry.ChangeProposal = repository.EntryReview, by, proposal
+			entry.Review = &repository.Review{Verdict: definition.ReviewApproved}
+			return entry
+		}
+		record(t, repositories, item.ID, omnigrexEntry("message"))
+		record(t, repositories, item.ID, review("of no Change Proposal", repository.PersonOmnigrexUser, 0))
+		record(t, repositories, item.ID, review("of an agent", repository.PersonAgent, 8))
+		wantLanesDue(t, "without a Review to post", repositories, now)
+		record(t, repositories, item.ID, review("to post", repository.PersonOmnigrexUser, 8))
+		wantLanesDue(t, "with a Review to post", repositories, now, "work-item-1 REVIEWS")
+		item.Issue = issueOf(1)
+		save(t, repositories, item)
+		if got := lane(t, repositories, item.ID, repository.MirrorReviews); got.Handled != 0 {
+			t.Errorf("the link moved the Reviews to %d, want them left at 0", got.Handled)
+		}
+		wantLanesDue(t, "after the link", repositories, now, "work-item-1 REVIEWS")
+		stored := lane(t, repositories, item.ID, repository.MirrorReviews)
+		handled := stored
+		handled.Handled = 5
+		if err := repositories.Mirroring.Save(t.Context(), stored, handled); err != nil {
+			t.Fatal(err)
+		}
+		wantLanesDue(t, "once the Review is posted", repositories, now)
 	})
 	t.Run("EachWorkItemHasItsOwnLanes", func(t *testing.T) {
 		repositories := open(t)

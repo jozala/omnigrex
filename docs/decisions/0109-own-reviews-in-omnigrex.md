@@ -33,7 +33,9 @@ GitHub sends no subscribed event for an edited or deleted inline comment, so a R
 An edit whose event overtakes the one of the submission is ignored, because the submission reads the current text.
 A Review that a person gives in Omnigrex judges the Change Proposal's head at that moment, so the operation fails and records nothing while GitHub cannot tell the head, and the person submits it again.
 Without a Change Proposal it has no commit and starts nothing.
-The mirroring of [decision 0106](0106-own-work-items-in-omnigrex.md) posts it once, in its place among the other entries: on the pull request that it judged, or on the Linked Issue when it judged none.
+The mirroring of [decision 0106](0106-own-work-items-in-omnigrex.md) posts it once: on the pull request that it judged, or on the Linked Issue, in its place among the other entries, when it judged none.
+On the pull request it needs no Linked Issue and does not wait for one, so these Reviews are posted in an order of their own, and one that GitHub refuses holds up nothing else.
+Without a pull request and without a Linked Issue it stands in the conversation alone.
 The comment has the person's display name, the verdict, the commit, the text, and each inline comment after its file and lines, because an inline comment of its own would need a native review.
 A repeated key returns who gave the first Review, as for every other operation in Omnigrex.
 A verdict of either origin is admitted by the same rules, but only one on GitHub needs a repository role, and only its refusal is reported on the Linked Issue.

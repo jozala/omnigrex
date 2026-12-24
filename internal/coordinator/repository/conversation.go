@@ -126,6 +126,12 @@ type Entry struct {
 	Review *Review
 }
 
+// ReviewsInOmnigrex reports whether the entry is a person's Review in Omnigrex
+// of a Change Proposal, which the REVIEWS lane posts there (UI-Q26).
+func (entry Entry) ReviewsInOmnigrex() bool {
+	return entry.Kind == EntryReview && entry.Author.Kind == PersonOmnigrexUser && entry.ChangeProposal != 0
+}
+
 // Conversation stores the one conversation of each Work Item. Entries are
 // only appended, and kept forever; only the entry of a comment changes, with
 // its comment, and the text of a Review from the Code Host (UI-Q6, Q46).

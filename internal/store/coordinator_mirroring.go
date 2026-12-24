@@ -15,15 +15,17 @@ type coordinatorMirroring struct{ store *Store }
 
 var _ repository.Mirroring = coordinatorMirroring{}
 
-// startMirroringTx starts the lanes of the Work Item id, whose entries tx
-// recorded, unless it has them.
-func startMirroringTx(ctx context.Context, tx pgx.Tx, id string) error {
+// startMirroringTx starts the lanes that item, whose entries tx recorded, does
+// not have yet, those to its Linked Issue once it is mirrored.
+func startMirroringTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem) error {
 	if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_mirroring (work_item_id, lane, handled)
-SELECT $1, $2, COALESCE(max("position"), 0) FROM work_item_conversation WHERE work_item_id = $1
-UNION ALL SELECT $1, $3, 0
-ON CONFLICT (work_item_id, lane) DO NOTHING`, id, string(repository.MirrorConversation), string(repository.MirrorIssue)); err != nil {
-		return fmt.Errorf("start the mirroring of Work Item %s: %w", id, err)
+SELECT $1, lane, handled
+FROM (VALUES ($3, 0), ($4, (SELECT COALESCE(max("position"), 0) FROM work_item_conversation WHERE work_item_id = $1)), ($5, 0)) AS started (lane, handled)
+WHERE lane = $3 OR $2
+ON CONFLICT (work_item_id, lane) DO NOTHING`,
+		item.ID, item.Mirrored(), string(repository.MirrorReviews), string(repository.MirrorConversation), string(repository.MirrorIssue)); err != nil {
+		return fmt.Errorf("start the mirroring of Work Item %s: %w", item.ID, err)
 	}
 	return nil
 }
@@ -48,16 +50,20 @@ func (mirroring coordinatorMirroring) lanes(ctx context.Context, query string, a
 	return lanes, nil
 }
 
+// Due spells out Entry.ReviewsInOmnigrex as the partial index does that finds
+// such entries.
 func (mirroring coordinatorMirroring) Due(ctx context.Context, now time.Time, limit int) ([]repository.MirrorJob, error) {
 	return mirroring.lanes(ctx, `
 JOIN coordinator_work_items AS item ON item.id = lane.work_item_id
 WHERE (lane.not_before IS NULL OR lane.not_before <= $1) AND (lane.claimed_until IS NULL OR lane.claimed_until <= $1)
-  AND CASE WHEN lane.lane = $2
-      THEN EXISTS (SELECT 1 FROM work_item_conversation AS entry WHERE entry.work_item_id = item.id AND entry."position" > lane.handled)
+  AND CASE lane.lane
+      WHEN $2 THEN EXISTS (SELECT 1 FROM work_item_conversation AS entry WHERE entry.work_item_id = item.id AND entry."position" > lane.handled)
        AND EXISTS (SELECT 1 FROM work_item_linked_issues AS linked WHERE linked.work_item_id = item.id)
+      WHEN $3 THEN EXISTS (SELECT 1 FROM work_item_conversation AS entry WHERE entry.work_item_id = item.id AND entry."position" > lane.handled
+       AND entry.kind = 'REVIEW' AND entry.author_kind = 'OMNIGREX_USER' AND entry.change_proposal <> 0)
       ELSE item.mirror_changes > lane.handled END
 ORDER BY lane.not_before NULLS FIRST, lane.work_item_id, lane.lane
-LIMIT $3`, now, string(repository.MirrorConversation), limit)
+LIMIT $4`, now, string(repository.MirrorConversation), string(repository.MirrorReviews), limit)
 }
 
 func (mirroring coordinatorMirroring) Lanes(ctx context.Context, workItem string) ([]repository.MirrorJob, error) {

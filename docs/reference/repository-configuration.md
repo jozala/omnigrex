@@ -502,7 +502,7 @@ People act in Omnigrex itself through its UI, which a later release brings; unti
 Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:
 
 - what people say and do in Omnigrex, as "**Name** in Omnigrex:" with the text; answers to single questions show the number of each question in the comment with the round, the label of the chosen option, and what the person wrote, and name the questions left open;
-- a person's Review in Omnigrex while the Work Item has no pull request; any other one goes on the pull request instead, by the same rules;
+- a person's Review in Omnigrex while the Work Item has no pull request; any other one goes on the pull request instead, once and in their order, also when the Work Item has no Linked Issue;
 - the messages that agents post with `post_message`;
 - question rounds, with the options and the recommendation of each question;
 - the notice of every Human Handoff, with its cause, the detail, the output or summary of the `blocked` declaration that caused it, and how to resume; an output that does not fit in the comment beside the rest is left out whole, which the notice says, and stays in Omnigrex.

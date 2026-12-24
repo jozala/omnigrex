@@ -1098,3 +1098,101 @@ func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
 		})
 	}
 }
+
+// A person's Review in Omnigrex is posted on the pull request that it judged
+// also when the Work Item has no Linked Issue, once and in their order, also
+// after a lost response, a refused try, and a repeated key (UI-Q26, Q33).
+// Everything else has no place to be posted at, and neither has a Review from
+// before the pull request. An Issue that is linked later gets none of that
+// (UI-Q16), and the next Review is on the pull request and not on the Issue.
+func TestAReviewWithoutALinkedIssueIsPostedOnItsPullRequest(t *testing.T) {
+	t.Parallel()
+	const early, message = "Go on like this.", "Greet them soon."
+	const first, second, third = "Greet them by name.", "Now it reads well.", "Greet them once more."
+	reviewScenario(t, "core-review-without-a-linked-issue", pullRequestFlow, func(t *testing.T, reviewed *reviewedRun) {
+		run := &lifecycleRun{&mirrorRun{conversationRun: reviewed.conversationRun, core: reviewed.observed.Operations()}}
+		give := func(person configurabletarget.Person, key string, verdict configurabletarget.Verdict, text string, comments ...configurabletarget.InlineComment) {
+			t.Helper()
+			_, err := reviewed.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{Person: person, Key: key, Verdict: verdict, Text: text, Comments: comments})
+			run.must(err)
+		}
+		run.create(false)
+		give(carol, "review-0", configurabletarget.VerdictNone, early)
+		run.proposes("opened")
+		run.start("x", ann)
+		run.must(run.core.PostMessage(t.Context(), ann, "W-1", message))
+		run.settled()
+		pull := run.proposal()
+		if posted := run.commentsOn(pull); len(posted) != 0 {
+			t.Fatalf("comments on the pull request = %+v, want none before a Review of it", posted)
+		}
+
+		lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: commentsPathOf(pull), Body: first, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+		down := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: commentsPathOf(pull), Body: second, Status: http.StatusServiceUnavailable, Times: 2})
+		run.Script(baseline.Developer, scriptedagent.Finish("reworked", "Improved it."))
+		give(carol, "review-1", configurabletarget.VerdictChangesRequested, first, inlineRecorded...)
+		give(carol, "review-2", configurabletarget.VerdictApproved, second)
+		run.settled()
+		give(dan, "review-1", configurabletarget.VerdictApproved, "Not mine.")
+		run.settled()
+		if lost() != 1 || down() != 2 {
+			t.Errorf("lost responses = %d and refused comments = %d, want 1 and 2", lost(), down())
+		}
+		wantPosted := func(what string, count int) []githubapi.IssueComment {
+			t.Helper()
+			posted := run.commentsOn(pull)
+			if len(posted) != count {
+				t.Fatalf("comments on the pull request %s = %+v, want one for each of the %d Reviews of it", what, posted, count)
+			}
+			return posted
+		}
+		posted := wantPosted("without a Linked Issue", 2)
+		wantPostedReview(t, posted[0], carol, regexp.MustCompile(`requested changes`), first, inlineRecorded)
+		wantPostedReview(t, posted[1], carol, regexp.MustCompile(`approved`), second, nil)
+		if issues := run.GitHub().Projection().Issues; len(issues) != 0 {
+			t.Errorf("Issues = %+v, want none: nobody asked for one", issues)
+		}
+
+		number := run.openIssueAfter(run.GitHub(), 0, unlinkedTitle, unlinkedDescription)
+		run.must(run.core.LinkIssue(t.Context(), ann, "W-1", number))
+		run.settled()
+		wantPosted("after the link", 2)
+		if texts := run.mirrored(number); len(texts) != 0 {
+			t.Errorf("comments on the Issue after the link = %q, want nothing replayed (UI-Q16)", texts)
+		}
+		give(carol, "review-3", configurabletarget.VerdictApproved, third)
+		run.must(run.core.PostMessage(t.Context(), ann, "W-1", message))
+		run.settled()
+		wantPostedReview(t, wantPosted("with the Linked Issue", 3)[2], carol, regexp.MustCompile(`approved`), third, nil)
+		if texts := run.mirrored(number); len(texts) != 1 || !strings.Contains(texts[0], message) {
+			t.Errorf("comments on the Issue = %q, want the message %q alone (UI-Q33)", texts, message)
+		}
+		if failure, err := run.core.MirroringFailure(t.Context(), "W-1"); err != nil || failure != "" {
+			t.Errorf("MirroringFailure() = (%q, %v), want none", failure, err)
+		}
+	})
+}
+
+// The Review waits for no Issue that was asked for either: while GitHub creates
+// none, the Review is on its pull request all the same, and the messages before
+// it wait for the Issue.
+func TestAReviewDoesNotWaitForTheIssueThatWasAskedFor(t *testing.T) {
+	t.Parallel()
+	const message, text = "Greet them soon.", "Now it reads well."
+	reviewScenario(t, "core-review-before-the-issue", pullRequestFlow, func(t *testing.T, reviewed *reviewedRun) {
+		run := &lifecycleRun{&mirrorRun{conversationRun: reviewed.conversationRun, core: reviewed.observed.Operations()}}
+		run.create(false)
+		run.proposes("opened")
+		run.start("x", ann)
+		pull := run.proposal()
+		down := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusForbidden, Times: -1})
+		run.must(run.core.CreateIssue(t.Context(), ann, "W-1"))
+		run.must(run.core.PostMessage(t.Context(), ann, "W-1", message))
+		_, err := reviewed.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictApproved, Text: text})
+		run.must(err)
+		run.settled()
+		if posted := run.commentsOn(pull); down() == 0 || len(run.GitHub().Projection().Issues) != 0 || len(posted) != 1 || !strings.Contains(posted[0].Body, text) {
+			t.Errorf("comments on the pull request = %+v after %d refused Issues, want carol's Review alone", posted, down())
+		}
+	})
+}

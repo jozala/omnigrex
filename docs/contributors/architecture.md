@@ -46,8 +46,9 @@ Intake writes the Issue's existing comments with the Work Item, webhooks add, ed
 An entry has one identity, its comment or its kind and operation, so a redelivered or reordered webhook changes nothing that a newer one wrote.
 A comment by an Omnigrex App with the Work Item's marker is never ingested, so whatever posts such a comment records its entry itself (`recordPosted`, `recordRefusal`).
 Mirroring to the Linked Issue is a worker of its own beside the effect worker (`Coordinator.Mirror`), so a failure of the Code Host never holds up a Workflow.
-Each mirrored Work Item has two lanes in `coordinator_mirroring`, apart from the aggregate, which fail and are retried apart from each other: one posts the entries of the conversation in their order, and one creates the Issue and writes the title, description, and state.
-The kind and the origin of an entry alone decide whether it is posted (`mirrored`), so a new source of entries needs no code for mirroring.
+Its lanes are in `coordinator_mirroring`, apart from the aggregate, and fail and are retried apart from each other: one posts the entries of the conversation on the Linked Issue in their order, one creates the Issue and writes the title, description, and state, and one posts the Reviews that people give in Omnigrex on the pull request.
+A Work Item has the lane of the Reviews from its creation, because it needs no Linked Issue, and the other two once it has a Linked Issue or gets one.
+The kind and the origin of an entry alone decide whether it is posted, and by which lane (`laneOf`), so a new source of entries needs no code for mirroring.
 The title, description, and state are written as they are now and not as a queue of changes; the aggregate holds which revision the Issue has and since when (`repository.Mirror`), by which an edit on the Issue is told from Omnigrex's own write and from an older one.
 It also holds whether a closing or reopening in Omnigrex waits to be seen on the Issue (`Mirror.StateWaits`); until then that act stands, and the poll of a `github_merge` Stage and a binding take an Issue that waits for its reopening as open (`WorkItem.Reopening`).
 A comment and a created Issue carry a marker by which a try after a lost response finds them.

@@ -602,35 +602,35 @@ func TestAFailureOfTheRepositoryUsesUpNoTry(t *testing.T) {
 	}
 }
 
-// The kind and the origin of an entry alone decide whether it is mirrored
-// (UI-Q17, Q33).
+// The kind and the origin of an entry alone decide whether it is mirrored, and
+// where (UI-Q17, Q26, Q33).
 func TestWhatIsMirrored(t *testing.T) {
 	agent := repository.Person{Kind: repository.PersonAgent, Name: "developer"}
 	bot := repository.Person{Kind: repository.PersonBot, Name: "ci[bot]"}
 	for name, test := range map[string]struct {
 		entry repository.Entry
-		want  bool
+		want  repository.MirrorLane
 	}{
-		"a person's message in Omnigrex":            {repository.Entry{Kind: repository.EntryMessage, Author: ann}, true},
-		"a person's action in Omnigrex":             {repository.Entry{Kind: repository.EntryHumanAction, Author: ann}, true},
-		"an agent's message":                        {repository.Entry{Kind: repository.EntryMessage, Author: agent}, true},
-		"a question round":                          {repository.Entry{Kind: repository.EntryQuestions, Author: agent}, true},
-		"a Human Handoff":                           {repository.Entry{Kind: repository.EntryHandoff, Author: repository.OmnigrexPerson}, true},
-		"an agent's comment on the Change Proposal": {repository.Entry{Kind: repository.EntryMessage, Author: agent, ChangeProposal: 8}, false},
-		"a comment":                                 {repository.Entry{Kind: repository.EntryMessage, Author: conversationAuthor, CommentID: 1}, false},
-		"a bot's comment":                           {repository.Entry{Kind: repository.EntryMessage, Author: bot, CommentID: 1}, false},
-		"an action on the Issue":                    {repository.Entry{Kind: repository.EntryHumanAction, Author: conversationAuthor}, false},
-		"a person's Review in Omnigrex":             {repository.Entry{Kind: repository.EntryReview, Author: ann, ChangeProposal: 8}, true},
-		"one without a Change Proposal":             {repository.Entry{Kind: repository.EntryReview, Author: ann}, true},
-		"the Reviewer's Review":                     {repository.Entry{Kind: repository.EntryReview, Author: agent, ChangeProposal: 8}, false},
-		"a review on the Code Host":                 {repository.Entry{Kind: repository.EntryReview, Author: conversationAuthor, ChangeProposal: 8}, false},
-		"what Omnigrex posted":                      {repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson}, false},
-		"a refusal that was posted":                 {repository.Entry{Kind: repository.EntryRefusal, Author: repository.OmnigrexPerson}, false},
-		"an outcome summary":                        {repository.Entry{Kind: repository.EntryOutcome, Author: agent}, false},
-		"a Stage output":                            {repository.Entry{Kind: repository.EntryStageOutput, Author: agent}, false},
+		"a person's message in Omnigrex":            {repository.Entry{Kind: repository.EntryMessage, Author: ann}, repository.MirrorConversation},
+		"a person's action in Omnigrex":             {repository.Entry{Kind: repository.EntryHumanAction, Author: ann}, repository.MirrorConversation},
+		"an agent's message":                        {repository.Entry{Kind: repository.EntryMessage, Author: agent}, repository.MirrorConversation},
+		"a question round":                          {repository.Entry{Kind: repository.EntryQuestions, Author: agent}, repository.MirrorConversation},
+		"a Human Handoff":                           {repository.Entry{Kind: repository.EntryHandoff, Author: repository.OmnigrexPerson}, repository.MirrorConversation},
+		"an agent's comment on the Change Proposal": {repository.Entry{Kind: repository.EntryMessage, Author: agent, ChangeProposal: 8}, ""},
+		"a comment":                                 {repository.Entry{Kind: repository.EntryMessage, Author: conversationAuthor, CommentID: 1}, ""},
+		"a bot's comment":                           {repository.Entry{Kind: repository.EntryMessage, Author: bot, CommentID: 1}, ""},
+		"an action on the Issue":                    {repository.Entry{Kind: repository.EntryHumanAction, Author: conversationAuthor}, ""},
+		"a person's Review in Omnigrex":             {repository.Entry{Kind: repository.EntryReview, Author: ann, ChangeProposal: 8}, repository.MirrorReviews},
+		"one without a Change Proposal":             {repository.Entry{Kind: repository.EntryReview, Author: ann}, repository.MirrorConversation},
+		"the Reviewer's Review":                     {repository.Entry{Kind: repository.EntryReview, Author: agent, ChangeProposal: 8}, ""},
+		"a review on the Code Host":                 {repository.Entry{Kind: repository.EntryReview, Author: conversationAuthor, ChangeProposal: 8}, ""},
+		"what Omnigrex posted":                      {repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson}, ""},
+		"a refusal that was posted":                 {repository.Entry{Kind: repository.EntryRefusal, Author: repository.OmnigrexPerson}, ""},
+		"an outcome summary":                        {repository.Entry{Kind: repository.EntryOutcome, Author: agent}, ""},
+		"a Stage output":                            {repository.Entry{Kind: repository.EntryStageOutput, Author: agent}, ""},
 	} {
-		if got := mirrored(test.entry); got != test.want {
-			t.Errorf("%s: mirrored = %t, want %t", name, got, test.want)
+		if got := laneOf(test.entry); got != test.want {
+			t.Errorf("%s: laneOf = %q, want %q", name, got, test.want)
 		}
 	}
 }

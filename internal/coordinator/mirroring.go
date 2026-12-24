@@ -16,13 +16,14 @@ import (
 )
 
 // Mirror handles the next thing that is due in the mirroring of a Work Item to
-// its Linked Issue, and reports whether there was any (UI-Q41): it posts one
-// entry of the conversation, in their order, or creates the Issue or writes its
-// title, description, and state. It runs beside the Workflow, whose effects
-// never wait for it. A try that fails is retried like an effect, and given up
-// after its retries, or at once when no retry can cure it, so nothing after it
-// waits for good; the failure then shows on the Work Item (MirroringFailures)
-// and is logged. It is no error of the worker; only a repository failure is.
+// the Code Host, and reports whether there was any (UI-Q41): it posts one entry
+// of the conversation on the Linked Issue or one Review on the Change Proposal,
+// each in their order, or creates the Issue or writes its title, description,
+// and state. It runs beside the Workflow, whose effects never wait for it. A try
+// that fails is retried like an effect, and given up after its retries, or at
+// once when no retry can cure it, so nothing after it waits for good; the
+// failure then shows on the Work Item (MirroringFailures) and is logged. It is no
+// error of the worker; only a repository failure is.
 func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 	mirroring := coordinator.config.Repositories.Mirroring
 	due, err := mirroring.Due(ctx, coordinator.config.Now(), 1)
@@ -41,11 +42,11 @@ func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 	var handled int64
 	written := false
 	failure := coordinator.tryClaimed(ctx, "the mirroring", claimed.ClaimedUntil, func(ctx context.Context) (err error) {
-		if claimed.Lane == repository.MirrorConversation {
-			handled, written, err = coordinator.mirrorConversation(ctx, claimed)
-		} else {
+		if claimed.Lane == repository.MirrorIssue {
 			handled, err = coordinator.mirrorIssue(ctx, claimed.WorkItem)
 			written = err == nil
+		} else {
+			handled, written, err = coordinator.mirrorEntry(ctx, claimed)
 		}
 		return err
 	})
@@ -80,7 +81,7 @@ func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	if givenUp {
-		coordinator.config.Logger.ErrorContext(ctx, "the mirroring of a Work Item to its Linked Issue gave something up; the Workflow goes on",
+		coordinator.config.Logger.ErrorContext(ctx, "the mirroring of a Work Item gave something up; the Workflow goes on",
 			"work_item", claimed.WorkItem, "lane", string(claimed.Lane), "number", handled, "tries", claimed.Tries, "error", next.Failure)
 	}
 	return true, nil
@@ -98,33 +99,36 @@ func (coordinator *Coordinator) MirroringFailures(ctx context.Context, workItem 
 	return slices.DeleteFunc(lanes, func(lane repository.MirrorJob) bool { return lane.Failure == "" }), err
 }
 
-// mirrored reports whether an entry is posted on the Linked Issue, which its
-// kind and origin alone decide (UI-Q33): what people do in Omnigrex, what
-// agents say, question rounds, and Human Handoff notices are; what came from
-// the Code Host, or is on a Change Proposal already, is not, and neither are
-// Omnigrex's own reports, which are on the Issue already. The Review of a
-// person in Omnigrex is posted on the Change Proposal that it judged instead,
-// when it judged one (UI-Q26); the Reviewer's is there already.
-func mirrored(entry repository.Entry) bool {
-	if entry.Kind == repository.EntryReview {
-		return entry.Author.Kind == repository.PersonOmnigrexUser
+// laneOf is the lane that posts entry, or "" for one that is not mirrored,
+// which its kind and origin alone decide (UI-Q33): what people do in Omnigrex,
+// what agents say, question rounds, and Human Handoff notices go on the Linked
+// Issue; what came from the Code Host, or is on a Change Proposal already, is
+// not mirrored, and neither are Omnigrex's own reports, which are on the Issue
+// already. The Review of a person in Omnigrex goes on the Change Proposal that
+// it judged, when it judged one (UI-Q26); the Reviewer's is there already.
+func laneOf(entry repository.Entry) repository.MirrorLane {
+	if entry.ReviewsInOmnigrex() {
+		return repository.MirrorReviews
 	}
 	if entry.CommentID != 0 || entry.ChangeProposal != 0 {
-		return false
+		return ""
 	}
 	switch entry.Kind {
 	case repository.EntryQuestions, repository.EntryHandoff:
-		return true
+		return repository.MirrorConversation
 	case repository.EntryOutcome, repository.EntryStageOutput, repository.EntryRefusal:
-		return false
+		return ""
 	}
-	return entry.Author.Kind == repository.PersonOmnigrexUser || entry.Author.Kind == repository.PersonAgent
+	if entry.Author.Kind == repository.PersonOmnigrexUser || entry.Author.Kind == repository.PersonAgent {
+		return repository.MirrorConversation
+	}
+	return ""
 }
 
-// mirrorConversation posts the first entry after the ones that lane handled
-// that is mirrored. It returns the position up to which the conversation is
+// mirrorEntry posts the first entry after the ones that lane handled that is
+// lane's to post. It returns the position up to which the conversation is
 // handled then, and whether it posted an entry.
-func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane repository.MirrorJob) (int64, bool, error) {
+func (coordinator *Coordinator) mirrorEntry(ctx context.Context, lane repository.MirrorJob) (int64, bool, error) {
 	item, conversation, err := coordinator.conversation(ctx, lane.WorkItem)
 	if err != nil {
 		return 0, false, repositoryFailure{err}
@@ -132,7 +136,7 @@ func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane rep
 	handled := lane.Handled
 	for _, entry := range conversation[min(int(lane.Handled), len(conversation)):] {
 		handled = entry.Position
-		if !mirrored(entry.Entry) {
+		if laneOf(entry.Entry) != lane.Lane {
 			continue
 		}
 		posted, err := coordinator.mirroredEntry(ctx, item, entry)

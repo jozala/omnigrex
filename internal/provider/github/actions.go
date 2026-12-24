@@ -163,7 +163,11 @@ func safetyReport(request integration.ActionRequest) string {
 // issue is the Issue of a Work Item, or its Pull Request of number
 // pullRequest if not 0, as the Developer App changes it.
 func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, pullRequest int64) (issueOf, error) {
-	subject, err := linkedTo(workItem)
+	needed := linkedTo
+	if pullRequest != 0 {
+		needed = inRepository
+	}
+	subject, err := needed(workItem)
 	if err != nil {
 		return issueOf{}, err
 	}

@@ -446,8 +446,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 			return err
 		}
 	}
-	if next.Mirrored() && (stored == nil || !stored.Mirrored()) {
-		if err := startMirroringTx(ctx, tx, next.ID); err != nil {
+	if stored == nil || next.Mirrored() && !stored.Mirrored() {
+		if err := startMirroringTx(ctx, tx, next); err != nil {
 			return err
 		}
 	}

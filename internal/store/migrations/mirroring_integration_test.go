@@ -13,7 +13,8 @@ import (
 
 // A Work Item that is linked when mirroring arrives is in step with its Issue:
 // nothing of its conversation so far, its texts, or its state is mirrored
-// (UI-Q42). One without an Issue has nothing that is mirrored.
+// (UI-Q42). One without an Issue has only the lane of its Reviews, which starts
+// after its entries too.
 func TestMirroringStartsAfterWhatALinkedWorkItemHolds(t *testing.T) {
 	pool, _ := migrationPostgres(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -54,10 +55,10 @@ FROM coordinator_work_items AS item ORDER BY item.id`)
 	}
 	defer rows.Close()
 	want := map[string]string{
-		"linked": "0, 3 13:00, 3 13:00, false true CONVERSATION 2, ISSUE 0",
-		"ended":  "0, 1 12:00, 1 12:00, false true CONVERSATION 1, ISSUE 0",
-		"silent": "0, 1 12:00, 1 12:00, false true CONVERSATION 0, ISSUE 0",
-		"native": "0, 0, 0, false true no lanes",
+		"linked": "0, 3 13:00, 3 13:00, false true CONVERSATION 2, ISSUE 0, REVIEWS 2",
+		"ended":  "0, 1 12:00, 1 12:00, false true CONVERSATION 1, ISSUE 0, REVIEWS 1",
+		"silent": "0, 1 12:00, 1 12:00, false true CONVERSATION 0, ISSUE 0, REVIEWS 0",
+		"native": "0, 0, 0, false true REVIEWS 1",
 	}
 	seen := 0
 	for rows.Next() {
