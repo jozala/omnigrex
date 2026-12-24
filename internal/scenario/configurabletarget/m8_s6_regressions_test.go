@@ -5,6 +5,7 @@ package configurabletarget_test
 // GitHub acting first.
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -677,4 +679,54 @@ func TestAWorkflowThatClosesTheWorkItemLeavesTheTextOfTheChangeProposal(t *testi
 			t.Errorf("after the merge W-1 is closed: %t, and Issue #%d is %s; want both closed", run.item(1).Closed, number, run.issue(number).State)
 		}
 	})
+}
+
+// While the Workflow keeps the Work Item open, open_pr refuses a text that would
+// close the Linked Issue by its merge, tells the agent what to write instead,
+// and posts nothing; a text that names the Issue without closing it is accepted
+// (UI-Q50). A Workflow that closes the Work Item takes any text.
+func TestOpenPRRefusesToCloseAnIssueThatStaysOpen(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		workflow, title, body string
+		refused               bool
+	}{
+		"a keyword in the text":       {handmergedFlow, "Add the greeting", "Adds what was asked.\n\nFixes #2.", true},
+		"a keyword in the title":      {handmergedFlow, "Closes acme/widgets#2: add the greeting", "Adds what was asked.", true},
+		"another Issue":               {handmergedFlow, "Add the greeting", "Fixes #1. Part of #2.", false},
+		"a Workflow that closes both": {developmentFlow, "Add the greeting", "Fixes #2.", false},
+	} {
+		lifecycleScenario(t, "open-pr-closes-an-issue-that-stays-open/"+name, true, func(t *testing.T, run *lifecycleRun) {
+			open := func(title, body string) scriptedagent.Intent {
+				return scriptedagent.Invoke(mcp.ToolOpenPR, map[string]any{"title": title, "body": body})
+			}
+			intents := []scriptedagent.Intent{scriptedagent.PublishChanges("Added the greeting."), open(tc.title, tc.body)}
+			opened := 0
+			if tc.refused {
+				intents = append(intents, scriptedagent.Hook(func(context.Context) error {
+					opened = len(run.GitHub().Projection().PullRequests)
+					return nil
+				}), open("Add the greeting", "Adds what was asked. Part of #2."))
+			}
+			run.Script(baseline.Developer, append(intents, scriptedagent.Finish("published", "Published it."))...)
+			run.opened(tc.workflow)
+			run.inState(tc.workflow, 1, repository.AttemptCompleted)
+			if opened != 0 {
+				t.Errorf("the refused open_pr opened %d Pull Requests, want none", opened)
+			}
+			var answers []string
+			for index, call := range run.AgentCalls() {
+				if call.Tool == mcp.ToolOpenPR {
+					answers = append(answers, run.AgentResults()[index])
+				}
+			}
+			const instead = "names Issue #2 without closing it, such as Part of #2"
+			if refused := strings.Contains(answers[0], instead); refused != tc.refused {
+				t.Errorf("open_pr answered %q, want it refused: %t", answers[0], tc.refused)
+			}
+			if tc.refused {
+				run.wantProposal()
+			}
+		})
+	}
 }

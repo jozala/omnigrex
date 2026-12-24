@@ -450,6 +450,10 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	if err != nil {
 		return nil, err
 	}
+	if open := scope.OpenIssue.Number; open != 0 && githubapi.ClosesIssue(arguments.Title+"\n"+arguments.Body, scope.Repository.Owner, scope.Repository.Name, open) {
+		return nil, mutationFailure{code: "pull_request_closes_open_issue", message: fmt.Sprintf(
+			"the title or the body closes Issue #%[1]d, which this Workflow keeps open after the merge; open the Pull Request with a text that names Issue #%[1]d without closing it, such as Part of #%[1]d", open)}
+	}
 	expectedHead := provider.currentPublishedHead(scope)
 	pullRequest, err := provider.github.OpenPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, githubapi.OpenPullRequestRequest{
 		Title: arguments.Title, Body: arguments.Body, Head: scope.Branch, Base: scope.DefaultBranch,

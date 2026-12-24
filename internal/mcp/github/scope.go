@@ -44,8 +44,10 @@ type Scope struct {
 	Repository       RepositoryScope
 	// WorkItem is the reference of the Work Item, such as W-12, by which
 	// its Pull Request names it.
-	WorkItem             string
-	Issue                IssueScope
+	WorkItem string
+	// Issue is the Issue that the merge of the Pull Request closes, and
+	// OpenIssue the Linked Issue that stays open after it; at most one is set.
+	Issue, OpenIssue     IssueScope
 	PullRequest          *PullRequestScope
 	Branch               string
 	BranchExists         bool

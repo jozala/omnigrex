@@ -16,10 +16,10 @@ var closingReference = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|res
 // ClosingReference is the first closing reference of text, or "".
 func ClosingReference(text string) string { return closingReference.FindString(text) }
 
-// ClosingReferenceTo is the first closing reference of text, which a Pull
-// Request or commit of owner/repository has, to the Issue number of that
-// repository, or "".
-func ClosingReferenceTo(text, owner, repository string, number int64) string {
+// ClosesIssue reports whether text, of a Pull Request or a commit of
+// owner/repository, has a closing reference to the Issue number of that
+// repository.
+func ClosesIssue(text, owner, repository string, number int64) bool {
 	for _, match := range closingReference.FindAllStringSubmatch(text, -1) {
 		inOwner, inRepository, reference := match[1]+match[4], match[2]+match[5], match[3]+match[6]
 		if inOwner == "" {
@@ -27,10 +27,10 @@ func ClosingReferenceTo(text, owner, repository string, number int64) string {
 		}
 		if named, err := strconv.ParseInt(reference, 10, 64); err == nil && named == number &&
 			strings.EqualFold(inOwner, owner) && strings.EqualFold(inRepository, repository) {
-			return match[0]
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // closingLine is the line of a Pull Request's body that Omnigrex closes the

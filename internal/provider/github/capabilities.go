@@ -195,7 +195,7 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 		WorkflowID: turn.Work.WorkItem.ID, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: turn.RoleDisplayName,
 		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
 		WorkItem:   repository.WorkItemName(subject.Number),
-		Issue:      closedIssue(subject, turn.Work.ClosesIssue),
+		Issue:      closedIssue(subject, turn.Work.ClosesIssue), OpenIssue: closedIssue(subject, !turn.Work.ClosesIssue),
 		Branch:     branch(subject), DefaultBranch: turn.DefaultBranch, HeadSHA: turn.Revision, TurnCreatedAt: turn.CreatedAt,
 	}
 	ports := turnPorts{TurnPorts: turn.Ports, platform: turn.Platform}
@@ -216,7 +216,7 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 }
 
 // closedIssue is the Issue that the merge of the Work Item's Pull Request
-// closes, if closes.
+// closes, if closes, or none.
 func closedIssue(workItem integration.WorkItemReference, closes bool) mcpgithub.IssueScope {
 	if !closes {
 		return mcpgithub.IssueScope{}

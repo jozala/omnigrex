@@ -6,21 +6,21 @@ import (
 	"github.com/jozala/omnigrex/internal/github"
 )
 
-func TestClosingReferenceToFindsOnlyTheIssue(t *testing.T) {
-	for text, want := range map[string]string{
-		"Adds it.\n\nfixes #1":                           "fixes #1",
-		"Closes: #1, #2":                                 "Closes: #1",
-		"Resolved Acme/Widgets#1":                        "Resolved Acme/Widgets#1",
-		"close https://github.com/acme/widgets/issues/1": "close https://github.com/acme/widgets/issues/1",
-		"Closes #2. Fixes #1.":                           "Fixes #1",
-		"Closes #12":                                     "",
-		"Closes other/widgets#1":                         "",
-		"fix https://github.com/other/widgets/issues/1":  "",
-		"Part of #1, which it does not close":            "",
-		"Discloses #1":                                   "",
+func TestClosesIssueFindsOnlyTheIssue(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Adds it.\n\nfixes #1":                           true,
+		"Closes: #1, #2":                                 true,
+		"Resolved Acme/Widgets#1":                        true,
+		"close https://github.com/acme/widgets/issues/1": true,
+		"Closes #2. Fixes #1.":                           true,
+		"Closes #12":                                     false,
+		"Closes other/widgets#1":                         false,
+		"fix https://github.com/other/widgets/issues/1":  false,
+		"Part of #1, which it does not close":            false,
+		"Discloses #1":                                   false,
 	} {
-		if found := github.ClosingReferenceTo(text, "acme", "widgets", 1); found != want {
-			t.Errorf("ClosingReferenceTo(%q) = %q, want %q", text, found, want)
+		if found := github.ClosesIssue(text, "acme", "widgets", 1); found != want {
+			t.Errorf("ClosesIssue(%q) = %t, want %t", text, found, want)
 		}
 	}
 }
