@@ -127,9 +127,9 @@ Do not copy an existing ADR into a second record.
 
 - [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09; with 0084, supersedes 0059.
 
-- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09; closure rule amended by [0099](0099-merge-change-proposals-through-a-github-merge-stage.md).
+- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09; closure rule amended by [0099](0099-merge-change-proposals-through-a-github-merge-stage.md); amended by [0110](0110-run-workflows-one-after-another.md).
 
-- [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10.
+- [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10; amended by [0110](0110-run-workflows-one-after-another.md).
 
 - [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) and [0109](0109-own-reviews-in-omnigrex.md).
 
@@ -143,7 +143,7 @@ Do not copy an existing ADR into a second record.
 
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10; supersedes 0052, 0058, 0059, and 0067.
 
-- [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10.
+- [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10; amended by [0110](0110-run-workflows-one-after-another.md).
 
 - [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md).
 
@@ -171,7 +171,7 @@ Do not copy an existing ADR into a second record.
 
 - [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
 
-- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, to settle a closure of the Issue during a merge, and to read the Issue again after a Human Handoff that ends the Stage before its deferred poll; amends 0077.
+- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, to settle a closure of the Issue during a merge, and to read the Issue again after a Human Handoff that ends the Stage before its deferred poll; amends 0077; amended by [0110](0110-run-workflows-one-after-another.md).
 
 - [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
 
@@ -193,7 +193,7 @@ Do not copy an existing ADR into a second record.
 
 - [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0079, 0080, 0087, and 0091.
 
-- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077 and 0085.
+- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077, 0078, 0085, and 0099.
 
 - [0111: Serve a REST API and the UI from the orchestrator behind an authentication proxy](0111-serve-the-ui-behind-an-authentication-proxy.md) - Accepted, 2026-12-23.
 

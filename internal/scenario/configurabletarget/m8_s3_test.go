@@ -847,13 +847,13 @@ const (
 )
 
 // storeUnlinked stores a Work Item of Ann's that has no Linked Issue, with two
-// entries in its conversation. Until S6 no operation creates one, so it goes
-// through the repository. It has no Attempt, as one that nobody started.
+// entries in its conversation. No operation creates one for a person yet, so it
+// goes through the repository. It has no Attempt, as one that nobody started.
 func (run *mirrorRun) storeUnlinked() {
 	run.t.Helper()
 	author, at := repository.Person{Kind: repository.PersonOmnigrexUser, Name: ann.Name, ExternalID: ann.ExternalID}, run.clock()
 	_, err := run.repositories().WorkItems.Create(run.t.Context(), repository.WorkItem{
-		ID: uuid.NewString(), Workflow: "x",
+		ID:         uuid.NewString(),
 		Repository: repository.CodeRepository{ID: 9123, Owner: scenario.Owner, Name: scenario.Repository},
 		Texts:      []repository.TextRevision{{Title: unlinkedTitle, Description: unlinkedDescription, Author: author, At: at}},
 		Entries: []repository.Entry{

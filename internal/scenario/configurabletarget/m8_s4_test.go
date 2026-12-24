@@ -601,14 +601,19 @@ func TestInadmissibleActionNamesReason(t *testing.T) {
 			name: "merged",
 			turn: []scriptedagent.Intent{propose, scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting.")},
 			then: func(run *actionRun, _ int) {
-				run.GitHub().KeepReferencedIssuesOpen()
 				run.MergePullRequest(run.bob, run.proposal())
 			},
 			state:   repository.AttemptCompleted,
 			refused: map[string]*regexp.Regexp{"polish": stated, "translate": stated, "revisit": merged, "resume": merged},
 		},
 	} {
-		actionScenario(t, "inadmissible-action-names-reason/"+tc.name, actionFiles(), func(t *testing.T, run *actionRun) {
+		files := actionFiles()
+		if tc.name == "merged" {
+			for path, content := range files {
+				files[path] = keptOpen(content)
+			}
+		}
+		actionScenario(t, "inadmissible-action-names-reason/"+tc.name, files, func(t *testing.T, run *actionRun) {
 			number := run.begin(tc.turn...)
 			if tc.then != nil {
 				tc.then(run, number)

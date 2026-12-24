@@ -289,8 +289,8 @@ func TestSliceTemplateShape(t *testing.T) {
 	if names := slices.Sorted(slices.Values(parsed.StageNames())); !slices.Equal(names, []string{"atdd", "ci", "ci_fix", "correctness_review", "development", "integrity_review", "merge", "planning", "resolve_conflict", "review_fix"}) {
 		t.Errorf("slice Stages = %q, want the Stages of section 3.12 and no documentation review Stage (M7-Q47)", names)
 	}
-	if !parsed.AdmitsHumanBinding() {
-		t.Error("the slice started_by admits no human binding label, want github_label (M7-Q23)")
+	if !parsed.AdmitsHuman() {
+		t.Error("the slice started_by admits no person, want human (UI-Q38)")
 	}
 	if limit, admitted := parsed.MaxPerSource("milestone"); !admitted || limit != 40 {
 		t.Errorf("the slice started_by admits milestone: %t, max_per_source %d, want workflow: milestone with max_per_source 40", admitted, limit)

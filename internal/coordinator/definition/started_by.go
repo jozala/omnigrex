@@ -11,31 +11,24 @@ import (
 const (
 	// memberStartedBy lists what may start a Workflow (M7-Q23).
 	memberStartedBy = "started_by"
+	// startedByHuman is the started_by entry that admits a person's start,
+	// in Omnigrex or by a provider's binding, such as a binding label
+	// (UI-Q38).
+	startedByHuman = "human"
 	// MaxPerSourceLimit bounds the max_per_source of a started_by entry.
 	MaxPerSourceLimit = 1000
 )
 
-// humanBindings are the started_by entries that integration providers
-// register, each admitting a human's binding of the provider's subjects,
-// such as the GitHub provider's github_label, a binding label (M7-Q23).
-var humanBindings = map[string]struct{}{}
-
-// RegisterHumanBinding registers a provider's started_by entry that admits
-// a human's binding.
-func RegisterHumanBinding(name string) { register(humanBindings, name, struct{}{}) }
-
 // startedBy is a Definition's started_by (M7-Q23): whether it declares one,
-// the entries that admit a human's binding it lists, and the Workflows
-// whose Dispatchers may start it, each with how many Work Items one Source
-// Work Item may start into it.
+// whether it admits a person, and the Workflows whose Dispatchers may start
+// it, each with how many Work Items one Source Work Item may start into it.
 type startedBy struct {
 	declared  bool
-	human     []string
+	human     bool
 	workflows map[string]int
 }
 
-// startedBySchema is the schema of the started_by member: its entries are
-// the registered human bindings and the workflow entries.
+// startedBySchema is the schema of the started_by member.
 func startedBySchema() map[string]any {
 	entries := []any{
 		ClosedObject(map[string]any{
@@ -48,16 +41,14 @@ func startedBySchema() map[string]any {
 				"type":        "integer", "minimum": 1, "maximum": MaxPerSourceLimit,
 			},
 		}, "workflow", "max_per_source"),
-	}
-	if len(humanBindings) != 0 {
-		entries = append(entries, map[string]any{
-			"description": "A human's binding starts the Workflow, such as a binding label.", "type": "string", "enum": stringsAsAny(sortedNames(humanBindings)),
-		})
+		map[string]any{
+			"description": "A person starts the Workflow with its binding label, and in Omnigrex once a later release has its UI.", "type": "string", "enum": []any{startedByHuman},
+		},
 	}
 	return map[string]any{
-		"description": "What may start the Workflow (M7-Q23): a human binding entry of the integration provider, such as its binding label, admits a human's binding, and a workflow entry admits the Work Items " +
+		"description": "What may start the Workflow (M7-Q23): human admits a person, who starts it with its binding label, and in Omnigrex once a later release has its UI (UI-Q38), and a workflow entry admits the Work Items " +
 			"that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. " +
-			"Without started_by, only a human's binding starts the Workflow.",
+			"Without started_by, only a person starts the Workflow.",
 		"type": "array", "minItems": 1, "uniqueItems": true,
 		"items": map[string]any{"oneOf": entries},
 	}
@@ -69,7 +60,7 @@ func decodeStartedBy(value any) (startedBy, error) {
 	for _, entry := range value.([]any) {
 		object, isObject := entry.(map[string]any)
 		if !isObject {
-			decoded.human = append(decoded.human, entry.(string))
+			decoded.human = true
 			continue
 		}
 		name := object["workflow"].(string)
@@ -83,12 +74,12 @@ func decodeStartedBy(value any) (startedBy, error) {
 	return decoded, nil
 }
 
-// encode is the canonical form of a declared started_by: the human
-// bindings first, sorted, then the workflow entries by name.
+// encode is the canonical form of a declared started_by: human first, then
+// the workflow entries by name.
 func (admission startedBy) encode() []any {
 	var entries []any
-	for _, name := range slices.Sorted(slices.Values(admission.human)) {
-		entries = append(entries, name)
+	if admission.human {
+		entries = append(entries, startedByHuman)
 	}
 	for _, name := range slices.Sorted(maps.Keys(admission.workflows)) {
 		entries = append(entries, map[string]any{"workflow": name, "max_per_source": admission.workflows[name]})
@@ -96,11 +87,11 @@ func (admission startedBy) encode() []any {
 	return entries
 }
 
-// AdmitsHumanBinding reports whether a human's binding starts the
-// Workflow: it has no started_by, or its started_by lists a human binding,
-// such as github_label (M7-Q23).
-func (definition Definition) AdmitsHumanBinding() bool {
-	return !definition.startedBy.declared || len(definition.startedBy.human) != 0
+// AdmitsHuman reports whether a person may start the Workflow, in Omnigrex
+// or with its binding label: it has no started_by, or its started_by lists
+// human (M7-Q23, UI-Q38).
+func (definition Definition) AdmitsHuman() bool {
+	return !definition.startedBy.declared || definition.startedBy.human
 }
 
 // MaxPerSource reports whether a Dispatcher of the Workflow source may

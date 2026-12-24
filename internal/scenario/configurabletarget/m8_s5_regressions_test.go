@@ -407,3 +407,38 @@ func TestACoreReviewIsRecordedInValidText(t *testing.T) {
 			configurabletarget.InlineComment{Path: "docs/greeting\uFFFD.md", StartLine: 1, Line: 1, Side: "RIGHT", Text: "A remark\uFFFD."}))
 	})
 }
+
+// carol approves the head in Omnigrex while a Stage runs, and bob pushes before
+// the Stage of her approval can start. Her Review keeps the commit that she
+// judged, and the queued Stage is dropped, because nobody approved what bob
+// pushed (UI-Q26, Q53).
+func TestACoreReviewOfAnEarlierHeadStartsNothing(t *testing.T) {
+	t.Parallel()
+	const request, approval = "Greet them by name.", "Now it reads well."
+	reviewScenario(t, "core-review-of-an-earlier-head", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		judged := run.reviewed().HeadSHA
+		give := func(key string, verdict configurabletarget.Verdict, text string) error {
+			_, err := run.observed.SubmitReview(context.Background(), "W-1", configurabletarget.ReviewSubmission{Person: carol, Key: key, Verdict: verdict, Text: text})
+			return err
+		}
+		run.Script(baseline.Developer, run.during(
+			func() error { return give("review-2", configurabletarget.VerdictApproved, approval) },
+			func() error {
+				_, err := run.GitHub().PushBranch(run.bob, branch, map[string]string{"greeting.txt": "Welcome!\n"})
+				return err
+			}), scriptedagent.Finish("responded", "Answered the first."))
+		run.must(give("review-1", configurabletarget.VerdictChangesRequested, request))
+		run.settled()
+
+		if head := run.reviewed().HeadSHA; head == judged {
+			t.Fatalf("the head is still %s, want bob's push", head)
+		}
+		run.wantStages("carol's approval of the earlier head", "respond")
+		queued := run.stageActivations("celebrate")
+		if len(queued) != 1 || queued[0].Dropped != repository.DropStaleRevision || queued[0].Revision != judged {
+			t.Errorf("celebrate activations = %+v, want the one for %s dropped as %s", queued, judged, repository.DropStaleRevision)
+		}
+		run.wantReviews(recorded(carol, configurabletarget.VerdictChangesRequested, judged, request), recorded(carol, configurabletarget.VerdictApproved, judged, approval))
+	})
+}

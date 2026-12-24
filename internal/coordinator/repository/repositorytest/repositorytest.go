@@ -298,6 +298,10 @@ func RunWorkItems(t *testing.T, binding Binding) {
 		if _, err := repositories.WorkItems.Create(t.Context(), twoActive); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("Create() of an aggregate with two active activations error = %v, want ErrInvalid", err)
 		}
+		// Only a Work Item that nobody started has no Workflow (UI-Q29).
+		if _, err := repositories.WorkItems.Create(t.Context(), withAttempt(repositories, t, newWorkItem("work-item-3", ""), repository.AttemptActive)); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Create() of an Attempt without a Workflow error = %v, want ErrInvalid", err)
+		}
 	})
 	t.Run("CreateRejectsAnIncompleteWorkItem", func(t *testing.T) {
 		repositories := open(t)
@@ -308,7 +312,6 @@ func RunWorkItems(t *testing.T, binding Binding) {
 		}
 		for name, item := range map[string]repository.WorkItem{
 			"no ID":                           newWorkItem("", "x"),
-			"no Workflow":                     newWorkItem("work-item-1", ""),
 			"no repository":                   with(func(item *repository.WorkItem) { item.Repository = repository.CodeRepository{} }),
 			"unnamed repository":              with(func(item *repository.WorkItem) { item.Repository.Name = "" }),
 			"Linked Issue without a number":   with(func(item *repository.WorkItem) { item.Issue.Number = 0 }),
@@ -503,10 +506,9 @@ func runWorkItemInvariants(t *testing.T, binding Binding) {
 		start  func(repository.Repositories, *testing.T, repository.WorkItem) repository.WorkItem
 		change func(*repository.WorkItem)
 	}{
-		// The binding lasts until its Workflow ends with the Issue's closure
-		// (Q9, slice V11): it never changes while the Work Item is open,
-		// whatever its latest Attempt's state, nor while it is closed; only
-		// a rebinding of the dormant Work Item changes it (rebinding.go).
+		// The Workflow changes only in the write that starts the next Attempt
+		// (rebinding.go; UI-Q28), whatever the state of the latest one, and
+		// never while the Work Item is closed.
 		// What the Work Item is never changes (UI-Q2, Q3, Q5, Q15).
 		{"WorkflowIsImmutableWhileOpen", nil, func(item *repository.WorkItem) { item.Workflow = "y" }},
 		{"WorkflowIsImmutableWhileAnAttemptIsActive", activeAttempt, func(item *repository.WorkItem) { item.Workflow = "y" }},

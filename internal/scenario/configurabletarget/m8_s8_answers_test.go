@@ -17,6 +17,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -308,6 +309,9 @@ func TestOnlyAnAnswerTakesAnswersToQuestions(t *testing.T) {
 		"comment": func() (coordinator.ActionResult, error) { return core.Comment(t.Context(), id, submission) },
 		"resume":  func() (coordinator.ActionResult, error) { return core.ResumeWork(t.Context(), id, submission) },
 		"action":  func() (coordinator.ActionResult, error) { return core.RunAction(t.Context(), id, "polish", submission) },
+		"review": func() (coordinator.ActionResult, error) {
+			return core.SubmitReview(t.Context(), id, submission, definition.ReviewApproved, nil)
+		},
 	} {
 		if result, err := act(); !errors.Is(err, repository.ErrInvalid) || result != (coordinator.ActionResult{}) {
 			t.Errorf("%s with answers to questions = %+v, %v, want ErrInvalid", action, result, err)
@@ -320,5 +324,8 @@ func TestOnlyAnAnswerTakesAnswersToQuestions(t *testing.T) {
 	}
 	if state, err := composed.repositories.Collaboration.Get(t.Context(), id); err != nil || len(state.Inputs) != 0 {
 		t.Errorf("inputs = %+v, %v, want none", state.Inputs, err)
+	}
+	if reviews, err := configurabletarget.Reviews(t.Context(), composed.repositories, "W-1"); err != nil || len(reviews) != 0 {
+		t.Errorf("Reviews = %+v, %v, want none", reviews, err)
 	}
 }

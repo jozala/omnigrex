@@ -5,6 +5,9 @@ decision-makers: [Mariusz]
 ---
 # Merge Change Proposals through a `github_merge` Stage
 
+[Decision 0110](0110-run-workflows-one-after-another.md) amends this record: `merged` ends its Attempt at once, so no closure meets a pending completion of it any more, and a merge at a head that nobody approved closes the Work Item instead of handing off.
+The rules below apply as they stand to a Workflow with `close_on_merge: false`.
+
 ## Context
 An autonomous milestone stalls when a human must merge every slice, because later slices depend on earlier ones.
 Omnigrex had no merge capability, and a merge conflict needs an agent to resolve it, which an action cannot route to.

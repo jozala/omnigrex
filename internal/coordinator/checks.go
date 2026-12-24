@@ -198,9 +198,19 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			}
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: verified, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
-		if evaluation.SubjectClosed {
-			if _, err := coordinator.close(ctx, &item, false); err != nil {
+		// After an outcome that merged the Change Proposal, the Work Item is
+		// closed once the outcome's actions ran (closing).
+		ends := (evaluation.SubjectClosed || evaluation.Merged) && !closing(item)
+		if ends {
+			reason := reasonCancelled
+			if evaluation.Merged {
+				reason = reasonMerged
+			}
+			if _, err := coordinator.close(ctx, &item, false, reason); err != nil {
 				return err
+			}
+			if evaluation.Merged {
+				requestStateWrite(&item)
 			}
 		}
 		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
@@ -210,8 +220,8 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		if err != nil {
 			return fmt.Errorf("record the checks poll of activation %s: %w", claimed.ID, err)
 		}
-		if evaluation.SubjectClosed {
-			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended after the poll of its evaluated Stage",
+		if ends {
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed or a Change Proposal merged; its Work Item ended after the poll of its evaluated Stage",
 				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage, "state", string(item.Attempts[attempt.Number-1].State))
 		}
 		switch {

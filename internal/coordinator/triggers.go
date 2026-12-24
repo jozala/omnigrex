@@ -35,7 +35,7 @@ const refusalPrefix = "attempt-refused-"
 // humanEvent is one human trigger of the provider that may fire a human
 // trigger of the Work Item's Definition (plan section 3.5) or resume it
 // (Q12). kind is a human trigger kind, triggerResume, or triggerBinding for
-// the binding of a dormant Work Item (rebind); value is the label, command
+// the start of a Workflow (admitStart); value is the label, command
 // name, verdict of a Review, push target, or Workflow; revision is the reviewed
 // commit or the pushed head, which the request carries (Q15); and
 // permission is the actor's permission, which the core resolves only once
@@ -250,7 +250,7 @@ func unmatched(item repository.WorkItem, name string, declared bool) string {
 	case !declared:
 		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, name)
 	case item.Closed:
-		return refusalReason(integration.Refusal{Cause: integration.RefusedSubjectClosed})
+		return refusalReason(closedRefusal(humanEvent{}, item))
 	case latest.State == repository.AttemptHumanHandoff:
 		return fmt.Sprintf("the work is in Human Handoff, and the action `%s` does not start it again. Resume it first.", name)
 	case latest.State == repository.AttemptCompleted:
@@ -266,10 +266,16 @@ func refusalReason(refusal integration.Refusal) string {
 	switch refusal.Cause {
 	case integration.RefusedSubjectClosed:
 		return "the Work Item is closed, and a closed Work Item starts no work. Reopen it first."
+	case integration.RefusedActive:
+		return fmt.Sprintf("Attempt %d of the Workflow `%s` is active. Start another Workflow once it has ended, or close and reopen the Work Item to end it.", refusal.Attempt, refusal.Active)
 	case integration.RefusedFinishing:
 		return fmt.Sprintf("a Turn of the ended Attempt %d is still finishing. Try again once it has finished.", refusal.Attempt)
 	case integration.RefusedMerged:
-		return fmt.Sprintf("the Change Proposal #%d of the Work Item was merged, so no Stage works on it again.", refusal.ChangeProposal)
+		proposal := "the Change Proposal"
+		if refusal.ChangeProposal != 0 {
+			proposal = fmt.Sprintf("the Change Proposal #%d", refusal.ChangeProposal)
+		}
+		return proposal + " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
 	}
 	return refusal.Reason
 }
@@ -332,7 +338,9 @@ const (
 // carries; for an occurrence on a Change Proposal, the one that is associated
 // with it, or, while none is, the one that it claims and may belong to
 // (Provider.Claims). No event concerns a Work Item that nobody started, which
-// runs no Workflow.
+// runs no Workflow, and no label, command, or resume made on the Change Proposal
+// of a Work Item without a Linked Issue concerns it, since these belong to the
+// collaboration on GitHub (UI-Q14); a push and a review belong to the Code Host.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
 	named, onChangeProposal := event.workItem, event.workItem.Issue.ID == 0 && event.workItem.Number == 0
 	if onChangeProposal {
@@ -346,7 +354,13 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEv
 	if err != nil || !found || !onChangeProposal {
 		return reference, item, found, err
 	}
-	return reference, item, coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal), nil
+	found = coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal)
+	if found && event.onChangeProposal && item.Issue.ID == 0 {
+		coordinator.config.Logger.InfoContext(ctx, "ignored a trigger on the Change Proposal: the Work Item has no Linked Issue",
+			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
+		return reference, item, false, nil
+	}
+	return reference, item, found, nil
 }
 
 // admission is what a human event may do to its Work Item as stored (admit):
@@ -389,7 +403,9 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 // or reports its refusal.
 func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, item repository.WorkItem, admitted admission) (fired, error) {
 	switch {
-	case admitted.refusal != nil && admitted.refusal.Binding:
+	case admitted.refusal != nil && (admitted.refusal.Binding || event.kind == triggerBinding && event.value != item.Workflow):
+		// The binding of a Workflow that does not start is none of the Work
+		// Item's.
 		return consumed, coordinator.reject(ctx, bindingEvent{
 			deliveryID: event.delivery, workflow: event.value, permission: event.permission, workItem: referenceOf(item),
 		}, *admitted.refusal)
@@ -428,6 +444,10 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 // it. An occurrence that already requested an activation, delivered again,
 // changes nothing more but its label's consumption.
 func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, on *governing) (admission, error) {
+	item.Closed = ended(item)
+	if event.kind == triggerBinding {
+		return coordinator.admitStart(ctx, reads, event, item, on)
+	}
 	latest := &item.Attempts[len(item.Attempts)-1]
 	if event.kind == triggerResume {
 		// The resume trigger on a Change Proposal resumes as on the Issue,
@@ -516,8 +536,12 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// No occurrence of an action carries the Change Proposal that its Stage
 	// takes or evaluates, so the Work Item's current one does.
 	if takes := stage.RequiresInput(definition.InputChangeProposal); trigger.Kind == definition.TriggerAction && (takes || live) {
-		if item.ChangeProposal, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
+		merged := int64(0)
+		if item.ChangeProposal, merged, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
 			return admission{}, err
+		}
+		if merged != 0 {
+			return refusing(integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: merged}), nil
 		}
 		if takes && len(item.ChangeProposal) == 0 {
 			return refusing(noChangeProposal(stage)), nil
@@ -555,6 +579,35 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	return admission{outcome: outcome, next: next, stage: stage.Name()}, nil
 }
 
+// admitStart decides a person's start of a Workflow, in Omnigrex or by its
+// binding (UI-Q28, Q29, decision 0110): on a Work Item that is not closed and
+// has no ACTIVE Attempt, before the first Attempt, after a finished one, and on
+// a dormant Work Item. The Workflow of a finished Attempt starts again only on
+// a dormant Work Item: on an open one, the resume starts it again. on is the
+// default branch's Definition of the Workflow, or nil to load it.
+func (coordinator *Coordinator) admitStart(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, on *governing) (admission, error) {
+	if requested(item, event.delivery) {
+		return admission{outcome: consumed}, nil
+	}
+	if item.Closed {
+		return refusing(closedRefusal(event, item)), nil
+	}
+	if attempt, active := item.ActiveAttempt(); active {
+		return refusing(integration.Refusal{Cause: integration.RefusedActive, Active: item.Workflow, Attempt: attempt.Number}), nil
+	}
+	if latest := len(item.Attempts) - 1; latest >= 0 && unfinishedTurn(item.Attempts[latest]) {
+		return refusing(finishingRefusal(item.Attempts[latest])), nil
+	}
+	if !definition.ValidWorkflowName(event.value) {
+		return refusing(integration.Refusal{Reason: fmt.Sprintf("`%s` is not a Workflow name.", event.value)}), nil
+	}
+	admitted, err := coordinator.newAttempt(ctx, reads, event, item, "", on)
+	if err == nil && admitted.admits() && item.Workflow == event.value && !item.Dormant {
+		return refusing(integration.Refusal{Reason: fmt.Sprintf("the Workflow `%s` ran on the Work Item already. Resume the work to start it again.", event.value)}), nil
+	}
+	return admitted, err
+}
+
 // lacksText reports whether the event runs an action without the text that
 // the action requires (UI-Q11).
 func (event humanEvent) lacksText(trigger definition.Trigger) bool {
@@ -582,16 +635,27 @@ func currentChangeProposal(ctx context.Context, reads integration.Reads, item re
 }
 
 // openChangeProposal is the Work Item's current Change Proposal while it is
-// open, or nil.
-func (coordinator *Coordinator) openChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, error) {
+// open: its association, or, before an outcome recorded one, the one that a
+// resume would adopt (Q20); nil without one, and then the number of the one
+// that was merged, if any.
+func (coordinator *Coordinator) openChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, int64, error) {
 	if len(item.ChangeProposal) == 0 {
-		return currentChangeProposal(ctx, reads, item)
+		branch, err := reads.Branch(ctx)
+		if err != nil || len(branch.Adoptable) != 0 || len(branch.Merged) == 0 {
+			return branch.Adoptable, 0, err
+		}
+		return nil, branch.Merged[len(branch.Merged)-1], nil
 	}
 	read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
-	if err != nil || read.State != integration.ChangeProposalOpen {
-		return nil, err
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case read.State == integration.ChangeProposalOpen:
+		return item.ChangeProposal, 0, nil
+	case read.State == integration.ChangeProposalMerged:
+		return nil, read.Number, nil
 	}
-	return item.ChangeProposal, nil
+	return nil, 0, nil
 }
 
 // concernsChangeProposal reports whether a review, a push, or a label,
@@ -859,7 +923,8 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 }
 
 // newAttempt starts a new Attempt of the Work Item at stage (Q12), the one
-// path of every Attempt after the first: a resume from Human Handoff, a
+// path of every Attempt but the first of a Started Work Item: a start of a
+// Workflow by a person (admitStart), a resume from Human Handoff, a
 // reactivation from Human Handoff or COMPLETED, the start over of a
 // COMPLETED Work Item by the resume trigger, and the restart of a
 // dormant Work Item, whose subject was reopened, by its binding, the resume
@@ -870,17 +935,21 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // the Work Item (Q8, decision 7 of the V5 tests), and emits no workflow.started: its one
 // activation of the Stage starts at once, with a fresh budget (Q11), on the
 // Change Proposal that the Work Item's earlier work opened, which it adopts
-// when no outcome verified it yet. Its first effects release the Work
+// when no outcome verified it yet. The first effects of an Attempt after the
+// first release the Work
 // Item's Participant retention (V1p r2, V5 r1 D7), so the release takes
 // effect only with the Attempt that commits, and retire the clarification
 // rounds of the earlier Attempts, so that no answer to one reaches the new
 // Attempt (V7 r2 M7). The Attempt clears Dormant. A default branch that
 // cannot run the Stage consumes the trigger and reports why on the subject,
-// as a binding that does not bind does. A binding of another Workflow binds
-// the dormant Work Item to it (rebound) in the write that starts the
+// as a binding that does not bind does. A start of another Workflow binds
+// the Work Item to it (rebound) in the write that starts the
 // Attempt, whose first effect removes the earlier Workflow's binding from
-// the subject. A binding of a Workflow whose started_by admits no human
-// binding label is rejected, its label consumed, unless it restarts a
+// the subject. An Attempt that keeps the Work Item open after a merge asks the
+// provider for that on the open Change Proposal (integration.ActionKeepOpen)
+// before it does anything else with it, and goes on when that fails for good.
+// A start of a Workflow whose started_by does not list human is
+// refused, its binding consumed, unless it restarts a
 // Started Work Item in the Workflow it was started into (M7-Q23, Q71, Q77).
 // on is the default branch's Definition, or nil to load it.
 func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, stageName string, on *governing) (admission, error) {
@@ -899,13 +968,13 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		return refusing(integration.Refusal{Reason: on.refused}), nil
 	}
 	set, loaded := on.set, on.definition
-	if event.kind == triggerBinding && !loaded.AdmitsHumanBinding() {
+	if event.kind == triggerBinding && !loaded.AdmitsHuman() {
 		restarts, err := coordinator.restartsStarted(ctx, item.ID, item.Workflow)
 		if err != nil {
 			return admission{}, err
 		}
 		if !restarts {
-			return refusing(integration.Refusal{Binding: true, Reason: noHumanBinding(item.Workflow)}), nil
+			return refusing(integration.Refusal{Binding: true, Reason: admitsNoHuman(item.Workflow)}), nil
 		}
 	}
 	stage, found := loaded.Activated(definition.EventWorkflowStarted)
@@ -925,10 +994,14 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		return admission{}, err
 	}
 	next := item.Clone()
-	if refusal, refused, err := coordinator.newAttemptChangeProposal(ctx, reads, event, &next, stage, set.CommitSHA()); err != nil {
-		return admission{}, err
-	} else if refused {
-		return refusing(refusal), nil
+	// A Work Item that this start creates has no number yet, and no Change
+	// Proposal either.
+	if item.Number != 0 {
+		if refusal, refused, err := coordinator.newAttemptChangeProposal(ctx, reads, event, &next, stage, set.CommitSHA()); err != nil {
+			return admission{}, err
+		} else if refused {
+			return refusing(refusal), nil
+		}
 	}
 	// A reactivation by a request whose revision is no longer the Change
 	// Proposal's head starts nothing, as a queued one is dropped at dequeue
@@ -985,10 +1058,18 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	if unbound != "" {
 		starting.enqueue(id, listUnbind, 0, integration.ActionUnbind, unbound)
 	}
-	if coordinator.config.Retention != nil {
-		starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
+	if number > 1 {
+		if coordinator.config.Retention != nil {
+			starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
+		}
+		starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
 	}
-	starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
+	if !loaded.ClosesOnMerge() && len(next.ChangeProposal) != 0 && next.Issue.ID != 0 {
+		starting.enqueue(id, listKeepOpen, 0, integration.ActionKeepOpen, "")
+		keepOpen := &next.Effects[len(next.Effects)-1]
+		keepOpen.IgnoreFailure = true
+		starting.target(keepOpen, true)
+	}
 	starting.start(0)
 	return admission{
 		outcome: changed, next: next, stage: stage.Name(),
@@ -996,12 +1077,12 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}, nil
 }
 
-// restartsStarted reports whether a human's binding label of workflow on
-// the dormant Work Item id, or on the subject of a Started Work Item that
-// was closed before its binding and then reopened, restarts a Started Work
-// Item in the Workflow a Dispatcher started it into, which admitted it
-// then, so no started_by check applies (M7-Q71); a binding of another
-// Workflow is admitted like any human binding (M7-Q77).
+// restartsStarted reports whether a person's start of workflow on the Work
+// Item id, or on the subject of a Started Work Item that was closed before its
+// binding and then reopened, restarts a Started Work Item in the Workflow a
+// Dispatcher started it into, which admitted it then, so no started_by check
+// applies (M7-Q71); any other Workflow is admitted as for any Work Item
+// (M7-Q77).
 func (coordinator *Coordinator) restartsStarted(ctx context.Context, id, workflow string) (bool, error) {
 	link, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, id)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -1048,7 +1129,8 @@ func restartedTriggerInput(item repository.WorkItem, stage string) json.RawMessa
 
 // newAttemptChangeProposal settles the Change Proposal of a new Attempt
 // whose first activation runs stage (V5 r2 E5, r3 F2, F3, N2), on next, and
-// returns why the Attempt cannot start, if it cannot. The Attempt carries
+// returns why the Attempt cannot start, if it cannot. The first Attempt may find
+// one too, when a restored backup lost the earlier ones. The Attempt carries
 // the association while its Change Proposal is open; without one it adopts
 // the one open Change Proposal of the Work Item's branch that the Work
 // Item's work opened (Reads.Branch). No Attempt starts on merged work: an
@@ -1116,9 +1198,13 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 // per refused delivery, and, as for a closed Change Proposal, once per kind
 // of trigger and Attempt for the reviews and pushes, however many of them
 // arrive (V5 r4 K3); a label, command, or resume made on the Change
-// Proposal is reported once per delivery, as on the Issue.
+// Proposal is reported once per delivery, as on the Issue. While the actions of
+// a merge still run, the merge is the reason, since the subject may be open.
 func closedRefusal(event humanEvent, item repository.WorkItem) integration.Refusal {
 	refusal := integration.Refusal{Cause: integration.RefusedSubjectClosed}
+	if closing(item) {
+		refusal.Cause = integration.RefusedMerged
+	}
 	if len(event.changeProposal) != 0 && !event.onChangeProposal {
 		refusal.Key = refusalPrefix + fmt.Sprintf("issue-closed-%d-%s", len(item.Attempts), event.kind)
 	}
@@ -1161,9 +1247,7 @@ func (coordinator *Coordinator) refuse(ctx context.Context, event humanEvent, it
 	if refusal.Key == "" {
 		refusal.Key = refusalPrefix + event.delivery
 	}
-	if refusal.Workflow == "" {
-		refusal.Workflow = item.Workflow
-	}
+	refusal.Workflow = item.Workflow
 	refusal.WorkItem, refusal.Delivery, refusal.Trigger = referenceOf(item), event.delivery, event.kind
 	if event.kind == triggerBinding {
 		refusal.Trigger = integration.TriggerBinding

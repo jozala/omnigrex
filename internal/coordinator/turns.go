@@ -397,10 +397,21 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	}
 	// A retry names the request it retries directly, so its Turn
 	// continues the operation lineage of the failed Turn (Q11).
-	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
+	request := turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
 		Capabilities: frozen.grant, Route: coordinator.config.Route, RetryOf: repository.PreviousRequest(state.activation.TurnRequestID),
-	})
+	}
+	_, err = coordinator.config.Turns.Submit(ctx, request)
+	if errors.Is(err, turnexecution.ErrTurnRequestConflict) && effect.Tries > 1 && turn.Issue.ID != 0 {
+		// The Work Item may have got its Linked Issue, which never changes,
+		// after an earlier try whose response was lost: the Turn that was
+		// accepted then has none.
+		turn.Issue = repository.LinkedIssue{}
+		if request.Intent, err = json.Marshal(turn); err != nil {
+			return err
+		}
+		_, err = coordinator.config.Turns.Submit(ctx, request)
+	}
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
 	}
@@ -664,14 +675,14 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // A required Stage input that the Turn would not have fails the submission
 // for good, before any Runtime Process launches, whatever its source: the
 // triggering event, the Change Proposal, or a source that the activation's
-// trigger input does not supply (integration.TriggerInput, Provider.SuppliedInputs), such
-// as a command's text that a resume cannot give a Stage the Definition
-// changed to require it. The Issue and a literal every activation has, and
-// a resumed activation without an open Change Proposal works on none and
-// opens one (V5 r2 E5). The first agent Turn since a resume from Human Handoff,
-// and its retries, receive the Human Handoff record of the interrupted Attempt
-// (resumedHandoff), on a new Participant identity marked as such (decision 8 of
-// the V5 tests).
+// trigger input does not supply (integration.TriggerInput,
+// Provider.SuppliedInputs), such as a command's text that a resume cannot give
+// a Stage the Definition changed to require it. The Issue and a literal every
+// activation has, and a resumed activation without an open Change Proposal
+// works on none and opens one (V5 r2 E5). The first agent Turn since a resume
+// from Human Handoff, and its retries, receive the Human Handoff record of the
+// interrupted Attempt (resumedHandoff), on a new Participant identity marked as
+// such (decision 8 of the V5 tests).
 func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integration.Reads, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
@@ -823,12 +834,23 @@ func (application *application) workItem(ctx context.Context) (integration.WorkI
 	return referenceOf(item), nil
 }
 
+// reference is item as its provider references it, with the Linked Issue that
+// it had when the Turn was requested, so that a recovery of the Turn renders
+// what the Turn did.
+func (turn Turn) reference(item repository.WorkItem) integration.WorkItemReference {
+	reference := referenceOf(item)
+	reference.Issue = turn.Issue
+	return reference
+}
+
 // launchState is what Launch resolved for the hooks of the launch: the Work
-// Item as its provider references it, the Agent Profile, its Role Policy, the
+// Item as the Turn references it, whether the merge of its Change Proposal
+// closes its Linked Issue, the Agent Profile, its Role Policy, the
 // Stage, and the head and base branches of the Change Proposal the Turn works
 // on, if any.
 type launchState struct {
 	workItem         integration.WorkItemReference
+	closesIssue      bool
 	profile          agentprofile.Profile
 	policy           role.Policy
 	stage            definition.Stage
@@ -917,7 +939,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
-	launch := &launchState{workItem: referenceOf(state.item), profile: profile, policy: policy, stage: state.stage, reads: reads}
+	launch := &launchState{workItem: turn.reference(state.item), closesIssue: state.definition.ClosesOnMerge(), profile: profile, policy: policy, stage: state.stage, reads: reads}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		read, err := reads.ChangeProposal(ctx, proposal.Reference)
 		if err != nil {
@@ -1020,6 +1042,9 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 func (application *application) work(workItem integration.WorkItemReference, launch *launchState) integration.TurnWork {
 	turn := application.turn
 	work := integration.TurnWork{WorkItem: workItem, Sources: turn.sources(), TriggerInput: turn.TriggerInput}
+	if launch != nil {
+		work.ClosesIssue = launch.closesIssue
+	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		work.ChangeProposal, work.Head = proposal.Reference, proposal.Head
 	}

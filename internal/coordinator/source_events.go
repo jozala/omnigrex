@@ -49,7 +49,7 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 		}
 		payload.Reason = coordinator.redactedHandoffDetail(attempt)
 	}
-	payload.Sender = &eventSender{Name: coordinator.config.Provider.NameSubject(item.Issue), Workflow: item.Workflow}
+	payload.Sender = &eventSender{Name: coordinator.nameOf(item), Workflow: item.Workflow}
 	stage := sent.SourceStage
 	if sent.Name == definition.EventWorkItemClosed {
 		// The closure comes from the Work Item, not from a Stage of it.

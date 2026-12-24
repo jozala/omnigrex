@@ -443,6 +443,11 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	if err != nil {
 		return nil, err
 	}
+	if open := scope.OpenIssue.Number; open != 0 && (githubapi.ClosesIssue(arguments.Title, scope.Repository.Owner, scope.Repository.Name, open) ||
+		githubapi.ClosesIssue(arguments.Body, scope.Repository.Owner, scope.Repository.Name, open)) {
+		return nil, mutationFailure{code: "pull_request_closes_open_issue", message: fmt.Sprintf(
+			"the title or the body closes Issue #%[1]d, which this Workflow keeps open after the merge; open the Pull Request with a text that names Issue #%[1]d without closing it, such as Part of #%[1]d", open)}
+	}
 	expectedHead := provider.currentPublishedHead(scope)
 	pullRequest, err := provider.github.OpenPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, githubapi.OpenPullRequestRequest{
 		Title: arguments.Title, Body: arguments.Body, Head: scope.Branch, Base: scope.DefaultBranch,
@@ -1195,7 +1200,7 @@ func validToolScope(policy role.Policy, scope TurnScope) bool {
 	valid := scope.WorkflowID != "" && scope.AgentParticipantID != "" && scope.AgentSessionID != "" && scope.AgentTurnID != "" &&
 		scope.ExecutionEpoch > 0 && policy.Role == scope.Role &&
 		scope.Repository.ID > 0 && validRepositoryPart(scope.Repository.Owner) && validRepositoryPart(scope.Repository.Name) &&
-		scope.Issue.ID > 0 && scope.Issue.Number > 0 && scope.Issue.Number <= int64(^uint(0)>>1) &&
+		scope.Issue.valid() &&
 		ValidBranchResourceName(scope.Branch) && ValidBranchResourceName(scope.DefaultBranch) && validRevision(scope.HeadSHA) && !scope.TurnCreatedAt.IsZero()
 	if !valid || scope.PullRequest != nil && (scope.PullRequest.ID <= 0 || scope.PullRequest.Number <= 0 || scope.PullRequest.Number > int64(^uint(0)>>1)) {
 		return false

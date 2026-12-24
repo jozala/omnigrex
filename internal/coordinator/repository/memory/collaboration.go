@@ -100,18 +100,17 @@ func (collaborations collaborations) Open(_ context.Context, workItem string, ch
 	}
 	collaborations.store.mutex.Lock()
 	defer collaborations.store.mutex.Unlock()
-	if stored, found := collaborations.store.collaborations[workItem]; found {
-		if stored.channel != channel {
-			return fmt.Errorf("Work Item %s collaboration is bound to another channel: %w", workItem, repository.ErrInvalid)
-		}
-		return nil
-	}
 	for other, stored := range collaborations.store.collaborations {
-		if stored.channel == channel {
+		if stored.channel == channel && other != workItem {
 			return fmt.Errorf("the channel's collaboration belongs to Work Item %s: %w", other, repository.ErrInvalid)
 		}
 	}
-	collaborations.store.collaborations[workItem] = &workItemCollaboration{channel: channel}
+	next := workItemCollaboration{channel: channel}
+	if stored, found := collaborations.store.collaborations[workItem]; found {
+		next = *stored
+		next.channel = channel
+	}
+	collaborations.store.collaborations[workItem] = &next
 	return nil
 }
 

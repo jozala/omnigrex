@@ -17,7 +17,7 @@
 # omnigrex:workflow:slice. A slice tells its milestone when it merged
 # (slice.finished), when one of its Stages waits for an answer
 # (slice.asks), and when it stopped in a Human Handoff (slice.stopped);
-# Omnigrex itself sends work_item.closed when its Issue closes. Humans answer
+# Omnigrex itself sends work_item.closed when it is closed. Humans answer
 # a slice's questions on the slice Issue. The Stages run the Agent Profiles
 # named planner, atdd, developer, integrity-reviewer, and
 # correctness-reviewer of .omnigrex/team/.
@@ -34,7 +34,7 @@
 version: 1
 
 started_by:
-  - github_label
+  - human
   - workflow: milestone
     max_per_source: 40
 

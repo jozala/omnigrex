@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -15,18 +16,22 @@ import (
 // Item's branch that its work opened (Reads.Branch), read once, so that the
 // current Change Proposal is the one of triggers and resumes (decision
 // 0021). Without one the effect ends SKIPPED: it never runs, consumes no try,
-// and never escalates, whatever its ignore_failure. It returns the skipped
-// effects. The effect worker calls it when such an effect comes next
-// (claimEffect), and not the change that queues it, so that no change waits for
-// the Code Host (UI-Q41).
+// and never escalates, whatever its ignore_failure. A Work Item without a
+// Linked Issue takes no action on its Change Proposal (runEffect), so every
+// such effect ends SKIPPED without a read. It returns the skipped effects. The
+// effect worker calls it when such an effect comes next (claimEffect), and not
+// the change that queues it, so that no change waits for the Code Host
+// (UI-Q41).
 func (coordinator *Coordinator) settleTargets(ctx context.Context, item *repository.WorkItem) ([]repository.Effect, error) {
-	reads, err := coordinator.reads(ctx, "", referenceOf(*item))
-	if err != nil {
-		return nil, err
-	}
-	branch, err := reads.Branch(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("resolve the Change Proposal of the next effect: %w", err)
+	var branch integration.Branch
+	if item.Issue.ID != 0 {
+		reads, err := coordinator.reads(ctx, "", referenceOf(*item))
+		if err != nil {
+			return nil, err
+		}
+		if branch, err = reads.Branch(ctx); err != nil {
+			return nil, fmt.Errorf("resolve the Change Proposal of the next effect: %w", err)
+		}
 	}
 	var skipped []repository.Effect
 	for index := range item.Effects {
@@ -49,11 +54,15 @@ func unsettled(effect repository.Effect) bool {
 	return effect.OnChangeProposal && len(effect.ChangeProposal) == 0
 }
 
-// logSkipped logs each action skipped because the Work Item had no Change
-// Proposal to act on.
-func (coordinator *Coordinator) logSkipped(ctx context.Context, workItem string, skipped []repository.Effect) {
+// logSkipped logs each action of item skipped because the Work Item has no
+// Linked Issue, or else no Change Proposal to act on.
+func (coordinator *Coordinator) logSkipped(ctx context.Context, item repository.WorkItem, skipped []repository.Effect) {
+	message := "skipped an action on the Change Proposal: the Work Item has no Change Proposal"
+	if item.Issue.ID == 0 {
+		message = "skipped an action: the Work Item has no Linked Issue"
+	}
 	for _, effect := range skipped {
-		coordinator.config.Logger.InfoContext(ctx, "skipped an action on the Change Proposal: the Work Item has no Change Proposal",
-			"work_item", workItem, "attempt", effect.Attempt, "effect", effect.ID, "kind", effect.Kind)
+		coordinator.config.Logger.InfoContext(ctx, message,
+			"work_item", item.ID, "attempt", effect.Attempt, "effect", effect.ID, "kind", effect.Kind)
 	}
 }

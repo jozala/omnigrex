@@ -29,6 +29,9 @@ type checksRead struct {
 	evaluation  Evaluation
 	handoff     *integration.Handoff
 	unavailable []string
+	// merged reports that the read ends the Work Item, whose Change Proposal
+	// was merged (integration.Evaluation.Merged).
+	merged bool
 	// headRead reports that the read of the Pull Request succeeded, so
 	// head is its live head, whatever other evidence was unavailable (V5
 	// r3 N1).
@@ -43,7 +46,8 @@ type checksRead struct {
 // VerifyObservedChangeProposal did: the same Pull Request, open, not merged,
 // with the base repository and the head and base branches that its
 // association recorded at publication (decision D2). One that changed hands
-// the activation off with cause CHANGE_PROPOSAL_CHANGED (decision D1). It
+// the activation off with cause CHANGE_PROPOSAL_CHANGED (decision D1), but a
+// merged one ends the Work Item, unless the Workflow keeps it open (UI-Q30). It
 // then reads the base branch's required checks for a required selection,
 // frozen at their first fully available read, the test merge of the head
 // verified against the association's branches, and the checks of the head
@@ -108,8 +112,8 @@ func (provider *Integration) Evaluate(ctx context.Context, request integration.E
 // decide is the evaluation of a read of the checks that leaves the
 // evaluation with state.
 func decide(stage definition.Stage, request integration.EvaluationRequest, read checksRead, state json.RawMessage) integration.Evaluation {
-	evaluation := integration.Evaluation{Head: read.head, Started: read.started, State: state, HeadRead: read.headRead, Handoff: read.handoff}
-	if read.handoff != nil {
+	evaluation := integration.Evaluation{Head: read.head, Started: read.started, State: state, HeadRead: read.headRead, Handoff: read.handoff, Merged: read.merged}
+	if read.handoff != nil || read.merged {
 		return evaluation
 	}
 	verdict := read.evaluation.Verdict
@@ -146,9 +150,9 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 		read.handoff = &integration.Handoff{Cause: cause, Detail: detail}
 		return read, nil
 	}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return handedOff(repository.HandoffChecksUnreadable, "The Work Item has no Linked Issue on GitHub.")
+		return handedOff(repository.HandoffChecksUnreadable, "The Work Item has no GitHub repository.")
 	}
 	if len(request.ChangeProposal) == 0 {
 		return handedOff(repository.HandoffChecksUnreadable, "The Work Item has no Change Proposal whose checks to read.")
@@ -176,6 +180,10 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 	}
 	if pullRequest == nil {
 		return handedOff(repository.HandoffChangeProposalChanged, fmt.Sprintf("Pull Request #%d was replaced by another Pull Request.", association.Number))
+	}
+	if pullRequest.Merged && request.Definition.ClosesOnMerge() {
+		read.merged = true
+		return read, nil
 	}
 	if changed := changedProposal(association, *pullRequest); changed != "" {
 		return handedOff(repository.HandoffChangeProposalChanged, changed)
@@ -234,9 +242,9 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 // leaves it unread. A read that fails is an unavailableRead naming it.
 func (provider *Integration) readDefaultBranchChecks(ctx context.Context, request integration.EvaluationRequest, stage definition.Stage) (checksRead, error) {
 	read := checksRead{head: request.Head, started: request.Started}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The Work Item has no Linked Issue on GitHub."}
+		read.handoff = &integration.Handoff{Cause: repository.HandoffChecksUnreadable, Detail: "The Work Item has no GitHub repository."}
 		return read, nil
 	}
 	state, err := DecodeChecksState(request.State)

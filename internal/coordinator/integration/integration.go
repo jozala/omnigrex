@@ -72,6 +72,9 @@ const (
 	// reopened, as its Value says with that word; the core reads its current
 	// state, since the state is level-based (Q12).
 	TriggerLifecycle = "lifecycle"
+	// TriggerMerged reports that the Change Proposal which Associated names was
+	// merged, whoever merged it (UI-Q30).
+	TriggerMerged = "merged"
 	// TriggerPresentation reports that someone other than the provider
 	// changed what presents the Work Item's states, such as removed an
 	// indicator; the core has its states presented again, since the
@@ -92,7 +95,7 @@ type Trigger struct {
 	// occurrence, which deduplicates it.
 	Delivery string
 	// Kind is a Definition trigger kind, such as github_label, or one of
-	// TriggerBinding, TriggerResume, TriggerLifecycle, and
+	// TriggerBinding, TriggerResume, TriggerLifecycle, TriggerMerged, and
 	// TriggerPresentation; Value is the
 	// value a Definition subscribes to, such as the label work:notes, or
 	// the Workflow of a binding.
@@ -256,6 +259,14 @@ const ActionConsume = "consume"
 // the earlier Workflow's binding label. Removing a binding that is already
 // gone is no failure.
 const ActionUnbind = "unbind"
+
+// ActionKeepOpen is the kind of the request (ActionRequest) for a Work Item that
+// its Workflow keeps open after a merge: the provider takes what it wrote into
+// the request's ChangeProposal to close the subject by its merge out again,
+// which an earlier Attempt opened it with (UI-Q30, Q50). Nothing that someone
+// else wrote changes. A Change Proposal without it is no failure and costs no
+// write.
+const ActionKeepOpen = repository.EffectKindKeepOpen
 
 // ActionSafetyReport is the kind of the request (ActionRequest) that
 // publishes the safety report of an irreversible platform Job of one of the
@@ -424,16 +435,15 @@ const (
 	// RefusedSubjectClosed is a trigger of a Work Item whose subject is
 	// closed: a closed subject starts no work (Q12).
 	RefusedSubjectClosed RefusalCause = "subject_closed"
-	// RefusedBound is a binding of a subject that is bound to another
-	// Workflow, Bound: a binding lasts until the closure of the subject
-	// ends its Workflow, so only a reopened subject binds again (Q9, Q12).
-	RefusedBound RefusalCause = "bound"
+	// RefusedActive is a start of a Workflow while Attempt of the Workflow
+	// Active is active: one Workflow runs on a Work Item at a time (UI-Q28).
+	RefusedActive RefusalCause = "active"
 	// RefusedFinishing is a new Attempt that would start beside the Turn
 	// that the end of Attempt is still stopping (V5 r1 D5): its Human
 	// Handoff, or, with Closure, the closure of the subject.
 	RefusedFinishing RefusalCause = "finishing"
 	// RefusedMerged is a new Attempt on merged work: the Change Proposal
-	// of number ChangeProposal was merged.
+	// of number ChangeProposal was merged, or the Work Item's one, for 0.
 	RefusedMerged RefusalCause = "merged"
 	// RefusedAbandoned is an occurrence on the Change Proposal of number
 	// ChangeProposal, which was closed without being merged.
@@ -461,10 +471,11 @@ type Refusal struct {
 	Cause   RefusalCause
 	// Reason is the core's reason for RefusedWithReason.
 	Reason string
-	// Bound is the Workflow the subject is bound to, for RefusedBound.
-	Bound string
-	// Attempt and Closure name the end of the Attempt whose stopped Turn
-	// is still finishing, for RefusedFinishing.
+	// Active is the Workflow whose Attempt is active, for RefusedActive.
+	Active string
+	// Attempt is the active Attempt, for RefusedActive, and for
+	// RefusedFinishing the one whose stopped Turn is still finishing, with
+	// Closure when a closure ended it.
 	Attempt int
 	Closure bool
 	// ChangeProposal is the number of the Change Proposal, for
@@ -650,6 +661,11 @@ type Evaluation struct {
 	// (definition.Stage.Closes) reports it, since the closure of the
 	// subject defers to its active activation's next poll (M7-Q25).
 	SubjectClosed bool
+	// Merged reports that the Change Proposal was merged while the Stage
+	// waited, but not as the Stage merges it, such as at a head that nobody
+	// approved, and that the Definition closes the Work Item after a merge: the
+	// core closes it without an outcome, which cancels the Attempt (UI-Q30).
+	Merged bool
 	// Published, beside a decided outcome of a Stage that publishes a plan
 	// (definition.Stage.Publishes), is the number of the plan revision that
 	// the provider wrote, which may be an earlier revision of the request's
@@ -971,6 +987,9 @@ type ChangeProposalLoss struct {
 // works on it (V5 r2 E5), with the numbers of the Change Proposals from it
 // that were closed without being merged (Branch.Closed).
 //
+// ClosesIssue tells that the merge of the Work Item's Change Proposal closes
+// its Linked Issue, if it has one, as the Workflow does by default (UI-Q30).
+//
 // Sources are the input sources of the Turn's Stage, whose entries the
 // provider renders (TurnContent.Inputs), and TriggerInput is the
 // provider's record of what the activation's trigger supplied to them
@@ -981,6 +1000,7 @@ type TurnWork struct {
 	Head           string
 	BranchHead     string
 	Closed         []int64
+	ClosesIssue    bool
 	Sources        []string
 	TriggerInput   json.RawMessage
 }
@@ -1075,14 +1095,16 @@ type ConversationPorts interface {
 }
 
 // TurnRecovery is what the mutation recovery of a recovered Turn is built
-// from (Provider.Recovery): the Work Item, the Change Proposal the Turn
-// worked on at its pinned head, if any, the Turn's Role under the current
+// from (Provider.Recovery): the Work Item, whether the merge of its Change
+// Proposal closes its Linked Issue (TurnWork.ClosesIssue), the Change Proposal
+// the Turn worked on at its pinned head, if any, the Turn's Role under the current
 // Role Policy, the recovered execution's scope without a capability
 // context, the core's recovery ports, the platform's persisted publication
 // evidence of the reservation, if it has any, and the reservation being
 // reconciled.
 type TurnRecovery struct {
 	WorkItem       WorkItemReference
+	ClosesIssue    bool
 	ChangeProposal json.RawMessage
 	Head           string
 	Role           role.ID

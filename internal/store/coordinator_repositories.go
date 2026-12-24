@@ -182,7 +182,7 @@ INSERT INTO coordinator_work_items (
     projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant,
     mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 RETURNING number`,
 		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
@@ -323,7 +323,7 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
-    closed = $11, dormant = $12, workflow = $13, mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
+    closed = $11, dormant = $12, workflow = NULLIF($13, ''), mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
     mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
@@ -446,8 +446,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 			return err
 		}
 	}
-	if next.Mirrored() && (stored == nil || !stored.Mirrored()) {
-		if err := startMirroringTx(ctx, tx, next.ID); err != nil {
+	if stored == nil || next.Mirrored() && !stored.Mirrored() {
+		if err := startMirroringTx(ctx, tx, next); err != nil {
 			return err
 		}
 	}
@@ -655,7 +655,7 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
 SELECT item.id, item.number, repository.id, repository.owner, repository.name, COALESCE(linked.issue_id, 0), COALESCE(linked.issue_number, 0),
-       workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
+       COALESCE(workflow, ''), revision, change_proposal, projection_requested, projection_projected, projection_tries,
        projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant,
        mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at
 FROM coordinator_work_items AS item
@@ -927,7 +927,8 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	// and the queue never waits for a stop; or when its
 	// projection job is wanted, due, and unclaimed (Q19); or when the
 	// active github_checks activation of its active Attempt is due for its
-	// next poll and unclaimed (Q10). Work Items due at the same time come
+	// next poll and unclaimed (Q10), and that Attempt has no PENDING
+	// keep_open effect (WorkItem.ChecksDue). Work Items due at the same time come
 	// in the order in which their next due effect was first recorded
 	// (M7-Q20), those due only for a projection or poll after them.
 	rows, err := items.store.pool.Query(ctx, `
@@ -967,6 +968,11 @@ FROM (
     WHERE activation.state = 'ACTIVE' AND activation.checks_head IS NOT NULL AND attempt.state = 'ACTIVE'
       AND (activation.checks_next_poll IS NULL OR activation.checks_next_poll <= $1)
       AND (activation.checks_claimed_until IS NULL OR activation.checks_claimed_until <= $1)
+      AND NOT EXISTS (
+          SELECT 1 FROM coordinator_effects AS keep_open
+          WHERE keep_open.work_item_id = activation.work_item_id AND keep_open.attempt_number = activation.attempt_number
+            AND keep_open.kind = 'keep_open' AND keep_open.state = 'PENDING'
+      )
 ) AS due
 GROUP BY due.work_item_id
 ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), MIN(due.recorded) NULLS LAST, due.work_item_id

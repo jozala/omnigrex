@@ -352,3 +352,114 @@ func TestAnOvertakenBindingAppliesToTheWinningWorkItem(t *testing.T) {
 		})
 	}
 }
+
+// refusingTurns is a platform that refuses another request under an accepted
+// identity, as the real one does.
+type refusingTurns struct{ turnexecution.TurnRequests }
+
+func (turns refusingTurns) Submit(ctx context.Context, request turnexecution.TurnRequest) (turnexecution.TurnAcceptance, error) {
+	for _, accepted := range turns.TurnRequests.(*fakeTurns).submitted() {
+		if accepted.ID == request.ID && string(accepted.Intent) != string(request.Intent) {
+			return turnexecution.TurnAcceptance{}, turnexecution.ErrTurnRequestConflict
+		}
+	}
+	return turns.TurnRequests.Submit(ctx, request)
+}
+
+// A Work Item that gets its Linked Issue between an accepted submission, whose
+// response was lost, and its retry keeps the accepted Turn: the retry does not
+// hand the Attempt off as another request under the same identity.
+func TestARetriedSubmissionIsTheSameRequestAfterAnIssueWasLinked(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now()
+	h.config.Core.Turns = &lostAcceptances{TurnRequests: refusingTurns{h.turns}}
+	h.config.Core.Now = func() time.Time { return now }
+	if err := h.recompose(h.config); err != nil {
+		t.Fatal(err)
+	}
+	items, person := h.config.Core.Repositories.WorkItems, repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Ann Nowak", ExternalID: "ann"}
+	stored, err := items.Create(t.Context(), repository.WorkItem{
+		ID: "b0a7f8f2-3a87-4c13-8b1b-1d4b1f0d5c11", Repository: repository.CodeRepository{ID: 9123, Owner: owner, Name: name},
+		Texts: []repository.TextRevision{{Title: "Add a greeting", Author: person, At: now}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started, err := h.coordinator.StartWorkflow(t.Context(), stored.ID, "x", coordinator.Submission{By: person, Key: "start"}); err != nil || !started.Accepted {
+		t.Fatalf("StartWorkflow() = %+v, %v", started, err)
+	}
+	if linked, err := h.coordinator.LinkIssue(t.Context(), stored.ID, int64(h.openIssue()), coordinator.Submission{By: person, Key: "link"}); err != nil || !linked.Accepted {
+		t.Fatalf("LinkIssue() = %+v, %v", linked, err)
+	}
+	now = now.Add(time.Hour)
+	for processed := true; processed; {
+		if processed, err = h.coordinator.ProcessEffects(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	item, err := items.Get(t.Context(), stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := item.Attempts[0]
+	if item.Issue.ID == 0 || attempt.State != repository.AttemptActive || len(h.turns.submitted()) != 1 {
+		t.Errorf("the Issue is %+v, the Attempt %s with the Handoff %+v, and %d Turns were accepted, want a Linked Issue and one Turn of an ACTIVE Attempt",
+			item.Issue, attempt.State, attempt.Handoff, len(h.turns.submitted()))
+	}
+	if index := slices.IndexFunc(item.Effects, func(effect repository.Effect) bool { return effect.State != repository.EffectDone }); index >= 0 {
+		t.Errorf("effect %+v, want every one done", item.Effects[index])
+	}
+}
+
+// A binding that started an Attempt is applied again after a failure that
+// followed the start, while the Issue was closed meanwhile: it did what it asked
+// for, so it is not refused.
+func TestABindingThatStartedAnAttemptIsNotRefusedWhenAppliedAgain(t *testing.T) {
+	h := newHarness(t)
+	issue := h.openIssue()
+	apply := func(delivery fakegithub.Delivery) {
+		t.Helper()
+		if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setState := func(change func(fakegithub.User, int) error, action string) {
+		t.Helper()
+		if err := change(h.maintainer, issue); err != nil {
+			t.Fatal(err)
+		}
+		apply(h.lastDelivery("issues", action))
+	}
+	apply(h.labelAsUser(h.maintainer, issue, "omnigrex:workflow:x"))
+	setState(h.github.CloseIssue, "closed")
+	setState(h.github.ReopenIssue, "reopened")
+	items := h.config.Core.Repositories.WorkItems
+	item, err := items.Get(t.Context(), h.linkedWorkItem(issue))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The closing stopped the Turn of the first Attempt, which has finished.
+	item.Attempts[0].Activations[0].Stopping = false
+	if _, err := items.Save(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.github.RemoveLabel(h.maintainer, issue, "omnigrex:workflow:x"); err != nil {
+		t.Fatal(err)
+	}
+	restart := h.labelAsUser(h.maintainer, issue, "omnigrex:workflow:x")
+	apply(restart)
+	setState(h.github.CloseIssue, "closed")
+	if item, err = items.Get(t.Context(), item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(item.Attempts) != 2 {
+		t.Fatalf("Attempts = %+v, want the second one, which the label started", item.Attempts)
+	}
+
+	before := h.developerComments(issue)
+	apply(restart)
+	if after := h.developerComments(issue); len(after) != len(before) {
+		t.Errorf("Omnigrex answered the binding applied again with %q, want nothing", after[len(before):])
+	}
+}

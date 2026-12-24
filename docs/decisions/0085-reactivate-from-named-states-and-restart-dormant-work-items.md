@@ -5,7 +5,7 @@ decision-makers: [Mariusz, phase-two delivery orchestrator]
 ---
 # Reactivate from named finished states and restart dormant Work Items with any reactivating trigger
 
-[Decision 0110](0110-run-workflows-one-after-another.md) amends this record: it lets a person start another Workflow whenever no Attempt is active; until milestone M8 delivers it, the behavior below stays.
+[Decision 0110](0110-run-workflows-one-after-another.md) amends this record: it lets a person start another Workflow whenever no Attempt is active.
 
 ## Context
 Plan Q12 lets a trigger marked `reactivates: true` start a new Attempt at its Stage after the latest Attempt completed or moved to Human Handoff, and [decision 0077](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) lets such a trigger restart a dormant Work Item whose Issue was reopened.

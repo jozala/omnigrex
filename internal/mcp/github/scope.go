@@ -14,7 +14,9 @@ type RepositoryScope struct {
 	Name  string `json:"name"`
 }
 
-// IssueScope is the GitHub Issue of one Turn's Work Item.
+// IssueScope is the GitHub Issue that the merge of a Turn's Pull Request
+// closes: the Linked Issue of its Work Item, or the zero IssueScope for a Work
+// Item without one or a Workflow that keeps it open after the merge.
 type IssueScope struct {
 	ID     int64 `json:"id"`
 	Number int64 `json:"number"`
@@ -42,8 +44,10 @@ type Scope struct {
 	Repository       RepositoryScope
 	// WorkItem is the reference of the Work Item, such as W-12, by which
 	// its Pull Request names it.
-	WorkItem             string
-	Issue                IssueScope
+	WorkItem string
+	// Issue is the Issue that the merge of the Pull Request closes, and
+	// OpenIssue the Linked Issue that stays open after it; at most one is set.
+	Issue, OpenIssue     IssueScope
 	PullRequest          *PullRequestScope
 	Branch               string
 	BranchExists         bool
@@ -67,6 +71,11 @@ func (scope Scope) CloneCapabilityContext() mcp.CapabilityContext { return scope
 
 // GitHubScope implements ScopeSource.
 func (scope Scope) GitHubScope() Scope { return scope.Clone() }
+
+// valid reports whether the scope is an Issue or none.
+func (issue IssueScope) valid() bool {
+	return issue == IssueScope{} || issue.ID > 0 && issue.Number > 0 && issue.Number <= int64(^uint(0)>>1)
+}
 
 // ScopeSource is implemented by a capability context that carries a GitHub
 // Scope.

@@ -13,7 +13,7 @@ The new Attempt restarts the Stage that reported it was blocked, or that was run
 The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments and reviews that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.
 If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
 A restarted CI gate evaluates the checks of the pull request's current head anew.
-No agent runs in a restarted CI gate, merge Stage, or publish Stage, so the next agent that runs is told why the work stopped and receives those comments.
+No agent runs in a restarted CI gate, merge Stage, or publish Stage, so the next agent that runs is told why the work stopped and receives those comments and reviews.
 A restarted merge Stage merges the head that the Reviewer approved, even when the approval came in an earlier Attempt, as long as the Reviewer requested no changes since; see [Merge handoffs](#merge-handoffs).
 A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
@@ -50,7 +50,7 @@ It then explains the cause in one sentence and quotes the detail, such as the St
 A Workflow can post a comment of its own beside the notice with its `on_handoff` hook.
 When GitHub does not take the notice, the `omnigrex:needs-human` label and the Work Item's record still show the Human Handoff; see [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
 The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
-The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, a publish Stage that could not publish or merge its plan or timed out, and a Pull Request that was closed, merged, or changed under the Workflow.
+The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, a publish Stage that could not publish or merge its plan or timed out, and a Pull Request that was closed or changed under the Workflow, or merged while the Workflow has [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge).
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 Quoted agent text never mentions anyone or forms an `/omnigrex` command.
 When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the notice still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
@@ -112,9 +112,10 @@ The Stage compares the base branch with the approved head, and reads the base br
 When GitHub denied one of those reads, such as with HTTP 403 for a missing Contents read or Administration read permission of the Developer App, the operator restores the permission that the [GitHub App setup](../operators/github-apps.md) lists.
 When it answered HTTP 404, GitHub found no such base branch or no such comparison, and the detail quotes GitHub's message; the repository owner checks the base branch and restores it if it was deleted.
 After the fix, `omnigrex:run` restarts the merge Stage, which merges the approved head without another review.
-`CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, retargeted, or merged at another head, or that its head moved since the approval, so a new review must approve the new head before anything merges.
+`CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, or retargeted, or that its head moved since the approval, so a new review must approve the new head before anything merges.
 `omnigrex:run` alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as an action for a new review that the Workflow declares, so the new head is reviewed and then merged.
-A pull request merged at another head needs a new Issue for further work, and a closed pull request must be reopened before anything merges.
+A closed pull request must be reopened before anything merges.
+A pull request that somebody merged at another head closes the Work Item instead; only a Workflow with `close_on_merge: false` hands off then, and further work needs a new Issue.
 `MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read or the merge call kept failing; check the pull request on GitHub, then resume.
 Its detail may also name a read that GitHub refused, such as a denied branch policy read, which is fixed as for `MERGE_REFUSED` before you resume.
 A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.

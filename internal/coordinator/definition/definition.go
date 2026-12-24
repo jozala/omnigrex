@@ -92,6 +92,10 @@ var (
 // maxMemberNameLength bounds Stage, outcome, and Agent Profile names.
 const maxMemberNameLength = 64
 
+// memberCloseOnMerge says whether Omnigrex closes the Work Item after its
+// Change Proposal was merged (UI-Q30).
+const memberCloseOnMerge = "close_on_merge"
+
 const (
 	// defaultMaxActivations is the activation budget of a Stage without
 	// max_activations_per_attempt.
@@ -121,7 +125,14 @@ type Definition struct {
 	states map[string]Indicator
 	// startedBy is what may start the Workflow (M7-Q23).
 	startedBy startedBy
+	// keepOpenOnMerge says that the Work Item stays open after its Change
+	// Proposal was merged: close_on_merge is false (UI-Q30).
+	keepOpenOnMerge bool
 }
+
+// ClosesOnMerge reports whether Omnigrex closes the Work Item after its
+// Change Proposal was merged (UI-Q30).
+func (definition Definition) ClosesOnMerge() bool { return !definition.keepOpenOnMerge }
 
 // Stage is one validated Stage of a Definition.
 type Stage struct {
@@ -236,6 +247,9 @@ func decode(name string, document any) (Definition, error) {
 			return Definition{}, err
 		}
 		definition.startedBy = admission
+	}
+	if closes, present := members[memberCloseOnMerge]; present {
+		definition.keepOpenOnMerge = !closes.(bool)
 	}
 	return definition, nil
 }

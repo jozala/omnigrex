@@ -230,7 +230,7 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string, secrets ..
 	if err != nil {
 		return getplan.Plans{}, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	issue := coordinator.config.Provider.NameSubject(item.Issue)
+	issue := coordinator.nameOf(item)
 	var plans getplan.Plans
 	current, published := currentPlanRevision(item), publishedRevisions(item)
 	for _, activation := range planRevisions(item) {
@@ -255,9 +255,18 @@ func (coordinator *Coordinator) plans(ctx context.Context, id string, secrets ..
 		if index < 0 {
 			return getplan.Plans{}, fmt.Errorf("Work Item %s holds no plan revision P%d, which Work Item %s pins", pin.WorkItem, pin.Revision, id)
 		}
-		plans.Pinned = append(plans.Pinned, coordinator.planOf(coordinator.config.Provider.NameSubject(pinned.Issue), revisions[index], secrets))
+		plans.Pinned = append(plans.Pinned, coordinator.planOf(coordinator.nameOf(pinned), revisions[index], secrets))
 	}
 	return plans, nil
+}
+
+// nameOf names a Work Item for its agents: as its provider names its Linked
+// Issue, or by its own name without one.
+func (coordinator *Coordinator) nameOf(item repository.WorkItem) string {
+	if item.Issue.ID == 0 {
+		return repository.WorkItemName(item.Number)
+	}
+	return coordinator.config.Provider.NameSubject(item.Issue)
 }
 
 // planOf is the plan revision that activation recorded, of the Work Item

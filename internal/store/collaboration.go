@@ -21,9 +21,9 @@ var ErrCollaborationNotOpen = errors.New("work item collaboration is not open fo
 
 // OpenWorkItemCollaboration binds the owner's collaboration to its channel,
 // a provider's opaque identity of it (repository.CollaborationChannel).
-// Opening it again for the same channel is a no-op. Another channel for the
-// owner, or a channel whose collaboration already belongs to another owner,
-// conflicts with ErrParticipantConfigurationConflict; an invalid channel is
+// Opening it again for the same channel is a no-op, and for another channel
+// moves it there. A channel whose collaboration already belongs to another
+// owner conflicts with ErrParticipantConfigurationConflict; an invalid channel is
 // collaboration.ErrInvalid; an owner ID already used under another kind is
 // ErrInvalidOwner. The database keeps one collaboration per channel and per
 // owner ID, so concurrent openings by different owners yield exactly one
@@ -43,22 +43,12 @@ func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, chan
 	if err := lockOwnerTx(ctx, tx, owner); err != nil {
 		return err
 	}
-	var existing repository.CollaborationChannel
-	err = tx.QueryRow(ctx, `
-SELECT channel_provider, channel_id FROM work_item_collaboration
-WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.Provider, &existing.ID)
-	if err == nil {
-		if existing != channel {
-			return ErrParticipantConfigurationConflict
-		}
-		return tx.Commit(ctx)
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("read Work Item collaboration: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `
 INSERT INTO work_item_collaboration (owner_kind, owner_id, channel_provider, channel_id)
-VALUES ($1, $2, $3, $4)`, owner.Kind, owner.ID, channel.Provider, channel.ID); err != nil {
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (owner_kind, owner_id) DO UPDATE
+SET channel_provider = EXCLUDED.channel_provider, channel_id = EXCLUDED.channel_id, updated_at = clock_timestamp()
+WHERE (work_item_collaboration.channel_provider, work_item_collaboration.channel_id) <> (EXCLUDED.channel_provider, EXCLUDED.channel_id)`, owner.Kind, owner.ID, channel.Provider, channel.ID); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23505" && postgresError.ConstraintName == "work_item_collaboration_channel_idx" {
 			return ErrParticipantConfigurationConflict

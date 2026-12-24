@@ -55,7 +55,7 @@ On a pull request, such a command is ignored without feedback.
 | `omnigrex:workflow:<name>` | Binding label: starts the Workflow `<name>` on the Issue, such as `omnigrex:workflow:development`, `omnigrex:workflow:planned-development`, `omnigrex:workflow:planning`, `omnigrex:workflow:milestone`, or `omnigrex:workflow:slice` | [Start or resume work](workflow-and-labels.md#start-or-resume-work) |
 | `omnigrex:run` | Resumes a Work Item in Human Handoff, starts a new Attempt of a completed one, or restarts a dormant one; on the Issue or on the Work Item's Change Proposal | [Human handoffs](human-handoffs.md) |
 
-A Workflow whose `started_by` admits no human binding rejects its binding label with a comment.
+A Workflow whose `started_by` lists no `human` rejects its binding label with a comment, and so does every Workflow while an Attempt of another one is active.
 The `slice` template admits both a human's binding label and the milestone's Dispatcher, which binds the slices it starts directly and shows their binding label.
 
 ## Labels that Omnigrex shows

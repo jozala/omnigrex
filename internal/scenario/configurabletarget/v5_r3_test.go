@@ -50,7 +50,7 @@ func wantRefused(t *testing.T, run *scenario.Run, read workItemReader, admitted 
 func TestAResumeAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5ResumeWorkflow))
 		handOffDevelopment(t, run, maintainer, issue, read)
 		if _, found := association(t, mustRead(t, read)); found {
 			t.Fatal("development recorded an association, want none before the merge")
@@ -73,7 +73,7 @@ func TestAResumeAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Redo(true)))
 		handOffDevelopment(t, run, maintainer, issue, read)
 		run.MergePullRequest(maintainer, pullRequest)
 		run.Step()
@@ -95,7 +95,7 @@ func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T)
 func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Redo(true)))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()

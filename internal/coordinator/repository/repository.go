@@ -115,6 +115,9 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // began (decision 0055), Effects its ordered effect queue (Q14), and
 // Projection the job that projects its state on the integration (Q19).
 //
+// Workflow is the Workflow that its latest Attempt runs, or "" before anybody
+// started one (UI-Q29).
+//
 // Closed records that the Work Item's Issue is closed, which ended the Work
 // Item (Q12): no Attempt of it is ACTIVE, and nothing starts one. Dormant
 // records that the Issue was reopened after it was closed: the Work Item
@@ -701,8 +704,9 @@ type Effect struct {
 	// ChangeProposal is the provider's opaque reference of that Change
 	// Proposal, so every try acts on the same one. An action queued while the
 	// Work Item had none has no reference until the action comes next, which
-	// resolves it once. If there is none then either, the action is SKIPPED,
-	// never run, retried, or escalated. Neither changes otherwise.
+	// resolves it once. If there is none then either, or the Work Item has no
+	// Linked Issue, the action is SKIPPED, never run, retried, or escalated.
+	// Neither changes otherwise.
 	OnChangeProposal bool
 	ChangeProposal   json.RawMessage
 }
@@ -801,6 +805,12 @@ const EffectKindStopTurn = "stop_turn"
 // EffectKindSubmitTurn is the kind of the effect that submits the Turn
 // request of an activation.
 const EffectKindSubmitTurn = "submit_turn"
+
+// EffectKindKeepOpen is the kind of the effect that keeps the subject of a Work
+// Item open after the merge of the Change Proposal that its Attempt continues
+// (integration.ActionKeepOpen). No evaluated Stage of the Attempt, which may
+// merge it, is polled before that effect ended (ChecksDue).
+const EffectKindKeepOpen = "keep_open"
 
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
@@ -1064,10 +1074,14 @@ func (item WorkItem) ActiveChecks() (*Activation, bool) {
 }
 
 // ChecksDue returns the evaluation of the active github_checks activation of
-// the Work Item's active Attempt when its poll is due at now.
+// the Work Item's active Attempt when its poll is due at now. It is not due while
+// the Attempt still has to keep the subject open (EffectKindKeepOpen), since the
+// poll may merge the Change Proposal; the wait counts towards the deadline.
 func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 	activation, found := item.ActiveChecks()
-	if !found || !activation.Checks.PollDue(now) {
+	if !found || !activation.Checks.PollDue(now) || slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindKeepOpen && effect.State == EffectPending && effect.Attempt == len(item.Attempts)
+	}) {
 		return ChecksEvaluation{}, false
 	}
 	return *activation.Checks, true
@@ -1119,8 +1133,11 @@ func (item WorkItem) Clone() WorkItem {
 // whether a Definition snapshot hash is stored. Every failure wraps
 // ErrInvalid.
 func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) bool) error {
-	if next.ID == "" || next.Workflow == "" {
-		return invalid("a Work Item needs an ID and a Workflow")
+	if next.ID == "" {
+		return invalid("a Work Item needs an ID")
+	}
+	if next.Workflow == "" && len(next.Attempts) != 0 {
+		return invalid("only a Work Item that nobody started has no Workflow")
 	}
 	if err := validateIdentity(stored, next); err != nil {
 		return err
@@ -1130,11 +1147,12 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 			return err
 		}
 	}
-	// A binding ends with its Workflow when the Issue closes (Q9, Q12): only
-	// a dormant Work Item is bound again, to any Workflow, in the write that
-	// starts its next Attempt.
-	if stored != nil && next.Workflow != stored.Workflow && (!stored.Dormant || next.Dormant || len(next.Attempts) <= len(stored.Attempts)) {
-		return invalid("the Workflow binding of a Work Item changes only when a dormant Work Item starts its next Attempt")
+	// Another Workflow starts on a Work Item without an ACTIVE Attempt
+	// (UI-Q28), in the write that starts its Attempt.
+	if stored != nil && next.Workflow != stored.Workflow {
+		if _, active := stored.ActiveAttempt(); active || stored.Closed || len(next.Attempts) <= len(stored.Attempts) {
+			return invalid("the Workflow of a Work Item changes only when its next Attempt starts, while none is active")
+		}
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")

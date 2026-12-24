@@ -103,11 +103,10 @@ func TestMergeClosingASliceStartsOneAcceptance(t *testing.T) {
 func TestLateSliceClosureDuringMainChecksStartsOneAcceptance(t *testing.T) {
 	t.Parallel()
 	onIssuesTargets(t, func(t *testing.T, target issuesTarget) {
-		run := newS9Run(t, target)
-		// The merge closes no Issue, so the closure that GitHub delivers
-		// late arrives here only when the scenario closes the Issue, while
-		// main_checks waits for the default branch's CI.
-		run.GitHub().KeepReferencedIssuesOpen()
+		// The merge closes no slice, so the closure arrives only when the
+		// scenario closes the Issue, while main_checks waits for the default
+		// branch's CI.
+		run := newS9RunKeepingSlicesOpen(t, target)
 		run.design(s9PlanOne)
 		var head string
 		run.Script(dispatcher, starting(s9Slice("S1"))...)

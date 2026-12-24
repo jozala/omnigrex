@@ -34,9 +34,12 @@ import (
 // the Work Item's Issue once (createIssue).
 //
 // The removal of a binding (integration.ActionUnbind) removes the earlier
-// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. For a
+// Work Item that its Workflow keeps open (integration.ActionKeepOpen), it takes
+// the line that closes the Issue out of the Pull Request's body. A
 // safety report (integration.ActionSafetyReport) is one Omnigrex comment
-// under the report's key.
+// under the report's key, or, for a Work Item without a Linked Issue, a text
+// that its conversation alone holds.
 //
 // It returns the text of the comment it posted, for a github_comment action
 // the action's own text alone, since other records hold what the action
@@ -84,6 +87,9 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 		}
 		pullRequest = changeProposal.Number
 	}
+	if request.Kind == integration.ActionSafetyReport && !linked(request.WorkItem) {
+		return integration.Published{Message: safetyReport(request)}, nil
+	}
 	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem, pullRequest)
 	if err != nil {
 		return integration.Published{}, err
@@ -100,6 +106,8 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 		return integration.Published{}, issue.remove(ctx, label)
 	case integration.ActionUnbind:
 		return integration.Published{}, issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
+	case integration.ActionKeepOpen:
+		return integration.Published{}, issue.removeClosingLine(ctx)
 	case ActionComment:
 		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
 		if err != nil {
@@ -131,31 +139,35 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 	case ActionIssueCreate:
 		return message(issue.createIssue(ctx, request))
 	case integration.ActionSafetyReport:
-		return message(issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(turnexecution.ExhaustedJobKind(request.Value)))))
+		return message(issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(request))))
 	}
 	return integration.Published{}, fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
 }
 
-// safetyReport is the text of the safety report of an exhausted Job of
-// kind (decision 0074).
-func safetyReport(kind turnexecution.ExhaustedJobKind) string {
-	failing := "complete the work of an Agent Turn on this Issue"
-	switch kind {
+// safetyReport is the text of the safety report of the exhausted Job whose
+// kind is the request's value (decision 0074).
+func safetyReport(request integration.ActionRequest) string {
+	failing := "complete the work of an Agent Turn"
+	switch turnexecution.ExhaustedJobKind(request.Value) {
 	case turnexecution.ExhaustedResultDelivery:
-		failing = "apply the result of an Agent Turn on this Issue"
+		failing = "apply the result of an Agent Turn"
 	case turnexecution.ExhaustedRuntimeStop:
-		failing = "stop the Runtime Process of an interrupted Agent Turn on this Issue"
+		failing = "stop the Runtime Process of an interrupted Agent Turn"
 	case turnexecution.ExhaustedMutationReconciliation:
-		failing = "reconcile the GitHub changes of an interrupted Agent Turn on this Issue"
+		failing = "reconcile the GitHub changes of an interrupted Agent Turn"
 	}
-	return fmt.Sprintf("Omnigrex repeatedly failed to %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
-		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
+	return fmt.Sprintf("Omnigrex repeatedly failed to %s on this %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
+		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing, subjectNoun(request.WorkItem))
 }
 
 // issue is the Issue of a Work Item, or its Pull Request of number
 // pullRequest if not 0, as the Developer App changes it.
 func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, pullRequest int64) (issueOf, error) {
-	subject, err := linkedTo(workItem)
+	needed := linkedTo
+	if pullRequest != 0 {
+		needed = inRepository
+	}
+	subject, err := needed(workItem)
 	if err != nil {
 		return issueOf{}, err
 	}
@@ -285,6 +297,25 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 		return nil
 	}
 	return issue.remove(ctx, name)
+}
+
+// removeClosingLine takes the line with which Omnigrex closes the Work Item's
+// Issue out of the body of the Pull Request. A try whose response was lost
+// leaves nothing to write.
+func (issue issueOf) removeClosingLine(ctx context.Context) error {
+	repository := issue.repository
+	pullRequest, err := issue.provider.config.GitHub.GetPullRequest(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+	if err != nil {
+		return fmt.Errorf("read the %s: %w", issue.noun, err)
+	}
+	body := githubapi.WithoutClosingLine(pullRequest.Body, int(issue.workItemIssue))
+	if body == pullRequest.Body {
+		return nil
+	}
+	if _, err := issue.provider.config.GitHub.UpdateIssue(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), githubapi.IssueUpdate{Body: &body}); err != nil {
+		return fmt.Errorf("take the closing line out of the %s: %w", issue.noun, err)
+	}
+	return nil
 }
 
 // comment posts a comment on the Issue once, with the Omnigrex marker of

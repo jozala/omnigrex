@@ -22,10 +22,10 @@ package repositorytest
 //
 //	type Collaboration interface {
 //		// Open binds the Work Item's collaboration to channel. Opening it
-//		// again for the same channel changes nothing. Another channel for
-//		// the Work Item, a channel already bound to another Work Item, or
-//		// a channel without its Provider or ID is ErrInvalid, and binds
-//		// nothing.
+//		// again for the same channel changes nothing, and for another
+//		// channel moves it there (M8 slice S6). A channel already bound to
+//		// another Work Item, or a channel without its Provider or ID, is
+//		// ErrInvalid, and binds nothing.
 //		Open(ctx context.Context, workItem string, channel CollaborationChannel) error
 //		// FindCollaborationWorkItem returns the Work Item whose
 //		// collaboration is bound to channel, or "" when none is.
@@ -49,6 +49,7 @@ package repositorytest
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -106,13 +107,27 @@ func runCollaborationChannels(t *testing.T, binding Binding) {
 		find(t, repositories, channelOf(2), "")
 	})
 
-	t.Run("AChannelBelongsToOneWorkItemAndAWorkItemToOneChannel", func(t *testing.T) {
+	// A Work Item that ran without a Linked Issue gets one (UI-Q15): its
+	// collaboration moves to the Issue's channel with what it holds.
+	t.Run("AnotherChannelMovesTheCollaboration", func(t *testing.T) {
+		c := collaborate(t, binding, repository.AttemptActive, "development", true)
+		c.admit(t, steer("Please make the greeting English."))
+		before := c.state(t)
+		if err := c.repositories.Collaboration.Open(t.Context(), collaborationWorkItem, channelOf(2)); err != nil {
+			t.Fatalf("Open() for another channel error = %v, want it moved", err)
+		}
+		find(t, c.repositories, channelOf(1), "")
+		find(t, c.repositories, channelOf(2), collaborationWorkItem)
+		if after := c.state(t); len(after.Inputs) != 1 || !reflect.DeepEqual(after, before) {
+			t.Errorf("the moved collaboration = %+v, want what it held: %+v", after, before)
+		}
+	})
+
+	t.Run("AChannelBelongsToOneWorkItem", func(t *testing.T) {
 		repositories := open(t, "work-item-channel-a", "work-item-channel-b")
 		if err := repositories.Collaboration.Open(t.Context(), "work-item-channel-a", channelOf(1)); err != nil {
 			t.Fatalf("Open() error = %v", err)
 		}
-		rejected(t, "another channel for the Work Item", repositories.Collaboration.Open(t.Context(), "work-item-channel-a", channelOf(2)))
-		find(t, repositories, channelOf(2), "")
 		rejected(t, "the channel of another Work Item", repositories.Collaboration.Open(t.Context(), "work-item-channel-b", channelOf(1)))
 		find(t, repositories, channelOf(1), "work-item-channel-a")
 		other := repository.CollaborationChannel{Provider: "other", ID: channelOf(1).ID}

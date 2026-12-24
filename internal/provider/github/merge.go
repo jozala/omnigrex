@@ -29,7 +29,9 @@ const (
 // a Pull Request that was replaced, closed, retargeted, or given another
 // head branch, or whose head moved since the approval, hands off with cause
 // CHANGE_PROPOSAL_CHANGED. A Pull Request that was merged at the approved
-// head, as an earlier poll whose result was lost merged it, is merged. It
+// head, as an earlier poll whose result was lost merged it, is merged, and one that
+// was merged at another head ends the Work Item without an outcome
+// (integration.Evaluation.Merged), unless the Workflow keeps it open. It
 // then waits, polling, until GitHub has computed the Pull Request's
 // mergeability; one that conflicts is conflicted, and so is one that the
 // comparison of its base branch with the approved head finds behind a base
@@ -57,9 +59,9 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 		}
 		return evaluation.wait(unread, nil)
 	}
-	subject, err := linkedTo(request.WorkItem)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return evaluation.handOff(repository.HandoffMergeRefused, "The Work Item has no Linked Issue on GitHub.")
+		return evaluation.handOff(repository.HandoffMergeRefused, "The Work Item has no GitHub repository.")
 	}
 	target := subject.Repository
 	credential, err := provider.credential(ctx, target)
@@ -84,13 +86,14 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	case !decided.NextPoll.IsZero():
 		return decided
 	}
-	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
+	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true, Merged: decided.Merged}
 }
 
-// issueClosed reads whether the Issue of the request's Work Item is closed, and
-// not only waits for its reopening (EvaluationRequest.Reopened).
+// issueClosed reads whether the Linked Issue of the request's Work Item, if it
+// has one, is closed, and not only waits for its reopening
+// (EvaluationRequest.Reopened).
 func (provider *Integration) issueClosed(ctx context.Context, credential string, request integration.EvaluationRequest) (bool, error) {
-	if request.Reopened {
+	if request.Reopened || !linked(request.WorkItem) {
 		return false, nil
 	}
 	subject := request.WorkItem
@@ -139,6 +142,11 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	unmerged.Merged, unmerged.State = false, "open"
 	if pullRequest.Merged && head == approved && changedProposal(association, unmerged) == "" {
 		return provider.deleteMerged(ctx, evaluation.at(approved), credential, target, association, false)
+	}
+	if pullRequest.Merged && request.Definition.ClosesOnMerge() {
+		ended := evaluation.base()
+		ended.Merged = true
+		return ended
 	}
 	if changed := changedProposal(association, *pullRequest); changed != "" {
 		return evaluation.handOff(repository.HandoffChangeProposalChanged, changed)

@@ -27,12 +27,21 @@ type bindingEvent struct {
 	actor      repository.Person
 }
 
+// start is the human event that starts the Workflow of the binding.
+func (event bindingEvent) start() humanEvent {
+	return humanEvent{
+		delivery: event.deliveryID, kind: triggerBinding, value: event.workflow,
+		workItem: event.workItem, permission: event.permission, actor: event.actor,
+	}
+}
+
 var _ integration.Core = (*Coordinator)(nil)
 
 // Receive implements integration.Core: it applies one trigger of the
 // provider. A binding binds the Issue's Work Item (applyBinding); the
 // closure and the reopening of an Issue change its Work Item's lifecycle
-// (Q12); a change of what presents a Work Item's states has them presented
+// (Q12); a merge closes the Work Item of its Change Proposal (applyMerge); a
+// change of what presents a Work Item's states has them presented
 // again (present); a human trigger may fire a human trigger of the Work
 // Item's Definition or resume it (applyHuman). Every effect of a trigger is
 // idempotent, so a trigger that is delivered again after an effect, because
@@ -60,6 +69,8 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 			return err
 		}
 		return coordinator.applyIssueState(ctx, workItem, trigger)
+	case integration.TriggerMerged:
+		return coordinator.applyMerge(ctx, trigger)
 	case integration.TriggerPresentation:
 		if err := namesIssue(trigger); err != nil {
 			return err
@@ -165,17 +176,13 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 	return coordinator.bind(ctx, reads, event)
 }
 
-// bind binds the subject's Work Item to the binding's Workflow and starts
-// its first Attempt, or rejects the binding. A subject without a Work Item
-// gets one, with the subject's title and description as its first revision
-// (UI-Q5). A binding of a closed subject starts nothing (Q12): the
-// subject's state is read when the binding applies, so a binding made while
-// the subject is closed never starts a Work Item; the binding is consumed
-// and its rejection reported. The Workflow's Definitions must load at the
-// default branch (Q7). The Attempt starts with the activation of the Stage
-// of workflow.started, whose start effects run at once. A Work Item bound
-// to the same Workflow resumes its due effects, so a repeated binding is
-// idempotent; one bound to another Workflow keeps its binding.
+// bind starts the binding's Workflow on the subject's Work Item, or rejects the
+// binding. A subject without a Work Item gets one, with the subject's title and
+// description as its first revision (UI-Q5), once the Workflow is admitted
+// (admit). A binding of a closed subject starts nothing (Q12): the subject's
+// state is read when the binding applies, so a binding made while the subject
+// is closed never starts a Work Item; the binding is consumed and its rejection
+// reported.
 func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Reads, event bindingEvent) error {
 	id := event.workItem.ID
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
@@ -195,18 +202,26 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 		// does not bind.
 		return coordinator.reject(ctx, event, integration.Refusal{Cause: integration.RefusedSubjectClosed})
 	}
-	started, rejection, err := coordinator.startAttempt(ctx, reads, event, id)
-	if err != nil || rejection != "" {
-		if rejection != "" {
-			return coordinator.reject(ctx, event, integration.Refusal{Reason: rejection})
-		}
+	reference := event.workItem
+	if reference.ID == "" {
+		reference.ID = uuid.NewString()
+	}
+	start := event.start()
+	item = newWorkItem(reference, texts, "")
+	admitted, err := coordinator.admit(ctx, reads, start, item, nil)
+	if err != nil {
 		return err
 	}
-	if event.workItem.ID == "" {
-		event.workItem.ID = uuid.NewString()
+	if admitted.refusal != nil {
+		return coordinator.reject(ctx, event, *admitted.refusal)
 	}
-	item = newWorkItem(event.workItem, texts, event.workflow)
-	started.begin(&item, coordinator.config.Now())
+	started, err := coordinator.startAction(ctx, start, reference.ID, admitted.stage)
+	if err != nil {
+		return err
+	}
+	if err := coordinator.config.Repositories.Snapshots.Put(ctx, admitted.snapshot); err != nil {
+		return fmt.Errorf("store the Definition snapshot: %w", err)
+	}
 	// The comments are read last, so that the least can change before the
 	// Work Item exists and takes the comment events itself.
 	// The one webhook Processor handles the events of what changes from here on
@@ -215,7 +230,8 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if err != nil {
 		return err
 	}
-	item.Entries = append(backfilled(comments), coordinator.humanAction(event.actor, event.deliveryID, startedText(event.workflow))...)
+	item = admitted.next
+	item.Entries = append(backfilled(comments), started...)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) || errors.Is(err, repository.ErrStale) {
 		// The subject got its Work Item since, or belongs to a Started Work
@@ -259,48 +275,10 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 	(&engine{item: item, definition: start.definition, stepBudget: start.stepBudget, now: now}).start(0)
 }
 
-// startAttempt loads the first Attempt that a binding starts on Work Item
-// id: the Workflow's Definitions must load at the default branch for the
-// provider, with the provider's rules of a Definition (Q7), every
-// Definition has a Stage that workflow.started activates, and the
-// Workflow admits a human's binding label (M7-Q23), unless it starts a
-// Started Work Item whose subject was closed before its binding in the
-// Workflow it was started into (restartsStarted). It stores the
-// Definition snapshot. A rejection is the reason the binding is rejected
-// for.
-func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integration.Reads, event bindingEvent, id string) (attemptStart, string, error) {
-	if !definition.ValidWorkflowName(event.workflow) {
-		return attemptStart{}, fmt.Sprintf("`%s` is not a Workflow name.", event.workflow), nil
-	}
-	set, err := coordinator.definitions.Load(ctx, reads)
-	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return attemptStart{}, definition.LoadFailure(err), nil
-	}
-	if err != nil {
-		return attemptStart{}, "", fmt.Errorf("load the Workflow Definitions: %w", err)
-	}
-	loaded, found := set.Definition(event.workflow)
-	if !found {
-		return attemptStart{}, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), event.workflow, definition.Directory), nil
-	}
-	if !loaded.AdmitsHumanBinding() {
-		restarts, err := coordinator.restartsStarted(ctx, id, event.workflow)
-		if err != nil {
-			return attemptStart{}, "", err
-		}
-		if !restarts {
-			return attemptStart{}, noHumanBinding(event.workflow), nil
-		}
-	}
-	start, err := coordinator.firstAttempt(ctx, set, loaded)
-	return start, "", err
-}
-
-// noHumanBinding is the reason a human's binding of a Workflow whose
-// started_by lists no human binding, such as github_label, is rejected for
-// (M7-Q23).
-func noHumanBinding(workflow string) string {
-	return fmt.Sprintf("the Workflow `%s` admits no human binding: its started_by lists none, so only the Workflows it names start it.", workflow)
+// admitsNoHuman is why a person may not start workflow, whose started_by does
+// not list human (M7-Q23, UI-Q38).
+func admitsNoHuman(workflow string) string {
+	return fmt.Sprintf("the Workflow `%s` admits no start by a person: its started_by does not list human, so only the Workflows it names start it.", workflow)
 }
 
 // firstAttempt loads the first Attempt of the Workflow loaded, a
@@ -324,76 +302,54 @@ func (coordinator *Coordinator) firstAttempt(ctx context.Context, set definition
 	}, nil
 }
 
-// rebind handles a binding of an already bound Work Item. A dormant Work
-// Item, whose subject was reopened after it was closed, starts its next
-// Attempt at the Stage of workflow.started through the one path of every
-// new Attempt (newAttempt, Q12): on the Change Proposal its earlier work
-// opened, carried or adopted, in its own Participants and collaboration
-// (Q22), once the Participant retention of the closure is released and the
-// clarification rounds of its earlier Attempts are retired. The closure
-// ended the Workflow (Q9), so the binding may name another Workflow: the
-// Work Item is bound to it in the write that starts the Attempt, with
-// Participants of its own (decision 0082), and the earlier Workflow's
-// binding is removed from the subject. A closed subject (V7 r3 P2), merged
-// work, or a Turn that the closure stopped and that is still finishing
-// refuses the rebind with a report, and the refused binding is not
-// consumed: the finishing refusal says to make it again (V7 r3 P7). A Work
-// Item whose subject was reopened after the closure, before the reopening
-// applied, first applies it. Any other Work Item bound to the same Workflow
-// resumes its due effects, so a repeated binding is idempotent; an open
-// Work Item bound to another Workflow keeps its binding.
+// rebind handles a binding of a subject that has a Work Item. It starts the
+// binding's Workflow by the rules of every start by a person (admitStart), once
+// the subject is known to be open. A Work Item whose subject was reopened after
+// the closure, before the reopening applied, first applies it.
+//
+// A binding of another Workflow that starts nothing is consumed and reported
+// (reject). The binding of the Work Item's own Workflow belongs to it, so a
+// refusal leaves it on the subject, and it starts work only when it is made
+// again (V7 r4 Q3); on an open Work Item it only resumes the due effects, so a
+// repeated binding is idempotent, as is a binding that started an Attempt and is
+// delivered again, whatever happened to the Work Item since.
 func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Reads, event bindingEvent, item repository.WorkItem) error {
-	if item.Workflow != event.workflow && !item.Closed && !item.Dormant {
-		return coordinator.reject(ctx, event, integration.Refusal{Cause: integration.RefusedBound, Bound: item.Workflow})
+	repeated := func() bool {
+		return item.Workflow == event.workflow && !item.Closed && !item.Dormant || requested(item, event.deliveryID)
 	}
-	restart := humanEvent{
-		delivery: event.deliveryID, kind: triggerBinding, value: event.workflow,
-		workItem: event.workItem, permission: event.permission, actor: event.actor,
-	}
-	if !item.Closed && !item.Dormant {
+	if repeated() {
 		return coordinator.drain(ctx, item.ID)
 	}
-	open, err := reads.Open(ctx)
-	if err != nil {
-		return err
-	}
-	if !open && !item.Reopening() {
-		// A closed subject starts no work (Q12), as for every other human
-		// trigger (V7 r3 P2). The refused binding is not consumed, so it
-		// starts work only when it is made again (V7 r4 Q3).
-		_, err := coordinator.refuse(ctx, restart, item, closedRefusal(restart, item))
-		return err
+	start := event.start()
+	if _, active := item.ActiveAttempt(); !active {
+		open, err := reads.Open(ctx)
+		if err != nil {
+			return err
+		}
+		if !open && !item.Reopening() {
+			// A closed subject starts no work (Q12), as for every other human
+			// trigger (V7 r3 P2).
+			_, err := coordinator.enact(ctx, start, item, refusing(closedRefusal(start, item)))
+			return err
+		}
 	}
 	if item.Closed {
 		// The subject's reopening has not applied yet: it applies now, as
 		// its own delivery would, since the subject state is level-based.
+		// It stays closed while its closing in Omnigrex is not on the Issue yet.
 		if err := coordinator.applyIssueState(ctx, event.workItem, integration.Trigger{}); err != nil {
 			return err
 		}
+		var err error
 		if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
 			return fmt.Errorf("read Work Item %s: %w", item.ID, err)
 		}
-		if item.Closed {
-			// Its closing in Omnigrex is not on the Issue yet.
-			_, err := coordinator.refuse(ctx, restart, item, closedRefusal(restart, item))
-			return err
-		}
 	}
 	for range staleRetries {
-		if !item.Dormant {
+		if repeated() {
 			return coordinator.drain(ctx, item.ID)
 		}
-		latest := item.Attempts[len(item.Attempts)-1]
-		admitted := refusing(finishingRefusal(latest))
-		if !unfinishedTurn(latest) {
-			if admitted, err = coordinator.newAttempt(ctx, reads, restart, item, "", nil); err != nil {
-				return err
-			}
-			if admitted.refusal != nil {
-				admitted.refusal.Workflow = event.workflow
-			}
-		}
-		outcome, err := coordinator.enact(ctx, restart, item, admitted)
+		outcome, err := coordinator.fire(ctx, reads, start, item)
 		if errors.Is(err, repository.ErrStale) {
 			if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
 				return fmt.Errorf("read Work Item %s: %w", item.ID, err)
@@ -408,8 +364,8 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 	return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, repository.ErrStale)
 }
 
-// rebound is the dormant Work Item item bound to workflow: when that is
-// another Workflow, its Participants are superseded, since a Participant
+// rebound is the Work Item item bound to workflow: when that is another
+// Workflow, its Participants are superseded, since a Participant
 // belongs to one Workflow (decision 0082), and the next Attempt runs
 // Participants of its own.
 func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
@@ -438,7 +394,9 @@ func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
 // A closure while an evaluated Stage that may close the Issue polls, such
 // as a github_merge Stage, defers to that poll, which ends the Work Item
 // (close); a Human Handoff that ends the Stage before its poll queues this
-// state to be applied again (effectApplyIssueState).
+// state to be applied again (effectApplyIssueState). While the actions of the
+// outcome that merged the Change Proposal run, the closure ends nothing: the
+// Work Item is closed after them (closing).
 // The reopening leaves the closed Work Item dormant: nothing runs until a
 // binding (rebind) or a human trigger (fire) starts its next Attempt.
 // A state that the Issue has because Omnigrex did not write the Work Item's
@@ -483,7 +441,7 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			cause.Actor = repository.Person{}
 		}
 		next := item.Clone()
-		deferred := false
+		deferred, merging := false, false
 		waiting := item.Mirror.StateWaits
 		switch {
 		case open != item.Closed && !waiting:
@@ -502,8 +460,10 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			}
 			return true, nil
 		case !open:
-			if deferred, err = coordinator.close(ctx, &next, true); err != nil {
-				return true, err
+			if merging = closing(item); !merging {
+				if deferred, err = coordinator.close(ctx, &next, true, reasonCancelled); err != nil {
+					return true, err
+				}
 			}
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
 		default:
@@ -521,6 +481,8 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		switch {
 		case deferred:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while an evaluated Stage that may close it polls; the end of its Work Item waits for its next poll", "work_item", id)
+		case merging:
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while the actions of a merge run; its Work Item is closed after them", "work_item", id)
 		case saved.Closed:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", append([]any{"work_item", id}, endedAttempt(item, saved)...)...)
 		default:
@@ -529,6 +491,75 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		return true, nil
 	}
 	return true, fmt.Errorf("record the Issue state of Work Item %s: %w", id, repository.ErrStale)
+}
+
+// applyMerge closes the Work Item whose recorded Change Proposal was merged,
+// unless the Definition of its latest Attempt keeps it open (UI-Q30), and then
+// its Linked Issue. While a Stage that merges Change Proposals waits, its poll,
+// due now, finds the merge and closes the Work Item (close). So does the merged
+// outcome of such a Stage after its actions (effectCloseWorkItem).
+func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integration.Trigger) error {
+	id, err := coordinator.config.Repositories.WorkItems.WithChangeProposal(ctx, trigger.WorkItem.Repository.ID, trigger.Associated)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find the Work Item of a merged Change Proposal: %w", err)
+	}
+	deferred, closed := false, false
+	saved, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+		deferred, closed = false, false
+		if ended(*item) || len(item.Attempts) == 0 {
+			return errUnchanged
+		}
+		restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
+		if err != nil {
+			return err
+		}
+		if !restored.ClosesOnMerge() {
+			return errUnchanged
+		}
+		if deferred, err = coordinator.close(ctx, item, true, reasonMerged); err != nil {
+			return err
+		}
+		if closed = !deferred; closed {
+			requestStateWrite(item)
+		}
+		item.Entries = append(item.Entries, coordinator.humanAction(trigger.Actor, trigger.Delivery, "Merged the Change Proposal.")...)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	switch {
+	case deferred:
+		coordinator.config.Logger.InfoContext(ctx, "a Change Proposal was merged while an evaluated Stage that may merge it polls; the end of its Work Item waits for its next poll", "work_item", id)
+	case closed:
+		coordinator.logMergeClosed(ctx, saved)
+	}
+	return coordinator.drain(ctx, id)
+}
+
+// logMergeClosed logs that item was closed because its Change Proposal was
+// merged.
+func (coordinator *Coordinator) logMergeClosed(ctx context.Context, item repository.WorkItem) {
+	latest := item.Attempts[len(item.Attempts)-1]
+	coordinator.config.Logger.InfoContext(ctx, "a Change Proposal was merged; its Work Item was closed",
+		"work_item", item.ID, "attempt", latest.Number, "state", string(latest.State))
+}
+
+// ended reports whether the Work Item is closed, or is closed once the actions
+// of the outcome that merged its Change Proposal ran (effectCloseWorkItem).
+func ended(item repository.WorkItem) bool { return item.Closed || closing(item) }
+
+// closing reports whether the actions of the outcome that merged the Work Item's
+// Change Proposal still run, after which effectCloseWorkItem closes the Work
+// Item. Until then only a person closes it, in Omnigrex, and no closure of its
+// Issue does, which the merge itself may have caused (UI-Q30).
+func closing(item repository.WorkItem) bool {
+	return !item.Dormant && slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+		return effect.Kind == effectCloseWorkItem && effect.State == repository.EffectPending && effect.Attempt == len(item.Attempts)
+	})
 }
 
 // endedAttempt are the log attributes of the latest Attempt of a Work Item
@@ -549,7 +580,7 @@ func reopen(item *repository.WorkItem) {
 }
 
 // close ends the Work Item of a closed Issue (Q12): its ACTIVE Attempt, if
-// any, ends (engine.closeAttempt), the built-in work_item.closed of a
+// any, ends for reason (engine.closeAttempt), the built-in work_item.closed of a
 // Started Work Item is sent to its source, whatever the Attempt's state
 // (M7-Q78), a Source Work Item reports its Started Work Items that stay
 // open (queueStartedReport), and the retention of its Participants is
@@ -564,7 +595,7 @@ func reopen(item *repository.WorkItem) {
 // When a Human Handoff ends the activation before that poll, the effect
 // worker applies the Issue's state again (effectApplyIssueState), which
 // ends the Work Item.
-func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool) (bool, error) {
+func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool, reason string) (bool, error) {
 	latest := len(item.Attempts) - 1
 	if latest < 0 {
 		// Nobody started it, so nothing ends with it.
@@ -582,7 +613,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 			activation.Checks.NextPoll, activation.Checks.ClaimedUntil = now, time.Time{}
 			return true, nil
 		}
-		changed.closeAttempt()
+		changed.closeAttempt(reason)
 	}
 	item.Closed, item.Dormant = true, false
 	if _, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, item.ID); err == nil {

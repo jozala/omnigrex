@@ -29,8 +29,8 @@ package configurabletarget_test
 //     large to publish, a missing Workflow, a started_by that does not admit
 //     the caller's Workflow, and a reached max_per_source are each refused
 //     with the reason before anything is created (M7-Q22, Q23, Q49).
-//   - started_by lists github_label and workflow entries with a required
-//     max_per_source; without github_label a human binding label is
+//   - started_by lists human and workflow entries with a required
+//     max_per_source; without human a human binding label is
 //     rejected with the reason; a workflow entry naming a Workflow absent
 //     from the default branch fails validation (M7-Q23, Q49).
 //   - Re-adding the binding label to a dormant Started Work Item restarts it
@@ -127,7 +127,7 @@ func startedBy(entries ...string) string {
 
 const (
 	// byLabel admits a human binding label.
-	byLabel = "github_label"
+	byLabel = "human"
 	// byMilestone admits Work Items that the milestone Workflow starts, at
 	// most five per Source Work Item.
 	byMilestone = "workflow: milestone\n    max_per_source: 5"
@@ -285,8 +285,8 @@ func wantRefusedOnly(t *testing.T, run *scenario.Run, profile, tool string) {
 }
 
 // admitsNoHuman matches the reason of a rejected human binding label: the
-// Workflow's started_by has no github_label, so it admits no human binding.
-var admitsNoHuman = regexp.MustCompile(`(?i)github_label|human`)
+// Workflow's started_by does not list human, so it admits no human binding.
+var admitsNoHuman = regexp.MustCompile("its started_by does not list human")
 
 // startedFrom matches the "Started from #1" line of a Started Work Item's
 // Issue body.
@@ -533,7 +533,7 @@ func TestRelabelRestartsStartedItemWithLink(t *testing.T) {
 // rebinds the dormant Started Work Item from slice to feature. Without
 // started_by, feature admits the human binding and starts its first Stage
 // on the Issue, and the link is kept: create_work_item for S1 still
-// returns it. With a started_by that has no github_label, the rebinding is
+// returns it. With a started_by that does not list human, the rebinding is
 // rejected with the reason.
 func TestRebindToOtherWorkflowKeepsLink(t *testing.T) {
 	t.Parallel()
@@ -752,20 +752,20 @@ func TestStartedByCapRefuses(t *testing.T) {
 	})
 }
 
-// human-label-rejected-without-github-label (M7-Q23; section 3.3): a
-// human's binding label for a Workflow whose started_by has no
-// github_label starts nothing, is removed, and is reported with the
-// reason. With github_label, or without started_by, the same human
+// human-label-rejected-without-human (M7-Q23, UI-Q38; section 3.3): a
+// human's binding label for a Workflow whose started_by does not list
+// human starts nothing, is removed, and is reported with the
+// reason. With human, or without started_by, the same human
 // binding starts the Workflow.
-func TestHumanLabelRejectedWithoutGithubLabel(t *testing.T) {
+func TestHumanLabelRejectedWithoutHuman(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		members  string
 		admitted bool
 	}{
-		"started_by without github_label": {members: startedBy(byMilestone)},
-		"started_by with github_label":    {members: startedBy(byLabel, byMilestone), admitted: true},
-		"no started_by":                   {members: "", admitted: true},
+		"started_by without human": {members: startedBy(byMilestone)},
+		"started_by with human":    {members: startedBy(byLabel, byMilestone), admitted: true},
+		"no started_by":            {members: "", admitted: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {

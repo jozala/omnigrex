@@ -25,14 +25,14 @@ func startedByFiles(entries string) map[string]string {
 
 func TestPreflightStartedByUnknownWorkflowFailsValidation(t *testing.T) {
 	t.Run("a Workflow on the default branch", func(t *testing.T) {
-		state, _, _ := repositoryPreflight(t, startedByFiles("  - github_label\n  - workflow: milestone\n    max_per_source: 5\n"))
+		state, _, _ := repositoryPreflight(t, startedByFiles("  - human\n  - workflow: milestone\n    max_per_source: 5\n"))
 		if err := state.checkAgentProfiles(context.Background()); err != nil {
 			t.Fatalf("agent-profiles check of a started_by naming milestone: error = %v, want nil", err)
 		}
 	})
 	for name, tc := range map[string]struct{ entries, reason string }{
-		"a Workflow absent from the default branch": {"  - github_label\n  - workflow: drafted\n    max_per_source: 5\n", "drafted"},
-		"a workflow entry without max_per_source":   {"  - github_label\n  - workflow: milestone\n", "max_per_source"},
+		"a Workflow absent from the default branch": {"  - human\n  - workflow: drafted\n    max_per_source: 5\n", "drafted"},
+		"a workflow entry without max_per_source":   {"  - human\n  - workflow: milestone\n", "max_per_source"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			state, _, _ := repositoryPreflight(t, startedByFiles(tc.entries))

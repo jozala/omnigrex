@@ -52,9 +52,10 @@ func (channel CollaborationChannel) Valid() bool {
 // group's mutations against it.
 type Collaboration interface {
 	// Open binds the Work Item's collaboration to its channel. Opening it
-	// again for the same channel changes nothing. Another channel for the
-	// Work Item, a channel already bound to another Work Item, or a channel
-	// without its provider or key is ErrInvalid, and binds nothing.
+	// again for the same channel changes nothing, and for another channel
+	// moves it there with all it holds, as when the Work Item got its Linked
+	// Issue. A channel already bound to another Work Item, or a channel
+	// without its provider or key, is ErrInvalid, and binds nothing.
 	Open(ctx context.Context, workItem string, channel CollaborationChannel) error
 	// FindCollaborationWorkItem returns the Work Item whose collaboration is
 	// bound to channel, or "" when none is; it never creates anything.

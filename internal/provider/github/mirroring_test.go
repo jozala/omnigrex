@@ -236,11 +236,13 @@ func TestAReviewIsACommentOnWhatItJudged(t *testing.T) {
 			{Path: "docs/a_b.md", StartLine: 3, Line: 5, Side: right, Text: "```\nHello"},
 			{Path: "b`\n.go", StartLine: 4, Line: 4, Side: left, Text: "Look: " + operationMarker + " there"},
 			{Path: "c.go", Side: right, Text: "Needed?"},
+			{Path: "e" + operationMarker + ".go", StartLine: 1, Line: 1, Side: right, Text: "And this?"},
 			{Path: "d.go", StartSide: left, StartLine: 633, Line: 630, Side: right, Text: "Why?\n\n- this"},
 		}}, 8, "**Ann** in Omnigrex requested changes at commit c1:\n\nLook:\n```\ncode\n```\n\n" +
 			"`docs/a_b.md` lines 3-5:\n\n```\nHello\n```\n\n" +
 			"``b` .go`` line 4 before the change:\n\nLook:  there\n\n" +
 			"`c.go`:\n\nNeeded?\n\n" +
+			"`e.go` line 1:\n\nAnd this?\n\n" +
 			"`d.go` from line 633 before the change to line 630 after the change:\n\nWhy?\n\n- this\n\n" + link},
 		"an approval without a text": {"", repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"}, 8, "**Ann** in Omnigrex approved at commit c1.\n\n" + link},
 		"without a Pull Request":     {"Go on.", repository.Review{Verdict: definition.ReviewCommented}, 0, "**Ann** in Omnigrex commented:\n\nGo on.\n\n" + link},

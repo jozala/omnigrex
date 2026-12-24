@@ -941,7 +941,7 @@
       ],
       "properties": {
         "actor": {
-          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role.",
+          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex, once a later release brings its UI, needs no role.",
           "enum": [
             "write",
             "maintain",
@@ -1027,7 +1027,7 @@
           ]
         },
         "review": {
-          "description": "The verdict of a person's Review of the Change Proposal, on GitHub or in Omnigrex, that activates the Stage.",
+          "description": "The verdict of a person's Review of the Change Proposal that activates the Stage, given on GitHub or, once a later release brings its UI, in Omnigrex.",
           "enum": [
             "approved",
             "changes_requested"
@@ -1051,8 +1051,12 @@
   "additionalProperties": false,
   "description": "One Workflow of .omnigrex/workflows/\u003cname\u003e.yaml; the file name is the Workflow name.",
   "properties": {
+    "close_on_merge": {
+      "description": "Whether Omnigrex closes the Work Item after its Change Proposal was merged, by a Stage or by a person (UI-Q30); true without it.",
+      "type": "boolean"
+    },
     "on_cancel": {
-      "description": "The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19).",
+      "description": "The actions run in order once when an active Attempt of the Workflow is cancelled by closing the Work Item or its Issue, or by the merge of its Change Proposal (Q12, Q19, UI-Q30).",
       "items": {
         "$ref": "#/$defs/action"
       },
@@ -1081,7 +1085,7 @@
       "type": "object"
     },
     "started_by": {
-      "description": "What may start the Workflow (M7-Q23): a human binding entry of the integration provider, such as its binding label, admits a human's binding, and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a human's binding starts the Workflow.",
+      "description": "What may start the Workflow (M7-Q23): human admits a person, who starts it with its binding label, and in Omnigrex once a later release has its UI (UI-Q38), and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a person starts the Workflow.",
       "items": {
         "oneOf": [
           {
@@ -1107,9 +1111,9 @@
             "type": "object"
           },
           {
-            "description": "A human's binding starts the Workflow, such as a binding label.",
+            "description": "A person starts the Workflow with its binding label, and in Omnigrex once a later release has its UI.",
             "enum": [
-              "github_label"
+              "human"
             ],
             "type": "string"
           }

@@ -98,6 +98,10 @@ func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEven
 		return admission{}, err
 	}
 	event.review.ChangeProposal, event.review.Review.Commit, event.revision = proposal.Number, proposal.Head, proposal.Head
+	if len(item.Attempts) == 0 {
+		// Nobody started the Work Item, so no Workflow answers the Review.
+		return admission{}, nil
+	}
 	item.ChangeProposal = reference
 	return coordinator.admit(ctx, reads, event, item, nil)
 }
