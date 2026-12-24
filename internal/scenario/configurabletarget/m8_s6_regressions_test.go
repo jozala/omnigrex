@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -85,10 +86,11 @@ func TestGitHubClosingTheIssueFirstCutsNothingOff(t *testing.T) {
 }
 
 // Between the merged outcome and the closing after its actions, nothing starts
-// on W-1: it counts as closed for every way to act.
+// on W-1, for every way to act, and the reason is the merge: the Issue is still
+// open, so nobody can reopen it.
 func TestNothingStartsWhileAMergeCloses(t *testing.T) {
 	t.Parallel()
-	closed := regexp.MustCompile(`the Work Item is closed`)
+	closed := regexp.MustCompile(`^the Change Proposal of the Work Item was merged, so no Stage works on it again\. Further work needs a new Work Item\.$`)
 	lifecycleScenario(t, "nothing-starts-while-closing", true, func(t *testing.T, run *lifecycleRun) {
 		run.GitHub().KeepReferencedIssuesOpen()
 		looked := false
@@ -99,14 +101,21 @@ func TestNothingStartsWhileAMergeCloses(t *testing.T) {
 			}
 			run.wantRefused(planningFlow, closed)
 			resume, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: ann, Key: "resume-while-closing"})
+			run.AddLabel(run.bob, linkedIssue, legacyStartLabel)
+			run.must(run.StepOthers(t.Context()))
 			if run.must(err); resume.Accepted || !closed.MatchString(resume.Reason) {
-				t.Errorf("resume = %+v, want it refused because the Work Item is closed", resume)
+				t.Errorf("resume = %+v, want it refused because of the merge", resume)
 			}
 		})
 		run.proposes("published")
 		run.approves()
 		number := run.opened(deliveryFlow)
 		run.settled()
+		if comments := omnigrexCommentsOn(t, run.Run, number); !slices.ContainsFunc(comments, func(comment string) bool {
+			return strings.HasPrefix(visible(comment), "Omnigrex did not start a new Attempt of Workflow `delivery`: its Change Proposal was merged, so no Stage works on it again. Open a new Issue for further work.")
+		}) {
+			t.Errorf("Omnigrex answered the label with %q, want the merge as the reason", comments)
+		}
 		if !looked {
 			t.Fatal("Omnigrex posted no comment of merged")
 		}
@@ -339,7 +348,7 @@ func TestAnActionOnAMergedChangeProposalSaysMerged(t *testing.T) {
 		run.settled()
 		run.inState("x", 1, repository.AttemptActive)
 		result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionDeclared, Name: "polish", By: ann, Key: "polish-merged"})
-		if run.must(err); result.Accepted || result.Reason != "the Change Proposal #1 of the Work Item was merged, so no Stage works on it again." {
+		if run.must(err); result.Accepted || result.Reason != "the Change Proposal #1 of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item." {
 			t.Errorf("polish = %+v, want it refused because the Change Proposal was merged", result)
 		}
 	})
@@ -727,6 +736,45 @@ func TestOpenPRRefusesToCloseAnIssueThatStaysOpen(t *testing.T) {
 			if tc.refused {
 				run.wantProposal()
 			}
+		})
+	}
+}
+
+// A merge that ends an Attempt whose merged outcome does not reaches the Source
+// Work Item in the order in which it happened: merged, then the end of the
+// Attempt, whose reason is the merge, then the closing (UI-Q30, M7-Q37, Q78).
+// While merged wakes the Dispatcher, a later event replaces the one that waits.
+func TestTheSourceHearsOfTheMergeBeforeWhatFollowsIt(t *testing.T) {
+	t.Parallel()
+	const merged = "slice.merged"
+	slice := strings.Replace(mergingDefinition("on_cancel:\n  - omnigrex_event: "+sliceCancelled+"\n    to: source\n",
+		"        actions:\n          - omnigrex_event: "+merged+"\n            to: source\n"), startedByHuman, startedBy(byMilestone), 1)
+	for name, tc := range map[string]struct {
+		// events are what the Dispatcher subscribes to, and last its last one,
+		// with its reason.
+		events []string
+		last   string
+	}{
+		"the end of the Attempt": {[]string{merged, sliceCancelled}, sliceCancelled + " from Stage merge of Issue #2, a Started Work Item in Workflow slice, because its Change Proposal was merged, which ended its Attempt."},
+		"the closing":            {[]string{merged, sliceCancelled, definition.EventWorkItemClosed}, definition.EventWorkItemClosed + " from Issue #2, a Started Work Item in Workflow slice, because it was closed."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onTargets(t, func(t *testing.T, target newTarget) {
+				run, maintainer, source, _ := eventRun(t, target, s3Files(s3Milestone(10, tc.events...), slice, nil))
+				dispatchOne(run, "dispatched", 2)
+				scriptProposal(run)
+				approveWith(run)
+				startMilestone(t, run, maintainer, source)
+				settle(run)
+
+				prompts := profilePrompts(run, dispatcher)
+				if len(prompts) != 3 {
+					t.Fatalf("the Dispatcher ran %d Turns, want 3: for the start, for %s, and for what follows", len(prompts), merged)
+				}
+				if eventSection(prompts[1], merged) == "" || !strings.Contains(prompts[2], "Event "+tc.last) {
+					t.Errorf("the Dispatcher's prompts end with\n%s\n---\n%s\nwant %s and then: Event %s", prompts[1], prompts[2], merged, tc.last)
+				}
+			})
 		})
 	}
 }

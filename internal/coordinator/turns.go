@@ -396,10 +396,21 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	}
 	// A retry names the request it retries directly, so its Turn
 	// continues the operation lineage of the failed Turn (Q11).
-	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
+	request := turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
 		Capabilities: frozen.grant, Route: coordinator.config.Route, RetryOf: repository.PreviousRequest(state.activation.TurnRequestID),
-	})
+	}
+	_, err = coordinator.config.Turns.Submit(ctx, request)
+	if errors.Is(err, turnexecution.ErrTurnRequestConflict) && effect.Tries > 1 && turn.Issue.ID != 0 {
+		// The Work Item may have got its Linked Issue, which never changes,
+		// after an earlier try whose response was lost: the Turn that was
+		// accepted then has none.
+		turn.Issue = repository.LinkedIssue{}
+		if request.Intent, err = json.Marshal(turn); err != nil {
+			return err
+		}
+		_, err = coordinator.config.Turns.Submit(ctx, request)
+	}
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
 	}

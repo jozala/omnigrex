@@ -247,7 +247,7 @@ func unmatched(item repository.WorkItem, name string, declared bool) string {
 	case !declared:
 		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, name)
 	case item.Closed:
-		return refusalReason(integration.Refusal{Cause: integration.RefusedSubjectClosed})
+		return refusalReason(closedRefusal(humanEvent{}, item))
 	case latest.State == repository.AttemptHumanHandoff:
 		return fmt.Sprintf("the work is in Human Handoff, and the action `%s` does not start it again. Resume it first.", name)
 	case latest.State == repository.AttemptCompleted:
@@ -268,7 +268,11 @@ func refusalReason(refusal integration.Refusal) string {
 	case integration.RefusedFinishing:
 		return fmt.Sprintf("a Turn of the ended Attempt %d is still finishing. Try again once it has finished.", refusal.Attempt)
 	case integration.RefusedMerged:
-		return fmt.Sprintf("the Change Proposal #%d of the Work Item was merged, so no Stage works on it again.", refusal.ChangeProposal)
+		proposal := "the Change Proposal"
+		if refusal.ChangeProposal != 0 {
+			proposal = fmt.Sprintf("the Change Proposal #%d", refusal.ChangeProposal)
+		}
+		return proposal + " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
 	}
 	return refusal.Reason
 }
@@ -1180,9 +1184,13 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 // per refused delivery, and, as for a closed Change Proposal, once per kind
 // of trigger and Attempt for the reviews and pushes, however many of them
 // arrive (V5 r4 K3); a label, command, or resume made on the Change
-// Proposal is reported once per delivery, as on the Issue.
+// Proposal is reported once per delivery, as on the Issue. While the actions of
+// a merge still run, the merge is the reason, since the subject may be open.
 func closedRefusal(event humanEvent, item repository.WorkItem) integration.Refusal {
 	refusal := integration.Refusal{Cause: integration.RefusedSubjectClosed}
+	if closing(item) {
+		refusal.Cause = integration.RefusedMerged
+	}
 	if len(event.changeProposal) != 0 && !event.onChangeProposal {
 		refusal.Key = refusalPrefix + fmt.Sprintf("issue-closed-%d-%s", len(item.Attempts), event.kind)
 	}

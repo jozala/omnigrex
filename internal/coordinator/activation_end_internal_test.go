@@ -95,7 +95,7 @@ func TestEngineRecordsWhenEachActivationEnded(t *testing.T) {
 	})
 	t.Run("by the cancellation", func(t *testing.T) {
 		changed, item := endingEngine(t)
-		changed.cancel()
+		changed.cancel(reasonCancelled)
 		wantEndedAt(t, item, endedAtNow, 0, 1)
 		wantValid(t, *item)
 	})
@@ -104,7 +104,7 @@ func TestEngineRecordsWhenEachActivationEnded(t *testing.T) {
 		earlier := endedAtNow.Add(-time.Hour)
 		queued := &item.Attempts[0].Activations[1]
 		queued.State, queued.Ended, queued.Dropped = repository.ActivationEnded, earlier, repository.DropSuperseded
-		changed.cancel()
+		changed.cancel(reasonCancelled)
 		wantEndedAt(t, item, earlier, 1)
 		wantEndedAt(t, item, endedAtNow, 0)
 	})

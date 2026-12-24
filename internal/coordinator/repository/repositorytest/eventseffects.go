@@ -460,7 +460,7 @@ func sentToSource(id string) repository.Event {
 func receivedFrom(id, stage string, refusal repository.Refusal) repository.Event {
 	return repository.Event{
 		ID: id, Attempt: 1, Name: "slice.finished", SourceStage: stage, Sender: "work-item-2", Refusal: refusal,
-		Payload: json.RawMessage(`{"reason":"its Issue was closed","sender":{"name":"Issue #2","workflow":"slice"}}`),
+		Payload: json.RawMessage(`{"reason":"it was closed","sender":{"name":"Issue #2","workflow":"slice"}}`),
 	}
 }
 

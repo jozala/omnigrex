@@ -311,9 +311,12 @@ func (coordinator *Coordinator) firstAttempt(ctx context.Context, set definition
 // (reject). The binding of the Work Item's own Workflow belongs to it, so a
 // refusal leaves it on the subject, and it starts work only when it is made
 // again (V7 r4 Q3); on an open Work Item it only resumes the due effects, so a
-// repeated binding is idempotent.
+// repeated binding is idempotent, as is a binding that started an Attempt and is
+// delivered again, whatever happened to the Work Item since.
 func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Reads, event bindingEvent, item repository.WorkItem) error {
-	repeated := func() bool { return item.Workflow == event.workflow && !item.Closed && !item.Dormant }
+	repeated := func() bool {
+		return item.Workflow == event.workflow && !item.Closed && !item.Dormant || requested(item, event.deliveryID)
+	}
 	if repeated() {
 		return coordinator.drain(ctx, item.ID)
 	}
@@ -541,8 +544,12 @@ func (coordinator *Coordinator) logMergeClosed(ctx context.Context, item reposit
 
 // ended reports whether the Work Item is closed, or is closed once the actions
 // of the outcome that merged its Change Proposal ran (effectCloseWorkItem).
-func ended(item repository.WorkItem) bool {
-	return item.Closed || !item.Dormant && slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+func ended(item repository.WorkItem) bool { return item.Closed || closing(item) }
+
+// closing reports whether the actions of the outcome that merged the Work Item's
+// Change Proposal still run, after which the Work Item is closed.
+func closing(item repository.WorkItem) bool {
+	return !item.Dormant && slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
 		return effect.Kind == effectCloseWorkItem && effect.State == repository.EffectPending && effect.Attempt == len(item.Attempts)
 	})
 }

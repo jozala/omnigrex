@@ -428,7 +428,7 @@ const (
 	// Handoff, or, with Closure, the closure of the subject.
 	RefusedFinishing RefusalCause = "finishing"
 	// RefusedMerged is a new Attempt on merged work: the Change Proposal
-	// of number ChangeProposal was merged.
+	// of number ChangeProposal was merged, or the Work Item's one, for 0.
 	RefusedMerged RefusalCause = "merged"
 	// RefusedAbandoned is an occurrence on the Change Proposal of number
 	// ChangeProposal, which was closed without being merged.

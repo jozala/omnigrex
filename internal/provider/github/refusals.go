@@ -31,7 +31,7 @@ func (provider *Integration) Refuse(ctx context.Context, refusal integration.Ref
 		body = fmt.Sprintf("Omnigrex did not start a new Attempt of Workflow `%s`: %s", refusal.Workflow, bounded(attemptReason(refusal, label), maxReportedReason))
 	}
 	if !linked(refusal.WorkItem) {
-		// The conversation alone tells it, also for a label on the Pull Request.
+		// The conversation alone tells it.
 		return body, nil
 	}
 	issue, err := provider.issue(ctx, refusal.Delivery, refusal.WorkItem, 0)
@@ -56,13 +56,14 @@ func bindingReason(refusal integration.Refusal) string {
 // once the cause is gone, for the binding of label, the resume label, or
 // any other trigger.
 func attemptReason(refusal integration.Refusal, label string) string {
+	subject := subjectNoun(refusal.WorkItem)
 	switch refusal.Cause {
 	case integration.RefusedSubjectClosed:
 		again := "Reopen it, then trigger it again."
 		if refusal.Trigger == integration.TriggerBinding {
 			again = fmt.Sprintf("Reopen the Issue, then remove the label `%s` and add it again.", label)
 		}
-		return "the Issue is closed, and a closed Issue starts no work. " + again
+		return fmt.Sprintf("the %[1]s is closed, and a closed %[1]s starts no work. %[2]s", subject, again)
 	case integration.RefusedFinishing:
 		again := "Trigger it again once it has finished."
 		switch refusal.Trigger {
@@ -75,11 +76,15 @@ func attemptReason(refusal integration.Refusal, label string) string {
 			again = fmt.Sprintf("Add `%s` again once it has finished.", resumeLabel)
 		}
 		if refusal.Closure {
-			return fmt.Sprintf("the Turn that the closure of the Issue stopped in Attempt %d is still finishing. %s", refusal.Attempt, again)
+			return fmt.Sprintf("the Turn that the closure of the %s stopped in Attempt %d is still finishing. %s", subject, refusal.Attempt, again)
 		}
 		return fmt.Sprintf("the Turn that the Human Handoff of Attempt %d stopped is still finishing. %s", refusal.Attempt, again)
 	case integration.RefusedMerged:
-		return fmt.Sprintf("its Change Proposal, Pull Request #%d, was merged, so no Stage works on it again. Open a new Issue for further work.", refusal.ChangeProposal)
+		proposal := "its Change Proposal"
+		if refusal.ChangeProposal != 0 {
+			proposal = fmt.Sprintf("its Change Proposal, Pull Request #%d,", refusal.ChangeProposal)
+		}
+		return fmt.Sprintf("%s was merged, so no Stage works on it again. Open a new %s for further work.", proposal, subject)
 	case integration.RefusedAbandoned:
 		return fmt.Sprintf("its Change Proposal, Pull Request #%d, was closed without being merged, so the %s starts no Stage on it. "+
 			"Reopen the Pull Request to work on it again.", refusal.ChangeProposal, definition.TriggerNoun(refusal.Trigger))

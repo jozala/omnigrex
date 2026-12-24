@@ -60,7 +60,9 @@ const (
 	// Change Proposal, in the write that records the effect DONE (UI-Q30). It
 	// is queued after the outcome's actions, whose Attempt has ended, so an
 	// action that failed for good does not hold the closing back. It closes
-	// nothing that was closed or started again since.
+	// nothing that was closed or started again since. A Work Item that somebody
+	// closed and reopened while the actions ran does not stay open, though: the
+	// event of that merge closes it again (accepted, UI-Q42).
 	effectCloseWorkItem = "close_work_item"
 	// effectReportStarted comments on the subject of a Source Work Item
 	// that was closed with the Started Work Items that stay open
@@ -346,12 +348,13 @@ type eventSender struct {
 	Workflow string `json:"workflow"`
 }
 
-// The reasons of the events that the closure of a Started Work Item's Issue
-// sends to its source: its Workflow's on_cancel (M7-Q37), and the built-in
-// work_item.closed (M7-Q78).
+// The reasons of the events that a Started Work Item sends to its source when it
+// ends without its Workflow's own outcome: on_cancel after its closing (M7-Q37)
+// and after a merge (UI-Q30), and the built-in work_item.closed (M7-Q78).
 const (
-	reasonCancelled = "its Issue was closed, which cancelled its Attempt"
-	reasonClosed    = "its Issue was closed"
+	reasonCancelled = "it was closed, which cancelled its Attempt"
+	reasonMerged    = "its Change Proposal was merged, which ended its Attempt"
+	reasonClosed    = "it was closed"
 )
 
 // encodePayload encodes the payload of an event.
@@ -730,8 +733,9 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	// delivered after the Attempt's completion, so the source reads the
 	// Attempt completed when the event wakes it unless an action failed
 	// for good first; any other outcome's are delivered after the outcome's
-	// other actions, as its change already shows.
-	if !declaration.EndsAttempt && !closes {
+	// other actions, as its change already shows, and so are those of an
+	// outcome that closes the Work Item, before what its end sends.
+	if !declaration.EndsAttempt || closes {
 		for _, event := range sent {
 			engine.deliver(event)
 		}
@@ -747,17 +751,17 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	case closes && declaration.EndsAttempt:
 		attempt.State = repository.AttemptCompleted
 	case closes:
-		engine.cancel()
+		engine.cancel(reasonMerged)
 	case declaration.EndsAttempt:
 		engine.enqueue(activation.ID, listEnd, 0, effectCompleteAttempt, "")
-	}
-	if engine.completing {
 		for _, event := range sent {
 			engine.deliver(event)
 		}
-		if closes {
-			engine.enqueue(activation.ID, listClose, 0, effectCloseWorkItem, "")
-		}
+	}
+	if closes {
+		engine.enqueue(activation.ID, listClose, 0, effectCloseWorkItem, "")
+	}
+	if engine.completing {
 		return
 	}
 	if engine.handOffExhausted() {
@@ -989,7 +993,8 @@ func (engine *engine) retry(index int, fallback string) {
 	engine.enqueue(activation.ID, list, 0, effectSubmitTurn, fallback)
 }
 
-// cancel cancels the active Attempt because its Issue was closed (Q12): it
+// cancel cancels the active Attempt because its Work Item was closed (Q12) or
+// its Change Proposal merged (UI-Q30), which reason tells the source: it
 // becomes CANCELLED with no Handoff, its pending and active activations end,
 // so no Stage runs any more, the open wait of a waiting one is closed, so no
 // answer continues it, and every effect of the Attempt that has not taken
@@ -1002,7 +1007,7 @@ func (engine *engine) retry(index int, fallback string) {
 // The Workflow's on_cancel hook queues once, in order, on the Attempt's
 // latest activation (Q19), its events with to: source sent to the Source
 // Work Item (M7-Q37), and the change is projected.
-func (engine *engine) cancel() {
+func (engine *engine) cancel(reason string) {
 	attempt := engine.current()
 	attempt.State = repository.AttemptCancelled
 	var stopping, queued []repository.Activation
@@ -1035,7 +1040,7 @@ func (engine *engine) cancel() {
 	}
 	latest := attempt.Activations[len(attempt.Activations)-1]
 	for position, action := range engine.definition.OnCancel() {
-		if engine.sendAction(latest.ID, latest.Stage, listOnCancel, position, action, encodePayload(eventPayload{Reason: reasonCancelled})) {
+		if engine.sendAction(latest.ID, latest.Stage, listOnCancel, position, action, encodePayload(eventPayload{Reason: reason})) {
 			continue
 		}
 		engine.enqueueAction(latest.ID, listOnCancel, position, action)
@@ -1107,7 +1112,7 @@ func (engine *engine) closeAttempt() {
 		engine.project()
 		return
 	}
-	engine.cancel()
+	engine.cancel(reasonCancelled)
 }
 
 // cancelSkips reports whether the closure of its Issue skips a PENDING
