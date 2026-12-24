@@ -505,9 +505,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 			return server.RunHandler(ctx, settings.MCPAddr, settings.ShutdownTimeout, logger, "mcp", toolGateway)
 		},
 		func(ctx context.Context) error {
-			return serveUI(ctx, settings, logger, ui.NewHandler(ui.Config{Coordinator: configurable, Identity: ui.Identity{
-				UserHeader: settings.UIUserHeader, NameHeader: settings.UINameHeader, EmailHeader: settings.UIEmailHeader, SingleUser: settings.UISingleUser,
-			}, Application: ui.EmbeddedApplication(), Logger: logger}))
+			return serveUI(ctx, settings, logger, ui.NewHandler(ui.Config{
+				Coordinator: configurable, Identity: uiIdentity(settings), Application: ui.EmbeddedApplication(), Logger: logger,
+			}))
 		},
 		webhookProcessor.Run,
 		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {

@@ -7,7 +7,16 @@ import (
 
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/server"
+	"github.com/jozala/omnigrex/internal/ui"
 )
+
+// uiIdentity is who makes a request to the UI, as settings say (UI-Q19).
+func uiIdentity(settings config.Config) ui.Identity {
+	return ui.Identity{
+		UserHeader: settings.UIUserHeader, NameHeader: settings.UINameHeader, EmailHeader: settings.UIEmailHeader,
+		SingleUser: settings.UISingleUser,
+	}
+}
 
 // serveUI serves handler, the UI and its API, on a listener of its own at
 // settings.UIAddr, and serves nothing without an address (UI-Q20).
@@ -16,5 +25,5 @@ func serveUI(ctx context.Context, settings config.Config, logger *slog.Logger, h
 		<-ctx.Done()
 		return nil
 	}
-	return server.RunHandler(ctx, settings.UIAddr, settings.ShutdownTimeout, logger, "ui", handler)
+	return server.RunHandlerForPeople(ctx, settings.UIAddr, settings.ShutdownTimeout, logger, "ui", handler)
 }
