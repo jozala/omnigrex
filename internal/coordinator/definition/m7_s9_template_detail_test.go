@@ -186,13 +186,13 @@ func TestAcceptanceJudgesThePublishedPlan(t *testing.T) {
 		"What humans wrote to ask for a redesign, and their answers to you about it, count only once a published plan takes them up.",
 		"A later revision that the index marks as not published is not approved, also when the description or your Session holds it: judge nothing by it.",
 		"Name it, such as P2, in one line outside the slices that says what it would change, that it is not approved, and that no slice delivers it; keep such a line that the plan already has.",
-		"What the milestone's author dropped or changed in the conversation, other than by asking for a redesign, is no gap; say so.",
+		"Judge a clause that the milestone's author changed in the conversation, other than by asking for a redesign, as changed; one that the author dropped there is no gap. Say so.",
 		"lists each gap as a slice, under a key that no revision used,",
 	)
 	acceptance := s9Stage(t, s9Template(t, milestoneTemplatePath), "acceptance", "agent", "planner")
 	for name, want := range map[string]string{
-		"accepted":   "Declare when the default branch delivers every clause, but for what the milestone's author dropped or changed, and its checks passed;",
-		"gaps_found": "Declare when a clause that the milestone's author neither dropped nor changed is not delivered, or a check failed or did not finish;",
+		"accepted":   "Declare when the default branch delivers every clause that the milestone's author did not drop, as the author last changed it, and its checks passed;",
+		"gaps_found": "Declare when a clause that the milestone's author did not drop is not delivered as the author last changed it, or a check failed or did not finish;",
 	} {
 		if outcome := s9Outcome(t, acceptance, name, "plan_published"); !strings.HasPrefix(outcome.Description, want) {
 			t.Errorf("%s description = %q, want it to start with %q", name, outcome.Description, want)

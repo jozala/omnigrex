@@ -225,8 +225,9 @@ stages:
       Name it, such as P2, in one line outside the slices that says what it
       would change, that it is not approved, and that no slice delivers it;
       keep such a line that the plan already has.
-      What the milestone's author dropped or changed in the conversation,
-      other than by asking for a redesign, is no gap; say so.
+      Judge a clause that the milestone's author changed in the conversation,
+      other than by asking for a redesign, as changed; one that the author
+      dropped there is no gap. Say so.
       The event reports the checks on the default branch's head; after
       failed or timed_out, report each failing or unfinished check as a gap.
       Declare accepted or gaps_found with the whole revised plan as your
@@ -252,12 +253,12 @@ stages:
     outcomes:
       accepted:
         kind: plan_published
-        description: Declare when the default branch delivers every clause, but for what the milestone's author dropped or changed, and its checks passed; your output is the plan with the delivered and accepted status and its evidence.
+        description: Declare when the default branch delivers every clause that the milestone's author did not drop, as the author last changed it, and its checks passed; your output is the plan with the delivered and accepted status and its evidence.
         actions:
           - omnigrex_event: plan.accepted
       gaps_found:
         kind: plan_published
-        description: Declare when a clause that the milestone's author neither dropped nor changed is not delivered, or a check failed or did not finish; your output is the plan with a remaining-work section for the Dispatcher.
+        description: Declare when a clause that the milestone's author did not drop is not delivered as the author last changed it, or a check failed or did not finish; your output is the plan with a remaining-work section for the Dispatcher.
         actions:
           - omnigrex_event: plan.gaps_found
       needs_input:
