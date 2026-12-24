@@ -394,9 +394,10 @@ func (ports turnPorts) RecordMessage(ctx context.Context, operation, text string
 }
 
 // RecordMessage records what the recovered Turn's agent said in a comment
-// that reconciliation found.
+// that reconciliation found, without the deployment's credentials; nobody holds
+// those of the ended Turn any more.
 func (ports recoveryPorts) RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error {
-	return ports.coordinator.recordMessage(ctx, ports.turn, operation, text, changeProposal)
+	return ports.coordinator.recordMessage(ctx, ports.turn, operation, ports.coordinator.redact(text), changeProposal)
 }
 
 func (coordinator *Coordinator) recordMessage(ctx context.Context, turn Turn, operation, text string, changeProposal int64) error {

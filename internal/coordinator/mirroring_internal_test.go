@@ -1376,6 +1376,14 @@ func TestACredentialOfTheTurnIsNeverMirrored(t *testing.T) {
 	run.drain()
 	run.wantPosted("Use [REDACTED].")
 
+	recovery := recoveryPorts{coordinator: run.Coordinator, turn: ports.turn}
+	run.must(recovery.RecordMessage(t.Context(), "message-2", "Not "+mirroredSecret+".", 0))
+	entries, err := ports.Conversation(t.Context())
+	run.must(err)
+	if len(entries) != 2 || entries[1].Text != "Not [REDACTED]." {
+		t.Errorf("the conversation = %+v, want the recovered message without the deployment's credential", entries)
+	}
+
 	run.config.Repositories.Collaboration = requestedRounds{}
 	accept := func(collaboration.Round) error { return nil }
 	for name, test := range map[string]struct {
