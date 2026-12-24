@@ -24,7 +24,7 @@ const (
 	// effectCompleteAttempt completes the Attempt of an outcome with
 	// ends_attempt. It is queued after the outcome's actions, so the
 	// Attempt completes only once every one of them took effect (Q28).
-	effectCompleteAttempt = "complete_attempt"
+	effectCompleteAttempt = repository.EffectKindCompleteAttempt
 	// effectStopTurn stops the unfinished Turn of an activation that a
 	// Human Handoff or the closure of its Issue ended (V5 r1 D5, Q12); its
 	// value is the Turn request.

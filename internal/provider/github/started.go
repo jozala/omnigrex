@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -88,3 +89,13 @@ func (provider *Integration) ReportOpenStarted(ctx context.Context, report integ
 
 // NameSubject implements integration.Provider: a Linked Issue by its number.
 func (*Integration) NameSubject(issue Issue) string { return fmt.Sprintf("Issue #%d", issue.Number) }
+
+// NameChangeProposal implements integration.Provider: a Pull Request by its
+// number, with the address that GitHub gave for it.
+func (*Integration) NameChangeProposal(reference json.RawMessage) (name, url string) {
+	pullRequest, err := DecodePullRequest(reference)
+	if err != nil || httpsLink(pullRequest.URL) == "" {
+		return "", ""
+	}
+	return fmt.Sprintf("Pull Request #%d", pullRequest.Number), pullRequest.URL
+}

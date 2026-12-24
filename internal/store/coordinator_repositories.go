@@ -34,7 +34,7 @@ func (store *Store) CoordinatorRepositories() repository.Repositories {
 	return repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
 		StartedWorkItems: coordinatorStarted{store: store}, Conversation: coordinatorConversation{store: store},
-		Mirroring: coordinatorMirroring{store: store},
+		Mirroring: coordinatorMirroring{store: store}, Users: coordinatorUsers{store: store},
 	}
 }
 
@@ -402,6 +402,7 @@ func storedPrecision(item repository.WorkItem) repository.WorkItem {
 		effect.FinishedAt = effect.FinishedAt.Truncate(time.Microsecond)
 	}
 	for index := range item.Attempts {
+		item.Attempts[index].Started = item.Attempts[index].Started.Truncate(time.Microsecond)
 		for position := range item.Attempts[index].Activations {
 			if checks := item.Attempts[index].Activations[position].Checks; checks != nil {
 				checks.Started, checks.Deadline = checks.Started.Truncate(time.Microsecond), checks.Deadline.Truncate(time.Microsecond)
@@ -504,10 +505,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 INSERT INTO coordinator_attempts (
     work_item_id, number, definition_hash, source_commit, state,
     handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail, handoff_stage,
-    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at, handoff_trigger_input
+    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at, handoff_trigger_input, started_at
 )
 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''),
-        NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
+        NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $17)
 ON CONFLICT (work_item_id, number) DO UPDATE SET
     state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
     handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail,
@@ -516,7 +517,8 @@ ON CONFLICT (work_item_id, number) DO UPDATE SET
 WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State),
 			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail, handoff.Stage,
-			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At), optionalBytes(handoff.TriggerInput)); err != nil {
+			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At), optionalBytes(handoff.TriggerInput),
+			optionalTime(attempt.Started)); err != nil {
 			return fmt.Errorf("store Attempt %d of Work Item %s: %w", attempt.Number, next.ID, err)
 		}
 		// Activations are written in order, so an activation that ends is
@@ -728,7 +730,7 @@ SELECT id, profile, session_id, runtime_binding, retired, superseded FROM coordi
 	rows, err = tx.Query(ctx, `
 SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
        COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, ''),
-       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at, handoff_trigger_input
+       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at, handoff_trigger_input, started_at
 FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)
@@ -737,11 +739,12 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 		var attempt repository.Attempt
 		var handoff repository.Handoff
 		var stageRoles []byte
-		var handoffAt *time.Time
+		var handoffAt, startedAt *time.Time
 		var handoffTriggerInput []byte
 		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State,
 			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail, &handoff.Stage,
-			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt, &handoffTriggerInput)
+			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt, &handoffTriggerInput, &startedAt)
+		attempt.Started = timeOrZero(startedAt)
 		handoff.At, handoff.TriggerInput = timeOrZero(handoffAt), string(handoffTriggerInput)
 		if err == nil {
 			// An Attempt that binds no Stage reads as none, as it was saved.

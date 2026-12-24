@@ -1069,11 +1069,11 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 			}), nil
 		}
 	}
-	number := len(next.Attempts) + 1
+	number, now := len(next.Attempts)+1, coordinator.config.Now()
 	next.Dormant = false
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
-		StageRoles: stageRoles(set, loaded),
+		StageRoles: stageRoles(set, loaded), Started: now,
 	})
 	trigger := event.trigger()
 	if event.kind == triggerResume && item.Attempts[len(item.Attempts)-1].State == repository.AttemptCompleted {
@@ -1081,7 +1081,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		// over, by workflow.started (Q12, Q28).
 		trigger = definition.EventWorkflowStarted
 	}
-	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
+	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: now}
 	id := starting.activate(stage, trigger, evaluated)
 	first := &next.Attempts[number-1].Activations[0]
 	first.Revision, first.Occurrence, first.TriggerInput = event.revision, event.delivery, bytes.Clone(event.input)

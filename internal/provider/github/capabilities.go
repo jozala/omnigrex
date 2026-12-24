@@ -158,7 +158,7 @@ func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocat
 	if pullRequest.ID != published.ID {
 		return definition.ChangeProposalEvidence{}, nil
 	}
-	reference.ID, reference.Number = published.ID, published.Number
+	reference.ID, reference.Number, reference.URL = published.ID, published.Number, pullRequest.HTMLURL
 	encoded, err := EncodePullRequest(reference)
 	if err != nil {
 		return definition.ChangeProposalEvidence{}, err
