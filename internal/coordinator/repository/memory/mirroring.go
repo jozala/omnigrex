@@ -69,6 +69,33 @@ func (mirroring mirroring) Lanes(_ context.Context, workItem string) ([]reposito
 	return slices.Clone(mirroring.store.lanes[workItem]), nil
 }
 
+func (mirroring mirroring) Retire(context.Context) error {
+	mirroring.store.mutex.Lock()
+	defer mirroring.store.mutex.Unlock()
+	for id, item := range mirroring.store.workItems {
+		if item.Mirror.StateWaits {
+			item.Mirror.StateWaits, item.Mirror.LeftApart = false, true
+			item.Revision++
+			mirroring.store.workItems[id] = item
+		}
+	}
+	for id, lanes := range mirroring.store.lanes {
+		for index := range lanes {
+			lane, latest := &lanes[index], int64(0)
+			switch lane.Lane {
+			case repository.MirrorConversation:
+				latest = int64(len(mirroring.store.conversations[id]))
+			case repository.MirrorIssue:
+				latest = mirroring.store.workItems[id].Mirror.Changes
+			}
+			if lane.Handled < latest {
+				lane.Handled, lane.Tries, lane.NotBefore, lane.ClaimedUntil = latest, 0, time.Time{}, time.Time{}
+			}
+		}
+	}
+	return nil
+}
+
 func (mirroring mirroring) Save(_ context.Context, stored, next repository.MirrorJob) error {
 	mirroring.store.mutex.Lock()
 	defer mirroring.store.mutex.Unlock()

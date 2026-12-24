@@ -333,3 +333,18 @@ func TestPreflightDoesNotCheckTheReviewPolicy(t *testing.T) {
 		}
 	}
 }
+
+// The actions of the hooks on_handoff and on_cancel count among the kinds that
+// have no effect while GitHub collaboration is off (UI-Q14).
+func TestKindsOfHooksWithoutEffectAreNamed(t *testing.T) {
+	state, _, _ := repositoryPreflight(t, map[string]string{
+		".omnigrex/team/developer.md": preflightProfile("developer", role.Developer, "openai/gpt-4o-mini"),
+		".omnigrex/workflows/hooked.yaml": settingDefinition("on_handoff:\n  - github_label_add: work:stuck\n"+
+			"on_cancel:\n  - github_comment: The work was cancelled.\n", "", ""),
+	})
+	state.settings.GitHubCollaborationOff = true
+	const want = "OMNIGREX_GITHUB_COLLABORATION is off, so these kinds in the Workflow Definitions have no effect: hooked (github_comment, github_label_add)"
+	if err := state.checkAgentProfiles(t.Context()); err == nil || err.Error() != want {
+		t.Errorf("the agent-profiles check = %v, want the notice %q", err, want)
+	}
+}

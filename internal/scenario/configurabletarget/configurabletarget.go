@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
@@ -220,12 +221,16 @@ const participantRetention = 30 * 24 * time.Hour
 // Adapter is the configurable coordinator as a scenario target composes it:
 // the coordinator, the GitHub provider's webhook intake, the real webhook
 // Processor over the target's inbox, the description of accepted Turn
-// requests, and the intent binding.
+// requests, and the intent binding. Intake.Restart starts the first three again.
 type Adapter struct {
-	coordinator *coordinator.Coordinator
-	webhooks    Webhooks
-	processor   *webhook.Processor
-	workItems   repository.WorkItems
+	// platform, inbox, and observed are what NewAdapter was given, which a
+	// Restart composes again.
+	platform Platform
+	inbox    Inbox
+	observed *Intake
+	// running is the composition that runs now, which a Restart replaces.
+	running   atomic.Pointer[process]
+	workItems repository.WorkItems
 	// conversation holds the Reviews that Intake.SubmitReview returns.
 	conversation repository.Conversation
 
@@ -242,14 +247,38 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if observed == nil {
 		return nil, errors.New("configurabletarget: an observed Intake is required")
 	}
-	catalog, err := Policies()
-	if err != nil {
+	adapter := &Adapter{
+		platform: platform, inbox: &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}, observed: observed,
+		workItems: platform.Repositories.WorkItems, conversation: platform.Repositories.Conversation,
+	}
+	if err := adapter.start(platform.Deployment); err != nil {
 		return nil, err
 	}
-	inbox := &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}
-	provider := ProviderConfig(platform.GitHub, platform.Credential, inbox)
-	provider.UIAddress = platform.Deployment.UIAddress
-	composed, err := Compose(Composition{
+	observed.mutex.Lock()
+	defer observed.mutex.Unlock()
+	observed.adapter = adapter
+	return adapter, nil
+}
+
+// process is one process of the deployment: the composed coordinator with the
+// GitHub provider, and the webhook Processor over them.
+type process struct {
+	Composed
+	processor *webhook.Processor
+}
+
+// start composes the coordinator over the platform with deployment, and runs it
+// instead of the one that ran before, if any. Nothing of that one survives but
+// what the platform stores.
+func (adapter *Adapter) start(deployment scenario.Deployment) error {
+	platform := adapter.platform
+	catalog, err := Policies()
+	if err != nil {
+		return err
+	}
+	provider := ProviderConfig(platform.GitHub, platform.Credential, adapter.inbox)
+	provider.UIAddress = deployment.UIAddress
+	composition := Composition{
 		Provider: provider,
 		Core: coordinator.Config{
 			Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
@@ -257,29 +286,27 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			Retention: platform.Retention,
 			Turns:     platform.Turns, Results: platform.Results, Exhaustions: platform.Exhaustions, Route: platform.Route, Gateway: platform.Gateway,
 			Now:                      platform.Now,
-			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
+			InfrastructureRetryLimit: deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
 			Redact:                   turnexecution.AgentTextRedactor(platform.ProviderCredential, nil),
-			Logger:                   observed.logger(),
+			Logger:                   adapter.observed.logger(),
 		},
-	})
-	if err != nil {
-		return nil, err
 	}
-	built := composed.Coordinator
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
+	setGitHubCollaboration(&composition, !deployment.GitHubCollaborationOff)
+	composed, err := Compose(composition)
+	if err != nil {
+		return err
+	}
+	processor, err := webhook.NewProcessor(adapter.inbox, webhook.ProcessorConfig{
 		Coordinator: composed.Webhooks, Collaboration: collaborationOf(platform, composed.Webhooks),
 		ClaimOwner:    "scenario-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems, conversation: platform.Repositories.Conversation}
-	observed.mutex.Lock()
-	defer observed.mutex.Unlock()
-	observed.adapter = adapter
-	return adapter, nil
+	adapter.running.Store(&process{Composed: composed, processor: processor})
+	return nil
 }
 
 // Collaboration is the human answer intake of a target: the real
@@ -307,23 +334,30 @@ func (credential developerCredentials) RepositoryCredential(ctx context.Context,
 }
 
 // Coordinator is the composed coordinator.
-func (adapter *Adapter) Coordinator() *coordinator.Coordinator { return adapter.coordinator }
+func (adapter *Adapter) Coordinator() *coordinator.Coordinator {
+	return adapter.running.Load().Coordinator
+}
 
 // Webhooks is the composed GitHub provider's webhook intake.
-func (adapter *Adapter) Webhooks() Webhooks { return adapter.webhooks }
+func (adapter *Adapter) Webhooks() Webhooks { return adapter.running.Load().Webhooks }
 
 // BindTurn binds the trusted hooks of a claimed Turn.
 func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution.TurnApplication, error) {
-	return adapter.coordinator.BindTurn(claimed)
+	return adapter.Coordinator().BindTurn(claimed)
 }
 
 // Workers are the webhook Processor and the coordinator's workers, as
 // cmd/omnigrex runs them, but the mirroring, for which nothing waits, does all
-// that is due before the effects go on (Mirrored).
+// that is due before the effects go on (Mirrored). Each works for the process
+// that runs at that moment (Intake.Restart).
 func (adapter *Adapter) Workers() []scenario.Worker {
+	core := func(work func(*coordinator.Coordinator, context.Context) (bool, error)) scenario.WorkerFunc {
+		return func(ctx context.Context) (bool, error) { return work(adapter.Coordinator(), ctx) }
+	}
 	return []scenario.Worker{
-		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), Mirrored(adapter.coordinator.Mirror),
-		scenario.WorkerFunc(adapter.coordinator.ProcessEffects), scenario.WorkerFunc(adapter.coordinator.ReportExhaustions),
+		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return adapter.running.Load().processor.ProcessNext(ctx) }),
+		core((*coordinator.Coordinator).ConsumeResult), Mirrored(core((*coordinator.Coordinator).Mirror)),
+		core((*coordinator.Coordinator).ProcessEffects), core((*coordinator.Coordinator).ReportExhaustions),
 	}
 }
 

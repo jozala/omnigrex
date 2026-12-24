@@ -1,6 +1,7 @@
 package github
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -38,11 +39,16 @@ var causeExplanations = map[repository.HandoffCause]string{
 // ExplainCause implements integration.Provider.
 func (*Integration) ExplainCause(cause repository.HandoffCause) string { return explainCause(cause) }
 
-// Quotable implements integration.Provider. Its comments stay, as in a quote of
-// a github_comment (quoted), but none of them opens: a rendering that left one
-// out could put a mention together, or leave out what follows the quote.
+// htmlOpening is a < that begins a tag, a comment, or another HTML construct,
+// with the character after it.
+var htmlOpening = regexp.MustCompile(`<([A-Za-z/!?])`)
+
+// Quotable implements integration.Provider. Its HTML stays as text, as in a
+// quote of a github_comment (quoted), and none of it opens: a rendering that
+// left a comment out could put a mention together, and one that is never closed
+// could leave out what follows the quote.
 func (*Integration) Quotable(text string) string {
-	return breakMentions(strings.ReplaceAll(withoutControlCharacters(text), "<!--", "<"+zeroWidthSpace+"!--"), nil)
+	return breakMentions(htmlOpening.ReplaceAllString(withoutControlCharacters(text), "<"+zeroWidthSpace+"$1"), nil)
 }
 
 // ShowsOutput implements integration.Provider.

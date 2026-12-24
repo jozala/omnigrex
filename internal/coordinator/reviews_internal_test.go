@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -442,6 +443,74 @@ func TestAReviewIsAdmittedExactlyWhenItCanBeRecorded(t *testing.T) {
 			}
 			if !errors.Is(recorded, repository.ErrInvalid) || len(entries) != 0 {
 				t.Errorf("RecordReview() = %v with the entries %+v, want ErrInvalid and none", recorded, entries)
+			}
+		})
+	}
+}
+
+// savedStates are Work Items that note whether each save has its Work Item
+// closed, and run before ahead of the first one.
+type savedStates struct {
+	repository.WorkItems
+	closed []bool
+	before func() error
+}
+
+func (items *savedStates) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	items.closed = append(items.closed, item.Closed)
+	if before := items.before; before != nil {
+		items.before = nil
+		if err := before(); err != nil {
+			return repository.WorkItem{}, err
+		}
+	}
+	return items.WorkItems.Save(ctx, item)
+}
+
+// A Review of a closed Work Item starts nothing, so no save of it has the Work
+// Item open, not even for a moment, whether it is stored at once, fails, or
+// meets another Review.
+func TestAReviewOfAClosedWorkItemNeverOpensIt(t *testing.T) {
+	for name, test := range map[string]struct {
+		before func(review func(key string) error) error
+		want   error
+		stored int
+	}{
+		"stored at once":           {stored: 1},
+		"a failed save":            {before: func(func(string) error) error { return errStore }, want: errStore},
+		"another Review meanwhile": {before: func(review func(string) error) error { return review("k2") }, stored: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := mirroringOf(t, true)
+			run.start()
+			run.alter(func(item *repository.WorkItem) {
+				(&engine{item: item, attempt: 0, now: run.now}).closeAttempt(reasonCancelled)
+				item.Closed, item.Mirror.LeftApart = true, true
+			})
+			run.provider.closed = true
+			items := &savedStates{WorkItems: run.config.Repositories.WorkItems}
+			run.config.Repositories.WorkItems = items
+			run.config.Provider = &reviewedProvider{reviewed: reviewedReads{proposal: integration.ChangeProposal{State: integration.ChangeProposalMerged, Number: 8, Head: "c1"}}}
+			review := func(key string) error {
+				_, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: key}, definition.ReviewApproved, nil)
+				return err
+			}
+			if test.before != nil {
+				items.before = func() error { return test.before(review) }
+			}
+			if err := review("k1"); !errors.Is(err, test.want) {
+				t.Errorf("SubmitReview() = %v, want %v", err, test.want)
+			}
+			if len(items.closed) == 0 || slices.Contains(items.closed, false) {
+				t.Errorf("the saves have the Work Item closed: %v, want it closed in each", items.closed)
+			}
+			if item := run.item(); !item.Closed || item.Dormant || !item.Mirror.LeftApart {
+				t.Errorf("the Work Item is closed: %t, dormant: %t, with %+v, want it closed as before", item.Closed, item.Dormant, item.Mirror)
+			}
+			entries, err := run.config.Repositories.Conversation.List(t.Context(), run.reference.ID)
+			run.must(err)
+			if reviews := slices.DeleteFunc(entries, func(entry repository.Entry) bool { return entry.Kind != repository.EntryReview }); len(reviews) != test.stored {
+				t.Errorf("Reviews = %+v, want %d", reviews, test.stored)
 			}
 		})
 	}

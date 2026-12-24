@@ -130,6 +130,7 @@ A failure to look for it on GitHub counts as a failed try of the action.
 Every label and comment action, also one with `on: change_proposal`, is skipped and logged in the same way when the Work Item has no Linked Issue.
 A label, an `/omnigrex` command, or `omnigrex:run` on the Pull Request of such a Work Item does nothing either and is only logged; pushes to it and reviews of it still count.
 The Issue's state indicators and every report stay on the Issue.
+While the operator has [GitHub collaboration](../operators/github-collaboration.md) turned off, every Work Item counts as one without a Linked Issue.
 An outcome of kind `needs_human_input` emits no `omnigrex_event` within its Work Item, though it may send one with `to: source`, which goes when its activation starts waiting: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
 
@@ -199,7 +200,8 @@ Omnigrex then adds the Issue as a GitHub sub-issue of the other Work Item's Issu
 The sub-issue is presentation only: the link that Omnigrex recorded stays the authority, which `list_work_items` reads, and a human who removes the sub-issue, or moves it under another parent, changes no link.
 The creation and the sub-issue are retried like all mirroring.
 When GitHub refuses the sub-issue for good, such as when the parent already has the most sub-issues that GitHub allows, Omnigrex gives it up, the Issue stays linked, and the failure shows on the created Work Item.
-Omnigrex tries a creation or a sub-issue that it gave up again only when the created Work Item gets a title or description that the Issue lacks, or is closed or reopened; no other change of it does.
+Omnigrex tries a creation or a sub-issue that it gave up again when the created Work Item gets a title or description that the Issue lacks, or is closed or reopened in Omnigrex, or closed after a merge; closing or reopening the Issue on GitHub does not.
+A created Work Item without an Issue also gets one when somebody asks for it in Omnigrex again or links another Issue.
 
 A retry finds an Issue whose creation GitHub answered too late by its hidden marker and the Developer App as its author, among the Issues created since Omnigrex asked for it, less one hour.
 Deleting or transferring the created Issue, or removing its marker, before that can lead to a second Issue, and so can a coordinator clock more than an hour ahead of GitHub's.
@@ -377,7 +379,7 @@ The Work Item needs no Linked Issue.
 One that it has follows through [mirroring](#mirroring-to-the-linked-issue), which renders the description like a Stage output in a comment, so nothing waits for GitHub, and a write that GitHub refuses shows as a failure on the Work Item instead of a Human Handoff.
 `complete_stage` sizes a Stage output under it as under a comment, less 4,096 bytes that are kept free for the marked block, and rejects one that would not fit, also without a Linked Issue.
 With `redact: false` the Work Item holds the agent's text as written, while its Issue never gets the deployment's credentials.
-Two exceptions change that text in the Work Item too: a quoted summary or Human Handoff detail has its mentions broken and its HTML comments shown as text, and a text in which this would hide a credential from the redaction is stored without the credential.
+Two exceptions change that text in the Work Item too: a quoted summary or Human Handoff detail has its mentions broken and its HTML shown as text, and a text in which this would hide a credential from the redaction is stored without the credential.
 
 `work_item_create` creates a Work Item in the same repository, on which no Workflow runs until a person starts one.
 It takes the members of `github_comment` except `on`, may stand wherever `github_comment` may, and, like `work_item_description_update`, its `text` is optional but it must write something.
@@ -479,6 +481,7 @@ An inline comment stays as it was when Omnigrex recorded the Review, because Git
 
 Omnigrex mirrors a Work Item on its Linked Issue, and the Issue on the Work Item ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
 Mirroring runs beside the Workflow: an entry appears in Omnigrex first and on the Issue a moment later, and a failure to mirror it neither stops the work nor fails the agent's `post_message` or `request_clarification`.
+The operator can turn it off for the whole installation; [GitHub collaboration](../operators/github-collaboration.md) says what works then, and what is not caught up once it is on again.
 People act in Omnigrex itself through its UI, which a later release brings; until then only agents and Omnigrex write there.
 
 Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:

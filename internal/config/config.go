@@ -96,7 +96,10 @@ type Config struct {
 	GitRemoteBaseURL                       string
 	// UIURL is the address at which people open the Omnigrex UI, which what is
 	// mirrored to GitHub links to, or "" for no link (UI-Q43).
-	UIURL                                 string
+	UIURL string
+	// GitHubCollaborationOff turns GitHub collaboration off for the whole
+	// deployment: every Work Item is treated as one without a Linked Issue.
+	GitHubCollaborationOff                bool
 	GitHubDeveloperAppID                  int64
 	GitHubReviewerAppID                   int64
 	GitHubDeveloperPrivateKeyFile         string
@@ -348,6 +351,13 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 			strings.ContainsAny(config.UIURL, "?#()<>[] ") {
 			problems = append(problems, fmt.Errorf("OMNIGREX_UI_URL must be an HTTP or HTTPS URL without credentials, query, fragment, spaces, or brackets"))
 		}
+	}
+	switch getenv("OMNIGREX_GITHUB_COLLABORATION") {
+	case "", "on":
+	case "off":
+		config.GitHubCollaborationOff = true
+	default:
+		problems = append(problems, fmt.Errorf("OMNIGREX_GITHUB_COLLABORATION must be on or off"))
 	}
 	gitRemoteBaseURL, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
 	if err != nil {

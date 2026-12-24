@@ -255,6 +255,10 @@ type Deployment struct {
 	// entries and the Issue of a Work Item link to (OMNIGREX_UI_URL,
 	// UI-Q43); without it they carry no link.
 	UIAddress string
+	// GitHubCollaborationOff turns the GitHub collaboration integration off
+	// for every repository of the deployment (OMNIGREX_GITHUB_COLLABORATION=off,
+	// UI-Q13); it is on by default (UI-Q49).
+	GitHubCollaborationOff bool
 }
 
 // TargetFactory builds a target in an environment.

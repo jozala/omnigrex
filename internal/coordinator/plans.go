@@ -101,7 +101,7 @@ func (coordinator *Coordinator) publicationFor(ctx context.Context, item reposit
 		if err != nil {
 			return nil, fmt.Errorf("read Work Item %s, the Source Work Item of Work Item %s: %w", link.Source, item.ID, err)
 		}
-		publication.Source = referenceOf(source)
+		publication.Source = coordinator.referenceOf(source)
 	}
 	var revision repository.Activation
 	switch publishing.Publishes() {

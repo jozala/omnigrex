@@ -125,9 +125,13 @@ type Config struct {
 	// triggers to the core (Receive). Its Definition provider declares the
 	// presentation labels that every Attempt records until V12.
 	Provider integration.Provider
-	Sessions Sessions
-	Turns    turnexecution.TurnRequests
-	Results  turnexecution.ResultDeliveries
+	// CollaborationOff turns GitHub collaboration off (UI-Q13): the
+	// core treats every Work Item as one without a Linked Issue (issueOf), and
+	// asks for nothing to be written to one.
+	CollaborationOff bool
+	Sessions         Sessions
+	Turns            turnexecution.TurnRequests
+	Results          turnexecution.ResultDeliveries
 	// Exhaustions are the platform's exhaustion notices of the irreversible
 	// Jobs of the route's Turn requests, which the coordinator reports as
 	// safety reports (ReportExhaustions, decision 0074); a platform without
@@ -224,7 +228,24 @@ func (coordinator *Coordinator) reads(ctx context.Context, delivery string, work
 	return coordinator.config.Provider.Reads(ctx, delivery, workItem)
 }
 
+// issueOf is the Linked Issue of item, or none. While GitHub
+// collaboration is off, no Work Item has one, whatever is stored (UI-Q42).
+func (coordinator *Coordinator) issueOf(item repository.WorkItem) repository.LinkedIssue {
+	if coordinator.config.CollaborationOff {
+		return repository.LinkedIssue{}
+	}
+	return item.Issue
+}
+
+// withoutIssue is why issueOf returns none, for the log.
+func (coordinator *Coordinator) withoutIssue() string {
+	if coordinator.config.CollaborationOff {
+		return "GitHub collaboration is off"
+	}
+	return "the Work Item has no Linked Issue"
+}
+
 // referenceOf is the provider's reference of a stored Work Item.
-func referenceOf(item repository.WorkItem) integration.WorkItemReference {
-	return integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}
+func (coordinator *Coordinator) referenceOf(item repository.WorkItem) integration.WorkItemReference {
+	return integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: coordinator.issueOf(item)}
 }

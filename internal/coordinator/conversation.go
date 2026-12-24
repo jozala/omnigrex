@@ -143,7 +143,7 @@ func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integrat
 		if !coordinator.applyIssueTexts(item, texts, false) {
 			return errUnchanged
 		}
-		requestIssueWrite(item)
+		coordinator.requestIssueWrite(item)
 		return nil
 	})
 	return err

@@ -340,7 +340,7 @@ const (
 // (Provider.Claims). No event concerns a Work Item that nobody started, which
 // runs no Workflow, and no label, command, or resume made on the Change Proposal
 // of a Work Item without a Linked Issue concerns it, since these belong to the
-// collaboration on GitHub (UI-Q14); a push and a review belong to the Code Host.
+// GitHub collaboration (UI-Q14); a push and a review belong to the Code Host.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
 	named, onChangeProposal := event.workItem, event.workItem.Issue.ID == 0 && event.workItem.Number == 0
 	if onChangeProposal {
@@ -355,8 +355,8 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEv
 		return reference, item, found, err
 	}
 	found = coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal)
-	if found && event.onChangeProposal && item.Issue.ID == 0 {
-		coordinator.config.Logger.InfoContext(ctx, "ignored a trigger on the Change Proposal: the Work Item has no Linked Issue",
+	if found && event.onChangeProposal && coordinator.issueOf(item).ID == 0 {
+		coordinator.config.Logger.InfoContext(ctx, "ignored a trigger on the Change Proposal: "+coordinator.withoutIssue(),
 			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
 		return reference, item, false, nil
 	}
@@ -407,7 +407,7 @@ func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, ite
 		// The binding of a Workflow that does not start is none of the Work
 		// Item's.
 		return consumed, coordinator.reject(ctx, bindingEvent{
-			deliveryID: event.delivery, workflow: event.value, permission: event.permission, workItem: referenceOf(item),
+			deliveryID: event.delivery, workflow: event.value, permission: event.permission, workItem: coordinator.referenceOf(item),
 		}, *admitted.refusal)
 	case admitted.refusal != nil:
 		return coordinator.refuse(ctx, event, item, *admitted.refusal)
@@ -421,6 +421,10 @@ func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, ite
 }
 
 // commit saves what event does to item, with its entries in the conversation.
+// A closed Work Item that event starts (closedTo) is reopened in a save of its
+// own before, since no closed one changes its Workflow. After a crash between
+// the two, the event is delivered again and starts the open Work Item. One that
+// event leaves closed, such as a Review that starts nothing, is saved once.
 func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, item repository.WorkItem, admitted admission) error {
 	next, err := admitted.next, error(nil)
 	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, admitted.stage); err != nil {
@@ -430,6 +434,16 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 		if err := coordinator.config.Repositories.Snapshots.Put(ctx, admitted.snapshot); err != nil {
 			return fmt.Errorf("store the Definition snapshot: %w", err)
 		}
+	}
+	if item.Closed && !next.Closed {
+		opened := item.Clone()
+		reopen(&opened)
+		opened.Mirror.LeftApart = false
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, opened)
+		if err != nil {
+			return fmt.Errorf("reopen Work Item %s for %s: %w", item.ID, event.trigger(), err)
+		}
+		next.Revision = saved.Revision
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		return fmt.Errorf("save what %s does to Work Item %s: %w", event.trigger(), item.ID, err)
@@ -470,8 +484,8 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 		if latest.State == repository.AttemptActive || requested(item, event.delivery) {
 			return admission{outcome: consumed, reason: "the work is active, so there is nothing to resume."}, nil
 		}
-		if item.Closed {
-			return refusing(closedRefusal(event, item)), nil
+		if closed, err := coordinator.closedTo(ctx, reads, event, &item); err != nil || closed {
+			return refusing(closedRefusal(event, item)), err
 		}
 		// A Turn that the handoff or the closure stops may still mutate
 		// the subject until it finishes: no new Attempt starts beside it
@@ -507,8 +521,8 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	}
 	if latest.State != repository.AttemptActive {
 		// A closed subject starts no work (Q12, V7 r2 M6).
-		if item.Closed {
-			return refusing(closedRefusal(event, item)), nil
+		if closed, err := coordinator.closedTo(ctx, reads, event, &item); err != nil || closed {
+			return refusing(closedRefusal(event, item)), err
 		}
 		if subscription.refused != "" {
 			return refusing(integration.Refusal{Reason: subscription.refused}), nil
@@ -579,6 +593,28 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	return admission{outcome: outcome, next: next, stage: stage.Name()}, nil
 }
 
+// closedTo reports whether event, which starts an Attempt unless one is active,
+// finds item closed. A label, a command, or a resume that people make on the
+// Issue or on the Change Proposal goes by the state that the Issue has now when
+// item was left apart from it (UI-Q42): on an open one it reopens item, which
+// commit stores with the start, and on a closed one it starts no Attempt. What a
+// person does in Omnigrex, a review, and a push go by item alone.
+func (coordinator *Coordinator) closedTo(ctx context.Context, reads integration.Reads, event humanEvent, item *repository.WorkItem) (bool, error) {
+	collaboration := event.workItem.Issue.ID != 0 || event.onChangeProposal
+	if _, active := item.ActiveAttempt(); active || !item.Mirror.LeftApart || !collaboration || closing(*item) {
+		return item.Closed, nil
+	}
+	open, err := reads.Open(ctx)
+	if err != nil || !open {
+		return true, err
+	}
+	if item.Closed {
+		reopen(item)
+	}
+	item.Mirror.LeftApart = false
+	return false, nil
+}
+
 // admitStart decides a person's start of a Workflow, in Omnigrex or by its
 // binding (UI-Q28, Q29, decision 0110): on a Work Item that is not closed and
 // has no ACTIVE Attempt, before the first Attempt, after a finished one, and on
@@ -589,8 +625,8 @@ func (coordinator *Coordinator) admitStart(ctx context.Context, reads integratio
 	if requested(item, event.delivery) {
 		return admission{outcome: consumed}, nil
 	}
-	if item.Closed {
-		return refusing(closedRefusal(event, item)), nil
+	if closed, err := coordinator.closedTo(ctx, reads, event, &item); err != nil || closed {
+		return refusing(closedRefusal(event, item)), err
 	}
 	if attempt, active := item.ActiveAttempt(); active {
 		return refusing(integration.Refusal{Cause: integration.RefusedActive, Active: item.Workflow, Attempt: attempt.Number}), nil
@@ -677,7 +713,7 @@ func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, read
 	if err != nil || len(associated) == 0 {
 		return nil, false, err
 	}
-	if !coordinator.config.Provider.Associated(referenceOf(item), associated, event.changeProposal) {
+	if !coordinator.config.Provider.Associated(coordinator.referenceOf(item), associated, event.changeProposal) {
 		coordinator.config.Logger.DebugContext(ctx, "an occurrence on a Change Proposal that is not the Work Item's current one fires no trigger",
 			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
 		return nil, false, nil
@@ -699,7 +735,7 @@ func (coordinator *Coordinator) Subscribes(ctx context.Context, workItemID, kind
 	if err != nil {
 		return false, fmt.Errorf("read Work Item %s: %w", workItemID, err)
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return false, err
 	}
@@ -911,7 +947,7 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 	})) {
 		return "", nil
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return "", err
 	}
@@ -1064,7 +1100,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		}
 		starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
 	}
-	if !loaded.ClosesOnMerge() && len(next.ChangeProposal) != 0 && next.Issue.ID != 0 {
+	if !loaded.ClosesOnMerge() && len(next.ChangeProposal) != 0 && coordinator.issueOf(next).ID != 0 {
 		starting.enqueue(id, listKeepOpen, 0, integration.ActionKeepOpen, "")
 		keepOpen := &next.Effects[len(next.Effects)-1]
 		keepOpen.IgnoreFailure = true
@@ -1246,7 +1282,7 @@ func (coordinator *Coordinator) refuse(ctx context.Context, event humanEvent, it
 		refusal.Key = refusalPrefix + event.delivery
 	}
 	refusal.Workflow = item.Workflow
-	refusal.WorkItem, refusal.Delivery, refusal.Trigger = referenceOf(item), event.delivery, event.kind
+	refusal.WorkItem, refusal.Delivery, refusal.Trigger = coordinator.referenceOf(item), event.delivery, event.kind
 	if event.kind == triggerBinding {
 		refusal.Trigger = integration.TriggerBinding
 	}

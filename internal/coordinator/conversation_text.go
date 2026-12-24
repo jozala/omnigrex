@@ -366,7 +366,7 @@ func (ports turnPorts) WorkItem(ctx context.Context) (workitem.WorkItem, error) 
 	latest, described := item.Texts[len(item.Texts)-1], describedBy(item.Texts)
 	return workitem.WorkItem{
 		Reference: repository.WorkItemName(item.Number), Repository: item.Repository.Owner + "/" + item.Repository.Name, Workflow: item.Workflow,
-		LinkedIssue: item.Issue.Number, Title: latest.Title, Description: latest.Description,
+		LinkedIssue: ports.coordinator.issueOf(item).Number, Title: latest.Title, Description: latest.Description,
 		WrittenBy: authorText(described.Author), WrittenAt: described.At, Revision: len(item.Texts),
 	}, nil
 }

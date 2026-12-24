@@ -189,3 +189,32 @@ func Labels(parsed definition.Definition) []string {
 	slices.Sort(labels)
 	return slices.Compact(labels)
 }
+
+// CollaborationKinds returns the kinds of GitHub collaboration that a
+// Definition uses, sorted and without duplicates: github_label as an indicator
+// or a trigger, and the actions that comment and label. They have an effect only
+// for a Work Item with a Linked Issue (UI-Q14).
+func CollaborationKinds(parsed definition.Definition) []string {
+	var kinds []string
+	if len(indicatorLabels(parsed)) != 0 {
+		kinds = append(kinds, IndicatorLabel)
+	}
+	lists := [][]definition.Action{parsed.OnHandoff(), parsed.OnCancel()}
+	for _, stageName := range parsed.StageNames() {
+		stage, _ := parsed.Stage(stageName)
+		for _, trigger := range stage.Triggers() {
+			if trigger.Kind == TriggerLabel {
+				kinds = append(kinds, TriggerLabel)
+			}
+		}
+		lists = append(lists, actionLists(stage)...)
+	}
+	for _, action := range slices.Concat(lists...) {
+		switch action.Kind {
+		case ActionComment, ActionLabelAdd, ActionLabelRemove:
+			kinds = append(kinds, action.Kind)
+		}
+	}
+	slices.Sort(kinds)
+	return slices.Compact(kinds)
+}

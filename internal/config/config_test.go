@@ -3,6 +3,8 @@ package config_test
 import (
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -102,6 +104,9 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if got.UIURL != "" {
 		t.Errorf("UIURL = %q, want none", got.UIURL)
 	}
+	if got.GitHubCollaborationOff {
+		t.Error("GitHubCollaborationOff = true, want the collaboration on by default")
+	}
 	if got.GitHubDeveloperAppID != 101 || got.GitHubReviewerAppID != 202 {
 		t.Errorf("GitHub App IDs = (%d, %d), want (101, 202)", got.GitHubDeveloperAppID, got.GitHubReviewerAppID)
 	}
@@ -156,6 +161,7 @@ func TestLoadUsesEnvironment(t *testing.T) {
 		"OMNIGREX_GITHUB_API_URL":                             "https://github.example/api/v3",
 		"OMNIGREX_GIT_REMOTE_BASE_URL":                        "https://github.example/source",
 		"OMNIGREX_UI_URL":                                     "http://omnigrex.example:8443/ui",
+		"OMNIGREX_GITHUB_COLLABORATION":                       "off",
 		"OMNIGREX_GITHUB_DEVELOPER_APP_ID":                    "303",
 		"OMNIGREX_GITHUB_REVIEWER_APP_ID":                     "404",
 		"OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE":          "/secrets/custom-developer.pem",
@@ -223,6 +229,9 @@ func TestLoadUsesEnvironment(t *testing.T) {
 	if got.UIURL != values["OMNIGREX_UI_URL"] {
 		t.Errorf("UIURL = %q, want %q", got.UIURL, values["OMNIGREX_UI_URL"])
 	}
+	if !got.GitHubCollaborationOff {
+		t.Error("GitHubCollaborationOff = false, want true for off")
+	}
 	if got.GitRemoteBaseURL != values["OMNIGREX_GIT_REMOTE_BASE_URL"] {
 		t.Errorf("GitRemoteBaseURL = %q, want %q", got.GitRemoteBaseURL, values["OMNIGREX_GIT_REMOTE_BASE_URL"])
 	}
@@ -284,6 +293,7 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "compatibility results file", key: "OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE", value: "relative.json"},
 		{name: "GitHub API URL", key: "OMNIGREX_GITHUB_API_URL", value: "://invalid"},
 		{name: "insecure GitHub API URL", key: "OMNIGREX_GITHUB_API_URL", value: "http://github.example"},
+		{name: "collaboration that is neither on nor off", key: "OMNIGREX_GITHUB_COLLABORATION", value: "credential-sentinel"},
 		{name: "UI address without a scheme", key: "OMNIGREX_UI_URL", value: "omnigrex.example"},
 		{name: "UI address of another scheme", key: "OMNIGREX_UI_URL", value: "ftp://omnigrex.example"},
 		{name: "credentialed UI address", key: "OMNIGREX_UI_URL", value: "https://credential-sentinel@omnigrex.example"},
@@ -555,4 +565,19 @@ func environment(overrides map[string]string) func(string) string {
 		values[key] = value
 	}
 	return func(key string) string { return values[key] }
+}
+
+// The setting is documented and reaches the control plane in both Compose
+// deployments (UI-Q13).
+func TestGitHubCollaborationIsDocumentedAndDeployed(t *testing.T) {
+	const setting = "OMNIGREX_GITHUB_COLLABORATION"
+	for _, name := range []string{"docs/reference/deployment-configuration.md", ".env.example", "compose.yaml", "deploy/compose.pi.yaml", "deploy/.env.pi.example"} {
+		content, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), setting) {
+			t.Errorf("%s does not name %s", name, setting)
+		}
+	}
 }

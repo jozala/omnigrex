@@ -69,7 +69,7 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 		proposal, head = turn.ChangeProposal.Reference, turn.ChangeProposal.Head
 	}
 	recovery, err := coordinator.config.Provider.Recovery(integration.TurnRecovery{
-		WorkItem: turn.reference(state.item), ClosesIssue: state.definition.ClosesOnMerge(), ChangeProposal: proposal, Head: head, Role: turn.Role, Policies: coordinator.config.Policies,
+		WorkItem: coordinator.turnReference(turn, state.item), ClosesIssue: state.definition.ClosesOnMerge(), ChangeProposal: proposal, Head: head, Role: turn.Role, Policies: coordinator.config.Policies,
 		Scope: mcp.ToolScope{
 			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
 			Correlation: mcp.Correlation{

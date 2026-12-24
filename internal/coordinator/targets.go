@@ -24,8 +24,8 @@ import (
 // (UI-Q41).
 func (coordinator *Coordinator) settleTargets(ctx context.Context, item *repository.WorkItem) ([]repository.Effect, error) {
 	var branch integration.Branch
-	if item.Issue.ID != 0 {
-		reads, err := coordinator.reads(ctx, "", referenceOf(*item))
+	if coordinator.issueOf(*item).ID != 0 {
+		reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(*item))
 		if err != nil {
 			return nil, err
 		}
@@ -58,8 +58,8 @@ func unsettled(effect repository.Effect) bool {
 // Linked Issue, or else no Change Proposal to act on.
 func (coordinator *Coordinator) logSkipped(ctx context.Context, item repository.WorkItem, skipped []repository.Effect) {
 	message := "skipped an action on the Change Proposal: the Work Item has no Change Proposal"
-	if item.Issue.ID == 0 {
-		message = "skipped an action: the Work Item has no Linked Issue"
+	if coordinator.issueOf(item).ID == 0 {
+		message = "skipped an action: " + coordinator.withoutIssue()
 	}
 	for _, effect := range skipped {
 		coordinator.config.Logger.InfoContext(ctx, message,

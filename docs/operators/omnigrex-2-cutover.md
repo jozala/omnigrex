@@ -19,6 +19,7 @@ An installation that already runs the configurable coordinator, but on an earlie
   In the Definitions, also replace the [removed placeholders](upgrades.md#placeholders-of-publish-stages) of publish Stages, and every `github_command` trigger with a [declared action](upgrades.md#declared-actions-instead-of-commands).
   Rename the [actions that create and describe Work Items](upgrades.md#actions-that-create-and-describe-work-items): `github_issue_create` is now `work_item_create`, and `github_issue_description_update` is now `work_item_description_update`.
   Change every Stage that names the description as the requirement when Omnigrex wrote it, so that it also does when an agent wrote it: the description of a Started Work Item now has an agent as its author.
+  Follow the other steps there too, for your own Dispatcher Profile and Stages and for your own comments.
   Take your copies of the [changed templates](upgrades.md#actions-that-create-and-describe-work-items) again too, as step 4 there says.
   In `started_by`, replace `github_label` with `human`, and add `close_on_merge: false` where a Work Item must stay open [after its pull request was merged](upgrades.md#starts-by-a-person-and-closing-after-a-merge).
   Merge these changes when you deploy the new release, not before, also in a repository without a publish Stage, because the earlier release rejects `work_item`, `omnigrex_action`, `review`, `work_item_create`, `work_item_description_update`, `human`, and `close_on_merge`.

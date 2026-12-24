@@ -85,7 +85,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 // review on the Code Host, and completes its entry with the Change Proposal
 // and the head that it judges, if the Work Item has one that is not replaced.
 func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEvent, item repository.WorkItem) (admission, error) {
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return admission{}, err
 	}

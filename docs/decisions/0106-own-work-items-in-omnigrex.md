@@ -59,13 +59,32 @@ When the response to Omnigrex's write of a text is lost, somebody puts the earli
 ## Amendment (2026-12-24)
 A Workflow creates Work Items in Omnigrex too, with `work_item_create` or a Dispatcher's `create_work_item`, and an Issue follows by mirroring when the Work Item they come from has one at that moment (UI-Q29, Q31, Q51).
 The new Issue names the other one in the block that Omnigrex adds, becomes its sub-issue, and gets the labels that the action or the call names.
-A sub-issue that GitHub refuses for good is given up without giving up the link of the Issue, and is tried again only when the created Work Item gets a title or description that the Issue lacks, or is closed or reopened.
-The same holds for an Issue whose creation was given up.
+A sub-issue that GitHub refuses for good is given up without giving up the link of the Issue, and is tried again only when the created Work Item gets a title or description that the Issue lacks, or is closed or reopened in Omnigrex, or closed after a merge; closing or reopening the Issue on GitHub does not.
+The same holds for an Issue whose creation was given up, which is also tried again when somebody asks for the Issue again.
 Issues that wait at once are created in the order of their Work Items, so that a "Depends on" line can name an Issue; it names `W-<n>` when that Work Item has none.
 An action that writes the description that the Work Item already has adds a revision too, which repeats the author, so a retry of the action is recognized and leaves what a person wrote since.
 `create_work_item` starts nothing when its Turn's activation ended, by a closing or a Human Handoff, before the one write that creates the Work Item.
 One rare case takes the simple option (accepted, UI-Q42).
 A binding label that a person adds to a created Issue before Omnigrex recorded its number binds the Issue to a new Work Item; the created one goes on without an Issue and shows the failure.
+
+The deployment setting that turns GitHub collaboration off is `OMNIGREX_GITHUB_COLLABORATION`, `on` by default (UI-Q13, Q42, Q49).
+While it is off, Omnigrex treats every Work Item as one without a Linked Issue: it reads and writes no Issue, Issue comment, or label, and refuses to create or link an Issue, while the stored links stay.
+The Code Host is not concerned: pushes, reviews, checks, and merges count, a comment on a pull request becomes an entry, and a person's Review in Omnigrex is posted on the pull request; labels and commands on it do nothing and are logged (UI-Q26, Q52).
+Nothing is caught up when it is on again: what waited to be mirrored is retired while it is off, and what happens on either side then never crosses by itself.
+The next edit of a text in Omnigrex writes the title and the description to the Issue, and the Work Item takes over a text that only the Issue changed meanwhile, by an unknown author.
+An edit on the Issue tells Omnigrex only the text that was edited, so another one that was missed stays unknown until Omnigrex writes.
+When both sides changed the same text meanwhile, the last write wins as always, so the Work Item's text can lose and stay in its history.
+A Work Item and an Issue of which only one was closed or reopened are left apart, which Omnigrex records without reading the Issue, from the webhooks and from what people close and reopen in Omnigrex meanwhile.
+This is another record than that of a state which waits to be written: it asks for no write, an edit of a text leaves it, and neither a merge Stage nor a state that was deferred takes the difference for a new closing.
+A state that still waited to be written, or was given up, when it was turned off becomes left apart too, and is never written by itself.
+A person's closing or reopening of the Issue then applies the state that the Issue has at that moment to the Work Item.
+What starts an Attempt on the Issue or on the Change Proposal, such as a binding label or `omnigrex:run`, goes by that state too: on an open Issue it reopens a closed Work Item, and on a closed one it starts none.
+An Attempt that is active goes on whatever the Issue shows, so what a permitted person asks of it on a closed Issue counts, as an answer there does.
+Closing or reopening the Work Item in Omnigrex, and the closing after a merge, write the state to the Issue as always.
+A missed webhook leaves that record wrong until one of these acts, so a merge Stage may end a Work Item for a closing that Omnigrex never heard of (accepted, UI-Q42).
+So does a state that waited when it was turned off although the Issue had it already, such as after a closing and a reopening while GitHub failed (accepted, UI-Q42).
+A Turn that was requested before the switch keeps the Issue that its request names, so its pull request may still close that Issue with `Closes #N`, and its recovery finds what it did.
+A Workflow with `close_on_merge: false` that starts while it is off leaves an older `Closes #N` in the pull request, so a merge after it is on again closes the Issue and the Work Item (accepted, UI-Q42).
 
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.

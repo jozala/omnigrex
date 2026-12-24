@@ -67,7 +67,7 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, titl
 			return refusal("a description has at most %d bytes, without NUL characters.", MaxDescription)
 		}
 		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: by, At: coordinator.config.Now(), Operation: operation})
-		requestIssueWrite(item)
+		coordinator.requestIssueWrite(item)
 		return nil
 	})
 	return resultOf(by, err)
@@ -131,7 +131,7 @@ func (coordinator *Coordinator) Close(ctx context.Context, workItem string, subm
 		if _, err := coordinator.close(ctx, item, false, reasonCancelled); err != nil {
 			return "", err
 		}
-		requestStateWrite(item)
+		coordinator.requestStateWrite(item)
 		return "Closed the Work Item.", nil
 	})
 }
@@ -144,16 +144,22 @@ func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, sub
 			return "", refusal("%s is not closed.", repository.WorkItemName(item.Number))
 		}
 		reopen(item)
-		requestStateWrite(item)
+		coordinator.requestStateWrite(item)
 		return "Reopened the Work Item.", nil
 	})
 }
 
 // requestStateWrite requests that the Linked Issue, if any, gets the state of
-// the Work Item.
-func requestStateWrite(item *repository.WorkItem) {
-	item.Mirror.StateWaits = item.Mirrored()
-	requestIssueWrite(item)
+// the Work Item, which was just closed or reopened. While GitHub
+// collaboration is off, it only records whether the two differ now (UI-Q42).
+func (coordinator *Coordinator) requestStateWrite(item *repository.WorkItem) {
+	mirror := &item.Mirror
+	if coordinator.config.CollaborationOff {
+		mirror.LeftApart, mirror.StateWaits = item.Mirrored() && !mirror.LeftApart && !mirror.StateWaits, false
+		return
+	}
+	mirror.LeftApart, mirror.StateWaits = false, item.Mirrored()
+	coordinator.requestIssueWrite(item)
 }
 
 // CreateIssue asks for a new Issue for the Work Item, which has none (UI-Q15,
@@ -173,8 +179,12 @@ func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string
 }
 
 // admitsLink refuses to link an Issue to a Work Item that has one, or for
-// which one is being created.
+// which one is being created, and to any while GitHub collaboration is
+// off.
 func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.WorkItem) error {
+	if coordinator.config.CollaborationOff {
+		return refusal("GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked.")
+	}
 	name := repository.WorkItemName(item.Number)
 	if item.Issue.ID != 0 {
 		return refusal("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue))
@@ -212,10 +222,11 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 		}
 		issue = existing.Issue
 		item.Issue = issue
-		item.Mirror.Title, item.Mirror.Description, item.Mirror.StateWaits = repository.MirroredText{}, repository.MirroredText{}, false
+		item.Mirror.Title, item.Mirror.Description = repository.MirroredText{}, repository.MirroredText{}
+		item.Mirror.StateWaits, item.Mirror.LeftApart = false, false
 		// The Issue is a person's, who decides where it belongs.
 		item.Mirror.NestWaits = false
-		requestIssueWrite(item)
+		coordinator.requestIssueWrite(item)
 		if len(item.Attempts) != 0 {
 			requestProjection(item)
 		}
