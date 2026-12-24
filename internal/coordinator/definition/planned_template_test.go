@@ -197,7 +197,7 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 // development.yaml (M6-Q16), with its states and on_handoff: the template
 // differs only in its idle state, its planning Stage, and development's
 // trigger, the implement action with its description (M6-Q2),
-// and instructions that name the plan in the Issue description (M6-Q13).
+// and instructions that name the plan in the description (M6-Q13).
 // development.yaml stays the legacy-equivalent template, unchanged.
 func TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate(t *testing.T) {
 	planned, development := templateDocument(t, plannedTemplatePath), templateDocument(t, templatePath)
@@ -212,7 +212,7 @@ func TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate(t *testing.T) {
 	}
 	instructions, _ := got["instructions"].(string)
 	if !regexp.MustCompile(`(?i)\bplan\b`).MatchString(instructions) || !strings.Contains(strings.ToLower(instructions), "description") {
-		t.Errorf("development instructions %q, want them to name the plan in the Issue description as the requirement", instructions)
+		t.Errorf("development instructions %q, want them to name the plan in the description as the requirement", instructions)
 	}
 	for name, value := range want {
 		if name == "triggers" || name == "instructions" {
