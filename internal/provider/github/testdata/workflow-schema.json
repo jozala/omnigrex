@@ -1056,7 +1056,7 @@
       "type": "boolean"
     },
     "on_cancel": {
-      "description": "The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19).",
+      "description": "The actions run in order once when an active Attempt of the Workflow is cancelled by closing the Work Item or its Issue, or by the merge of its Change Proposal (Q12, Q19, UI-Q30).",
       "items": {
         "$ref": "#/$defs/action"
       },
@@ -1085,7 +1085,7 @@
       "type": "object"
     },
     "started_by": {
-      "description": "What may start the Workflow (M7-Q23): human admits a person, who starts it in Omnigrex or with its binding label (UI-Q38), and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a person starts the Workflow.",
+      "description": "What may start the Workflow (M7-Q23): human admits a person, who starts it with its binding label, and in Omnigrex once a later release has its UI (UI-Q38), and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a person starts the Workflow.",
       "items": {
         "oneOf": [
           {
@@ -1111,7 +1111,7 @@
             "type": "object"
           },
           {
-            "description": "A person starts the Workflow, in Omnigrex or with its binding label.",
+            "description": "A person starts the Workflow with its binding label, and in Omnigrex once a later release has its UI.",
             "enum": [
               "human"
             ],
