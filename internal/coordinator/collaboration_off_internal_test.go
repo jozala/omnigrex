@@ -157,6 +157,23 @@ func TestALaterIssueIsNotLeftApart(t *testing.T) {
 	}
 }
 
+// A state that a Human Handoff left to apply is nobody's act on the Issue, so it
+// leaves the states apart, and Ann's closing ends that at once (UI-Q42).
+func TestOnlyAnActEndsThatTheStatesAreApart(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.config.CollaborationOff, run.provider.closed = true, true
+	_, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: "closed", Actor: conversationAuthor, Delivery: "delivery-1"})
+	run.must(err)
+	run.config.CollaborationOff = false
+	run.must(run.runEffect(t.Context(), run.item(), repository.Effect{Kind: effectApplyIssueState}))
+	run.wantApart("after the deferred state", false, true)
+
+	run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+	if mirror := run.item().Mirror; mirror.LeftApart || !mirror.StateWaits {
+		t.Errorf("after Ann's closing, the Mirror = %+v, want a state that waits to be written", mirror)
+	}
+}
+
 // Ann closes the Work Item while GitHub fails, and then the collaboration is
 // turned off, before the closing is written or after it was given up. It is not
 // written later either, and alice's next act on the Issue counts (UI-Q42).
