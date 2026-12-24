@@ -421,9 +421,10 @@ func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, ite
 }
 
 // commit saves what event does to item, with its entries in the conversation.
-// A closed Work Item that event reopens (closedTo) is reopened in a save of its
+// A closed Work Item that event starts (closedTo) is reopened in a save of its
 // own before, since no closed one changes its Workflow. After a crash between
-// the two, the event is delivered again and starts the open Work Item.
+// the two, the event is delivered again and starts the open Work Item. One that
+// event leaves closed, such as a Review that starts nothing, is saved once.
 func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, item repository.WorkItem, admitted admission) error {
 	next, err := admitted.next, error(nil)
 	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, admitted.stage); err != nil {
@@ -434,7 +435,7 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 			return fmt.Errorf("store the Definition snapshot: %w", err)
 		}
 	}
-	if item.Closed {
+	if item.Closed && !next.Closed {
 		opened := item.Clone()
 		reopen(&opened)
 		opened.Mirror.LeftApart = false

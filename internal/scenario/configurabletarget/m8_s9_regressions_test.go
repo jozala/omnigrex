@@ -5,6 +5,7 @@ package configurabletarget_test
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -152,6 +153,35 @@ func TestAnActOnAnIssueThatWasLeftApartCounts(t *testing.T) {
 		run.ReopenIssue(run.bob, number)
 		run.settled()
 		run.wantStates("after bob's reopening", number, false, false)
+	})
+}
+
+// A Review of the closed W-1 leaves it closed, also one that is refused for
+// its unknown verdict, whether W-1 was left apart from its Issue or not.
+func TestAReviewLeavesTheClosedWorkItemClosed(t *testing.T) {
+	t.Parallel()
+	settingScenario(t, "a Review of a closed Work Item", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("W-1")
+		for _, apart := range []bool{true, false} {
+			if !apart {
+				run.CloseIssue(run.bob, number)
+				run.settled()
+			}
+			for verdict, want := range map[configurabletarget.Verdict]error{"unknown": repository.ErrInvalid, configurabletarget.VerdictNone: nil} {
+				_, err := run.reviewed.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{
+					Person: carol, Key: fmt.Sprintf("%s-%t", verdict, apart), Verdict: verdict, Text: "Just a Review.",
+				})
+				if !errors.Is(err, want) {
+					t.Errorf("a Review with the verdict %s = %v, want %v", verdict, err, want)
+				}
+				if item := run.item(1); !item.Closed || item.Dormant || item.Mirror.LeftApart != apart {
+					t.Errorf("after a Review with the verdict %s, W-1 is closed: %t, dormant: %t, left apart: %t, want it closed, and left apart: %t", verdict, item.Closed, item.Dormant, item.Mirror.LeftApart, apart)
+				}
+			}
+		}
+		run.settled()
+		run.wantStates("after the Reviews", number, true, true)
+		run.inState("x", 1, repository.AttemptCompleted)
 	})
 }
 
