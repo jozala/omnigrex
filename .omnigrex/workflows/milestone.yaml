@@ -53,11 +53,11 @@ stages:
       delivery in vertical slices.
       The requirement is the description of the Work Item as its opener wrote
       it, or, after an earlier design, the latest revision of your plan,
-      which get_plan returns, together with what humans wrote in its
-      conversation since.
-      The description holds the revision of the last design, or what a human
-      made of it; an acceptance with gaps revises the plan but not the
-      description.
+      together with what humans wrote in its conversation since.
+      Read that revision with get_plan, by the name that its index lists
+      first: the description lacks what an acceptance with gaps revised, and
+      get_plan without arguments may return an earlier, published revision.
+      Take over what a human changed in the description.
       Your plan replaces the whole description, so carry over what still
       holds.
       List the slices in the order to start them, each with a short key such

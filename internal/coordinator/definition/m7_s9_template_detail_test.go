@@ -141,6 +141,23 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	}
 }
 
+// An acceptance with gaps revises the plan and leaves the description as the
+// last design wrote it, and get_plan returns the published revision, which
+// need not be the latest one. So a redesign starts from the revision that the
+// index lists first.
+func TestRedesignStartsFromTheLatestPlanRevision(t *testing.T) {
+	design := s9Stage(t, s9Template(t, milestoneTemplatePath), "design", "agent", "planner")
+	instructions := strings.Join(strings.Fields(design.Instructions()), " ")
+	for _, want := range []string{
+		"after an earlier design, the latest revision of your plan, together with what humans wrote in its conversation since",
+		"Read that revision with get_plan, by the name that its index lists first",
+	} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("design instructions lack %q:\n%s", want, instructions)
+		}
+	}
+}
+
 // The plan appears in the Issue description, where GitHub resolves no
 // relative link, and verbatim in docs/plans/milestone-w-<n>.md, where a
 // required documentation check reads it, so the Planner Stages that write it
