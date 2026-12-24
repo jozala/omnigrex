@@ -20,6 +20,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -983,11 +984,17 @@ func TestTheSourceHearsOfTheMergeBeforeWhatFollowsIt(t *testing.T) {
 func TestTheSourceHearsThatAPersonsMergeEndedTheAttempt(t *testing.T) {
 	t.Parallel()
 	slice := strings.Replace(mergingDefinition("on_cancel:\n  - omnigrex_event: "+sliceCancelled+"\n    to: source\n", mergedEnds), startedByHuman, startedBy(byMilestone), 1)
-	for name, polled := range map[string]bool{"by the event": false, "by the poll of the merge Stage": true} {
+	for name, test := range map[string]struct{ polled, closes bool }{
+		"by the event": {}, "by the poll of the merge Stage": {polled: true},
+		"by the event, and GitHub closes the Issue": {closes: true}, "by the poll, and GitHub closes the Issue": {polled: true, closes: true},
+	} {
+		polled := test.polled
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run, maintainer, source, _ := eventRun(t, target, s3Files(s3Milestone(10, sliceCancelled), slice, nil))
-				run.GitHub().KeepReferencedIssuesOpen()
+				if !test.closes {
+					run.GitHub().KeepReferencedIssuesOpen()
+				}
 				dispatchOne(run, "dispatched", 1)
 				scriptProposal(run)
 				proposal := func() fakegithub.ProjectedPullRequest { return run.GitHub().Projection().PullRequests[0] }
@@ -1257,4 +1264,51 @@ func TestAReviewDoesNotWaitForTheIssueThatWasAskedFor(t *testing.T) {
 			t.Errorf("comments on the pull request = %+v after %d refused Issues, want carol's Review alone", posted, down())
 		}
 	})
+}
+
+// A backup that was restored lost the Attempts of W-1, but the pull request that
+// its work opened is still there. A Review of it in Omnigrex is recorded and
+// posted and starts nothing, and the first start continues it, or is refused
+// once it was merged, as every later one.
+func TestTheFirstStartFindsTheChangeProposalThatIsThere(t *testing.T) {
+	t.Parallel()
+	const text = "Greet them by name."
+	for name, merged := range map[string]bool{"open": false, "merged": true} {
+		reviewScenario(t, "first-start-with-a-change-proposal/"+name, pullRequestFlow, func(t *testing.T, reviewed *reviewedRun) {
+			run := &lifecycleRun{&mirrorRun{conversationRun: reviewed.conversationRun, core: reviewed.observed.Operations()}}
+			run.create(false)
+			run.PushBranch(run.bob, changeProposalBranch, map[string]string{"greeting.txt": "Hello!\n"})
+			marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: run.item(1).ID, OperationID: "open-pr"})
+			run.must(err)
+			client, token := developerClient(t, run.Run)
+			_, err = client.OpenPullRequest(t.Context(), token, scenario.Owner, scenario.Repository, githubapi.OpenPullRequestRequest{
+				Title: "Add the greeting", Body: "Adds what was asked.", Head: changeProposalBranch, Base: "main", Marker: marker,
+			})
+			run.must(err)
+			run.settled()
+
+			_, err = reviewed.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictChangesRequested, Text: text})
+			run.must(err)
+			run.settled()
+			pull := run.proposal()
+			reviewed.wantReviews(recorded(carol, configurabletarget.VerdictChangesRequested, run.GitHub().Projection().PullRequests[0].HeadSHA, text))
+			if posted := run.commentsOn(pull); len(posted) != 1 || !strings.Contains(posted[0].Body, text) || len(run.item(1).Attempts) != 0 {
+				t.Errorf("comments on the pull request = %+v with %s, want carol's Review and no Attempt", posted, described(run.item(1).Attempts))
+			}
+
+			if merged {
+				run.MergePullRequest(run.bob, pull)
+				run.settled()
+				run.wantRefused("x", regexp.MustCompile(`merged`))
+				return
+			}
+			run.Script(baseline.Developer, scriptedagent.ExhaustStepBudget(1))
+			run.start("x", ann)
+			item := run.item(1)
+			adopted, err := githubprovider.DecodePullRequest(item.ChangeProposal)
+			if run.must(err); len(item.Attempts) != 1 || adopted.Number != int64(pull) {
+				t.Errorf("the Change Proposal after the start = %+v with %s, want #%d adopted", adopted, described(item.Attempts), pull)
+			}
+		})
+	}
 }

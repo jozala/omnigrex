@@ -86,7 +86,7 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	case !decided.NextPoll.IsZero():
 		return decided
 	}
-	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
+	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true, Merged: decided.Merged}
 }
 
 // issueClosed reads whether the Linked Issue of the request's Work Item, if it

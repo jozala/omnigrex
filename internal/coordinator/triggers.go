@@ -994,7 +994,9 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		return admission{}, err
 	}
 	next := item.Clone()
-	if len(item.Attempts) != 0 {
+	// A Work Item that this start creates has no number yet, and no Change
+	// Proposal either.
+	if item.Number != 0 {
 		if refusal, refused, err := coordinator.newAttemptChangeProposal(ctx, reads, event, &next, stage, set.CommitSHA()); err != nil {
 			return admission{}, err
 		} else if refused {
@@ -1127,7 +1129,8 @@ func restartedTriggerInput(item repository.WorkItem, stage string) json.RawMessa
 
 // newAttemptChangeProposal settles the Change Proposal of a new Attempt
 // whose first activation runs stage (V5 r2 E5, r3 F2, F3, N2), on next, and
-// returns why the Attempt cannot start, if it cannot. The Attempt carries
+// returns why the Attempt cannot start, if it cannot. The first Attempt may find
+// one too, when a restored backup lost the earlier ones. The Attempt carries
 // the association while its Change Proposal is open; without one it adopts
 // the one open Change Proposal of the Work Item's branch that the Work
 // Item's work opened (Reads.Branch). No Attempt starts on merged work: an
