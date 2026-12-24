@@ -85,7 +85,7 @@ func (operations Operations) MirroringFailure(ctx context.Context, reference str
 	if err != nil {
 		return "", err
 	}
-	failures, err := operations.adapter.coordinator.MirroringFailures(ctx, id)
+	failures, err := operations.adapter.Coordinator().MirroringFailures(ctx, id)
 	if err != nil || len(failures) == 0 {
 		return "", err
 	}

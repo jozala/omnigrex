@@ -63,6 +63,6 @@ func AnswerRound(ctx context.Context, observed *Intake, workItem string, answer 
 	for _, question := range answer.Questions {
 		submission.Answers = append(submission.Answers, collaboration.QuestionAnswer{QuestionID: question.Question, Option: question.Option, Text: question.Text})
 	}
-	result, err := actions.adapter.coordinator.GiveInput(ctx, id, coordinator.ActionAnswer, answer.Round, submission)
+	result, err := actions.adapter.Coordinator().GiveInput(ctx, id, coordinator.ActionAnswer, answer.Round, submission)
 	return AnswerResult{Accepted: result.Accepted, Reason: result.Reason}, err
 }

@@ -189,7 +189,7 @@ func (probe *Probe) wrapped(own repository.Collaboration) repository.Collaborati
 // Executions is the production binding of the target's coordinator to the
 // platform, which its TurnSource and mutation recovery use.
 func (probe *Probe) Executions() store.CoordinatorExecutions {
-	return probe.target().executions
+	return probe.target().executions()
 }
 
 // Database is the target's Store.
@@ -295,8 +295,8 @@ func (links faultyStartedWorkItems) Get(ctx context.Context, source, key string)
 // observedExecutions is the production binding of the coordinator, which
 // records what the platform hands it.
 type observedExecutions struct {
-	store.CoordinatorExecutions
-	probe *Probe
+	target *target
+	probe  *Probe
 }
 
 var (
@@ -308,11 +308,11 @@ func (executions observedExecutions) Bind(claimed store.TurnExecution) (turnexec
 	executions.probe.mutex.Lock()
 	executions.probe.claims = append(executions.probe.claims, claimed)
 	executions.probe.mutex.Unlock()
-	return executions.CoordinatorExecutions.Bind(claimed)
+	return executions.target.executions().Bind(claimed)
 }
 
 func (executions observedExecutions) Recovery(ctx context.Context, recovered store.RecoveredExecution, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
-	recovery, err := executions.CoordinatorExecutions.Recovery(ctx, recovered, reservation)
+	recovery, err := executions.target.executions().Recovery(ctx, recovered, reservation)
 	executions.probe.mutex.Lock()
 	executions.probe.recoveries = append(executions.probe.recoveries, RecoveredMutation{Execution: recovered, Reservation: reservation, Err: err})
 	executions.probe.mutex.Unlock()

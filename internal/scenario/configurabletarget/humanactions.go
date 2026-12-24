@@ -116,7 +116,7 @@ func (actions HumanActions) Available(ctx context.Context, workItem string) ([]A
 	if err != nil {
 		return nil, err
 	}
-	available, err := actions.adapter.coordinator.AvailableActions(ctx, id)
+	available, err := actions.adapter.Coordinator().AvailableActions(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 		return ActionResult{}, err
 	}
 	submission := submissionOf(action.By, action.Key, action.Text)
-	core := actions.adapter.coordinator
+	core := actions.adapter.Coordinator()
 	var result coordinator.ActionResult
 	switch action.Kind {
 	case ActionDeclared:

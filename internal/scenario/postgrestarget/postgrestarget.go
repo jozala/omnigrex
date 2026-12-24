@@ -160,12 +160,9 @@ type target struct {
 	// coordinator's clock and move back with the persisted times.
 	github  *fakegithub.Server
 	adapter *configurabletarget.Adapter
-	// executions is the production binding of the coordinator's claimed
-	// Turns and recovered mutations.
-	executions store.CoordinatorExecutions
-	runtime    *scriptedagent.Runtime
-	handler    http.Handler
-	workers    []scenario.Worker
+	runtime *scriptedagent.Runtime
+	handler http.Handler
+	workers []scenario.Worker
 
 	mutex      sync.Mutex
 	receipts   []scenario.Receipt
@@ -275,8 +272,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)
 	}
-	built.executions = store.CoordinatorExecutions{Coordinator: built.adapter.Coordinator()}
-	bindings := observedExecutions{CoordinatorExecutions: built.executions, probe: probe}
+	bindings := observedExecutions{target: built, probe: probe}
 
 	launcher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
 		Registry: runtimeRegistry, Workspace: runtime, Gateway: gateway, States: runtime, Execution: runtime,
@@ -324,6 +320,12 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return recovered != 0, err
 	}))
 	return built, nil
+}
+
+// executions is the production binding of the claimed Turns and recovered
+// mutations to the coordinator that runs now (configurabletarget.Intake.Restart).
+func (target *target) executions() store.CoordinatorExecutions {
+	return store.CoordinatorExecutions{Coordinator: target.adapter.Coordinator()}
 }
 
 func (target *target) Webhooks() http.Handler { return target.handler }

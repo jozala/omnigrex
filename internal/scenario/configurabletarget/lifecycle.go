@@ -22,7 +22,7 @@ const ActionStart ActionKind = "start"
 // no Attempt is active, and no Change Proposal of the Work Item was merged. A
 // refusal says why and changes nothing.
 func (actions HumanActions) startWorkflow(ctx context.Context, id, workflow string, submission coordinator.Submission) (coordinator.ActionResult, error) {
-	return actions.adapter.coordinator.StartWorkflow(ctx, id, workflow, submission)
+	return actions.adapter.Coordinator().StartWorkflow(ctx, id, workflow, submission)
 }
 
 // CreateWorkItem stores a Work Item of person's in code, written at at, with its

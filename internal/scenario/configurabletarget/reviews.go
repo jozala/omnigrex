@@ -130,7 +130,7 @@ func (observed *Intake) SubmitReview(ctx context.Context, reference string, subm
 			Path: comment.Path, StartLine: comment.StartLine, Line: comment.Line, Side: comment.Side, Text: comment.Text,
 		})
 	}
-	result, err := adapter.coordinator.SubmitReview(ctx, id, coordinator.Submission{By: by, Key: submission.Key, Text: submission.Text}, verdict, comments)
+	result, err := adapter.Coordinator().SubmitReview(ctx, id, coordinator.Submission{By: by, Key: submission.Key, Text: submission.Text}, verdict, comments)
 	if err := refusedOr(err, result.Accepted, result.Reason); err != nil {
 		return Review{}, err
 	}
