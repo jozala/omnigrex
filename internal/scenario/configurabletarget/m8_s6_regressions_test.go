@@ -50,36 +50,98 @@ func TestAFailedActionOfAMergeClosesTheWorkItemAllTheSame(t *testing.T) {
 }
 
 // GitHub closes the Issue with the merge (Closes #N) before Omnigrex closes W-1.
-// The event cuts off neither the outcome nor its actions, and Omnigrex leaves
-// the state of the Issue alone (UI-Q30).
+// That cuts off neither the outcome nor its actions, W-1 is closed only after
+// them, and Omnigrex leaves the state of the Issue alone (UI-Q30): whether the
+// event tells of the closed Issue while the actions run, or the poll that finds
+// the merge, whose response was lost, reads it.
 func TestGitHubClosingTheIssueFirstCutsNothingOff(t *testing.T) {
 	t.Parallel()
 	for workflow, state := range map[string]repository.AttemptState{
 		deliveryFlow: repository.AttemptCompleted, lingeringFlow: repository.AttemptCancelled,
 	} {
-		lifecycleScenario(t, "github-closes-first/"+workflow, true, func(t *testing.T, run *lifecycleRun) {
-			// The events of the merge are handled before the first try of its
-			// comment.
-			closed := false
+		for told, lost := range map[string]bool{"by the event": false, "by the poll": true} {
+			lifecycleScenario(t, "github-closes-first/"+workflow+"/"+told, true, func(t *testing.T, run *lifecycleRun) {
+				// The events of the merge are handled before the first try of its
+				// comment.
+				closed := false
+				run.GitHub().BeforeCall(http.MethodPost, commentsPathOf(linkedIssue), func() {
+					run.must(run.StepOthers(t.Context()))
+					closed = run.issue(linkedIssue).State == "closed"
+					if item := run.item(1); item.Closed || item.Attempts[0].State != state {
+						t.Errorf("W-1 is closed: %t, with %s, want it open with its Attempt %s while the actions run", item.Closed, described(item.Attempts), state)
+					}
+				})
+				missed := func() int { return 1 }
+				run.proposes("published")
+				run.approves(scriptedagent.Hook(func(context.Context) error {
+					if lost {
+						missed = run.GitHub().InjectFault(fakegithub.Fault{
+							Method: http.MethodPut, Path: fmt.Sprintf("%s/%d/merge", pullsAPI, run.proposal()), Status: http.StatusBadGateway, AfterApply: true, Times: 1,
+						})
+					}
+					return nil
+				}))
+				number := run.opened(workflow)
+				run.settled()
+				if !closed || missed() != 1 {
+					t.Errorf("the Issue was closed when Omnigrex commented on the merge: %t, after %d lost responses, want GitHub to have closed it", closed, missed())
+				}
+				run.wantMergedRecorded()
+				run.wantClosed(workflow, number, state)
+				comments := slices.DeleteFunc(run.mirrored(number), func(comment string) bool { return !strings.Contains(comment, mergedComment) })
+				if len(comments) != 1 {
+					t.Errorf("comments of merged = %q, want one", comments)
+				}
+				if states := run.setStates(number); len(states) != 0 {
+					t.Errorf("Omnigrex set the Issue to the states %q, want none", states)
+				}
+			})
+		}
+	}
+}
+
+// Bob closes the Issue himself while the actions of the merge run: the
+// conversation says so, and W-1 is still closed only after them. When he then
+// reopens it before they ran, W-1 and the Issue are closed all the same. Ann,
+// who closes W-1 in Omnigrex, closes it at once, and the actions still run.
+func TestClosingWhileTheActionsOfAMergeRun(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		act     func(run *lifecycleRun)
+		closed  bool
+		actions []string
+		states  []string
+	}{
+		"bob closes the Issue": {func(run *lifecycleRun) { run.CloseIssue(run.bob, linkedIssue) }, false, []string{"bob: Closed the Linked Issue."}, nil},
+		"bob closes and reopens the Issue": {func(run *lifecycleRun) {
+			run.CloseIssue(run.bob, linkedIssue)
+			run.must(run.StepOthers(run.t.Context()))
+			run.ReopenIssue(run.bob, linkedIssue)
+		}, false, []string{"bob: Closed the Linked Issue."}, []string{"closed"}},
+		"Ann closes W-1": {func(run *lifecycleRun) { run.must(run.core.Close(run.t.Context(), ann, "W-1")) }, true, []string{"Ann Nowak: Closed the Work Item."}, []string{"closed"}},
+	} {
+		lifecycleScenario(t, "closing-while-the-actions-run/"+name, true, func(t *testing.T, run *lifecycleRun) {
+			run.GitHub().KeepReferencedIssuesOpen()
+			before := 0
 			run.GitHub().BeforeCall(http.MethodPost, commentsPathOf(linkedIssue), func() {
+				before = len(run.actions())
+				test.act(run)
 				run.must(run.StepOthers(t.Context()))
-				closed = run.issue(linkedIssue).State == "closed"
+				if run.item(1).Closed != test.closed {
+					t.Errorf("W-1 is closed while the actions run: %t, want %t", !test.closed, test.closed)
+				}
 			})
 			run.proposes("published")
 			run.approves()
-			number := run.opened(workflow)
+			number := run.opened(deliveryFlow)
 			run.settled()
-			if !closed {
-				t.Error("the Issue was open when Omnigrex commented on the merge, want GitHub to have closed it")
-			}
 			run.wantMergedRecorded()
-			run.wantClosed(workflow, number, state)
-			comments := slices.DeleteFunc(run.mirrored(number), func(comment string) bool { return !strings.Contains(comment, mergedComment) })
-			if len(comments) != 1 {
-				t.Errorf("comments of merged = %q, want one", comments)
+			run.wantClosed(deliveryFlow, number, repository.AttemptCompleted)
+			if actions := run.actions()[before:]; !slices.Equal(actions, test.actions) {
+				t.Errorf("human actions since the merge = %q, want %q", actions, test.actions)
 			}
-			if states := run.setStates(number); len(states) != 0 {
-				t.Errorf("Omnigrex set the Issue to the states %q, want none", states)
+			if states := run.setStates(number); !slices.Equal(states, test.states) {
+				t.Errorf("Omnigrex set the Issue to the states %q, want %q", states, test.states)
 			}
 		})
 	}

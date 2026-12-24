@@ -25,13 +25,16 @@ The label of the Work Item's own Workflow stays, as before: on an open Work Item
 Starting needs the Definitions of the default branch, so while GitHub cannot be read it shows an error, changes nothing, and can be repeated under its key; the query of the possible actions shows an error then too, or, while an Attempt is active, leaves the starts out.
 A start in Omnigrex removes the binding label of the earlier Workflow and adds none.
 The `merged` outcome ends its Attempt at once, so that an action that fails for good neither hands the work off nor keeps it open; from then on the Work Item counts as closed for everything that would start work, and it is closed once the actions ran or were given up.
+GitHub usually closes the Issue with the merge itself; that closure ends nothing while the actions run, whether its event or a poll tells of it, and a closure by a person is only recorded in the conversation.
+Somebody who reopens the Issue meanwhile finds it closed again with the Work Item, and the conversation does not name them (accepted, UI-Q42).
+A person who closes the Work Item in Omnigrex meanwhile closes it at once, and the actions still run (accepted, UI-Q42).
 No Stage starts after `merged`, so a Workflow that goes on after its merge needs `close_on_merge: false`.
 A merge that Omnigrex did not make is learned from the event of the pull request, and only for the pull request that the Work Item has recorded.
 When that event is lost, or the pull request was merged before an outcome recorded it, the Work Item stays open until a person closes it, unless the poll of a merge Stage or a checks Stage finds the merge or GitHub closes the Issue (accepted, UI-Q42).
 So it does when a Human Handoff ends a merge Stage between such an event and the poll that the event made due, and GitHub closed no Issue: the Work Item has none, or the merge went into another branch (accepted, UI-Q42).
 When a checks Stage finds the merge before the event does, the conversation does not name who merged (accepted, UI-Q42).
 A person who merges at a head that nobody approved closes the Work Item too, and the Attempt is cancelled instead of handed off.
-A Work Item that somebody closes and reopens while the actions of `merged` run is closed again by the event of that merge (accepted, UI-Q42).
+A Work Item that somebody closes and reopens in Omnigrex while the actions of `merged` run is closed again by the event of that merge (accepted, UI-Q42).
 The Definition of the latest Attempt decides whether a merge closes the Work Item and whether the pull request says `Closes #<n>`; that line names the Issue that was linked when the Turn was requested, so an Issue linked later is closed by Omnigrex alone.
 An Attempt whose Definition keeps the Work Item open takes that line out of the open pull request that an earlier Attempt opened with it, before its first Turn or merge Stage starts, and leaves the rest of the text alone.
 It takes out every line that is exactly that line, also one that somebody quoted in a code block (accepted, UI-Q42).

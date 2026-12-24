@@ -895,8 +895,9 @@ When GitHub fails, Omnigrex tries that again for about two hours and then goes o
 That time counts towards the `deadline` of a Stage that waits for it.
 `open_pr` refuses a title or a body that closes the Linked Issue then, and tells the agent to name the Issue without a closing keyword.
 Omnigrex does not check commit messages, a text that a person edited, or what an agent wrote while an earlier Workflow closed the Issue: a closing keyword for the Issue there, such as `Fixes #12`, makes GitHub close it with the merge, which ends the Work Item.
-A closure of the Issue that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again, and then ends the Work Item.
-Whether GitHub's closure of the Issue or Omnigrex's closing of the Work Item comes first, `merged` is recorded once, its actions run, and with `ends_attempt: true` the Attempt is COMPLETED.
+A closure of the Issue that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again; the Work Item is closed after the actions of `merged`.
+Whether GitHub's closure of the Issue or Omnigrex's closing of the Work Item comes first, `merged` is recorded once, its actions run before the Work Item is closed, and with `ends_attempt: true` the Attempt is COMPLETED.
+While those actions run, only a person who closes the Work Item in Omnigrex, once a later release brings its UI, closes it earlier; an Issue that somebody reopens meanwhile is closed again with the Work Item.
 With `close_on_merge: false`, a person who closes the Issue while the actions of `merged` run completes an Attempt that `merged` ends, and an action that then fails for good is only logged.
 Otherwise that closure cancels the Attempt after `merged`: the actions of `merged` still run, the Workflow's `on_cancel` actions run, and no further Stage starts, as for any other closure.
 The Stage reads the Issue on every poll and again right before it merges, so when a human closes the Issue while the Stage polls a Pull Request that is not merged, nothing is merged and the closure cancels the Attempt.

@@ -135,8 +135,9 @@ func TestMergeStageKeepsMergedWhenTheMergeClosesTheIssueDuringBranchDeletion(t *
 }
 
 // The merge's closure of the Issue that arrives after the merge Stage
-// recorded merged, while the comment of merged still waits for a retry,
-// completes the Attempt that merged ends, and the comment still posts.
+// recorded merged, while the comment of merged still waits for a retry, ends
+// nothing: the Attempt that merged ends is COMPLETED, the comment still posts,
+// and the Work Item is closed after it (UI-Q30).
 func TestMergeStageCompletesWhenTheIssueClosesWhileMergedStillComments(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -148,13 +149,16 @@ func TestMergeStageCompletesWhenTheIssueClosesWhileMergedStillComments(t *testin
 		run.Step()
 
 		item := mustRead(t, read)
-		if hits() != 1 || !item.Closed || len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
-			t.Fatalf("after the failed comment (%d tries): closed %t, Attempts %s; want it closed with its Attempt COMPLETED", hits(), item.Closed, described(item.Attempts))
+		if hits() != 1 || item.Closed || len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
+			t.Fatalf("after the failed comment (%d tries): closed %t, Attempts %s; want it open with its Attempt COMPLETED", hits(), item.Closed, described(item.Attempts))
 		}
 		settle(run)
 		wantMergedOnce(t, run, read, *approved)
 		if bodies := omnigrexCommentBodies(t, run); !slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, mergedComment) }) {
 			t.Errorf("Omnigrex comments = %q, want the comment of merged", bodies)
+		}
+		if item := mustRead(t, read); !item.Closed {
+			t.Error("Work Item is open after the comment of merged, want it closed")
 		}
 	})
 }

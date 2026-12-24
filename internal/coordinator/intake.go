@@ -394,7 +394,9 @@ func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
 // A closure while an evaluated Stage that may close the Issue polls, such
 // as a github_merge Stage, defers to that poll, which ends the Work Item
 // (close); a Human Handoff that ends the Stage before its poll queues this
-// state to be applied again (effectApplyIssueState).
+// state to be applied again (effectApplyIssueState). While the actions of the
+// outcome that merged the Change Proposal run, the closure ends nothing: the
+// Work Item is closed after them (closing).
 // The reopening leaves the closed Work Item dormant: nothing runs until a
 // binding (rebind) or a human trigger (fire) starts its next Attempt.
 // A state that the Issue has because Omnigrex did not write the Work Item's
@@ -439,7 +441,7 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			cause.Actor = repository.Person{}
 		}
 		next := item.Clone()
-		deferred := false
+		deferred, merging := false, false
 		waiting := item.Mirror.StateWaits
 		switch {
 		case open != item.Closed && !waiting:
@@ -458,8 +460,10 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			}
 			return true, nil
 		case !open:
-			if deferred, err = coordinator.close(ctx, &next, true, reasonCancelled); err != nil {
-				return true, err
+			if merging = closing(item); !merging {
+				if deferred, err = coordinator.close(ctx, &next, true, reasonCancelled); err != nil {
+					return true, err
+				}
 			}
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
 		default:
@@ -477,6 +481,8 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		switch {
 		case deferred:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while an evaluated Stage that may close it polls; the end of its Work Item waits for its next poll", "work_item", id)
+		case merging:
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed while the actions of a merge run; its Work Item is closed after them", "work_item", id)
 		case saved.Closed:
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", append([]any{"work_item", id}, endedAttempt(item, saved)...)...)
 		default:
@@ -547,7 +553,9 @@ func (coordinator *Coordinator) logMergeClosed(ctx context.Context, item reposit
 func ended(item repository.WorkItem) bool { return item.Closed || closing(item) }
 
 // closing reports whether the actions of the outcome that merged the Work Item's
-// Change Proposal still run, after which the Work Item is closed.
+// Change Proposal still run, after which effectCloseWorkItem closes the Work
+// Item. Until then only a person closes it, in Omnigrex, and no closure of its
+// Issue does, which the merge itself may have caused (UI-Q30).
 func closing(item repository.WorkItem) bool {
 	return !item.Dormant && slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
 		return effect.Kind == effectCloseWorkItem && effect.State == repository.EffectPending && effect.Attempt == len(item.Attempts)
