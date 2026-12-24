@@ -856,6 +856,28 @@ func TestAQuoteInADescriptionIsSafeByItself(t *testing.T) {
 	}
 }
 
+// No HTML of a quote opens, whatever it would be, so none that is left open can
+// swallow what follows the quote. A < that begins none stays as it is.
+func TestNoHTMLOpensInAQuoteOfADescription(t *testing.T) {
+	broken := func(text string) string { return strings.ReplaceAll(text, "<|", "<"+zeroWidthSpace) }
+	for words, want := range map[string]string{
+		`An open <div class="open`:    `An open <|div class="open`,
+		"An open <DETAILS>":           "An open <|DETAILS>",
+		"A closing </details":         "A closing <|/details",
+		"A comment <!-- of":           "A comment <|!-- of",
+		"A declaration <!DOCTYPE":     "A declaration <|!DOCTYPE",
+		"Raw text <![CDATA[ of":       "Raw text <|![CDATA[ of",
+		"An instruction <?php of":     "An instruction <|?php of",
+		"Two <<a of":                  "Two <<|a of",
+		"a < b, a <= b, <3, and c <<": "a < b, a <= b, <3, and c <<",
+	} {
+		request := integration.ActionRequest{IncludeAgentOutput: true, Context: integration.ActionContext{RedactedAgentOutput: words}}
+		if got, want := request.Description(&Integration{}), "The agent reported:\n\n> "+broken(want); got != want {
+			t.Errorf("description of %q = %q, want %q", words, got, want)
+		}
+	}
+}
+
 // An output of which nothing shows gives way to the summary, as in a comment
 // (M6-Q20).
 func TestADescriptionOfAnOutputThatShowsNothingIsTheSummary(t *testing.T) {

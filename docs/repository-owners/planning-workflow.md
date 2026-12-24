@@ -61,7 +61,7 @@ The plan renders as Markdown as a Stage output comment does: a mention stays liv
 
 Nothing waits for GitHub: the Work Item has the plan at once, and the writing of the Issue is retried like all [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
 While GitHub fails, the continue comment may stand on the Issue before the plan does, and `/omnigrex implement` starts the Developer with the plan all the same.
-A write that Omnigrex gives up shows as a failure on the Work Item, not as a Human Handoff, and only a new title or description, or closing or reopening the Work Item, writes the plan then.
+A write that Omnigrex gives up shows as a failure on the Work Item, not as a Human Handoff, and only a new title or description, closing or reopening the Work Item in Omnigrex, or its closing after a merge writes the plan then; closing or reopening the Issue on GitHub does not.
 
 The action needs no GitHub App permission beyond those of the [GitHub Apps guide](../operators/github-apps.md): the Developer App already has Issues read and write, with which it labels and comments on Issues and edits their descriptions.
 
