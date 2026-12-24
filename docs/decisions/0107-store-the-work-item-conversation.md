@@ -47,6 +47,7 @@ A Started Work Item no longer comes from an Issue that is bound and read again: 
 So the read after the binding is gone, and with it the unknown author of an edit that came before it.
 The provider alone decides whether a text that an Issue shows is one that Omnigrex wrote there, for an edit event as after a write, because an Issue shows an agent's text rendered ([decision 0093](0093-show-a-stage-output-on-github-through-definition-actions.md)).
 Somebody who saves the Issue without changing such a text therefore adds no revision, and a newer text that waits is still written.
+A Workflow action that writes the same text again does add one ([decision 0106](0106-own-work-items-in-omnigrex.md)).
 
 ## Rationale
 One log of messages and state changes would record state twice, fill prompts with noise, and need filters for mirroring.

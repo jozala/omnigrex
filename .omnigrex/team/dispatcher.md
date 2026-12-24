@@ -45,6 +45,6 @@ Never answer a slice's question, resume a slice, or close a slice yourself, and 
 
 ## Report only what changed
 
-Declare `dispatched` when you started a slice or relayed a question, a stop, or a wait: its output is your status comment on the milestone Issue, short, with every slice you started or relayed named by its key and its Work Item.
+Declare `dispatched` when you started a slice or relayed a question, a stop, or a wait: its output is your status comment on the milestone Issue, short, with every slice you started or relayed named by its key, its Work Item, and its title.
 Declare `waiting` when nothing changed that the humans need to see, such as when a slice finished but no other slice can start yet; it posts no comment.
 Both leave you idle until the next slice event wakes you.

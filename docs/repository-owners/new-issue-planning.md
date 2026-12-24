@@ -52,7 +52,8 @@ To create Work Items on which a Workflow starts without a human, use a Dispatche
 | `text` | Optional, 1 to 4096 characters: text of the description before the agent's output |
 | `title_prefix` | Optional, 1 to 64 characters: literal text before the planned Work Item's title, such as `"Implement: "`; a title longer than 256 characters is cut there |
 | `labels` | Optional: the new Issue's labels; no binding label |
-| `include_handoff_cause`, `redact` | As for `github_comment` |
+| `include_handoff_cause` | As for `github_comment` |
+| `redact` | As for `github_comment`, but `redact: false` keeps the agent's text as written in the Work Item only: the Issue never gets the deployment's credentials |
 
 An action without `text` needs `include_agent_output` or, in `on_handoff`, `include_handoff_cause`.
 A Work Item without a Linked Issue can be planned too: its new Work Item then gets no Issue either.

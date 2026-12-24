@@ -198,7 +198,8 @@ A mention in a description that an agent wrote stays live only for the human par
 Omnigrex then adds the Issue as a GitHub sub-issue of the other Work Item's Issue.
 The sub-issue is presentation only: the link that Omnigrex recorded stays the authority, which `list_work_items` reads, and a human who removes the sub-issue, or moves it under another parent, changes no link.
 The creation and the sub-issue are retried like all mirroring.
-When GitHub refuses the sub-issue for good, such as when the parent already has the most sub-issues that GitHub allows, Omnigrex gives it up, the Issue stays linked, and the failure shows on the created Work Item; a later change of that Work Item tries it again.
+When GitHub refuses the sub-issue for good, such as when the parent already has the most sub-issues that GitHub allows, Omnigrex gives it up, the Issue stays linked, and the failure shows on the created Work Item.
+Omnigrex tries a creation or a sub-issue that it gave up again only when the created Work Item gets a title or description that the Issue lacks, or is closed or reopened; no other change of it does.
 
 A retry finds an Issue whose creation GitHub answered too late by its hidden marker and the Developer App as its author, among the Issues created since Omnigrex asked for it, less one hour.
 Deleting or transferring the created Issue, or removing its marker, before that can lead to a second Issue, and so can a coordinator clock more than an hour ahead of GitHub's.
@@ -281,6 +282,7 @@ When GitHub fails a Change Proposal read, the call fails, tells the agent to cal
 Closing the Issue of a Source Work Item ends only its own Work Item, as closing any Issue does: its Started Work Items continue, and Omnigrex closes none of them.
 When any of them is open, Omnigrex comments on the closed Issue with the name of each open Started Work Item, such as `W-12`, oldest first, and says that they stay open, whatever the state of the source's Attempt and whatever its Definition configures.
 Each closure posts one such comment; with none open, it posts nothing.
+A `create_work_item` call that is under way when the source closes or moves to Human Handoff starts nothing, unless it created its Work Item before that.
 The comment is presentation only: when GitHub refuses it, such as on a locked Issue, Omnigrex logs the failure and moves nothing to Human Handoff.
 
 ### Pinned plans and `get_plan`

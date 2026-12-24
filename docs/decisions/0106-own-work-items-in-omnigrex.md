@@ -59,7 +59,8 @@ When the response to Omnigrex's write of a text is lost, somebody puts the earli
 ## Amendment (2026-12-24)
 A Workflow creates Work Items in Omnigrex too, with `work_item_create` or a Dispatcher's `create_work_item`, and an Issue follows by mirroring when the Work Item they come from has one at that moment (UI-Q29, Q31, Q51).
 The new Issue names the other one in the block that Omnigrex adds, becomes its sub-issue, and gets the labels that the action or the call names.
-A sub-issue that GitHub refuses for good is given up without giving up the link of the Issue, and the next change of the created Work Item tries it again.
+A sub-issue that GitHub refuses for good is given up without giving up the link of the Issue, and is tried again only when the created Work Item gets a title or description that the Issue lacks, or is closed or reopened.
+The same holds for an Issue whose creation was given up.
 Issues that wait at once are created in the order of their Work Items, so that a "Depends on" line can name an Issue; it names `W-<n>` when that Work Item has none.
 An action that writes the description that the Work Item already has adds a revision too, which repeats the author, so a retry of the action is recognized and leaves what a person wrote since.
 `create_work_item` starts nothing when its Turn's activation ended, by a closing or a Human Handoff, before the one write that creates the Work Item.

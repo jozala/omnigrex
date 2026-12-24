@@ -139,7 +139,7 @@ stages:
     outcomes:
       dispatched:
         kind: done
-        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is the status comment, which names each slice by its key and its Work Item.
+        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is the status comment, which names each slice by its key, its Work Item, and its title.
         actions:
           - github_comment:
               text: The Dispatcher's update on the slices of this milestone.
