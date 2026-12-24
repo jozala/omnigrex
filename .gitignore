@@ -11,3 +11,5 @@ website/.generated/
 website/src/content/docs/
 website/public/docs-assets/
 website/public/fonts/
+ui/test-results/
+ui/playwright-report/

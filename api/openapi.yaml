@@ -46,6 +46,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/WorkItemList"}
+        "400":
+          description: A filter is not valid, such as a state that no Work Item can have.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "401": {$ref: "#/components/responses/Refused"}
 components:
   responses:

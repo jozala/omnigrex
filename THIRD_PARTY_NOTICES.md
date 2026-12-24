@@ -1,7 +1,7 @@
 # Third-party notices
 
 Omnigrex's own license is in `LICENSE`.
-This file records attribution for third-party material copied or adapted into the repository; it is not a complete inventory of package dependencies.
+This file records attribution for third-party material copied or adapted into the repository, and for the npm packages in the UI; it is not a complete inventory of package dependencies.
 Preserve this file and the referenced license files when distributing the affected material.
 
 ## Matt Pocock's grilling skill
@@ -17,3 +17,31 @@ Preserve this file and the referenced license files when distributing the affect
 The pinned source and root license were supplied in Work Item #164 through the scoped Issue read boundary.
 The discovery procedure was adapted to bound rounds to five questions, replace sub-agent delegation with local investigation, retain routine-detail authority, and end at planning-only confirmation/revalidation.
 The v2 procedure restores the upstream yes-accepts-recommendation requirement, uses ordinary-language examples, and adds Omnigrex short-reference, explicit-assessment and lightweight-checkpoint guidance.
+
+## Packages in the Omnigrex UI
+
+The build of the UI bundles these npm packages, whose exact versions `ui/package-lock.json` pins, and the Omnigrex binary embeds the result.
+All of them have the MIT license below.
+
+- `react`, `react-dom`, and `scheduler`, from https://github.com/facebook/react: Copyright (c) Meta Platforms, Inc. and affiliates.
+- `openapi-fetch` and `openapi-typescript-helpers`, from https://github.com/openapi-ts/openapi-typescript: Copyright (c) 2023 Drew Powers
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

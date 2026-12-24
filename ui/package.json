@@ -1,0 +1,33 @@
+{
+  "name": "omnigrex-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "generate": "openapi-typescript ../api/openapi.yaml --output src/api/schema.d.ts",
+    "check:client": "npm run generate -- --check",
+    "check:types": "tsc --noEmit",
+    "check:lint": "biome ci --error-on-warnings .",
+    "format": "biome check --write .",
+    "test": "node --test tests/*.test.ts",
+    "check": "npm run check:client && npm run check:types && npm run check:lint && npm test",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.4"
+  }
+}
