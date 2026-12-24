@@ -123,29 +123,46 @@ func publicDescription(text integration.IssueText, live mentionable) string {
 	return writtenDescription(text.Public)
 }
 
-// shownAgentText is how an Issue shows a description that an agent wrote,
-// whichever mentions it keeps live there.
-func shownAgentText(description string) string {
-	return strings.ReplaceAll(markdown(description, nil), zeroWidthSpace, "")
+// IsTitle implements integration.Provider.
+func (*Integration) IsTitle(text integration.IssueText, shown string) bool {
+	return text.Is(shown, writtenTitle)
 }
 
-// shown is which of texts, as written writes them and asAgent those of an agent,
-// live is since updated, or live itself when it is none of them.
-func shown(texts []integration.IssueText, live string, updated time.Time, written, asAgent func(string) string) integration.ShownText {
+// IsDescription implements integration.Provider. An Issue shows what an agent
+// wrote as publicDescription renders it, whichever mentions that kept live, or as
+// it is where a person wrote the same. Saving an Issue on GitHub changes the ends
+// of its lines, which makes no other text of it.
+func (*Integration) IsDescription(text integration.IssueText, shown string) bool {
+	if text.Is(shown, func(description string) string { return writtenDescription(withoutControlCharacters(description)) }) {
+		return true
+	}
+	if !text.Agent {
+		return false
+	}
+	plain := func(description string) string {
+		return strings.TrimSpace(strings.ReplaceAll(withoutControlCharacters(description), zeroWidthSpace, ""))
+	}
+	shown = plain(shown)
+	return shown == plain(markdown(text.Text, nil)) || shown == plain(markdown(text.Public, nil))
+}
+
+// shown is which of texts live is, by is, since updated, or live itself when it
+// is none of them.
+func shown(texts []integration.IssueText, live string, updated time.Time, is func(integration.IssueText, string) bool) integration.ShownText {
 	for index, text := range slices.Backward(texts) {
-		if text.Is(live, written) || text.Agent && text.Is(live, asAgent) {
+		if is(text, live) {
 			return integration.ShownText{Known: index + 1, Updated: updated}
 		}
 	}
 	return integration.ShownText{Text: live, Updated: updated}
 }
 
-func shownTitle(titles []integration.IssueText, live githubapi.Issue) integration.ShownText {
-	return shown(titles, stored(live.Title), live.UpdatedAt, writtenTitle, writtenTitle)
+func (provider *Integration) shownTitle(titles []integration.IssueText, live githubapi.Issue) integration.ShownText {
+	return shown(titles, stored(live.Title), live.UpdatedAt, provider.IsTitle)
 }
 
-func shownDescription(descriptions []integration.IssueText, live githubapi.Issue) integration.ShownText {
-	return shown(descriptions, description(stored(live.Body)), live.UpdatedAt, writtenDescription, shownAgentText)
+func (provider *Integration) shownDescription(descriptions []integration.IssueText, live githubapi.Issue) integration.ShownText {
+	return shown(descriptions, description(stored(live.Body)), live.UpdatedAt, provider.IsDescription)
 }
 
 // since is after, which the Issue shows once it was written, with the time of
@@ -212,7 +229,7 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 	lacks := func(shown integration.ShownText, texts []integration.IssueText) bool {
 		return takeover || shown.Known != 0 && shown.Known != len(texts)
 	}
-	titleBefore, descriptionBefore := shownTitle(write.Titles, live), shownDescription(write.Descriptions, live)
+	titleBefore, descriptionBefore := provider.shownTitle(write.Titles, live), provider.shownDescription(write.Descriptions, live)
 	var update githubapi.IssueUpdate
 	if lacks(titleBefore, write.Titles) {
 		title := writtenTitle(write.Titles[len(write.Titles)-1].Public)
@@ -252,7 +269,7 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 	}
 	return integration.WrittenIssue{
 		Issue: write.WorkItem.Issue, Closed: live.State == "closed",
-		Title: since(titleBefore, shownTitle(write.Titles, live)), Description: since(descriptionBefore, shownDescription(write.Descriptions, live)),
+		Title: since(titleBefore, provider.shownTitle(write.Titles, live)), Description: since(descriptionBefore, provider.shownDescription(write.Descriptions, live)),
 	}, nil
 }
 
@@ -309,7 +326,7 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 		}
 	}
 	return integration.WrittenIssue{
-		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Title: shownTitle(creation.Titles, created), Description: shownDescription(creation.Descriptions, created),
+		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Title: provider.shownTitle(creation.Titles, created), Description: provider.shownDescription(creation.Descriptions, created),
 		Closed: created.State == "closed",
 	}, nil
 }

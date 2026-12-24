@@ -38,6 +38,9 @@ var causeExplanations = map[repository.HandoffCause]string{
 // ExplainCause implements integration.Provider.
 func (*Integration) ExplainCause(cause repository.HandoffCause) string { return explainCause(cause) }
 
+// WithoutMentions implements integration.Provider.
+func (*Integration) WithoutMentions(text string) string { return breakMentions(text, nil) }
+
 // explainCause explains cause, also one that causeExplanations does not know.
 func explainCause(cause repository.HandoffCause) string {
 	if explanation, known := causeExplanations[cause]; known {
@@ -101,7 +104,7 @@ func longestMarker(workItem string) (string, error) {
 // no Issue yet. It sizes the output with every mention broken, its largest
 // rendering, so an output that fits here fits whatever mentions it keeps live
 // when it is published. No other action publishes agent text.
-func (*Integration) FitOutput(requests []integration.ActionRequest) error {
+func (provider *Integration) FitOutput(requests []integration.ActionRequest) error {
 	for _, request := range requests {
 		marker, err := longestMarker(request.WorkItem.ID)
 		if err != nil {
@@ -113,7 +116,7 @@ func (*Integration) FitOutput(requests []integration.ActionRequest) error {
 				return err
 			}
 		case definition.ActionWorkItemCreate, definition.ActionWorkItemDescriptionUpdate:
-			if size := describedSize(request.Description(explainCause), marker); size > githubapi.MaxPostedBodyLength {
+			if size := describedSize(request.Description(provider), marker); size > githubapi.MaxPostedBodyLength {
 				return definition.OutputTooLargeError{Action: request.Kind, Size: size, Limit: githubapi.MaxPostedBodyLength}
 			}
 		}

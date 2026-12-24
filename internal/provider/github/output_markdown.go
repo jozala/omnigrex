@@ -201,8 +201,8 @@ func withoutMarkers(rendered string) string {
 // character, or an HTML character reference that GitHub would decode into
 // one (atSignAt). An @ of an email address mentions nobody and is left as
 // written (emailAt), and so is one before what cannot start a login
-// (startsLogin), as in @@ -1,3 +1,4 @@, @{u}, or @(x). Any other @ is
-// broken unless a login of live follows it (mentioned).
+// (startsLogin), as in @@ -1,3 +1,4 @@, @{u}, or @(x), and one that is broken
+// already. Any other @ is broken unless a login of live follows it (mentioned).
 func breakMentions(text string, live mentionable) string {
 	var broken strings.Builder
 	for index := 0; index < len(text); {
@@ -216,7 +216,7 @@ func breakMentions(text string, live mentionable) string {
 		email := emailAt(text, index)
 		index += length
 		rest := text[index:]
-		if email || !startsLogin(rest) || live.mentioned(rest) {
+		if email || !startsLogin(rest) || strings.HasPrefix(rest, zeroWidthSpace) || live.mentioned(rest) {
 			continue
 		}
 		broken.WriteString(zeroWidthSpace)

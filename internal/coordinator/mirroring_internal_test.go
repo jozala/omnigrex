@@ -93,10 +93,33 @@ func (*mirroringProvider) ShowsTitle(title string) bool { return title != ownMar
 // ownMark is a title of which nothing is left on the Issue.
 const ownMark = "<!-- omnigrex -->"
 
-// shownOf is which of texts live is since updated.
-func shownOf(texts []integration.IssueText, live string, updated time.Time) integration.ShownText {
+// rendered is text as the Linked Issue shows it: one that an agent wrote with
+// its mentions broken.
+func rendered(text integration.IssueText) string {
+	if text.Agent {
+		return strings.ReplaceAll(text.Public, "@", "(at)")
+	}
+	return text.Public
+}
+
+func (*mirroringProvider) IsTitle(text integration.IssueText, shown string) bool {
+	return text.Is(shown, strings.TrimSpace)
+}
+
+func (*mirroringProvider) IsDescription(text integration.IssueText, shown string) bool {
+	return text.Is(shown, strings.TrimSpace) || strings.TrimSpace(shown) == strings.TrimSpace(rendered(text))
+}
+
+func (*mirroringProvider) ExplainCause(cause repository.HandoffCause) string { return string(cause) }
+
+func (*mirroringProvider) WithoutMentions(text string) string {
+	return strings.ReplaceAll(text, "@", "(at)")
+}
+
+// shownOf is which of texts live is, by is, since updated.
+func shownOf(texts []integration.IssueText, live string, updated time.Time, is func(integration.IssueText, string) bool) integration.ShownText {
 	for index, text := range slices.Backward(texts) {
-		if text.Is(live, strings.TrimSpace) {
+		if is(text, live) {
 			return integration.ShownText{Known: index + 1, Updated: updated}
 		}
 	}
@@ -105,8 +128,8 @@ func shownOf(texts []integration.IssueText, live string, updated time.Time) inte
 
 func (provider *mirroringProvider) shows(titles, descriptions []integration.IssueText) integration.WrittenIssue {
 	return integration.WrittenIssue{
-		Issue: repository.LinkedIssue{ID: 70, Number: 7}, Title: shownOf(titles, provider.issue.title, provider.issue.updated),
-		Description: shownOf(descriptions, provider.issue.description, provider.issue.updated), Closed: provider.closed,
+		Issue: repository.LinkedIssue{ID: 70, Number: 7}, Title: shownOf(titles, provider.issue.title, provider.issue.updated, provider.IsTitle),
+		Description: shownOf(descriptions, provider.issue.description, provider.issue.updated, provider.IsDescription), Closed: provider.closed,
 	}
 }
 
@@ -126,7 +149,7 @@ func (provider *mirroringProvider) WriteIssue(_ context.Context, write integrati
 		live  *string
 	}{{found.Title, write.Titles, &provider.issue.title}, {found.Description, write.Descriptions, &provider.issue.description}} {
 		if lacks(text.shown, text.texts) && !provider.ignores {
-			*text.live, provider.issue.updated = text.texts[len(text.texts)-1].Public, provider.now().Truncate(time.Second)
+			*text.live, provider.issue.updated = rendered(text.texts[len(text.texts)-1]), provider.now().Truncate(time.Second)
 			provider.applied++
 		}
 	}
@@ -159,7 +182,7 @@ func (provider *mirroringProvider) CreateIssue(_ context.Context, creation integ
 		return integration.WrittenIssue{}, err
 	}
 	if provider.issue.updated.IsZero() {
-		provider.issue = linkedIssue{creation.Titles[len(creation.Titles)-1].Public, creation.Descriptions[len(creation.Descriptions)-1].Public, provider.now().Truncate(time.Second)}
+		provider.issue = linkedIssue{rendered(creation.Titles[len(creation.Titles)-1]), rendered(creation.Descriptions[len(creation.Descriptions)-1]), provider.now().Truncate(time.Second)}
 	}
 	return provider.shows(creation.Titles, creation.Descriptions), nil
 }
@@ -1638,6 +1661,53 @@ func TestAWorkflowDescribesTheWorkItemOncePerAction(t *testing.T) {
 	run.drain()
 	run.wantAlike()
 	run.wantRevisions("alice: Greet/Hello", "Omnigrex: Greet/The plan.", "alice: Greet/The plan, shorter.", "Omnigrex: Greet/The second plan.")
+}
+
+// An Issue shows what an agent wrote as the Code Host renders it. Whoever saves
+// the Issue without changing that writes nothing, whichever of Omnigrex's texts
+// it shows, so a newer one that waits is still written (UI-Q5; decision 0093).
+func TestSavingAnAgentsTextIsNoEditOfIt(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.describe("The plan of @alice.", "planned-1", 10)
+	run.drain()
+	run.deliver(run.onIssue("", "The plan of (at)alice.\n", 20))
+	revisions := []string{"alice: Greet/Hello", "Omnigrex: Greet/The plan of @alice."}
+	run.wantRevisions(revisions...)
+
+	run.provider.fail = func(string) error { return errOutage }
+	run.describe("The second plan of @alice.", "planned-2", 30)
+	run.drain()
+	run.deliver(run.onIssue("", "The plan of (at)alice.\n\n", 40))
+	revisions = append(revisions, "Omnigrex: Greet/The second plan of @alice.")
+	run.wantRevisions(revisions...)
+
+	run.provider.fail = nil
+	run.now = run.now.Add(time.Hour)
+	run.drain()
+	run.wantRevisions(revisions...)
+	if shown := run.provider.issue.description; shown != "The second plan of (at)alice." || len(run.failures()) != 0 {
+		t.Errorf("the Issue shows %q with the failures %+v, want the second plan", shown, run.failures())
+	}
+}
+
+// A secret that quoting a summary changes would not be found in the description
+// before it gets to the Issue, so the description leaves it out at once.
+func TestAQuotedSecretStaysOutOfTheIssue(t *testing.T) {
+	const secret = "s3@cret"
+	run := mirroringOf(t, true)
+	run.config.Redact = func(text string) string { return strings.ReplaceAll(text, secret, "[REDACTED]") }
+	request := integration.ActionRequest{
+		Key: "planned-1", Kind: definition.ActionWorkItemDescriptionUpdate, IncludeAgentOutput: true, Unredacted: true,
+		Context: integration.ActionContext{AgentOutput: "The key is " + secret + "."},
+	}
+	run.must(run.runWorkItemAction(t.Context(), run.item(), "{}", request))
+	request.Key, request.Context = "planned-2", integration.ActionContext{Output: "The key is " + secret + "."}
+	run.must(run.runWorkItemAction(t.Context(), run.item(), "{}", request))
+	run.wantRevisions("alice: Greet/Hello", "Omnigrex: Greet/The agent reported:\n\n> The key is [REDACTED].", "Omnigrex: Greet/The key is "+secret+".")
+	run.drain()
+	if shown := run.provider.issue.description; shown != "The key is [REDACTED]." {
+		t.Errorf("the Issue shows %q, want no secret", shown)
+	}
 }
 
 // The title of a created Work Item is that of its source after the prefix, cut

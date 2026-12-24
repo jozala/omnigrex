@@ -94,7 +94,7 @@ func (coordinator *Coordinator) create(ctx context.Context, source repository.Wo
 // work_item_description_update action on item, once under its key. Neither needs
 // a Linked Issue.
 func (coordinator *Coordinator) runWorkItemAction(ctx context.Context, item repository.WorkItem, options string, request integration.ActionRequest) error {
-	description := request.Description(coordinator.config.Provider.ExplainCause)
+	description := coordinator.descriptionOf(request)
 	if request.Kind == definition.ActionWorkItemDescriptionUpdate {
 		return coordinator.describe(ctx, item.ID, description, request.Key)
 	}
@@ -107,6 +107,23 @@ func (coordinator *Coordinator) runWorkItemAction(ctx context.Context, item repo
 		key: request.Key, title: string(title[:min(len(title), MaxTitle)]), description: description, author: repository.OmnigrexPerson, labels: chosen.Labels,
 	})
 	return err
+}
+
+// descriptionOf is the description that request writes, with the deployment's
+// secrets when the action keeps them (redact: false), which mirroring leaves out
+// of the Issue. A secret that quoting changed would not be found there, so then
+// the description has none.
+func (coordinator *Coordinator) descriptionOf(request integration.ActionRequest) string {
+	description := request.Description(coordinator.config.Provider)
+	if !request.Unredacted {
+		return description
+	}
+	context := &request.Context
+	context.HandoffDetail, context.AgentOutput, context.Output = coordinator.redact(context.HandoffDetail), coordinator.redact(context.AgentOutput), coordinator.redact(context.Output)
+	if public := request.Description(coordinator.config.Provider); public != coordinator.redact(description) {
+		return public
+	}
+	return description
 }
 
 // describe makes description the Work Item's, with a revision by Omnigrex that

@@ -768,6 +768,54 @@ func TestADescriptionThatAnAgentWroteMentionsOnlyTheIssuesPeople(t *testing.T) {
 	}
 }
 
+// A description that an Issue shows is Omnigrex's own as it was rendered,
+// whichever mentions that kept live, and as it is where a person wrote the same.
+// Saving it on GitHub, with other line ends, changes nothing. What a person adds
+// does, also a comment that a rendering would leave out (UI-Q5).
+func TestADescriptionIsRecognizedAsItIsRendered(t *testing.T) {
+	const text = "Ask @alice and @mallory.\n\n/omnigrex cancel\n\n<!-- later -->Then wait."
+	provider := &Integration{}
+	known := agentText(text)
+	rendered := publicDescription(known, mentionable{"alice": true})
+	secret := integration.IssueText{Text: "The key is s3cret.", Public: "The key is [REDACTED].", Agent: true}
+	for name, test := range map[string]struct {
+		text  integration.IssueText
+		shown string
+		want  bool
+	}{
+		"rendered":                     {known, rendered, true},
+		"with every mention broken":    {known, markdown(text, nil), true},
+		"saved":                        {known, strings.ReplaceAll(rendered, "\n", "\r\n") + "\r\n", true},
+		"as it is":                     {known, text, true},
+		"without the secret":           {secret, "The key is [REDACTED].", true},
+		"with the secret":              {secret, "The key is s3cret.", true},
+		"with a person's comment":      {known, rendered + "\n<!-- mine -->", false},
+		"with other words":             {known, rendered + " Soon.", false},
+		"a person's":                   {integration.IssueText{Text: text, Public: text}, strings.ReplaceAll(text, "\n", "\r\n") + "\r\n", true},
+		"a person's, as if an agent's": {integration.IssueText{Text: text, Public: text}, rendered, false},
+		"one that renders to nothing":  {agentText("<!-- later -->"), "", true},
+		"a summary, quoted":            {agentText("> Ask " + provider.WithoutMentions("@alice") + "."), "> Ask @" + zeroWidthSpace + "alice.", true},
+	} {
+		if got := provider.IsDescription(test.text, test.shown); got != test.want {
+			t.Errorf("%s: IsDescription(%q) = %t, want %t", name, test.shown, got, test.want)
+		}
+	}
+}
+
+// A summary in a description mentions nobody, also none of the people of the
+// Issue, whom an output may mention (decision 0093).
+func TestADescriptionOfASummaryMentionsNobody(t *testing.T) {
+	request := integration.ActionRequest{IncludeAgentOutput: true, Context: integration.ActionContext{RedactedAgentOutput: "Ask @alice."}}
+	live := mentionable{"alice": true}
+	if got, want := publicDescription(agentText(request.Description(&Integration{})), live), "The agent reported:\n\n> Ask @"+zeroWidthSpace+"alice."; got != want {
+		t.Errorf("description of a summary = %q, want %q", got, want)
+	}
+	request.Context.RedactedOutput = "Ask @alice."
+	if got := publicDescription(agentText(request.Description(&Integration{})), live); got != "Ask @alice." {
+		t.Errorf("description of an output = %q, want its mention kept", got)
+	}
+}
+
 // A Stage output that becomes a description leaves the room that what Omnigrex
 // adds to the body may take, so an output that fills the body alone is refused.
 func TestAnOutputAsADescriptionLeavesRoomForWhatOmnigrexAdds(t *testing.T) {

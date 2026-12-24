@@ -95,6 +95,17 @@ func (model *mirroringModel) editThere() {
 	model.waiting = append(model.waiting, modelEvent{texts: model.onIssue(field, text)})
 }
 
+// saveThere saves the description of the Issue as alice as it is, which GitHub
+// tells as an edit, in a second of its own, since no time tells whether a save
+// or a write of the same second came first.
+func (model *mirroringModel) saveThere() {
+	model.pass(1)
+	description := strings.TrimSpace(model.provider.issue.description) + "\n"
+	model.note("on the Issue: 1 is saved as %q", description)
+	model.waiting = append(model.waiting, modelEvent{texts: model.mirroringRun.onIssue("", description, model.second)})
+	model.pass(1)
+}
+
 // onIssue is an edit of the Issue in this second.
 func (model *mirroringModel) onIssue(field int, text string) integration.IssueTexts {
 	model.there[field] = append(model.there[field], text)
@@ -108,7 +119,7 @@ func (model *mirroringModel) onIssue(field int, text string) integration.IssueTe
 // describe replaces the description as an action of a Workflow does, whatever it
 // was, and sometimes tries it again later.
 func (model *mirroringModel) describe() {
-	_, text := model.text("Workflow")
+	_, text := model.text("Workflow of @alice")
 	model.note("a Workflow describes the Work Item: %q", text)
 	model.here[1] = append(model.here[1], text)
 	model.must(model.Coordinator.describe(model.t.Context(), model.reference.ID, text, text))
@@ -240,7 +251,7 @@ func (model *mirroringModel) mirror() {
 func (model *mirroringModel) play() string {
 	for range 3 + model.random.Intn(10) {
 		model.pass(model.random.Intn(3) * model.random.Intn(3))
-		[]func(){model.editThere, model.editThere, model.editHere, model.editHere, model.describe, model.hear, model.hear, model.mirror, model.mirror, model.mirror, model.changeThere, model.changeHere}[model.random.Intn(12)]()
+		[]func(){model.editThere, model.editThere, model.saveThere, model.editHere, model.editHere, model.describe, model.hear, model.hear, model.mirror, model.mirror, model.mirror, model.changeThere, model.changeHere}[model.random.Intn(13)]()
 	}
 	for len(model.waiting) != 0 || model.random.Intn(2) == 0 {
 		if model.hear(); model.random.Intn(3) == 0 {
@@ -261,13 +272,13 @@ func (model *mirroringModel) play() string {
 	item := model.item()
 	var titles, descriptions []string
 	for _, revision := range item.Texts {
-		titles, descriptions = append(titles, revision.Title), append(descriptions, revision.Description)
+		titles, descriptions = append(titles, revision.Title), append(descriptions, strings.TrimSpace(revision.Description))
 	}
 	issue := [2]string{model.provider.issue.title, model.provider.issue.description}
 	model.note("the Issue shows %q; the titles %q; the descriptions %q", issue, titles, descriptions)
 	for index, texts := range [2][]string{titles, descriptions} {
 		latest := texts[len(texts)-1]
-		if !model.issueTextOf(latest).Is(issue[index], strings.TrimSpace) || issueTexts[index].waits(item) {
+		if !issueTexts[index].is(model.provider, model.mirroredText(item, issueTexts[index], len(item.Texts)), issue[index]) || issueTexts[index].waits(item) {
 			return "the two sides differ"
 		}
 		for _, text := range slices.Concat(model.there[index], model.here[index]) {

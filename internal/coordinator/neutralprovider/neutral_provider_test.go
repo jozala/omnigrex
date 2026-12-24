@@ -122,6 +122,15 @@ type fakeProvider struct {
 	closed    bool
 }
 
+// The Issues of this provider show every text as it is.
+func (*fakeProvider) IsTitle(text integration.IssueText, shown string) bool {
+	return text.Text == shown
+}
+
+func (*fakeProvider) IsDescription(text integration.IssueText, shown string) bool {
+	return text.Text == shown
+}
+
 func (provider *fakeProvider) DefinitionProvider() definition.Provider {
 	return definition.Provider{
 		Name:     "fake",

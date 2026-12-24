@@ -6,11 +6,19 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
+// DescriptionWords are what a Provider contributes to a description.
+type DescriptionWords interface {
+	ExplainCause(cause repository.HandoffCause) string
+	WithoutMentions(text string) string
+}
+
 // Description is the description of a Work Item that an action writes: its value
-// and what of its context it includes, as a comment has them, in plain Markdown,
-// with a Human Handoff's cause as explain tells it. A provider neutralizes it
-// only where it publishes it.
-func (request ActionRequest) Description(explain func(repository.HandoffCause) string) string {
+// and what of its context it includes, as a comment has them, in plain Markdown.
+// What it quotes, a summary or a Human Handoff's detail, mentions nobody
+// already here, since a provider that publishes the description cannot tell it
+// from an output, which may mention an Issue's participants (decision 0093). The
+// provider neutralizes everything else where it publishes it.
+func (request ActionRequest) Description(words DescriptionWords) string {
 	context := request.Context
 	detail, summary, output := context.RedactedHandoffDetail, context.RedactedAgentOutput, context.RedactedOutput
 	if request.Unredacted {
@@ -28,12 +36,12 @@ func (request ActionRequest) Description(explain func(repository.HandoffCause) s
 		if text = strings.TrimSpace(text); text == "" {
 			return ""
 		}
-		return "> " + strings.ReplaceAll(text, "\n", "\n> ")
+		return "> " + strings.ReplaceAll(words.WithoutMentions(text), "\n", "\n> ")
 	}
 	add(request.Value)
 	explained := request.IncludeHandoffCause && context.HandoffCause != ""
 	if explained {
-		add(explain(context.HandoffCause), quoted(detail))
+		add(words.ExplainCause(context.HandoffCause), quoted(detail))
 	}
 	switch {
 	case !request.IncludeAgentOutput:
