@@ -36,8 +36,9 @@ Each Workflow Attempt runs on an immutable snapshot of it.
 _Avoid_: Code-defined Stage graph, deployment workflow, pipeline
 
 **Workflow Attempt**:
-A bounded period of autonomous work in a Workflow, started by the start of the Workflow, a resume, or a reactivation, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
-An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled when its Work Item is closed.
+A bounded period of autonomous work in a Workflow, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
+A person who starts the Workflow, a resume, or a reactivation begins one.
+An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled because its Work Item was closed or its Change Proposal merged.
 _Avoid_: Run, execution
 
 **Stage**:
@@ -94,7 +95,7 @@ _Avoid_: Copied plan, plan version
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.
-An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item's Issue closes; no event goes from a Source Work Item to its Started Work Items.
+An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item is closed; no event goes from a Source Work Item to its Started Work Items.
 _Avoid_: Transition, successor, webhook event
 
 **Human Action**:
@@ -117,7 +118,8 @@ A Work Item that a person closed, in Omnigrex or by its Linked Issue, or that Om
 _Avoid_: Cancelled Workflow, archived
 
 **Dormant Work Item**:
-A Work Item that was reopened after it was closed: nothing runs until a person starts a Workflow, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
+A Work Item that was reopened after it was closed.
+Nothing runs on it until a person starts a Workflow or resumes the work, or a reactivating trigger fires; each begins its next Attempt.
 _Avoid_: Paused, waiting
 
 **Review Cycle**:

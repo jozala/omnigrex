@@ -85,7 +85,7 @@ The shipped templates `planned-development.yaml` and `milestone.yaml` already de
 
 ### Starts by a person and closing after a merge
 
-In [`started_by`](../reference/repository-configuration.md#started-work-items), the entry `human` replaces `github_label`, because a person can also start a Workflow in Omnigrex.
+In [`started_by`](../reference/repository-configuration.md#started-work-items), the entry `human` replaces `github_label`, because it admits a start by a person whatever the way: today by the binding label, and in Omnigrex itself once a later release has its UI.
 A Definition that still lists `github_label` there is invalid, with the same effect as a removed placeholder.
 Change it in every Definition that has a `started_by`, and leave every `github_label` trigger, action, and indicator as it is:
 

@@ -28,10 +28,19 @@ The `merged` outcome ends its Attempt at once, so that an action that fails for 
 No Stage starts after `merged`, so a Workflow that goes on after its merge needs `close_on_merge: false`.
 A merge that Omnigrex did not make is learned from the event of the pull request, and only for the pull request that the Work Item has recorded.
 When that event is lost, or the pull request was merged before an outcome recorded it, the Work Item stays open until a person closes it, unless the poll of a merge Stage or a checks Stage finds the merge or GitHub closes the Issue (accepted, UI-Q42).
-So it does when a Human Handoff ends a merge Stage between such an event and the poll that the event made due, and the Work Item has no Linked Issue (accepted, UI-Q42).
+So it does when a Human Handoff ends a merge Stage between such an event and the poll that the event made due, and GitHub closed no Issue: the Work Item has none, or the merge went into another branch (accepted, UI-Q42).
+When a checks Stage finds the merge before the event does, the conversation does not name who merged (accepted, UI-Q42).
 A person who merges at a head that nobody approved closes the Work Item too, and the Attempt is cancelled instead of handed off.
+A Work Item that somebody closes and reopens while the actions of `merged` run is closed again by the event of that merge (accepted, UI-Q42).
 The Definition of the latest Attempt decides whether a merge closes the Work Item and whether the pull request says `Closes #<n>`; that line names the Issue that was linked when the Turn was requested, so an Issue linked later is closed by Omnigrex alone.
-On a Work Item without a Linked Issue, every action on the Issue is skipped and logged, and what Omnigrex would comment there, such as a refusal, stands in the conversation alone.
+An Attempt whose Definition keeps the Work Item open takes that line out of the open pull request that an earlier Attempt opened with it, before its first Turn or merge Stage starts, and leaves the rest of the text alone.
+Omnigrex tries that again while GitHub fails, for about two hours, and then goes on without it (accepted, UI-Q42).
+In the other direction no line is added, because Omnigrex closes the Work Item and its Issue itself.
+While the Workflow keeps the Work Item open, `open_pr` refuses a title or text that closes the Linked Issue.
+A closing keyword in a commit message, in a text that a person edited, or in one that an agent wrote while an earlier Workflow closed the Issue still makes GitHub close the Issue, which ends the Work Item (accepted, UI-Q42).
+On a Work Item without a Linked Issue, every label and comment action is skipped and logged, also one on the pull request, and what Omnigrex would comment, such as a refusal, stands in the conversation alone.
+A label, a command, or `omnigrex:run` on the pull request of such a Work Item does nothing and is logged, while pushes and reviews still count, because they belong to the Code Host.
+The Source Work Item hears of `merged` first, then of the end of an Attempt that the merge cancelled, and then of the closing.
 
 ## Rationale
 Running Workflows in parallel on one Work Item was rejected, because they would share one Change Proposal and one queue; parallel work uses separate Work Items.
@@ -39,6 +48,7 @@ Leaving every Work Item open after its merge would fill the overview with finish
 
 ## Consequences
 This amends [decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md), where only a dormant Work Item could change its Workflow, and [decision 0077](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md), where only the Issue's closure ended one.
+It also amends [decision 0078](0078-own-workflow-definitions-in-the-repository.md), where a binding lasted until the Workflow ended and another label never switched it, and [decision 0099](0099-merge-change-proposals-through-a-github-merge-stage.md), where `merged` completed the Attempt after its actions and a merge at another head handed off.
 An Idle Attempt is active, so leaving it means closing and reopening the Work Item.
 A Work Item whose Change Proposal was merged starts nothing new, because it has one Change Proposal.
 Each Workflow keeps its own Participants ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)).

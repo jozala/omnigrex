@@ -46,7 +46,7 @@ Every Role holds [`get_plan`](#pinned-plans-and-get_plan), which reads the Work 
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition with the rules of its labels and [state indicators](#state-indicators), and every Agent Profile, whether or not a Stage names it.
 A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
-Binding also rejects a label for reasons doctor cannot see, since they depend on the label or the Issue: a repository without Workflow Definitions, a label that names no Workflow of the default branch, a Workflow whose [`started_by`](#started-work-items) lists no `human`, a closed Issue, an active Attempt, and a Change Proposal that was merged.
+Binding also rejects a label for reasons doctor cannot see, since they depend on the label or the Issue: a repository without Workflow Definitions, a label that names no Workflow of the default branch, a Workflow whose [`started_by`](#started-work-items) lists no `human`, a closed Issue, an active Attempt of another Workflow, and a Change Proposal that was merged.
 Doctor also qualifies each Profile's runtime and the repository's development environment, which binding does not check.
 Every Definition must have a Stage that `workflow.started` activates, since it could never start otherwise.
 A Definition without one makes the whole set of Definitions invalid, as any invalid Definition does: doctor fails, the binding of every Workflow of the repository is rejected, and a resume or reactivating trigger of any Work Item of the repository is refused.
@@ -112,7 +112,7 @@ Any other label, such as `omnigrex:completed`, is the repository's own label, wh
 No `omnigrex_event` action emits or sends the built-in `workflow.started` or `work_item.closed`.
 The Workflow's `on_handoff` hook emits no `omnigrex_event` within its Work Item, since an Attempt in Human Handoff activates no Stage; it may send one to the Source Work Item with `to: source`, as [Events to the Source Work Item](#events-to-the-source-work-item) describes.
 A Stage's `on_limit_exhausted` hook may emit one `omnigrex_event`, which routes the exhausted budget within the Work Item instead of handing it off, as [Routing an exhausted budget](#routing-an-exhausted-budget) describes.
-The Workflow's `on_cancel` hook runs once when closing the Work Item, by its Issue, in Omnigrex, or [after a merge](#closing-after-a-merge), cancels an ACTIVE Attempt, and emits no `omnigrex_event` within its Work Item either, since a cancelled Attempt activates no Stage; it too may send one with `to: source`.
+The Workflow's `on_cancel` hook runs once when closing the Work Item or [a merge](#closing-after-a-merge) cancels an ACTIVE Attempt, and emits no `omnigrex_event` within its Work Item either, since a cancelled Attempt activates no Stage; it too may send one with `to: source`.
 An outcome with `ends_attempt: true` starts no Stage of its own Work Item, so a Definition whose ending outcome emits an event that a Stage of the Workflow subscribes to is rejected with the advice to move `ends_attempt` to the last Stage; the outcome may send the event with `to: source` instead.
 An outcome of kind `blocked`, which a Developer, a Reviewer, a Planner, or a Dispatcher may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event within its Work Item, though it may send one with `to: source`, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done`, which a Developer, a Reviewer, or a Dispatcher may declare, needs no Change Proposal or review evidence and may end the Attempt or emit an event; a Planner never declares it.
@@ -126,7 +126,8 @@ That is the Change Proposal that the Work Item has recorded when the action is q
 Every retry acts on the Pull Request that was found.
 An action for which there is none is skipped and logged: it never runs, uses no retry, and never moves the Work Item to Human Handoff, whatever its `ignore_failure`.
 A failure to look for it on GitHub counts as a failed try of the action.
-An action on the Issue is skipped and logged in the same way when the Work Item has no Linked Issue.
+Every label and comment action, also one with `on: change_proposal`, is skipped and logged in the same way when the Work Item has no Linked Issue.
+A label, an `/omnigrex` command, or `omnigrex:run` on the Pull Request of such a Work Item does nothing either and is only logged; pushes to it and reviews of it still count.
 The Issue's state indicators and every report stay on the Issue.
 An outcome of kind `needs_human_input` emits no `omnigrex_event` within its Work Item, though it may send one with `to: source`, which goes when its activation starts waiting: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
@@ -146,11 +147,13 @@ started_by:
 
 | Entry | Admits |
 | --- | --- |
-| `human` | A person who starts the Workflow: by the binding label `omnigrex:workflow:<name>` on the Issue, or in Omnigrex |
+| `human` | A person who starts the Workflow by the binding label `omnigrex:workflow:<name>` on the Issue; starting and closing Work Items in Omnigrex itself comes with its UI in a later release |
 | `workflow: <name>` | The Work Items that a Dispatcher of the Workflow `<name>` starts, at most `max_per_source`, from 1 to 1000, from one Source Work Item across all its Attempts |
 
 Without `started_by`, only a person starts the Workflow.
-Without `human`, a start by a person is refused with the reason, whether the Work Item is new or ran another Workflow before, except that adding the binding label of the Workflow that a Dispatcher started a dormant Started Work Item into restarts it, since it was admitted when it was created, also when the Work Item ran another Workflow since.
+Without `human`, a start by a person is refused with the reason, whether the Work Item is new or ran another Workflow before.
+One start is admitted all the same: a dormant Started Work Item restarts with the binding label of the Workflow that a Dispatcher started it into, because it was admitted when it was created.
+That holds also when the Work Item ran another Workflow since.
 A person who starts any other Workflow on a Started Work Item keeps its link to its Source Work Item, and that Workflow's `started_by` must list `human`.
 `started_by`, when present, must list at least one entry.
 A `workflow` entry needs `max_per_source`, names a Workflow at most once, and must name a Workflow that the default branch defines, or the Definitions are invalid: doctor fails and binding is rejected.
@@ -634,7 +637,7 @@ It continues the Agent Session of that Stage's Agent Participant.
 A resumed `github_checks` Stage runs no Turn: it starts a fresh evaluation of the checks of the Change Proposal's current head, and with no open Change Proposal the resume starts nothing and explains why on the Issue.
 A resumed `github_checks` Stage with `on: default_branch` needs no Change Proposal: the resume starts an Attempt whose Stage evaluates the default branch's head when the resumed activation starts, with a fresh deadline, so a commit that landed after the handoff, such as a fix of a failed deployment check, counts.
 A resumed `github_merge` Stage runs no Turn either: it starts a fresh merge of the head that the Work Item's latest `review_approved` declaration verified, also when an earlier Attempt declared it, so once the repository owner fixed what refused the merge, such as a missing approvals bypass, `omnigrex:run` merges the approved head; with no open Change Proposal the resume starts nothing and explains why on the Issue.
-While the Turn that the handoff, or the Issue's closure, stopped is still finishing, `omnigrex:run`, a reactivating trigger, and the binding label of a dormant Work Item start nothing: Omnigrex explains on the Issue that the trigger can be repeated once the Turn has finished, and removes `omnigrex:run` or the trigger label.
+While the Turn that the handoff, or the Issue's closure, stopped is still finishing, `omnigrex:run`, a reactivating trigger, and a binding label, of another Workflow or on a dormant Work Item, start nothing: Omnigrex explains on the Issue that the trigger can be repeated once the Turn has finished, and removes `omnigrex:run` or the trigger label.
 The binding label of the Work Item's own Workflow stays on the Issue, so the explanation says to remove it and add it again.
 A new Attempt carries the Work Item's Change Proposal only while its Pull Request is open.
 When that Pull Request, or a Pull Request that the Developer App opened from the Work Item's branch with its marker, was merged, no resume, reactivating trigger, or start of a Workflow starts an Attempt, whatever state the latest Attempt ended in: Omnigrex explains on the Issue that the merged work needs a new Issue, and removes `omnigrex:run` or the trigger label.
@@ -857,7 +860,7 @@ close_on_merge: false
 The Definition that decides is the one the Attempt runs with, or the latest Attempt ran with when nothing is active any more.
 
 - When a `github_merge` Stage ends with `merged`, the Attempt ends at once: it is COMPLETED with `ends_attempt: true`, and otherwise CANCELLED, which runs the Workflow's `on_cancel` actions.
-  The actions of `merged` then run, and the Work Item is closed after them, also when one of them failed for good, which is only logged.
+  The actions of `merged` run first, then the ones of `on_cancel`, and then the Work Item is closed, also when an action failed for good, which is only logged.
   No Stage starts after `merged`, so a Workflow that goes on after its merge, such as with a `github_checks` Stage on the default branch, needs `close_on_merge: false`.
 - When somebody else merges the Pull Request that the Work Item has recorded as its Change Proposal, GitHub's webhook tells Omnigrex, which closes the Work Item and cancels an active Attempt.
   While a `github_merge` Stage polls, its next poll, due at once, finds the merge: at the approved head it ends with `merged`, and at another head the Attempt is cancelled, as it is when a `github_checks` Stage's poll finds the merge first.
@@ -868,6 +871,10 @@ With `close_on_merge: false` the Work Item and its Issue stay open, but no Workf
 
 The Change Proposal's body names its Work Item as `W-<n>`.
 It references the Linked Issue with `Closes #<number>` when the Work Item has one and the Workflow closes after a merge, so a merge into the default branch also makes GitHub close that Issue, perhaps before Omnigrex does; GitHub closes no Issue for a merge into another branch.
+With `close_on_merge: false`, an Attempt that continues an open Pull Request which an earlier Attempt opened with that line takes the line out before it does anything else, and leaves the rest of the text as it is.
+When GitHub fails, Omnigrex tries that again for about two hours and then goes on.
+`open_pr` refuses a title or a body that closes the Linked Issue then, and tells the agent to name the Issue without a closing keyword.
+Omnigrex does not check commit messages, a text that a person edited, or what an agent wrote while an earlier Workflow closed the Issue: a closing keyword for the Issue there, such as `Fixes #12`, makes GitHub close it with the merge, which ends the Work Item.
 A closure of the Issue that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again, and then ends the Work Item.
 Whether GitHub's closure of the Issue or Omnigrex's closing of the Work Item comes first, `merged` is recorded once, its actions run, and with `ends_attempt: true` the Attempt is COMPLETED.
 With `close_on_merge: false`, a person who closes the Issue while the actions of `merged` run completes an Attempt that `merged` ends, and an action that then fails for good is only logged.

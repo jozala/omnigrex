@@ -58,6 +58,7 @@ Historical comments and system Human Handoff diagnostics may not have this signa
 When `omnigrex:pr-ready` appears on the Issue, inspect the current Pull Request head, tests, and review before deciding whether to merge.
 The label means the Reviewer approved that head after the Workflow's CI gate passed; use GitHub branch protection to enforce mandatory checks at merge.
 A later push to the Pull Request runs the CI gate and the review again.
+Once you merge the Pull Request, Omnigrex closes the Issue; see [After a merge](workflow-and-labels.md#after-a-merge).
 
 If `omnigrex:needs-human` appears, follow [Human handoffs](human-handoffs.md).
 An ordinary comment or a push during a Human Handoff does not restart automation; `omnigrex:run` does.

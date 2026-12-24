@@ -15,7 +15,8 @@ These labels are observations maintained by Omnigrex, not commands to force a tr
 Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
 A Workflow whose [`started_by`](../reference/repository-configuration.md#started-work-items) lists no `human` starts only from a Dispatcher Stage of the Workflows it names, so its binding label is removed with a comment that says why.
 The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
-Different Workflows can run on the same Issue one after another, such as `planning` and then `development`.
+Different Workflows can run on the same Issue one after another, such as `development` and then one of your own that revises its pull request.
+The shipped `planning` Workflow is no such pair with `development`: it publishes the plan as a [new Issue](planning.md#plan-in-a-new-issue), and development goes on there.
 Add the binding label of the next Workflow whenever no Attempt is active: after the last one completed, or in a Human Handoff.
 Omnigrex removes the earlier Workflow's binding label; the conversation, the plans, and the open pull request carry over, and the agents of the new Workflow start with Agent Sessions of their own.
 While an Attempt is active, also an idle one or one that waits for your answer, the binding label of another Workflow is removed again, and a comment names the active Attempt: add the label again once it has ended, or close and reopen the Issue to end it.
@@ -85,9 +86,11 @@ Omnigrex closes the Work Item, and then its Issue, once its pull request was mer
 After a merge Stage, the actions of its `merged` outcome run first, such as a comment; when one of them fails for good, the Work Item is closed all the same.
 An Attempt that is still active when a person merges is cancelled, as when you close the Issue.
 Closing the pull request without merging it changes nothing.
-Omnigrex learns of your merge from GitHub's webhook; if that is lost, the Issue closes only when GitHub closes it for the pull request's `Closes #<number>`, and otherwise you close it yourself.
+Omnigrex learns of your merge from GitHub's webhook.
+If that is lost, a CI gate or a merge Stage that still waits finds the merge when it next looks at the pull request, or GitHub closes the Issue for the pull request's `Closes #<number>`; otherwise you close the Issue yourself.
 
 A Workflow with [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge) keeps the Work Item and its Issue open after the merge.
+Write no closing keyword for the Issue, such as `Fixes #12`, into the pull request or a commit then: GitHub would close the Issue, which ends the Work Item.
 No Workflow starts on it any more, because a Work Item has one pull request, and an action that needs an open pull request is refused; both say that it was merged.
 Open a new Issue for further work.
 

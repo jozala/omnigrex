@@ -128,7 +128,7 @@ It checks the default branch against the approved record clause by clause and re
   There is no separate documentation review Stage by default.
 - `merge` merges the head that the correctness Reviewer approved and deletes the branch; `merged` ends the Attempt and sends `slice.finished` to the milestone.
 - `resolve_conflict` continues the implementing Developer's Agent Session, merges the base branch in, resolves the conflicts, and publishes, so CI and both reviews run again before the merge.
-- Every `needs_human_input` outcome sends `slice.asks` to the milestone, and `on_handoff` sends `slice.stopped`; Omnigrex itself sends `work_item.closed` when the slice's Issue closes.
+- Every `needs_human_input` outcome sends `slice.asks` to the milestone, and `on_handoff` sends `slice.stopped`; Omnigrex itself sends `work_item.closed` when the slice is closed, by a person or after its merge.
 
 A slice that a human binds with `omnigrex:workflow:slice` runs the same way without a milestone; its events are recorded and start nothing.
 

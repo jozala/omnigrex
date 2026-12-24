@@ -5,6 +5,9 @@ decision-makers: [Mariusz]
 ---
 # Own Workflow Definitions in the repository and snapshot them per Attempt
 
+[Decision 0110](0110-run-workflows-one-after-another.md) amends this record: a Work Item runs one Workflow after another, so its binding lasts until the next Workflow starts, and the binding label of another Workflow starts that one whenever no Attempt is active.
+Closing the Work Item or merging its Change Proposal ends the work, with a Linked Issue or without one.
+
 ## Context
 [ADR 0007](../adr/0007-use-code-defined-workflow-definitions-and-durable-attempt-stages.md) made every deployment construct one immutable Workflow Definition in code, and Workflow Attempts persisted their current Stage without a Definition identity, version, or snapshot.
 Changing the process therefore needed an orchestrator release, and an incompatible change needed a Human Handoff or a database reset.
