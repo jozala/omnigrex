@@ -84,7 +84,8 @@ A label, command, review, or push that the Workflow marks with `reactivates`, wh
 The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/w-<n>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
 If that pull request was merged, nothing starts, whichever Workflow you ask for, and a comment asks for a new Issue.
 While the Turn that the closure stopped is still finishing, nothing starts either, and a comment asks you to try again once it has finished: the binding label of the Issue's own Workflow stays on it, so remove it and add it again, and the one of another Workflow is removed.
-While the Issue is closed, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.
+While the Work Item is closed, such as with its Issue, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.
+When the Work Item and its Issue differ because GitHub collaboration was off, [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) says which of the two counts.
 Adding the binding label again while the Issue is closed starts nothing either, and a comment says that the Issue is closed: the binding label of the Issue's own Workflow stays on it, so reopen the Issue, then remove the label and add it again, and the one of another Workflow is removed.
 An answer that you gave to a question of the earlier Attempt and that no agent received before the work stopped is not delivered to the new Attempt; answer its own questions instead.
 An `/omnigrex amend` of an answer to a question of the earlier Attempt is not delivered to the new Attempt either; use `/omnigrex steer` to change the new Attempt's direction.
