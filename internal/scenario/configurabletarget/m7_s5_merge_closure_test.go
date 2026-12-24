@@ -242,6 +242,40 @@ func TestMergeStageCompletesALostMergeWhoseIssueStaysOpen(t *testing.T) {
 	})
 }
 
+// The same for a Workflow with close_on_merge: false: the merge's event does
+// nothing, so the scheduled poll alone finds the merge at the approved head. The
+// Work Item and its Issue stay open.
+func TestMergeStageFindsALostMergeWithItsNextPoll(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(keptOpen(mergeWorkflow)))
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+		scriptProposal(run)
+		approved := approveWith(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
+			t.Fatalf("Attempts = %s after the lost response, want the Attempt ACTIVE until the next poll", described(attempts))
+		}
+		run.AdvanceClock(mergePollInterval)
+		run.Step()
+
+		wantMergedAt(t, run, *approved)
+		if got := merges(run); len(got) != 1 {
+			t.Errorf("merge calls = %+v, want exactly one", got)
+		}
+		attempt := wantCompleted(t, run, read)
+		merge := activationsOf(attempt, "merge")
+		if len(merge) != 1 || merge[0].Outcome != "merged" || !strings.Contains(merge[0].OutcomeSummary, "was merged at") {
+			t.Errorf("merge activations = %+v, want merged with a summary that does not claim the merge method", merge)
+		}
+		if item := mustRead(t, read); item.Closed || issueState(run) != "open" {
+			t.Errorf("Work Item closed %t, Issue %s, want both open", item.Closed, issueState(run))
+		}
+	})
+}
+
 // An Issue that closes after the merge Stage read it open, before it
 // merges, is read again right before the merge: nothing merges, and the
 // closure cancels the Attempt.
@@ -405,9 +439,6 @@ func TestMergeStageCancelsWhenThePullRequestCannotBeReadAfterTheIssueClosed(t *t
 
 		unreadable := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: -1})
 		if err := run.GitHub().MergePullRequest(maintainer, pullRequest); err != nil {
-			t.Fatal(err)
-		}
-		if err := run.GitHub().CloseIssue(maintainer, issue); err != nil {
 			t.Fatal(err)
 		}
 		run.Step()

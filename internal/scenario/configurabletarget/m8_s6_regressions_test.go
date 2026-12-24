@@ -158,6 +158,26 @@ func TestAMergeWhileChecksAreAwaitedCloses(t *testing.T) {
 	}
 }
 
+// Bob merges the Change Proposal, and GitHub leaves the Issue that it references
+// open, as after a merge into another branch: Omnigrex closes both W-1 and the
+// Issue. TestMergeByPersonClosesWorkItem has GitHub close the Issue itself.
+func TestAPersonsMergeThatLeavesTheIssueOpenClosesIt(t *testing.T) {
+	t.Parallel()
+	for outcome, state := range map[string]repository.AttemptState{"published": repository.AttemptCompleted, "opened": repository.AttemptCancelled} {
+		lifecycleScenario(t, "persons-merge-leaves-the-issue-open/"+outcome, true, func(t *testing.T, run *lifecycleRun) {
+			run.GitHub().KeepReferencedIssuesOpen()
+			run.proposes(outcome)
+			number := run.opened(developmentFlow)
+			run.MergePullRequest(run.bob, run.proposal())
+			run.settled()
+			run.wantClosed(developmentFlow, number, state)
+			if states := run.setStates(number); !slices.Equal(states, []string{"closed"}) {
+				t.Errorf("Omnigrex set the Issue to the states %q, want closed once", states)
+			}
+		})
+	}
+}
+
 // Bob merges the Change Proposal of an Attempt in Human Handoff: W-1 is closed,
 // the conversation says who merged, and the Handoff stays recorded. A merge
 // that is delivered again after Carl reopened W-1 closes nothing.
@@ -168,6 +188,7 @@ func TestAMergeInHumanHandoffCloses(t *testing.T) {
 		run.Script(baseline.Reviewer, scriptedagent.ExhaustStepBudget(1))
 		number := run.opened(deliveryFlow)
 		run.inState(deliveryFlow, 1, repository.AttemptHumanHandoff)
+		run.GitHub().KeepReferencedIssuesOpen()
 		run.MergePullRequest(run.bob, run.proposal())
 		deliveries := run.GitHub().Deliveries()
 		merge := deliveries[len(deliveries)-1]

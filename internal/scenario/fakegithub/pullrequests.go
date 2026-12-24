@@ -119,10 +119,8 @@ func (server *Server) ReopenPullRequest(user User, number int) error {
 
 // MergePullRequest squash-merges the open Pull Request number as user: its
 // base branch advances to one commit with the files of its head, and the
-// Pull Request is closed as merged. Unlike a merge through the REST API, it
-// closes no Issue that the Pull Request's body references, so scenarios of
-// a merged Change Proposal on an open Issue need no reopening; a scenario
-// closes the Issue itself (CloseIssue) when it needs GitHub's closure.
+// Pull Request is closed as merged, with the Issues that its body references,
+// as by a merge through the REST API.
 func (server *Server) MergePullRequest(user User, number int) error {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
@@ -135,7 +133,7 @@ func (server *Server) MergePullRequest(user User, number int) error {
 		return err
 	}
 	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/merge", number)), map[string]string{"sha": target.pull.headSHA})
-	server.merge(actor, target, false)
+	server.merge(actor, target, !server.referencesStayOpen)
 	return nil
 }
 
@@ -162,7 +160,7 @@ func (server *Server) merge(actor *account, target *item, closesReferences bool)
 	return merged
 }
 
-// KeepReferencedIssuesOpen makes a merge through the REST API close no
+// KeepReferencedIssuesOpen makes a merge close no
 // Issue that the Pull Request's body references, as GitHub closes none for
 // a merge into a base other than the default branch, so a scenario can
 // exercise what follows a merge whose Issue stays open.
