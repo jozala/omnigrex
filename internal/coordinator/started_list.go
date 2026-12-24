@@ -161,22 +161,16 @@ func stateSince(at time.Time) string {
 
 // queueStartedReport queues, on the latest activation of the Work Item that
 // changed closes, the report of its Started Work Items that stay open
-// (reportOpenStarted), when it started any Work Item: closing a Source Work Item's subject cancels only its own Attempt, and
-// its Started Work Items continue (M7-Q17, Q72). It is queued whatever the
-// state of the Attempt and whatever its Definition says, before the
-// Participant retention, which a running Turn may hold back.
-func (coordinator *Coordinator) queueStartedReport(ctx context.Context, changed *engine) error {
+// (reportOpenStarted): closing a Source Work Item's subject cancels only its own
+// Attempt, and its Started Work Items continue (M7-Q17, Q72). It is queued
+// whatever the state of the Attempt and whatever its Definition says, before the
+// Participant retention, which a running Turn may hold back, and also when no
+// Started Work Item is known, since one may be created right now.
+func queueStartedReport(changed *engine) {
 	item := changed.item
 	activations := changed.current().Activations
 	if len(activations) == 0 {
-		return nil
-	}
-	links, err := coordinator.config.Repositories.StartedWorkItems.List(ctx, item.ID)
-	if err != nil {
-		return fmt.Errorf("read the Started Work Items of Work Item %s: %w", item.ID, err)
-	}
-	if len(links) == 0 {
-		return nil
+		return
 	}
 	reports := 0
 	for _, effect := range item.Effects {
@@ -190,7 +184,6 @@ func (coordinator *Coordinator) queueStartedReport(ctx context.Context, changed 
 	// therefore never moves to Human Handoff anyway; the flag records that
 	// the report never holds back or hands off its Work Item.
 	changed.item.Effects[len(changed.item.Effects)-1].IgnoreFailure = true
-	return nil
 }
 
 // reportOpenStarted runs the report that the closure of a Source Work

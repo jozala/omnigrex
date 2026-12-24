@@ -231,6 +231,75 @@ func TestACrashAtTheCreationCreatesOneWorkItem(t *testing.T) {
 	}
 }
 
+// closingAtCreation closes the source of the first creation at the same time: the
+// closing has read everything by then, and is stored right after the creation.
+type closingAtCreation struct {
+	repository.WorkItems
+	close   func()
+	pending *repository.Creation
+	created repository.WorkItem
+	err     error
+}
+
+func (items *closingAtCreation) CreateFrom(ctx context.Context, creation repository.Creation) (repository.WorkItem, bool, error) {
+	if items.close == nil {
+		return items.WorkItems.CreateFrom(ctx, creation)
+	}
+	closing := items.close
+	items.close, items.pending = nil, &creation
+	closing()
+	return items.created, true, items.err
+}
+
+func (items *closingAtCreation) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	if items.pending != nil && item.Closed && item.ID == items.pending.Source {
+		items.created, _, items.err = items.WorkItems.CreateFrom(ctx, *items.pending)
+		items.pending = nil
+	}
+	return items.WorkItems.Save(ctx, item)
+}
+
+// A Source Work Item that closes while it creates its first Started Work Item
+// says that this one stays open, as for any other (M7-Q72).
+func TestAClosingAtTheCreationReportsTheOpenWorkItem(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	closing := &closingAtCreation{WorkItems: repositories.WorkItems}
+	repositories.WorkItems = closing
+	run, maintainer, source := composedRun(t, &composition{repositories: repositories}, m7Files(startedBy(byMilestone), nil))
+	closing.close = func() {
+		run.CloseIssue(maintainer, source)
+		if err := run.StepOthers(context.WithoutCancel(t.Context())); err != nil {
+			t.Error(err)
+		}
+	}
+	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+	run.Script(baseline.Developer, scriptedagent.Finish("implemented", implementedSum))
+	startMilestone(t, run, maintainer, source)
+
+	if comments := omnigrexCommentsOn(t, run, source); closing.err != nil || closing.created.ID == "" || !slices.ContainsFunc(comments, stayOpen.MatchString) {
+		t.Errorf("created %q, %v, and commented %q, want one Work Item and a comment that it stays open", closing.created.ID, closing.err, comments)
+	}
+}
+
+// Each action of a Workflow creates its own Work Item, also the same action after
+// a second plan (UI-Q37).
+func TestEachPlanCreatesAWorkItemOfItsOwn(t *testing.T) {
+	t.Parallel()
+	files := creatingFiles(t)
+	files[".omnigrex/workflows/"+describingFlow+".yaml"] = strings.Replace(describingDefinition, workItemDescriptionUpdate, workItemCreate, 1)
+	mirrorScenario(t, "two-plans", files, "", func(t *testing.T, mirrored *mirrorRun) {
+		run := &creatingRun{&lifecycleRun{mirrored}}
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", planSummary, plan))
+		run.begin(describingFlow, false)
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", replanSummary, replannedPlan))
+		run.declared("replan")
+		created := run.created(2)
+		run.wantDescriptions(created[0].Reference, plan)
+		run.wantDescriptions(created[1].Reference, replannedPlan)
+	})
+}
+
 // reportingDefinition publishes what dispatch reports through action.
 func reportingDefinition(action string) string {
 	return `version: 1

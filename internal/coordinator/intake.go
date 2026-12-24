@@ -615,9 +615,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return false, fmt.Errorf("read the source of Work Item %s: %w", item.ID, err)
 	}
-	if err := coordinator.queueStartedReport(ctx, changed); err != nil {
-		return false, err
-	}
+	queueStartedReport(changed)
 	if coordinator.config.Retention == nil || !retainable(*item, item.Effects) {
 		return false, nil
 	}
