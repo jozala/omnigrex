@@ -1639,7 +1639,7 @@ func (ports turnPorts) admits(item repository.WorkItem) error {
 	if activation != nil && activation.State == repository.ActivationActive && activation.TurnRequestID == ports.requestID {
 		return nil
 	}
-	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further GitHub mutation or clarification request of it: " +
+	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further mutation or clarification request of it: " +
 		"the Work Item moved to Human Handoff or its Attempt ended. Stop working and end the Turn."}
 }
 

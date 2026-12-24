@@ -265,7 +265,7 @@ var (
 	errMissingRoleDisplayName      = errors.New("role display name is unavailable for signing")
 )
 
-const postedBodyTooLongMessage = "comment body with signature exceeds GitHub limit; shorten the body without changing its meaning"
+const postedBodyTooLongMessage = "text with its signature exceeds GitHub limit, which Omnigrex keeps for every text; shorten it without changing its meaning"
 
 // placeholderMarkerOperationID stands in for the reservation UUID when
 // measuring the exact posted length. Reservation IDs are UUIDs, so the
