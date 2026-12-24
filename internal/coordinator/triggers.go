@@ -331,7 +331,9 @@ const (
 // carries; for an occurrence on a Change Proposal, the one that is associated
 // with it, or, while none is, the one that it claims and may belong to
 // (Provider.Claims). No event concerns a Work Item that nobody started, which
-// runs no Workflow.
+// runs no Workflow, and no label, command, or resume made on the Change Proposal
+// of a Work Item without a Linked Issue concerns it, since these belong to the
+// collaboration on GitHub (UI-Q14); a push and a review belong to the Code Host.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
 	named, onChangeProposal := event.workItem, event.workItem.Issue.ID == 0 && event.workItem.Number == 0
 	if onChangeProposal {
@@ -345,7 +347,13 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEv
 	if err != nil || !found || !onChangeProposal {
 		return reference, item, found, err
 	}
-	return reference, item, coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal), nil
+	found = coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal)
+	if found && event.onChangeProposal && item.Issue.ID == 0 {
+		coordinator.config.Logger.InfoContext(ctx, "ignored a trigger on the Change Proposal: the Work Item has no Linked Issue",
+			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
+		return reference, item, false, nil
+	}
+	return reference, item, found, nil
 }
 
 // admission is what a human event may do to its Work Item as stored (admit):

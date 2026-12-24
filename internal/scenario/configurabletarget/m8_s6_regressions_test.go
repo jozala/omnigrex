@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -424,4 +425,105 @@ func TestAWorkItemWithoutAnIssuePublishesAndStarts(t *testing.T) {
 			t.Errorf("conversation = %+v, want the report of the slice that stays open", entries)
 		}
 	})
+}
+
+// pullRequestFlow comments on and labels its open Change Proposal, and starts
+// one Stage by a label on it, by an action, by a Review, and by a push.
+const pullRequestFlow = `version: 1
+` + startedByHuman + `stages:
+  develop:
+    profile: developer
+    instructions: Implement the Work Item in one Change Proposal.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      opened:
+        kind: change_proposal_published
+        actions:
+          - github_comment: Look at this.
+            on: change_proposal
+          - github_label_add: work:open
+            on: change_proposal
+  rework:
+    profile: developer
+    instructions: Improve the Change Proposal.
+    inputs: [work_item, change_proposal]
+    max_activations_per_attempt: 10
+    triggers:
+      - github_label: work:rework
+        on: change_proposal
+      - omnigrex_action: rework
+        description: Improve the Change Proposal.
+      - github_pull_request_review: changes_requested
+      - github_push: change_proposal
+    outcomes:
+      reworked:
+        kind: done
+`
+
+// The collaboration of a Work Item without a Linked Issue does not reach its
+// Pull Request either (UI-Q14): a comment and a label on it are skipped, and a
+// label, a command, and omnigrex:run made on it start nothing, stay, and get no
+// answer. A push and a Review still count, because they belong to the Code Host.
+// With a Linked Issue all of them take effect.
+func TestAPullRequestWithoutALinkedIssueTakesNoCollaboration(t *testing.T) {
+	t.Parallel()
+	for name, linked := range map[string]bool{"linked": true, "unlinked": false} {
+		mirrorScenario(t, "collaboration-on-the-pull-request/"+name, workflowFile(pullRequestFlow), "", func(t *testing.T, mirror *mirrorRun) {
+			run := &lifecycleRun{mirror}
+			run.proposes("opened")
+			run.begin("x", linked)
+			run.inState("x", 1, repository.AttemptActive)
+			pull := run.proposal()
+			labels := func() []string { return run.GitHub().Projection().PullRequests[0].Labels }
+			said := func() []string {
+				var texts []string
+				for _, comment := range run.commentsOn(pull) {
+					if omnigrexApp.MatchString(comment.User.Login) {
+						texts = append(texts, visible(comment.Body))
+					}
+				}
+				return texts
+			}
+			if said := said(); slices.Contains(labels(), "work:open") != linked || slices.Equal(said, []string{"Look at this."}) != linked || !linked && len(said) != 0 {
+				t.Errorf("the Pull Request has the labels %q and the comments %q, want the ones of the Workflow: %t", labels(), said, linked)
+			}
+
+			// does runs step, which starts one Turn that ends with ending, or
+			// none.
+			does := func(what string, starts bool, ending scriptedagent.Intent, step func()) {
+				t.Helper()
+				turns, comments := len(run.AgentTurns()), len(said())
+				if starts {
+					run.Script(baseline.Developer, ending)
+				}
+				step()
+				run.settled()
+				if started := len(run.AgentTurns()) - turns; started == 1 != starts || !starts && started != 0 {
+					t.Errorf("%s started %d Turns, want one: %t", what, started, starts)
+				}
+				if said := said(); !starts && len(said) != comments {
+					t.Errorf("Omnigrex answered %s with %q, want no answer", what, said[comments:])
+				}
+			}
+			reworked, exhausted := scriptedagent.Finish("reworked", "Improved it."), scriptedagent.ExhaustStepBudget(1)
+			does("the label", linked, reworked, func() { run.AddLabel(run.bob, pull, "work:rework") })
+			does("the command", linked, reworked, func() { run.Comment(run.bob, pull, "/omnigrex rework") })
+			does("the Review", true, reworked, func() { run.SubmitReview(run.bob, pull, githubapi.ReviewRequestChanges, "Greet louder.") })
+			does("the push", true, exhausted, func() {
+				run.PushBranch(run.bob, changeProposalBranch, map[string]string{"bob.txt": "Greetings from bob.\n"})
+			})
+			run.inState("x", 1, repository.AttemptHumanHandoff)
+			does("omnigrex:run", linked, reworked, func() { run.AddLabel(run.bob, pull, legacyStartLabel) })
+			if attempts := len(run.item(1).Attempts); attempts == 2 != linked {
+				t.Errorf("Attempts = %d, want a second one: %t", attempts, linked)
+			}
+			for _, label := range []string{"work:rework", legacyStartLabel} {
+				if slices.Contains(labels(), label) == linked {
+					t.Errorf("labels = %q, want %s consumed: %t", labels(), label, linked)
+				}
+			}
+		})
+	}
 }
