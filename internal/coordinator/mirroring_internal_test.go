@@ -1649,7 +1649,20 @@ func TestAWorkflowDescribesTheWorkItemOncePerAction(t *testing.T) {
 	run.describe("The plan.", "planned-1", 30)
 	run.describe(" \n", "planned-2", 40)
 	run.describe("The plan, shorter.", "planned-3", 50)
-	run.wantRevisions("alice: Greet/Hello", "Omnigrex: Greet/The plan.", "alice: Greet/The plan, shorter.")
+	// The action that says the same as she does leaves the text hers.
+	revisions := []string{"alice: Greet/Hello", "Omnigrex: Greet/The plan.", "alice: Greet/The plan, shorter.", "alice: Greet/The plan, shorter."}
+	run.wantRevisions(revisions...)
+	run.drain()
+	run.wantAlike()
+	if writes := run.provider.writes; len(writes) != 1 {
+		t.Errorf("writes of the Issue = %+v, want none for a text that it shows already", writes[1:])
+	}
+
+	// Its acknowledgement was lost, so it runs again after somebody edited.
+	run.replace("Greet", "Ann's plan.", 55)
+	run.describe("The plan, shorter.", "planned-3", 56)
+	revisions = append(revisions, "Ann: Greet/Ann's plan.")
+	run.wantRevisions(revisions...)
 
 	stored := run.config.Repositories.WorkItems
 	run.config.Repositories.WorkItems = failingSave{stored}
@@ -1660,7 +1673,7 @@ func TestAWorkflowDescribesTheWorkItemOncePerAction(t *testing.T) {
 	run.describe("The second plan.", "planned-4", 60)
 	run.drain()
 	run.wantAlike()
-	run.wantRevisions("alice: Greet/Hello", "Omnigrex: Greet/The plan.", "alice: Greet/The plan, shorter.", "Omnigrex: Greet/The second plan.")
+	run.wantRevisions(append(revisions, "Omnigrex: Greet/The second plan.")...)
 }
 
 // An Issue shows what an agent wrote as the Code Host renders it. Whoever saves

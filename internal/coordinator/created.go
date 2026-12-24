@@ -127,19 +127,23 @@ func (coordinator *Coordinator) descriptionOf(request integration.ActionRequest)
 }
 
 // describe makes description the Work Item's, with a revision by Omnigrex that
-// keeps key, so that a try after it leaves what somebody wrote since. An empty
-// one, such as that of an on_handoff hook without an agent's output, changes
-// nothing.
+// keeps key, so that a try after it leaves what somebody wrote since. When the
+// Work Item says the same already, that revision repeats the one that said it
+// first, with its author. An empty description, such as that of an on_handoff
+// hook without an agent's output, changes nothing.
 func (coordinator *Coordinator) describe(ctx context.Context, workItem, description, key string) error {
 	_, err := coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
 		latest := item.Texts[len(item.Texts)-1]
-		if strings.TrimSpace(description) == "" || latest.Description == description ||
+		if strings.TrimSpace(description) == "" ||
 			slices.ContainsFunc(item.Texts, func(revision repository.TextRevision) bool { return revision.Operation == key }) {
 			return errUnchanged
 		}
-		item.Texts = append(item.Texts, repository.TextRevision{
-			Title: latest.Title, Description: description, Author: repository.OmnigrexPerson, At: coordinator.config.Now(), Operation: key,
-		})
+		revision := repository.TextRevision{Description: description, Author: repository.OmnigrexPerson, At: coordinator.config.Now()}
+		if latest.Description == description {
+			revision = describedBy(item.Texts)
+		}
+		revision.Title, revision.Operation = latest.Title, key
+		item.Texts = append(item.Texts, revision)
 		requestIssueWrite(item)
 		return nil
 	})
