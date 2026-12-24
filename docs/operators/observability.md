@@ -105,9 +105,10 @@ Use `always_on` to sample all traces, or `parentbased_traceidratio` with `OTEL_T
 
 ### Correlate operations
 
-Instrumentation covers webhook/MCP HTTP requests and outbound GitHub calls with W3C trace-context and baggage propagation.
+Instrumentation covers HTTP requests to the webhook, MCP, and UI listeners and outbound GitHub calls with W3C trace-context and baggage propagation.
 Health/readiness HTTP requests and Docker readiness/image-availability probes suppress tracing; operational Docker requests retain it.
 Request bodies, tool arguments, and prompts are not trace attributes.
+Traces of the UI listener hold neither the address nor any header of a request, so they name no person, and they start on their own instead of continuing a trace of the proxy.
 
 Claimed execution, webhook processing, mutation recovery, cleanup, and admitted MCP tools use fixed operation names.
 Launch normally nests under execution, and clients inherit the calling context.

@@ -129,7 +129,7 @@ OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE=./secrets/github-reviewer-private-key.
 OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE=./secrets/github-webhook-secret
 OMNIGREX_PROVIDER_CREDENTIALS_FILE=./secrets/provider-credentials.json
 OMNIGREX_HTTP_PORT=0
-OMNIGREX_UI_ADDR=:8082
+OMNIGREX_UI_ADDR=omnigrex-ui:8082
 EOF
 cat > "$directory/smoke.yaml" <<EOF
 networks:
@@ -137,6 +137,8 @@ networks:
     name: $namespace-backend
   agent:
     name: $namespace-agent
+  ui:
+    name: $namespace-ui
 volumes:
   provider-auth:
     name: $namespace-provider-auth
@@ -280,13 +282,29 @@ step='agent network isolation'
 postgres_id="$(compose ps --quiet postgres)"
 postgres_ip="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$namespace-backend\").IPAddress}}" "$postgres_id")"
 test -n "$postgres_ip"
-docker run --rm --network "$namespace-agent" --user 10001:10001 --read-only \
-  --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$pi" -e '
-    const socket = require("net").connect(5432, process.argv[1]);
-    socket.on("connect", () => process.exit(1));
-    socket.on("error", () => process.exit(0));
-    socket.setTimeout(2000, () => { socket.destroy(); process.exit(0); });
-  ' "$postgres_ip"
+# Prints whether a container on the agent network can connect to host $1 at port $2.
+from_agent_network() {
+  docker run --rm --network "$namespace-agent" --user 10001:10001 --read-only \
+    --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$pi" -e '
+      const [host, port] = process.argv.slice(1);
+      const end = (answer) => { console.log(answer); process.exit(0); };
+      const socket = require("net").connect(port, host);
+      socket.on("connect", () => end("open"));
+      socket.on("error", () => end("closed"));
+      socket.setTimeout(2000, () => end("closed"));
+    ' "$1" "$2"
+}
+test "$(from_agent_network "$postgres_ip" 5432)" = closed
+test "$(from_agent_network omnigrex-mcp 8081)" = open
+# The UI listens now, and agents reach it neither by a name nor by an address of
+# the orchestrator, since whoever reaches it can claim to be anyone.
+ui="http://$(compose port orchestrator 8082)"
+curl -fsS -H 'Remote-User: smoke' "$ui/api/me" | grep -q '"user":"smoke"'
+orchestrator_ips="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(compose ps --quiet orchestrator)")"
+test -n "$orchestrator_ips"
+for host in omnigrex-ui omnigrex-mcp orchestrator $orchestrator_ips; do
+  test "$(from_agent_network "$host" 8082)" = closed
+done
 step='readiness during database outage'
 compose stop --timeout 10 postgres
 test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/healthz")" = 200

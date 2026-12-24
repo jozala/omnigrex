@@ -14,7 +14,7 @@ A source build or synthetic fixture alone does not establish release qualificati
 
 ## Host prerequisites
 
-- Docker Engine API 1.45 or newer and Docker Compose v2.
+- Docker Engine 28 (API 1.48) or newer and Docker Compose 2.33.1 or newer, because the Compose files choose the network to which Docker forwards published ports.
 - Public DNS and publicly trusted HTTPS ingress for GitHub webhooks.
 - `curl` for pinned deployment files, `openssl` for secret generation, `jq` for inspection, `tar` for archives, and `shasum` for recovery checksums.
 - Capacity for the orchestrator, PostgreSQL, admitted Agent Turns, tool compilation, storage growth, and any native VMM overhead.

@@ -47,7 +47,7 @@ Keep this exact `COMPOSE_FILE` exported in every deployment, diagnostic, rotatio
 Append storage or instruction overrides to the same file set.
 Leaving it unset can omit the overlay or select a source-built developer stack in a checkout.
 The default volume/network names are fixed: another project name alone does not isolate another installation.
-Parallel installations must override every storage/network name and matching volume, agent-network, and native namespace setting.
+Parallel installations must override every storage and network name, including `omnigrex-backend`, `omnigrex-agent`, and `omnigrex-ui`, and matching volume, agent-network, and native namespace setting.
 
 ## 3. Resolve and provision images
 
@@ -168,6 +168,7 @@ OMNIGREX_HTTP_PORT=127.0.0.1:8080
 The proxy must terminate publicly trusted TLS, preserve the raw body and `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event` headers, and forward `POST /webhooks/github` without changing its path.
 Allow bodies up to 25 MiB and complete request headers within five seconds and the request within fifteen seconds.
 Keep port 8081 and the agent network private.
+The UI has a listener of its own, which is off by default and needs an authentication proxy; see [the UI listener](../reference/deployment-configuration.md#the-ui-listener).
 
 A minimal host-level Caddy configuration is:
 

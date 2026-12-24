@@ -141,6 +141,12 @@ services:
       backend:
       agent:
         aliases: [omnigrex-mcp]
+      # Agents share the agent network with the orchestrator, so the UI has a
+      # network of its own. Docker forwards a published port to one network of a
+      # container, which has to be this one for OMNIGREX_UI_ADDR=omnigrex-ui:8082.
+      ui:
+        aliases: [omnigrex-ui]
+        gw_priority: 1
     ports: ["${OMNIGREX_HTTP_PORT:-8080}:8080"]
     depends_on:
       postgres:
@@ -170,6 +176,8 @@ networks:
     internal: true
   agent:
     name: omnigrex-agent
+  ui:
+    name: omnigrex-ui
 volumes:
   provider-auth:
     name: omnigrex-provider-auth

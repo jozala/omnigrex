@@ -17,7 +17,7 @@ import (
 // deployment whose supported event is still IGNORED, as the inert
 // coordinator left it, fails the gate (mode inert-coordinator).
 func TestPiDeploymentFullStackFailureBarriers(t *testing.T) {
-	for _, mode := range []string{"success", "success-signature-collision", "duplicate-event", "inert-coordinator", "invalid-signature", "lost-storage", "reachable-postgres", "readiness-still-healthy", "ui-without-person", "ui-not-built"} {
+	for _, mode := range []string{"success", "success-signature-collision", "duplicate-event", "inert-coordinator", "invalid-signature", "lost-storage", "reachable-postgres", "readiness-still-healthy", "ui-without-person", "ui-not-built", "reachable-ui", "unreachable-mcp"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			docker := `#!/bin/sh
@@ -46,7 +46,12 @@ case "$1 $2" in
   'compose stop') touch "$root/stopped";;
   'compose start') rm -f "$root/stopped";;
   'run --rm')
-    case "$*" in *'require("net").connect'*) if [ MODE = reachable-postgres ]; then exit 42; fi;; esac;;
+    case "$*" in
+      *'require("net").connect'*' 5432') if [ MODE = reachable-postgres ]; then echo open; else echo closed; fi;;
+      *'require("net").connect'*' 8081') if [ MODE = unreachable-mcp ]; then echo closed; else echo open; fi;;
+      *'require("net").connect'*' 172.30.0.2 8082') if [ MODE = reachable-ui ]; then echo open; else echo closed; fi;;
+      *'require("net").connect'*' 8082') echo closed;;
+    esac;;
 esac
 `
 			curl := `#!/bin/sh
@@ -128,6 +133,8 @@ fi
 					"invalid-signature":       "invalid webhook signature rejection",
 					"lost-storage":            "runtime storage persistence",
 					"reachable-postgres":      "agent network isolation",
+					"reachable-ui":            "agent network isolation",
+					"unreachable-mcp":         "agent network isolation",
 					"readiness-still-healthy": "readiness during database outage",
 					"ui-without-person":       "UI for the person whom a proxy names",
 					"ui-not-built":            "UI for the person whom a proxy names",
