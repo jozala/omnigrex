@@ -149,11 +149,65 @@ func TestRedesignStartsFromTheLatestPlanRevision(t *testing.T) {
 	design := s9Stage(t, s9Template(t, milestoneTemplatePath), "design", "agent", "planner")
 	instructions := strings.Join(strings.Fields(design.Instructions()), " ")
 	for _, want := range []string{
-		"after an earlier design, the latest revision of your plan, together with what humans wrote in its conversation since",
+		"after an earlier design in this Workflow, the latest revision of your plan, together with what humans wrote in its conversation since",
 		"Read that revision with get_plan, by the name that its index lists first",
+		"When it names a redesign that nobody approved, read that revision too",
+		"Take over what a human changed in the description.",
+		"keep the key of each slice that was started",
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("design instructions lack %q:\n%s", want, instructions)
+		}
+	}
+}
+
+// A redesign that nobody dispatched is a later plan revision than the one
+// that the slices delivered, and the description and the Planner's Session
+// hold it. The acceptance judges the published plan (decisions 0100, 0102)
+// and hands the redesign on to the next design.
+func TestAcceptanceJudgesThePublishedPlan(t *testing.T) {
+	acceptance := s9Stage(t, s9Template(t, milestoneTemplatePath), "acceptance", "agent", "planner")
+	instructions := strings.Join(strings.Fields(acceptance.Instructions()), " ")
+	for _, want := range []string{
+		"against the approved record of the plan that get_plan returns without arguments",
+		"That plan is the published one, so base your output on it.",
+		"marks as not published is a redesign that nobody approved",
+		"count nothing of it as a gap or as delivered, and name it in your output by its revision",
+	} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("acceptance instructions lack %q:\n%s", want, instructions)
+		}
+	}
+}
+
+// The Stages whose instructions name the requirement name what humans wrote
+// in the conversation too, and the slice's Planner takes the description as
+// the requirement although the Dispatcher wrote it: agents read a text that
+// an agent wrote as context otherwise. planned-development.yaml has its own
+// tests.
+func TestStagesNameTheWholeRequirement(t *testing.T) {
+	const humans = "what humans wrote in"
+	for path, stages := range map[string]map[string][]string{
+		sliceTemplatePath: {
+			"planning": {"The requirement is the description of this Work Item, also when an agent or Omnigrex wrote it,", humans},
+			"atdd":     {humans}, "development": {humans}, "ci_fix": {humans}, "review_fix": {humans}, "resolve_conflict": {humans},
+		},
+		templatePath:          {"development": {humans}, "ci_fix": {humans}, "review": {humans}, "review_fix": {humans}},
+		milestoneTemplatePath: {"design": {humans}, "dispatch": {humans}},
+	} {
+		parsed := s9Template(t, path)
+		for name, wants := range stages {
+			stage, found := parsed.Stage(name)
+			if !found {
+				t.Errorf("%s has no Stage %s", path, name)
+				continue
+			}
+			instructions := strings.Join(strings.Fields(stage.Instructions()), " ")
+			for _, want := range wants {
+				if !strings.Contains(instructions, want) {
+					t.Errorf("%s: the instructions of %s lack %q:\n%s", path, name, want, instructions)
+				}
+			}
 		}
 	}
 }

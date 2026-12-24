@@ -101,10 +101,14 @@ It declares it once per round, that is once after it last started a slice or rea
 `main_checks` waits for every check suite, check run, and commit status on the default branch's head, as it was when `main_checks` started, for up to 4 hours, so the deployment checks that run only after a merge count too; see [`checks: all`](../reference/repository-configuration.md#checks-on-the-default-branch) for Apps whose check suites never complete.
 Whatever it decides, `passed`, `failed`, or `timed_out`, it starts `acceptance`, whose prompt names the failing or unfinished checks.
 `acceptance` runs the `planner` Profile, so it continues the design Agent Session that holds your answers.
-It checks the default branch against the approved record clause by clause and relies on CI on the default branch for the gates, heavy ones included; no human qualification step follows.
+It checks the default branch against the approved record of the published plan clause by clause and relies on CI on the default branch for the gates, heavy ones included; no human qualification step follows.
 
 - `accepted` is a plan revision whose status says delivered and accepted, with the evidence for each clause and the decisions of the approved record that no slice implemented; `publish_final` publishes it to the same file and merges it, which completes the milestone.
 - `gaps_found` is a plan revision with a remaining-work section; `publish_plan` publishes it and wakes the Dispatcher, which starts the follow-up slices, and those slices pin the revision with the remaining work.
+
+A redesign that nobody dispatched before the acceptance is not judged and not delivered: both outcomes start from the published plan and name the redesign by its revision.
+Dispatching then publishes the acceptance's revision and not the redesign, so to take the redesign up, run `design` again, which reads it: comment `/omnigrex redesign`, or add `omnigrex:run` once the milestone is completed.
+Then dispatch the new plan.
 
 ## The slice template
 

@@ -52,17 +52,23 @@ stages:
       Run your discovery procedure on the milestone and write its plan for
       delivery in vertical slices.
       The requirement is the description of the Work Item as its opener wrote
-      it, or, after an earlier design, the latest revision of your plan,
-      together with what humans wrote in its conversation since.
+      it, or, after an earlier design in this Workflow, the latest revision
+      of your plan, together with what humans wrote in its conversation
+      since.
       Read that revision with get_plan, by the name that its index lists
       first: the description lacks what an acceptance with gaps revised, and
       get_plan without arguments may return an earlier, published revision.
+      When it names a redesign that nobody approved, read that revision too
+      and take up what still holds.
       Take over what a human changed in the description.
       Your plan replaces the whole description, so carry over what still
       holds.
       List the slices in the order to start them, each with a short key such
       as S1, what it delivers, the clauses and decisions it implements, and
       the keys of the slices it depends on.
+      In a redesign, keep the key of each slice that was started, which the
+      Dispatcher's updates in the conversation name, and give new or changed
+      work a key of its own, since the Dispatcher starts no key twice.
       End the plan with the approved record: every question by its short
       reference, such as Q3, the human's answer quoted verbatim, and the
       clause it settles.
@@ -204,8 +210,16 @@ stages:
     profile: planner
     instructions: >-
       Accept the delivery of the milestone: check the default branch as it is
-      now against the approved record of your milestone plan, clause by
-      clause, and rely on its CI for the gates, heavy ones included.
+      now against the approved record of the plan that get_plan returns
+      without arguments, clause by clause, and rely on its CI for the gates,
+      heavy ones included.
+      That plan is the published one, so base your output on it.
+      A later revision that the index of get_plan marks as not published is a
+      redesign that nobody approved, also when the description and your
+      Session hold it: count nothing of it as a gap or as delivered, and name
+      it in your output by its revision, such as P2, with what it would
+      change, so that the next redesign takes it up.
+      Keep such a note that the published plan already has.
       The event reports the checks on the default branch's head; after
       failed or timed_out, report each failing or unfinished check as a gap.
       Declare accepted or gaps_found with the whole revised plan as your
