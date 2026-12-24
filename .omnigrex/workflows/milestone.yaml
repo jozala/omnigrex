@@ -52,9 +52,14 @@ stages:
       Run your discovery procedure on the milestone and write its plan for
       delivery in vertical slices.
       The requirement is the description of the Work Item as its opener wrote
-      it, or, after an earlier design, your plan there, together with what
-      humans wrote in its conversation since; your plan replaces the whole
-      description, so carry over what still holds.
+      it, or, after an earlier design, the latest revision of your plan,
+      which get_plan returns, together with what humans wrote in its
+      conversation since.
+      The description holds the revision of the last design, or what a human
+      made of it; an acceptance with gaps revises the plan but not the
+      description.
+      Your plan replaces the whole description, so carry over what still
+      holds.
       List the slices in the order to start them, each with a short key such
       as S1, what it delivers, the clauses and decisions it implements, and
       the keys of the slices it depends on.
@@ -120,7 +125,8 @@ stages:
     instructions: >-
       Deliver the milestone plan that get_plan returns, which is the
       requirement, together with what humans wrote in the conversation of
-      this Work Item, such as the guidance given with the latest dispatch.
+      this Work Item, such as the guidance given with the latest action
+      dispatch.
       Read the state of your slices with list_work_items each time you wake,
       and start each slice with create_work_item in the Workflow slice, under
       its key in the plan, with the slice's part of the plan as its body and
@@ -147,7 +153,7 @@ stages:
     outcomes:
       dispatched:
         kind: done
-        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is your status update for the humans, which names each slice by its key, its Work Item, and its title.
+        description: Declare when you started a slice or relayed a slice's question, stop, or wait for an action that a human runs; your output is your status update for the humans, which names each slice by its key, its Work Item, and its title.
         actions:
           - github_comment:
               text: The Dispatcher's update on the slices of this milestone.

@@ -132,8 +132,8 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 	if outcome := s9Outcome(t, dispatch, "all_resolved", "done"); !strings.Contains(outcome.Description, "read a new plan revision with get_plan") {
 		t.Errorf("all_resolved description = %q, want the once-per-round rule", outcome.Description)
 	}
-	if outcome := s9Outcome(t, dispatch, "dispatched", "done"); !strings.Contains(outcome.Description, "relayed a slice's question, stop, or wait for a command") {
-		t.Errorf("dispatched description = %q, want it to count a relayed wait for a command", outcome.Description)
+	if outcome := s9Outcome(t, dispatch, "dispatched", "done"); !strings.Contains(outcome.Description, "relayed a slice's question, stop, or wait for an action that a human runs") {
+		t.Errorf("dispatched description = %q, want it to count a relayed wait for an action", outcome.Description)
 	}
 	stateNotEvent := "Events replace each other while you are busy, so it may name another slice or none; list_work_items and get_plan are the state you act on."
 	if instructions := strings.Join(strings.Fields(dispatch.Instructions()), " "); !strings.Contains(instructions, stateNotEvent) {
