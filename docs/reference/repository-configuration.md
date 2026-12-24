@@ -130,7 +130,7 @@ A failure to look for it on GitHub counts as a failed try of the action.
 Every label and comment action, also one with `on: change_proposal`, is skipped and logged in the same way when the Work Item has no Linked Issue.
 A label, an `/omnigrex` command, or `omnigrex:run` on the Pull Request of such a Work Item does nothing either and is only logged; pushes to it and reviews of it still count.
 The Issue's state indicators and every report stay on the Issue.
-While the operator has the [collaboration on GitHub](../operators/github-collaboration.md) turned off, every Work Item counts as one without a Linked Issue.
+While the operator has [GitHub collaboration](../operators/github-collaboration.md) turned off, every Work Item counts as one without a Linked Issue.
 An outcome of kind `needs_human_input` emits no `omnigrex_event` within its Work Item, though it may send one with `to: source`, which goes when its activation starts waiting: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
 
@@ -481,7 +481,7 @@ An inline comment stays as it was when Omnigrex recorded the Review, because Git
 
 Omnigrex mirrors a Work Item on its Linked Issue, and the Issue on the Work Item ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
 Mirroring runs beside the Workflow: an entry appears in Omnigrex first and on the Issue a moment later, and a failure to mirror it neither stops the work nor fails the agent's `post_message` or `request_clarification`.
-The operator can turn it off for the whole installation; [Collaboration on GitHub](../operators/github-collaboration.md) says what works then, and what is not caught up once it is on again.
+The operator can turn it off for the whole installation; [GitHub collaboration](../operators/github-collaboration.md) says what works then, and what is not caught up once it is on again.
 People act in Omnigrex itself through its UI, which a later release brings; until then only agents and Omnigrex write there.
 
 Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:

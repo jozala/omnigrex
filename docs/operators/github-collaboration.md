@@ -1,17 +1,23 @@
-# Turn the collaboration on GitHub off or on
+# Turn GitHub collaboration off or on
 
 [Operator guide](README.md) · [Deployment configuration](../reference/deployment-configuration.md#policy-networking-and-storage)
 
 Omnigrex works with GitHub in two ways.
 It always needs the repository with its pull requests, checks, and merges.
-It also mirrors Work Items on [Linked Issues](../reference/repository-configuration.md#mirroring-to-the-linked-issue), shows states as labels, and takes labels and `/omnigrex` commands; `OMNIGREX_GITHUB_COLLABORATION` turns this second part off for the whole installation.
+With GitHub collaboration it also mirrors Work Items on [Linked Issues](../reference/repository-configuration.md#mirroring-to-the-linked-issue), shows states as labels, and takes labels and `/omnigrex` commands; `OMNIGREX_GITHUB_COLLABORATION` turns that off for the whole installation.
 It is `on` by default.
 
-Leave it `on` until the release that brings the Omnigrex UI: until then people start and answer work only through GitHub, so with it off nobody can.
+Leave it `on` until the release that brings the Omnigrex UI.
+Until then people start and resume Work Items and answer questions only through GitHub, so with it off nobody can; only a push or a review still moves work on.
 
 ## Turn it off
 
-Set `OMNIGREX_GITHUB_COLLABORATION=off` and restart the orchestrator.
+Set `OMNIGREX_GITHUB_COLLABORATION=off` and recreate the orchestrator; a mere restart keeps the old value:
+
+```sh
+docker compose up -d --force-recreate orchestrator
+```
+
 Every Work Item then goes on as one without a Linked Issue:
 
 - Omnigrex reads and writes no Issue, Issue comment, or label, and nothing that people do there changes a Work Item.
@@ -21,19 +27,35 @@ Every Work Item then goes on as one without a Linked Issue:
 - The labels, comments, and indicators in Workflow Definitions have no effect; the Definitions stay valid, and `doctor` passes and names each Definition with those kinds.
 
 The links to the Issues stay stored.
-A pull request that already says `Closes #<number>` still makes GitHub close that Issue when it is merged, and so does one of a Turn that was requested before the restart.
+A pull request that already says `Closes #<number>` still makes GitHub close that Issue when it is merged, and so does one of a Turn that was requested before you turned it off.
+That holds also for a Workflow with `close_on_merge: false` that starts meanwhile, because Omnigrex takes no such line out while it is off; when you turned it on again before the merge, the Work Item is closed with the Issue.
 
 Keep the permissions and event subscriptions of the [GitHub Apps](github-apps.md) as they are: `doctor` requires them with either value.
 
 ## Turn it on again
 
-Set it to `on` and restart the orchestrator.
-Linked Issues sync from then on, and nothing of the time before is caught up:
+Set it to `on` and recreate the orchestrator with the same command.
+Work Items and their Linked Issues follow each other from then on, and nothing of the time before is caught up:
 
-- What people and agents said or did in Omnigrex while it was off, and what still waited to be mirrored when it was turned off, never appears on the Issue.
-- Comments, edits, and labels made on GitHub meanwhile stay unknown to Omnigrex; add a binding label again to start its Workflow.
-- A Work Item and its Issue of which only one was closed or reopened stay different for now.
+- What people and agents said or did in Omnigrex meanwhile never appears on the Issue, questions and Human Handoff notices included, and neither does what still waited to be mirrored when you turned it off.
+- Comments, edits, and labels that people made on the Issue meanwhile stay unknown to Omnigrex; to start a Workflow, remove its binding label and add it again.
+- The labels that show states on the Issue stay as they were until the states of the Work Item change next.
 - A Work Item that a Workflow created meanwhile has no Issue until somebody asks for one.
+- When only one of a Work Item and its Issue was closed or reopened, the two stay different.
 
-The next edit of a title or description on either side, or closing or reopening the Work Item in Omnigrex, brings the two together again: the Issue then gets the title, the description, and the state that the Work Item has.
-A title or description that somebody changed only on the Issue meanwhile is taken over by the Work Item at that write, by an unknown author.
+### Titles and descriptions that differ
+
+The next edit of the title or the description in Omnigrex writes both to the Issue.
+An edit on the Issue brings over only the text that was edited, and makes Omnigrex write too when the Work Item has a text that the Issue lacks.
+When Omnigrex writes, the Work Item first takes over a text that was changed only on the Issue, by an unknown author.
+When both sides changed the same text, the later one wins, so the text of the Work Item can lose; the other one stays in the Work Item's history.
+[Mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue) says which time counts for the Issue.
+
+### One closed, the other open
+
+An edit of a text does not change that.
+What people do from then on does:
+
+- Closing or reopening the Issue closes or reopens the Work Item, by the state that the Issue has then.
+- A binding label or `omnigrex:run` on the open Issue of a closed Work Item reopens the Work Item and starts its work; on a closed Issue it starts nothing, as always.
+- Closing or reopening the Work Item in Omnigrex, or its closing after a merge, does the same to the Issue.

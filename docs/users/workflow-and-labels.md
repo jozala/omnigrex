@@ -28,11 +28,12 @@ Each new Attempt has fresh budgets, and every agent continues its own Agent Sess
 
 ## When labels and commands do nothing
 
-The operator of your installation can turn its collaboration on GitHub off.
-Then nothing on an Issue reaches Omnigrex, and labels and `/omnigrex` commands do nothing, on a pull request neither: they stay as they are, without an answer.
-Work goes on in Omnigrex, and your pushes, reviews, and plain comments on the pull request still count.
-Once the operator turns it on again, what you do from then on counts, and nothing of the time before does: repeat a comment that Omnigrex should know, and remove and add a label that should start something.
-[Collaboration on GitHub](../operators/github-collaboration.md) has the details.
+The operator of your installation can turn GitHub collaboration off.
+Then nothing on an Issue reaches Omnigrex, and labels and `/omnigrex` commands do nothing, also on a pull request: they stay as they are, without an answer.
+Your pushes, reviews, and plain comments on the pull request still count.
+From the release that brings the Omnigrex UI on, you start Work Items and answer questions there meanwhile.
+Once the operator turns it on again, what you do from then on counts, and nothing that you did on the Issue before does: repeat a comment there that Omnigrex should know, and remove and add a label that should start something.
+[GitHub collaboration](../operators/github-collaboration.md) has the details.
 
 ## Budgets and retries
 

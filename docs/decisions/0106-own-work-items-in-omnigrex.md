@@ -67,14 +67,20 @@ An action that writes the description that the Work Item already has adds a revi
 One rare case takes the simple option (accepted, UI-Q42).
 A binding label that a person adds to a created Issue before Omnigrex recorded its number binds the Issue to a new Work Item; the created one goes on without an Issue and shows the failure.
 
-The deployment setting that turns the integration off is `OMNIGREX_GITHUB_COLLABORATION`, `on` by default (UI-Q13, Q42, Q49).
+The deployment setting that turns GitHub collaboration off is `OMNIGREX_GITHUB_COLLABORATION`, `on` by default (UI-Q13, Q42, Q49).
 While it is off, Omnigrex treats every Work Item as one without a Linked Issue: it reads and writes no Issue, Issue comment, or label, and refuses to create or link an Issue, while the stored links stay.
 The Code Host is not concerned: pushes, reviews, checks, and merges count, a comment on a pull request becomes an entry, and a person's Review in Omnigrex is posted on the pull request; labels and commands on it do nothing and are logged (UI-Q26, Q52).
 Nothing is caught up when it is on again: what waited to be mirrored is retired while it is off, and what happens on either side then never crosses by itself.
-Omnigrex only records from the webhooks whether the Issue and the Work Item differ in being closed, without reading the Issue, so that a merge Stage or a binding does not take a closing that was missed for a new one.
-A missed webhook leaves that record wrong until one of the two is closed or reopened again (accepted, UI-Q42).
-The next edit of a text on either side, or the next closing or reopening in Omnigrex, writes the title, description, and state that the Work Item has then to the Issue, and takes over a text that only the Issue changed meanwhile.
+The next edit of a text in Omnigrex writes the title and the description to the Issue, and the Work Item takes over a text that only the Issue changed meanwhile, by an unknown author.
+An edit on the Issue tells Omnigrex only the text that was edited, so another one that was missed stays unknown until Omnigrex writes.
+When both sides changed the same text meanwhile, the last write wins as always, so the Work Item's text can lose and stay in its history.
+A Work Item and an Issue of which only one was closed or reopened are left apart: Omnigrex records from the webhooks that they differ, without reading the Issue, apart from a closing or reopening in Omnigrex that waits to be written.
+That record asks for no write, an edit of a text leaves it, and neither a merge Stage nor a state that was deferred takes the difference for a new closing.
+A person's act on the Issue takes the state that the Issue has then: closing or reopening it applies to the Work Item, and a binding label or `omnigrex:run` on an open Issue reopens a closed Work Item and starts it.
+Closing or reopening the Work Item in Omnigrex, and the closing after a merge, write the state to the Issue as always.
+A missed webhook leaves that record wrong until one of these acts, so a merge Stage may end a Work Item for a closing that Omnigrex never heard of (accepted, UI-Q42).
 A Turn that was requested before the switch keeps the Issue that its request names, so its pull request may still close that Issue with `Closes #N`, and its recovery finds what it did.
+A Workflow with `close_on_merge: false` that starts while it is off leaves an older `Closes #N` in the pull request, so a merge after it is on again closes the Issue and the Work Item (accepted, UI-Q42).
 
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.
