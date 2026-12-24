@@ -5,16 +5,38 @@
 ## Install and check
 
 Clone the repository and install mise, Git, and Docker with Compose v2.
-The pinned Go toolchain and dead-code tool are declared in [mise.toml](../../mise.toml).
+The pinned Go and Node toolchains and the dead-code tool are declared in [mise.toml](../../mise.toml).
 
 ```sh
 mise install
 mise run check
 ```
 
-The normal gate formats nothing automatically: it checks formatting, static analysis, dead code, race-enabled unit tests, Compose rendering, and documentation links.
-Use `mise run format` to apply Go formatting when needed.
+The normal gate formats nothing automatically: it checks formatting, static analysis, dead code, race-enabled unit tests, the UI, Compose rendering, and documentation links.
+Use `mise run format` to apply Go formatting and `mise run ui-format` to apply that of the UI when needed.
 Compose rendering uses fixture values and does not require deployment secrets or start containers.
+
+## Work on the UI
+
+The UI is a React application in `ui/`, written in TypeScript and built with Vite.
+`ui/package.json` names exact npm versions, `ui/package-lock.json` locks everything that they need, and every task below installs from the lock first.
+
+| Task | What it does |
+| --- | --- |
+| `mise run ui-check` | Checks the generated API client, the types, and the lint rules, and runs the unit tests; part of `mise run check` |
+| `mise run ui-generate` | Generates the API client from the contract |
+| `mise run ui-build` | Builds the UI into `internal/ui/application/dist`, which the Go build embeds and Git ignores |
+| `mise run ui-dev` | Serves the UI with live reload at `http://localhost:5173` and takes the API from an orchestrator at `127.0.0.1:8082` |
+| `mise run test-ui-browser` | Builds the UI and runs its [browser suite](testing.md#browser-suite-of-the-ui) |
+
+`api/openapi.yaml` is the contract of the API.
+Change it first, run `mise run ui-generate`, and commit the client together with it; `ui-check` fails while the two differ.
+Scenarios in `internal/scenario/configurabletarget` hold what the orchestrator answers against the same contract.
+
+Go work needs no Node: `go build ./cmd/omnigrex` also compiles without the built UI, and such a binary serves a page that says how to build it.
+Both orchestrator images build the UI in a stage of their own, so they always contain it.
+`mise run ui-dev` needs an orchestrator that serves its UI, which is simplest in the [single-user mode](../reference/deployment-configuration.md#the-ui-listener).
+Name a package that the built UI contains in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md); a unit test of the UI fails while one is missing.
 
 ## Build the images
 
