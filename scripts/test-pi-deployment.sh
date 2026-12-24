@@ -112,6 +112,8 @@ done
 docker run --rm --network none --user 0:0 --entrypoint /bin/sh \
   --mount "type=bind,src=$directory/secrets,dst=/secrets" "$pi" \
   -ec 'chgrp "$1" /secrets/*' sh "$secret_gid"
+# Both random host ports are on one address: Docker 28 picks them per address and
+# can give 0.0.0.0 and 127.0.0.1 the same number, which only one can listen on.
 cat > "$directory/.env" <<EOF
 COMPOSE_PROJECT_NAME=$namespace
 COMPOSE_FILE=compose.pi.yaml:compose.pi-$backend.yaml:smoke.yaml
@@ -128,7 +130,7 @@ OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE=./secrets/github-developer-private-ke
 OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE=./secrets/github-reviewer-private-key.pem
 OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE=./secrets/github-webhook-secret
 OMNIGREX_PROVIDER_CREDENTIALS_FILE=./secrets/provider-credentials.json
-OMNIGREX_HTTP_PORT=0
+OMNIGREX_HTTP_PORT=127.0.0.1:0
 OMNIGREX_UI_ADDR=omnigrex-ui:8082
 EOF
 cat > "$directory/smoke.yaml" <<EOF

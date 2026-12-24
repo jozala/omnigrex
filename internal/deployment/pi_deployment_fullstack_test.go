@@ -26,7 +26,10 @@ printf '%s|%s|%s\n' "$COMPOSE_PROJECT_NAME" "$COMPOSE_FILE" "$*" >> "$root/calls
 case "$1 $2" in
   'image inspect') printf 'amd64\n';;
   'compose port') if [ "$4" = 8082 ]; then printf '127.0.0.1:18082\n'; elif [ -f "$root/recreated" ]; then printf '127.0.0.1:18081\n'; else printf '127.0.0.1:18080\n'; fi;;
-  'compose up') case "$*" in *'--force-recreate'*orchestrator*) touch "$root/recreated";; esac;;
+  'compose up')
+    # Docker 28 can give random ports on different addresses the same number.
+    grep -qx 'OMNIGREX_HTTP_PORT=127.0.0.1:0' .env && grep -qF 'ports: ["127.0.0.1:0:8082"]' smoke.yaml || exit 42
+    case "$*" in *'--force-recreate'*orchestrator*) touch "$root/recreated";; esac;;
   'compose exec')
     case "$*" in
       *' doctor '*)
