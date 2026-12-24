@@ -2,8 +2,15 @@
 
 ## Document status
 
-**Status: in delivery; implementation was authorized on 2026-12-23.**
-Merged into the integration branch `native-work-items` so far: S1 (#332), S2 (#334), S3 (#338), S4 (#337), S5 (#340), S6 (#341), S7 (#342), S8 (#339), and S9 (#343).
+**Status: delivered on the integration branch `native-work-items` and qualified there at 058c9a0b on 2026-12-24; not yet on `main`, which it reaches together with M9 (UI-Q54).**
+Implementation was authorized on 2026-12-23.
+The slices were merged as S1 (#332), S2 (#334), S3 (#338), S4 (#337), S5 (#340), S6 (#341), S7 (#342), S8 (#339), S9 (#343), and S10 (#344).
+CI passed on every slice pull request, and the last one had the same tree as 058c9a0b.
+On a Linux/amd64 host with KVM, `mise run check`, `mise run test-integration`, `mise run test-microsandbox`, and `mise run test-pi-upgrade` in bundle mode passed at 058c9a0b.
+On macOS, the Pi integration, workflow, recovery, and bundle requalification gates and `mise run test-compose` passed at 058c9a0b with Docker.
+No live provider was used, and nobody has run the [upgrade](../operators/upgrades.md#upgrade-to-the-release-that-brings-the-ui) on a real installation yet.
+Delivery amended the record once: starting and resuming show an error while GitHub cannot be reached (UI-Q41).
+The amendments of decisions 0106 to 0110 and of the earlier decisions that they change record the choices made during the slices.
 Mariusz settled the design from 2026-12-21 to 2026-12-23 in the [design record](native-work-items-and-ui-design-record.md), which M8 shares with [M9, the Omnigrex UI](m9-omnigrex-ui.md); this document cites it as "(UI-Q12)".
 The record states every approved clause, and this plan never narrows one.
 Releases and deployments are not authorized.
