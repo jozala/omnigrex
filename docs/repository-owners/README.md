@@ -30,7 +30,7 @@ Creating another Profile does not add a new Role.
 ## Planning and implementation consent
 
 [Adopt the planned-development Workflow](planning-workflow.md) to let a Planner write a plan into the Issue description before a human authorizes the implementation with `/omnigrex implement`.
-[Adopt new-Issue planning](new-issue-planning.md) to let a Planner publish its plan as a new Issue instead, which a human then binds to the development Workflow, so implementation waits for a human's consent there too.
+[Adopt new-Issue planning](new-issue-planning.md) to let a Planner publish its plan as a new Work Item with an Issue of its own instead, which a human then binds to the development Workflow, so implementation waits for a human's consent there too.
 A `PLANNER` Profile can also serve a planning Stage of your own Workflow Definition, as the [repository configuration reference](../reference/repository-configuration.md#other-definition-rules) describes.
 
 ## Milestone delivery

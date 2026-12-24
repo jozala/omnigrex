@@ -74,23 +74,20 @@ Omnigrex numbers revisions and records the commit itself; a later revision never
 A Work Item's current plan is its latest revision that a `repository_publish` Stage published, or its latest revision when none was published.
 _Avoid_: Plan version, checkpoint, requirements brief
 
-**Planned Issue**:
-A new Issue that a `github_issue_create` action created from a Work Item's Issue, whose body holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text; the two Issues link each other.
-It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
-_Avoid_: Child Issue, sub-issue, moved Work Item
+**Planned Work Item**:
+A Work Item that a `work_item_create` action created from another one, whose description holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text.
+No Workflow runs on it until a person starts one, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
+_Avoid_: Planned Issue, child Issue, sub-issue, moved Work Item
 
 **Source Work Item**:
 The Work Item that started another one.
 _Avoid_: Parent
 
 **Started Work Item**:
-A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
-When its Issue is closed, or GitHub keeps answering that it is gone (as for a deleted or transferred Issue), by the time Omnigrex would bind it, Omnigrex records it as a closed Started Work Item that starts no work instead of binding it.
-It can still be bound by a human: removing its binding label and adding it again on its open, readable Issue, such as after the Issue is reopened, binds it in the Workflow it was started into, without a `started_by` check.
-A deleted or transferred Issue can never be bound that way.
+A Work Item that a Dispatcher created through `create_work_item`, on which a Workflow started at once; distinct from a Planned Work Item, on which none did.
 It may depend on other Started Work Items of the same Source Work Item, which Omnigrex records and shows but does not act on.
-Its Issue is shown as a GitHub sub-issue of its Source Work Item's Issue; that is presentation only, and the link that Omnigrex records stays the authority.
-Closing its Source Work Item's Issue leaves it open, and its Work Item continues.
+Its Linked Issue, which it gets when its Source Work Item has one, is shown as a GitHub sub-issue of its Source Work Item's Issue; that is presentation only, and the link that Omnigrex records stays the authority.
+Closing its Source Work Item leaves it open, and its work continues.
 _Avoid_: Child, sub-issue, slice
 
 **Pinned plan**:
