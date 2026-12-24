@@ -1053,8 +1053,9 @@ type TurnPorts interface {
 	clarification.AssessmentPorts
 	clarification.RecordPorts
 	// AdmitReview fences a native review of the Turn by the core's rule
-	// (decision 0076).
-	AdmitReview(ctx context.Context) error
+	// (decision 0076), and refuses one that RecordReview could not record with
+	// the same arguments, before it is posted.
+	AdmitReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error
 }
 
 // ConversationPorts record what the Turn's agent said, once its comment or its

@@ -1,7 +1,6 @@
 package github
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -191,7 +190,10 @@ func (intake *Intake) IngestReview(ctx context.Context, event webhook.ReviewEven
 		}
 		entry.Review = &repository.Review{Verdict: native.State, Commit: native.CommitID}
 		for _, comment := range inline {
-			entry.Review.Comments = append(entry.Review.Comments, inlineComment(comment))
+			// One that has no text, or names no file, says nothing.
+			if recorded := inlineComment(comment); recorded.Fault() == "" {
+				entry.Review.Comments = append(entry.Review.Comments, recorded)
+			}
 		}
 		return nil
 	})
@@ -199,9 +201,14 @@ func (intake *Intake) IngestReview(ctx context.Context, event webhook.ReviewEven
 
 // inlineComment records comment on the lines of the commit that its review
 // judged, which the original lines are, also once the comment is outdated; or
-// on the whole file, for which GitHub reports line 1 too.
+// on the whole file, for which GitHub reports line 1 too, and as which a
+// comment on lines that no record can hold is recorded.
 func inlineComment(comment githubapi.ReviewComment) repository.InlineComment {
-	recorded := repository.InlineComment{Path: stored(comment.Path), Side: cmp.Or(comment.Side, repository.ReviewSideRight), Text: stored(comment.Body)}
+	recorded := repository.InlineComment{Path: stored(comment.Path), Side: repository.ReviewSideRight, Text: stored(comment.Body)}
+	if comment.Side == repository.ReviewSideLeft {
+		recorded.Side = comment.Side
+	}
+	wholeFile := recorded
 	line, start := comment.OriginalLine, comment.OriginalStartLine
 	if line == nil {
 		line, start = comment.Line, comment.StartLine
@@ -215,6 +222,9 @@ func inlineComment(comment githubapi.ReviewComment) repository.InlineComment {
 		if comment.StartSide != recorded.Side {
 			recorded.StartSide = comment.StartSide
 		}
+	}
+	if recorded.Fault() != "" {
+		return wholeFile
 	}
 	return recorded
 }

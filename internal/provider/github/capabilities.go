@@ -300,6 +300,12 @@ func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, boo
 	return mcpgithub.PublicationRecord{}, false
 }
 
+// AdmitReview asks the core to admit a review that the Turn's agent submits, as
+// RecordNativeReview would record it.
+func (ports turnPorts) AdmitReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.TurnPorts.AdmitReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
+
 // RecordNativeReview records a review that the Turn's agent submitted.
 func (ports turnPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
 	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)

@@ -27,6 +27,17 @@ func (coordinator *Coordinator) redact(text string, secrets ...string) string {
 	return text
 }
 
+// redactedReview is review without secrets in its inline comments, as redact
+// leaves them out.
+func (coordinator *Coordinator) redactedReview(review repository.Review, secrets ...string) repository.Review {
+	review.Comments = slices.Clone(review.Comments)
+	for index := range review.Comments {
+		comment := &review.Comments[index]
+		comment.Path, comment.Text = coordinator.redact(comment.Path, secrets...), coordinator.redact(comment.Text, secrets...)
+	}
+	return review
+}
+
 // redactedCopy returns the copy of text that an activation records beside
 // it (repository.Activation): the text without the deployment's secrets and
 // secrets, or "" when it held none (repository.Redacted).

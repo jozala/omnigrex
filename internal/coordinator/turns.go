@@ -1503,21 +1503,32 @@ func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.Cla
 // input for the Turn's Participant is unassessed, pending, or uncertain, in
 // the same order and words as complete_stage refuses an outcome that does
 // not wait for human input. An open or unresolved round alone fences
-// nothing.
-func (ports turnPorts) AdmitReview(ctx context.Context) error {
+// nothing. A review of which RecordReview could make no entry is refused too,
+// by the check of the record itself, so what is posted can be recorded.
+func (ports turnPorts) AdmitReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error {
 	evidence, err := ports.ObserveClarification(ctx)
 	if err != nil {
 		return err
 	}
-	fenced := evidence.FenceVerdict("submitting a review")
-	if fenced == nil {
+	if fenced := evidence.FenceVerdict("submitting a review"); fenced != nil {
+		message, refused := completestage.HumanInputRefusal(fenced)
+		if !refused {
+			return fenced
+		}
+		return &mcp.CallRejection{Message: message}
+	}
+	return recordable(ports.reviewEntry(operation, text, review, changeProposal))
+}
+
+// recordable refuses the review that entry records when the conversation
+// cannot hold it, and tells the agent what to correct.
+func recordable(entry repository.Entry) error {
+	err := repository.ValidateEntry(entry)
+	if err == nil {
 		return nil
 	}
-	message, refused := completestage.HumanInputRefusal(fenced)
-	if !refused {
-		return fenced
-	}
-	return &mcp.CallRejection{Message: message}
+	reason := strings.TrimPrefix(err.Error(), repository.ErrInvalid.Error()+": ")
+	return &mcp.CallRejection{Message: "The review was not submitted, because Omnigrex could not record it: " + reason + ". Correct it and submit the review again."}
 }
 
 // AdmitTurnMutation refuses every new GitHub mutation and clarification

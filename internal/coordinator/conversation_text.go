@@ -402,20 +402,29 @@ func (coordinator *Coordinator) recordMessage(ctx context.Context, turn Turn, op
 // RecordReview records the Review that the Turn's agent submitted
 // (integration.ConversationPorts).
 func (ports turnPorts) RecordReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error {
-	return ports.coordinator.recordReview(ctx, ports.turn, operation, text, review, changeProposal)
+	return ports.coordinator.Record(ctx, ports.turn.WorkItem, ports.reviewEntry(operation, text, review, changeProposal))
+}
+
+// reviewEntry is the entry of a Review that the Turn's agent submits.
+func (ports turnPorts) reviewEntry(operation, text string, review repository.Review, changeProposal int64) repository.Entry {
+	return ports.coordinator.reviewEntry(ports.turn, operation, text, review, changeProposal, ports.turnSecrets()...)
 }
 
 // RecordReview records the Review that the recovered Turn's agent submitted in
-// a native review that reconciliation found.
+// a native review that reconciliation found. The credentials of its Turn are no
+// longer known, so only those of the deployment are left out.
 func (ports recoveryPorts) RecordReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error {
-	return ports.coordinator.recordReview(ctx, ports.turn, operation, text, review, changeProposal)
+	return ports.coordinator.Record(ctx, ports.turn.WorkItem, ports.coordinator.reviewEntry(ports.turn, operation, text, review, changeProposal))
 }
 
-func (coordinator *Coordinator) recordReview(ctx context.Context, turn Turn, operation, text string, review repository.Review, changeProposal int64) error {
-	return coordinator.Record(ctx, turn.WorkItem, repository.Entry{
-		Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonAgent, Name: turn.Profile},
-		Text: text, Operation: operation, Activation: turn.Activation, ChangeProposal: changeProposal, Review: &review,
-	})
+// reviewEntry is the entry of the Review that the agent of turn gives now,
+// without secrets.
+func (coordinator *Coordinator) reviewEntry(turn Turn, operation, text string, review repository.Review, changeProposal int64, secrets ...string) repository.Entry {
+	review = coordinator.redactedReview(review, secrets...)
+	return repository.Entry{
+		Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonAgent, Name: turn.Profile}, At: coordinator.config.Now(),
+		Text: coordinator.redact(text, secrets...), Operation: operation, Activation: turn.Activation, ChangeProposal: changeProposal, Review: &review,
+	}
 }
 
 // confirmQuestions confirms that a question round was published, and records

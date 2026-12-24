@@ -11,6 +11,8 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 // reviewedProvider is a provider with one Change Proposal, which belongs to
@@ -289,5 +291,99 @@ func TestTheConversationQuotesReviewsWithTheirComments(t *testing.T) {
 	renderConversation(&text, []said{entry})
 	if !strings.Contains(text.String(), "was truncated to its first 16000 characters; read it whole with list_conversation") {
 		t.Errorf("the conversation of a long comment does not say that it was cut: %d characters", len(text.String()))
+	}
+}
+
+// What an agent reads of an earlier Turn's Review holds no credential of that
+// Turn or of the deployment, in no text and no path, however it reads it, and
+// the verdict and the commit, which are the evidence, stay (UI-Q43).
+func TestACredentialOfTheTurnIsInNoReview(t *testing.T) {
+	run := mirroringOf(t, true)
+	secrets := &turnSecrets{}
+	secrets.keep("turn-token")
+	turn := Turn{WorkItem: run.reference.ID, Profile: "reviewer"}
+	written := repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "c1", Comments: []repository.InlineComment{
+		{Path: "turn-token.go", StartLine: 1, Line: 1, Side: repository.ReviewSideRight, Text: "Drop turn-token and " + mirroredSecret + "."},
+	}}
+	run.must(turnPorts{coordinator: run.Coordinator, turn: turn, secrets: secrets}.RecordReview(t.Context(), "review-1", "Not turn-token.", written, 8))
+	if written.Comments[0].Path != "turn-token.go" {
+		t.Error("RecordReview() changed the Review of its caller")
+	}
+	recovered := repository.Review{Verdict: definition.ReviewApproved, Commit: "c2"}
+	run.must(recoveryPorts{coordinator: run.Coordinator, turn: turn}.RecordReview(t.Context(), "review-2", "Not "+mirroredSecret+".", recovered, 8))
+
+	entries, err := turnPorts{coordinator: run.Coordinator, turn: turn, secrets: &turnSecrets{}}.Conversation(t.Context())
+	run.must(err)
+	want := repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "c1", Comments: []repository.InlineComment{
+		{Path: "[REDACTED].go", StartLine: 1, Line: 1, Side: repository.ReviewSideRight, Text: "Drop [REDACTED] and [REDACTED]."},
+	}}
+	if len(entries) != 2 || entries[0].Text != "Not [REDACTED]." || !reflect.DeepEqual(*entries[0].Review, want) || entries[1].Text != "Not [REDACTED]." || !reflect.DeepEqual(*entries[1].Review, recovered) {
+		t.Errorf("list_conversation and list_reviews read %+v, want the Reviews without credentials", entries)
+	}
+	item, conversation, err := run.conversation(t.Context(), run.reference.ID)
+	run.must(err)
+	trigger, err := json.Marshal(integration.TriggerInput{Review: "review-1"})
+	run.must(err)
+	input, err := reviewInput(trigger, conversation)
+	run.must(err)
+	for name, prompt := range map[string]string{"work_item": workItemInput(item, conversation), "review": input} {
+		if strings.Contains(prompt, "turn-token") || strings.Contains(prompt, mirroredSecret) || !strings.Contains(prompt, "[REDACTED].go") {
+			t.Errorf("the %s input = %s, want the Review without credentials", name, prompt)
+		}
+	}
+}
+
+// liveAuthority is the authority of a Turn that is live.
+type liveAuthority struct{ execution.AuthorityFence }
+
+func (liveAuthority) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
+
+// A review of the Reviewer is admitted exactly when it can be recorded, since
+// one that is posted and not recorded holds up the Work Item, and a refusal
+// tells the agent what to correct.
+func TestAReviewIsAdmittedExactlyWhenItCanBeRecorded(t *testing.T) {
+	const right = repository.ReviewSideRight
+	impossible := "inline comment 2 is on lines or a side that a diff does not have"
+	for name, test := range map[string]struct {
+		text, verdict string
+		comment       repository.InlineComment
+		reason        string
+	}{
+		"a line":            {"Look.", definition.ReviewApproved, repository.InlineComment{Path: "a.go", StartLine: 3, Line: 3, Side: right, Text: "Here."}, ""},
+		"a range":           {"", definition.ReviewChangesRequested, repository.InlineComment{Path: "a.go", StartLine: 3, Line: 5, Side: repository.ReviewSideLeft, Text: "Here."}, ""},
+		"no text":           {"Look.", definition.ReviewApproved, repository.InlineComment{Path: "a.go", StartLine: 3, Line: 3, Side: right, Text: " \n"}, "inline comment 2 has no text"},
+		"no file":           {"Look.", definition.ReviewApproved, repository.InlineComment{StartLine: 3, Line: 3, Side: right, Text: "Here."}, "inline comment 2 names no file"},
+		"a NUL in a file":   {"Look.", definition.ReviewApproved, repository.InlineComment{Path: "a\x00.go", StartLine: 3, Line: 3, Side: right, Text: "Here."}, "inline comment 2 holds a NUL character"},
+		"no side":           {"Look.", definition.ReviewApproved, repository.InlineComment{Path: "a.go", StartLine: 3, Line: 3, Text: "Here."}, impossible},
+		"a backwards range": {"Look.", definition.ReviewApproved, repository.InlineComment{Path: "a.go", StartLine: 5, Line: 3, Side: right, Text: "Here."}, impossible},
+		"a NUL in the text": {"Look\x00.", definition.ReviewApproved, repository.InlineComment{Path: "a.go", Side: right, Text: "Here."}, "the text of an entry of a conversation has no NUL character"},
+		"an odd verdict":    {"Look.", "excellent", repository.InlineComment{Path: "a.go", Side: right, Text: "Here."}, "a Review has a known verdict, and a commit without a NUL character"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			coordinator, conversation, reference := conversing(t)
+			ports := turnPorts{coordinator: coordinator, turn: Turn{WorkItem: reference.ID, Profile: "reviewer"}, fence: liveAuthority{}, secrets: &turnSecrets{}}
+			review := repository.Review{Verdict: test.verdict, Commit: "c1", Comments: []repository.InlineComment{{Path: "a.go", Side: right, Text: "First."}, test.comment}}
+
+			admitted := ports.AdmitReview(t.Context(), "operation-1", test.text, review, 8)
+			recorded := ports.RecordReview(t.Context(), "operation-1", test.text, review, 8)
+			entries, err := conversation.List(t.Context(), reference.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.reason == "" {
+				if admitted != nil || recorded != nil || len(entries) != 1 {
+					t.Errorf("AdmitReview() = %v and RecordReview() = %v with the entries %+v, want the Review admitted and recorded", admitted, recorded, entries)
+				}
+				return
+			}
+			var rejection *mcp.CallRejection
+			want := "The review was not submitted, because Omnigrex could not record it: " + test.reason + ". Correct it and submit the review again."
+			if !errors.As(admitted, &rejection) || rejection.Message != want {
+				t.Errorf("AdmitReview() = %v, want the refusal %q", admitted, want)
+			}
+			if !errors.Is(recorded, repository.ErrInvalid) || len(entries) != 0 {
+				t.Errorf("RecordReview() = %v with the entries %+v, want ErrInvalid and none", recorded, entries)
+			}
+		})
 	}
 }

@@ -370,6 +370,38 @@ func TestASubmittedReviewIsIngestedAsItWasJudged(t *testing.T) {
 	}
 }
 
+// Whatever GitHub returns of the inline comments can be recorded: one on lines
+// that no record can hold is recorded on the whole file, one without a side on
+// the changed file, and one without a text says nothing.
+func TestEveryIngestedInlineCommentCanBeRecorded(t *testing.T) {
+	zero, three, five := 0, 3, 5
+	core, fake := &conversationCore{}, &reviewedGitHub{inline: []githubapi.ReviewComment{
+		{Path: "backwards.go", Side: "RIGHT", OriginalLine: &three, OriginalStartLine: &five, StartSide: "RIGHT", Body: "Backwards."},
+		{Path: "zero.go", Side: "LEFT", OriginalLine: &zero, Body: "Zero."},
+		{Path: "sideless.go", OriginalLine: &three, Body: "Sideless."},
+		{Path: "blank.go", Side: "RIGHT", OriginalLine: &three, Body: " \x00\n"},
+	}}
+	intake := conversationIntake(core)
+	intake.provider.config.GitHub = fake
+	if err := intake.IngestReview(t.Context(), webhook.ReviewEvent{
+		Repository: home, Action: "submitted", PullRequest: githubapi.Issue{ID: 70, Number: 9, Body: agentMarker, User: developer},
+		Review: githubapi.Review{ID: 81, State: "commented", CommitID: "c1", User: human("alice"), HTMLURL: "https://github.com/acme/app/pull/9#pullrequestreview-81", SubmittedAt: commentTime},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []repository.InlineComment{
+		{Path: "backwards.go", Side: "RIGHT", Text: "Backwards."},
+		{Path: "zero.go", Side: "LEFT", Text: "Zero."},
+		{Path: "sideless.go", StartLine: 3, Line: 3, Side: "RIGHT", Text: "Sideless."},
+	}
+	if len(core.comments) != 1 || !reflect.DeepEqual(core.comments[0].Entry.Review.Comments, want) {
+		t.Fatalf("ingested %+v, want the inline comments %+v", core.comments, want)
+	}
+	if err := repository.ValidateEntry(core.comments[0].Entry); err != nil {
+		t.Errorf("the entry cannot be recorded: %v", err)
+	}
+}
+
 // A review of the Reviewer App tells by its marker which Work Item it was
 // submitted for, and one that the App submitted without a marker, by hand, does
 // not. Neither shows the marker as its text.

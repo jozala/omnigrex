@@ -226,7 +226,10 @@ func ValidateEntry(entry Entry) error {
 	case EntryHandoff:
 		valid = entry.Attempt > 0 && entry.Text == ""
 	case EntryReview:
-		valid = entry.CommentID == 0 && validReview(*entry.Review)
+		if err := validateReview(*entry.Review); err != nil {
+			return err
+		}
+		valid = entry.CommentID == 0
 	}
 	if !valid {
 		return invalid(fmt.Sprintf("an entry of the kind %q has its text or names its record", entry.Kind))
@@ -234,9 +237,16 @@ func ValidateEntry(entry Entry) error {
 	return nil
 }
 
-func validReview(review Review) bool {
-	return slices.Contains(verdicts, review.Verdict) && !strings.ContainsRune(review.Commit, 0) &&
-		!slices.ContainsFunc(review.Comments, func(comment InlineComment) bool { return !validInlineComment(comment) })
+func validateReview(review Review) error {
+	if !slices.Contains(verdicts, review.Verdict) || strings.ContainsRune(review.Commit, 0) {
+		return invalid("a Review has a known verdict, and a commit without a NUL character")
+	}
+	for index, comment := range review.Comments {
+		if fault := comment.Fault(); fault != "" {
+			return invalid(fmt.Sprintf("inline comment %d %s", index+1, fault))
+		}
+	}
+	return nil
 }
 
 // Lines names the lines of the file that comment is on, with a space before
@@ -258,10 +268,22 @@ func (comment InlineComment) Lines() string {
 	return text
 }
 
-func validInlineComment(comment InlineComment) bool {
-	if comment.Path == "" || strings.TrimSpace(comment.Text) == "" || strings.ContainsRune(comment.Path+comment.Text, 0) {
-		return false
+// Fault is why comment cannot be recorded, such as "has no text", or "".
+func (comment InlineComment) Fault() string {
+	switch {
+	case comment.Path == "":
+		return "names no file"
+	case strings.TrimSpace(comment.Text) == "":
+		return "has no text"
+	case strings.ContainsRune(comment.Path+comment.Text, 0):
+		return "holds a NUL character"
+	case !comment.validLines():
+		return "is on lines or a side that a diff does not have"
 	}
+	return ""
+}
+
+func (comment InlineComment) validLines() bool {
 	side := func(side string) bool { return side == ReviewSideLeft || side == ReviewSideRight }
 	switch {
 	case !side(comment.Side):

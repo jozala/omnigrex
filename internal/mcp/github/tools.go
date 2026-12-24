@@ -38,7 +38,8 @@ type ReviewHistoryPorts interface {
 }
 
 // ReviewAdmissionPorts are the optional Ports through which the composing
-// coordinator fences a new native review by its own rule before the review
+// coordinator fences a new native review by its own rule, and refuses one that
+// ConversationPorts could not record with the same arguments, before the review
 // is reserved, so a refused review reaches neither the ledger nor GitHub,
 // and an exact retry of a reserved or completed review returns what the
 // ledger recorded (mcp.MutationAdmitter). A
@@ -46,7 +47,7 @@ type ReviewHistoryPorts interface {
 // message; any other error is a dependency failure. Ports without them
 // apply no such rule.
 type ReviewAdmissionPorts interface {
-	AdmitReview(context.Context) error
+	AdmitReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error
 }
 
 // TurnMutationAdmissionPorts are the optional Ports through which the
@@ -152,7 +153,12 @@ func (tool mutationTool) AdmitMutation(ctx context.Context, invocation mcp.Invoc
 	if !ok || invocation.Name != mcp.ToolSubmitReview {
 		return nil
 	}
-	return rejectionOrDependency(admission.AdmitReview(ctx))
+	scope := TurnScopeOf(invocation.Scope)
+	review, err := reviewOf(invocation)
+	if err != nil || scope.PullRequest == nil {
+		return mcp.ErrInvalidInvocation
+	}
+	return rejectionOrDependency(admission.AdmitReview(ctx, invocation.OperationID, review, scope.PullRequest.Number))
 }
 
 // rejectionOrDependency returns a coordinator's agent-visible refusal as

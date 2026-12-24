@@ -154,13 +154,7 @@ func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item reposito
 	var err error
 	switch entry.Kind {
 	case repository.EntryReview:
-		review := *entry.Review
-		review.Comments = slices.Clone(review.Comments)
-		for index := range review.Comments {
-			comment := &review.Comments[index]
-			comment.Path, comment.Text = coordinator.redact(comment.Path), coordinator.redact(comment.Text)
-		}
-		posted.Review = review
+		posted.Review = coordinator.redactedReview(*entry.Review)
 	case repository.EntryQuestions:
 		posted.Round, err = coordinator.redactedRound(ctx, item.ID, entry.Round)
 	case repository.EntryHandoff:

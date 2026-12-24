@@ -563,22 +563,17 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if alreadySubmitted {
 		return nil, mcp.ErrToolPrecondition
 	}
-	var arguments struct {
-		Event    githubapi.ReviewEvent    `json:"event"`
-		Body     string                   `json:"body"`
-		Comments []reviewCommentArguments `json:"comments"`
-	}
-	if json.Unmarshal(invocation.Arguments, &arguments) != nil ||
-		(arguments.Event != githubapi.ReviewApprove && arguments.Event != githubapi.ReviewRequestChanges) {
+	written, err := reviewOf(invocation)
+	if err != nil || written.Event != githubapi.ReviewApprove && written.Event != githubapi.ReviewRequestChanges {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	if arguments.Event == githubapi.ReviewRequestChanges && strings.TrimSpace(arguments.Body) == "" && len(arguments.Comments) == 0 {
+	if written.Event == githubapi.ReviewRequestChanges && strings.TrimSpace(written.Body) == "" && len(written.Comments) == 0 {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	if !markerFree(arguments.Body) {
+	if !markerFree(written.Body) {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	for _, comment := range arguments.Comments {
+	for _, comment := range written.Comments {
 		if !markerFree(comment.Body) {
 			return nil, mcp.ErrInvalidInvocation
 		}
@@ -600,10 +595,10 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if err != nil {
 		return nil, mcp.ErrToolDependency
 	}
-	if !reviewCommentsMatchFiles(arguments.Comments, files) {
+	if !reviewCommentsMatchFiles(written.Comments, files) {
 		return nil, mcp.ErrToolPrecondition
 	}
-	signedBody := githubapi.AppendSignature(arguments.Body, footer)
+	signedBody := githubapi.AppendSignature(written.Body, footer)
 	reviewBody, err := githubapi.EnsureMarker(signedBody, githubapi.Marker{
 		WorkflowID: scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID,
 	})
@@ -613,11 +608,8 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if err := githubapi.CheckFinalBodyLength(reviewBody); err != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	written := make([]githubapi.ReviewCommentRequest, len(arguments.Comments))
-	comments := make([]githubapi.ReviewCommentRequest, len(arguments.Comments))
-	for index, comment := range arguments.Comments {
-		written[index] = githubapi.ReviewCommentRequest(comment)
-		comments[index] = written[index]
+	comments := slices.Clone(written.Comments)
+	for index, comment := range comments {
 		comments[index].Body = githubapi.AppendSignature(comment.Body, footer)
 		if err := checkSignedBodyLength(comments[index].Body, ""); err != nil {
 			return nil, err
@@ -625,21 +617,19 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	}
 	review, err := provider.github.SubmitReview(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
 		int(scope.PullRequest.Number), githubapi.ReviewRequest{
-			Body: reviewBody, CommitID: scope.HeadSHA, Event: arguments.Event, Comments: comments,
+			Body: reviewBody, CommitID: scope.HeadSHA, Event: written.Event, Comments: comments,
 		})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
 	}
 	expectedState := "APPROVED"
-	if arguments.Event == githubapi.ReviewRequestChanges {
+	if written.Event == githubapi.ReviewRequestChanges {
 		expectedState = "CHANGES_REQUESTED"
 	}
 	if review.ID <= 0 || review.NodeID == "" || review.User.ID <= 0 || review.CommitID != scope.HeadSHA || review.State != expectedState || review.HTMLURL == "" {
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
-	if err := conversation.RecordNativeReview(ctx, invocation.OperationID, githubapi.ReviewRequest{
-		Body: arguments.Body, CommitID: review.CommitID, Event: arguments.Event, Comments: written,
-	}, scope.PullRequest.Number); err != nil {
+	if err := conversation.RecordNativeReview(ctx, invocation.OperationID, written, scope.PullRequest.Number); err != nil {
 		// The review is on GitHub, so reconciliation finds it and records it.
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
@@ -653,22 +643,22 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	}{review.ID, review.NodeID, review.State, review.CommitID, review.User.ID, review.HTMLURL})
 }
 
+// reviewOf is the review of the scoped head that invocation submits, as the
+// agent wrote it, without signatures and the marker.
+func reviewOf(invocation mcp.Invocation) (githubapi.ReviewRequest, error) {
+	var review githubapi.ReviewRequest
+	err := json.Unmarshal(invocation.Arguments, &review)
+	review.CommitID = TurnScopeOf(invocation.Scope).HeadSHA
+	return review, err
+}
+
 type reviewDiffHunk struct {
 	leftStart, leftCount   int
 	rightStart, rightCount int
 	leftLines, rightLines  map[int]struct{}
 }
 
-type reviewCommentArguments struct {
-	Path      string               `json:"path"`
-	Body      string               `json:"body"`
-	Line      int                  `json:"line"`
-	Side      githubapi.ReviewSide `json:"side"`
-	StartLine int                  `json:"start_line"`
-	StartSide githubapi.ReviewSide `json:"start_side"`
-}
-
-func reviewCommentsMatchFiles(comments []reviewCommentArguments, files []githubapi.PullRequestFile) bool {
+func reviewCommentsMatchFiles(comments []githubapi.ReviewCommentRequest, files []githubapi.PullRequestFile) bool {
 	patches := make(map[string]*string, len(files))
 	duplicates := make(map[string]bool)
 	for _, file := range files {

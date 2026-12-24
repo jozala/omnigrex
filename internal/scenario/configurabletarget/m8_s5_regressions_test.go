@@ -333,3 +333,33 @@ func TestAQueuedReviewIsReadByItsOwnTurn(t *testing.T) {
 		}
 	})
 }
+
+// The Reviewer submits an inline comment without a text, which no conversation
+// can hold. The call is refused before anything reaches GitHub, and tells what
+// to correct, so the corrected review of the same Turn completes the Attempt.
+func TestAReviewThatNobodyCanRecordIsNotPosted(t *testing.T) {
+	t.Parallel()
+	const text, refusal = "Looks good.", "The review was not submitted, because Omnigrex could not record it: inline comment 2 has no text. Correct it and submit the review again."
+	remark := func(body string) map[string]any {
+		return map[string]any{"path": fakegithub.PublicationFile, "line": 1, "side": "RIGHT", "body": body}
+	}
+	reviewScenario(t, "unrecordable-review", evidenceWorkflow, func(t *testing.T, run *reviewedRun) {
+		run.Script(baseline.Reviewer,
+			submit(githubapi.ReviewApprove, text, remark("Nice."), remark(" \n")),
+			submit(githubapi.ReviewApprove, text, remark("Nice.")),
+			scriptedagent.Finish("lgtm", "Approved it."))
+		run.propose()
+
+		calls := toolResults(run.Run, baseline.Reviewer, "submit_review")
+		if len(calls) != 2 || calls[0].Status != scriptedagent.ToolError || calls[0].Text != refusal || calls[1].Status != scriptedagent.Succeeded {
+			t.Errorf("the Reviewer's submit_review calls = %+v, want one refused with %q and one that succeeded", calls, refusal)
+		}
+		if native := run.nativeReviews(); len(native) != 1 {
+			t.Errorf("native reviews = %+v, want the corrected one alone", native)
+		}
+		run.wantDeclarations(scriptedagent.Succeeded)
+		run.wantAttempts(repository.AttemptCompleted)
+		run.wantReviews(of(run.stageActivations("review")[0].ID, recorded(theReviewer, configurabletarget.VerdictApproved, run.reviewed().HeadSHA, text,
+			configurabletarget.InlineComment{Path: fakegithub.PublicationFile, StartLine: 1, Line: 1, Side: "RIGHT", Text: "Nice."})))
+	})
+}
