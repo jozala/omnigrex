@@ -2,11 +2,11 @@
 
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
-The planned-development Workflow plans and implements on the same Issue.
-A Planner investigates the Issue and writes an implementation plan, which replaces the Issue description, and a human authorizes the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
+The planned-development Workflow plans and implements on the same Work Item.
+A Planner investigates it and writes an implementation plan, which replaces its description, and a human authorizes the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
 The implementation then runs as in the [development Workflow](development-workflow.md).
-The [planning guide](../users/planning.md) describes it for the people who work on the Issues.
-To publish the plan as a new Work Item with an Issue of its own instead, which a human then binds to the development Workflow, [adopt new-Issue planning](new-issue-planning.md).
+The [planning guide](../users/planning.md) describes it for the people who work with it.
+To publish the plan as a new Work Item instead, on which a human then starts the development Workflow, [adopt new-Issue planning](new-issue-planning.md).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/planned-development.yaml`](../../.omnigrex/workflows/planned-development.yaml).
 Its comments explain each Stage, and the test suite replays its flow on exactly that file.
@@ -34,24 +34,24 @@ The Planner's Profile shapes the plan: this repository's [`.omnigrex/team/planne
 | `ci`, `ci_fix`, `review`, `review_fix` | As in the [development Workflow](development-workflow.md#what-the-workflow-does) | As there | As there |
 
 The `planning` Stage's `planned` outcome, of kind `plan_published`, carries the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
-Its first action, `work_item_description_update` with `include_agent_output: true`, replaces the Issue description with the plan, and its second, a `github_comment`, says that the plan is in the description and how to continue.
+Its first action, `work_item_description_update` with `include_agent_output: true`, replaces the Work Item's description with the plan, and its second, a `github_comment`, says that the plan is in the description and how to continue.
 The outcome neither emits an event nor ends the Attempt, so the Attempt is idle and the Issue shows `omnigrex:plan-ready` until a human comments.
-The Planner can also ask a question on the Issue and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
+The Planner can also ask the humans a question and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
 
 `/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/repository-configuration.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them.
 A command waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
-Omnigrex does not enforce when a replan may run, so tell the people who work on your Issues to replan only before `/omnigrex implement`.
+Omnigrex does not enforce when a replan may run, so tell your people to replan only before `/omnigrex implement`.
 After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
 `development` may run once per Attempt, so a second `/omnigrex implement` after it started, such as one that follows the continue comment of a late replan, finds its budget used up and moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, interrupting the Stage that runs.
 The continue comment therefore invites `/omnigrex implement` only while the implementation has not started.
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 
-The `development` Stage takes the `work_item` input, so its prompt quotes the Issue description with the plan.
-The `work_item` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
+The `development` Stage takes the `work_item` input, so its prompt quotes the description with the plan.
+The `work_item` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the description of the Work Item is the requirement together with what humans wrote in the conversation, and, if no plan was published there, the description as the Work Item's opener wrote it takes its place.
 Keep that rule, or one like it, when you change the instructions.
-The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions name the Issue description as the requirement also when Omnigrex wrote it, so their agents read the current plan as the requirement, together with the human comments.
+The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions name the description of the Work Item as the requirement also when Omnigrex wrote it, so their agents read the current plan as the requirement, together with what humans wrote in the conversation.
 
-## The Issue description
+## The description
 
 Each plan replaces the whole description of the Work Item, with no header, and its Linked Issue follows a moment later.
 A human edit made while the Planner works is overwritten by the next plan; Omnigrex keeps every earlier description as a revision with its author, and GitHub in its edit history.
@@ -93,12 +93,19 @@ If a replan after the implementation started should only inform the later Stages
 
 ## Keep the plan in a comment
 
-To keep the Issue description as the human wrote it, publish the plan as a comment instead.
-Replace the description update and the continue comment with one `github_comment` that appends the plan, and point the Developer at the plan that `get_plan` returns:
+To keep the description as the human wrote it, publish the plan as a comment instead.
+Replace the description update and the continue comment with one `github_comment` that appends the plan.
+The description then holds the request and never the plan, so change also every instruction that takes the description for the plan, those of `planning`, `development`, `ci_fix`, `review`, and `review_fix`, and point it at the plan that `get_plan` returns:
 
 ```yaml
 stages:
   planning:
+    instructions: >-
+      Investigate the Work Item and write an implementation plan.
+      Its description holds the request.
+      After an earlier plan, which get_plan returns, what humans wrote in the
+      conversation since then is the feedback to address.
+      Your plan replaces the earlier one, so carry over what still holds.
     # ...
     outcomes:
       planned:
@@ -114,12 +121,17 @@ stages:
               include_agent_output: true
   development:
     profile: developer
-    instructions: Implement the plan that get_plan returns, which is the requirement, and open one Change Proposal.
-    inputs: [work_item]
-    triggers:
-      - omnigrex_action: implement
-        description: Start the implementation of the plan.
+    instructions: Implement the plan that get_plan returns, which is the requirement together with what humans wrote in the conversation, and open one Change Proposal.
+    # ...
 ```
 
-The comment is for the people on the Issue.
+In `ci_fix`, `review`, and `review_fix`, replace the last sentence of the instructions, which names the description as the requirement, with this one:
+
+```text
+The requirement is the plan that get_plan returns, together with what humans wrote in the Work Item's conversation.
+```
+
+Otherwise the Reviewer judges the change against the request in the description instead of the plan.
+
+The comment is for the people on the Linked Issue; a Work Item without one skips it.
 The `work_item` input names the plan revision without its text, whatever its length, and the Developer reads it with `get_plan`.

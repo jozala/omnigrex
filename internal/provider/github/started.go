@@ -41,7 +41,7 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 		return err.Error()
 	}
 	if size := describedSize(start.Body, marker); size > githubapi.MaxPostedBodyLength {
-		return fmt.Sprintf("the body is too large: its Issue would publish it in %d bytes, over GitHub's limit of %d bytes; shorten it by at least %d bytes, since Omnigrex never cuts it",
+		return fmt.Sprintf("the body is too large: an Issue of it would publish it in %d bytes, over GitHub's limit of %d bytes; shorten it by at least %d bytes, since Omnigrex never cuts it",
 			size, githubapi.MaxPostedBodyLength, size-githubapi.MaxPostedBodyLength)
 	}
 	return ""

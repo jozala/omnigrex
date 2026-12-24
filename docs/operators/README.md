@@ -1,7 +1,7 @@
 # Operate Omnigrex
 
 You deploy and maintain the control plane, credentials, execution resources, and retained data.
-Repository owners configure their projects, and users interact through GitHub.
+Repository owners configure their projects, and users work through GitHub.
 For a personal installation you may have all three responsibilities.
 
 ## Install
@@ -29,7 +29,8 @@ For a personal installation you may have all three responsibilities.
 | Create a coordinated recovery set | [Backup](backup.md) |
 | Recover a compatible installation | [Restore](restore.md) |
 | Change the orchestrator or Runtime Profile image | [Upgrades](upgrades.md) |
-| Move a legacy installation, or one with an earlier schema baseline, to this release | [Omnigrex 2.0 cutover](omnigrex-2-cutover.md) |
+| Upgrade an installation with Workflow Definitions to the release that brings the UI | [Upgrade procedure](upgrades.md#upgrade-to-the-release-that-brings-the-ui) |
+| Replace an installation with the legacy code-defined Workflow | [Legacy cutover](omnigrex-2-cutover.md) |
 | Investigate a failed or stuck deployment | [Troubleshooting](troubleshooting.md) |
 
 Use [deployment configuration](../reference/deployment-configuration.md) and [commands](../reference/commands.md) for lookup.

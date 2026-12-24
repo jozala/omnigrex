@@ -36,10 +36,10 @@ The command of an action runs the Stage of the Work Item's Workflow that [declar
 
 | Command | Workflow | What it starts | Details |
 | --- | --- | --- | --- |
-| `/omnigrex implement` | `planned-development` | The `development` Stage, which implements the plan in the Issue description | [Implement the plan](planning.md#implement-the-plan) |
+| `/omnigrex implement` | `planned-development` | The `development` Stage, which implements the plan in the description | [Implement the plan](planning.md#implement-the-plan) |
 | `/omnigrex replan` | `planned-development` | The `planning` Stage again, which reads your feedback and writes a new plan | [Give feedback and replan](planning.md#give-feedback-and-replan) |
 | `/omnigrex dispatch` | `milestone` | The `publish_plan` Stage, which publishes the milestone plan through a Side Pull Request and merges it, and then the Dispatcher, which starts the slices; the text after the command is guidance for the Dispatcher; it also wakes a completed milestone | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
-| `/omnigrex redesign` | `milestone` | The `design` Stage again, which reads your feedback and writes a new milestone plan; the next `/omnigrex dispatch` publishes it | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
+| `/omnigrex redesign` | `milestone` | The `design` Stage again, which reads your feedback and writes a new milestone plan; the next `/omnigrex dispatch` publishes it, unless [an acceptance comes in between](../repository-owners/deliver-a-milestone.md#a-redesign-around-the-acceptance) | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
 
 The `development`, `planning`, and `slice` templates declare no actions.
 
@@ -56,11 +56,11 @@ On a pull request, such a command is ignored without feedback.
 | `omnigrex:run` | Resumes a Work Item in Human Handoff, starts a new Attempt of a completed one, or restarts a dormant one; on the Issue or on the Work Item's Change Proposal | [Human handoffs](human-handoffs.md) |
 
 A Workflow whose `started_by` lists no `human` rejects its binding label with a comment, and so does every Workflow while an Attempt of another one is active.
-The `slice` template admits both a human's binding label and the milestone's Dispatcher, which binds the slices it starts directly and shows their binding label.
+The `slice` template admits both a human's binding label and the milestone's Dispatcher, which starts its slices without that label.
 
 ## Labels that Omnigrex shows
 
-The shipped templates show the Work Item's state on its Issue with these labels, their [state indicators](../reference/repository-configuration.md#state-indicators).
+The shipped templates show the Work Item's state on its Linked Issue with these labels, their [state indicators](../reference/repository-configuration.md#state-indicators).
 
 | Label | Shown while | Workflows |
 | --- | --- | --- |
@@ -72,11 +72,10 @@ The shipped templates show the Work Item's state on its Issue with these labels,
 | `omnigrex:dispatching` | The Dispatcher reads the plan and its slices, starts slices, or reports on them | `milestone` |
 | `omnigrex:publishing` | A publish Stage writes the plan into a Side Pull Request and merges it | `milestone` |
 | `omnigrex:waiting-for-input` | An agent waits for your answer to its question | Every template |
-| `omnigrex:plan-ready` | The plan is in the Issue description, and nothing runs until you comment `/omnigrex implement` or `/omnigrex replan` | `planned-development` |
+| `omnigrex:plan-ready` | The plan is in the description, and nothing runs until you comment `/omnigrex implement` or `/omnigrex replan` | `planned-development` |
 | `omnigrex:pr-ready` | The Attempt completed: the Reviewer approved the current head | `development`, `planned-development` |
 | `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff | Every template |
 
 Omnigrex shows every label on the Issue only, not on the pull request.
 These labels are observations, not commands: Omnigrex removes one that does not match the Work Item's state, whoever added it, and adds back one that you remove while its state lasts.
-GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 The legacy planning label `omnigrex:plan` does nothing, and no Workflow may use it.

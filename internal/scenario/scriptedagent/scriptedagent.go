@@ -266,11 +266,14 @@ type ToolCall struct {
 // binding. Runtime is the Runtime Profile contract that the Turn's Runtime
 // Process was built from, which records the image, the platform, and the
 // repository environment requirements the Turn ran on (decision 0012), or
-// nil when no Runtime Process was built for it.
+// nil when no Runtime Process was built for it. Instructions are the composed
+// instructions of the Turn's Agent Session: the built-in guidance, the Stage's
+// instructions, and those of the Agent Profile.
 type Turn struct {
-	Profile string
-	Prompt  string
-	Runtime *runtimeprofile.Contract
+	Profile      string
+	Prompt       string
+	Instructions string
+	Runtime      *runtimeprofile.Contract
 }
 
 // Binding binds one intent of turn to the tool calls of a target's

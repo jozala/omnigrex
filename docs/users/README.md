@@ -1,7 +1,7 @@
 # Use Omnigrex through GitHub
 
-Use this guide when your repository is already connected and you want agents to work on an Issue.
-You interact through GitHub Issues, Pull Requests, labels, and agent comments.
+Use this guide when your repository is already connected and you want agents to do work in it.
+You work with GitHub Issues, Pull Requests, labels, and comments; a later release adds [a UI of Omnigrex's own](../reference/repository-configuration.md#acting-in-omnigrex-itself).
 You do not need deployment access or provider credentials.
 
 The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow, and the planning guide follows the two planning templates; a repository with its own Workflow Definition may use other Stages and labels.
@@ -11,7 +11,7 @@ A repository that adopted [milestone delivery](../repository-owners/deliver-a-mi
 
 1. [Your first Work Item](first-work-item.md): prepare an Issue, start work, and review the result.
 2. [Workflow and labels](workflow-and-labels.md): understand state, review budgets, and closing or reopening work.
-3. [Planning](planning.md): let a Planner write a plan into the Issue, give feedback, and start the implementation.
+3. [Planning](planning.md): let a Planner write a plan, give feedback, and start the implementation.
 4. [Human handoffs](human-handoffs.md): resolve blockers and explicitly reactivate automation.
 5. [Commands and labels](commands.md): every `/omnigrex` command and Omnigrex label in one place.
 
@@ -19,12 +19,13 @@ If the repository is not ready, ask its owner to follow [Connect a repository](.
 
 ## What you supervise
 
-Omnigrex keeps a **Work Item** of its own for each Issue you bind to a Workflow, and calls that Issue its **Linked Issue**.
+Omnigrex keeps a **Work Item** of its own for each piece of work.
+Binding an Issue to a Workflow creates one, and the Issue becomes its **Linked Issue**.
 The two mirror each other: the title, the description, whether they are closed, what people say and do, and what agents say, as [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue) describes.
 A Work Item has a reference such as `W-12`, which its branch and its Pull Requests carry; the number is not the Issue's.
 Omnigrex coordinates its **Workflow** through Developer and Reviewer agents and publishes a **Change Proposal** as a Pull Request.
 A Workflow that plans first also runs a Planner agent.
-The agents have separate persistent Agent Sessions and separate GitHub App identities for development and native reviews.
+The agents have separate persistent Agent Sessions and separate GitHub App identities for development and reviews.
 You remain responsible for assessing the result and deciding whether to merge it, unless the Workflow has a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), which merges the head that the Reviewer approved; then you are responsible for the Workflow and branch rules that let it merge.
 
 [Documentation hub](../README.md)

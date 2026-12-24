@@ -54,4 +54,4 @@ It extends the rule of decision 0087 that `omnigrex_event` is the only core trig
 Whoever passes the authentication proxy can act without a role on GitHub.
 
 ## Links
-- [M8 plan, section 2.4](../plans/m8-native-work-items.md#24-human-actions), UI-Q10 to Q12, Q38, and Q40
+- [M8 plan, section 2.4](../plans/m8-native-work-items.md#24-human-actions), UI-Q10 to Q12, Q38, Q40, and Q42

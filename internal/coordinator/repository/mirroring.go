@@ -21,8 +21,8 @@ type Mirror struct {
 	// LeftApart tells that one of the two was closed or reopened alone while
 	// GitHub collaboration was off, so that they differ, as far as the
 	// webhooks told. It asks for no write, and holds until somebody closes or
-	// reopens one of them again, or starts an Attempt on the open Issue
-	// (UI-Q42).
+	// reopens one of them again, or starts an Attempt by a label or a command
+	// on the Issue or on the Change Proposal while the Issue is open (UI-Q42).
 	LeftApart bool
 	// Asked is when somebody asked for a new Issue for the Work Item, or zero.
 	Asked time.Time

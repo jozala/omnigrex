@@ -7,7 +7,7 @@
 | Path | Source revision | Purpose |
 | --- | --- | --- |
 | `.omnigrex/team/*.md` | One pinned latest default-branch commit before each Turn | Required Agent Profiles |
-| `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue, and the latest one again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
+| `.omnigrex/workflows/<name>.yaml` | The latest default-branch commit when a Workflow starts on the Work Item, and again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
@@ -61,6 +61,18 @@ The body follows strict YAML front matter and holds preferences/instructions.
 Filename changes preserve identity when `name` remains unchanged.
 Do not put secrets or a directory README among the Profiles.
 See [configuration examples](../repository-owners/configure-agents.md).
+
+## Workflow Definition files
+
+- Every file directly in `.omnigrex/workflows/` is a Definition, so keep nothing else there: a `README.md` or an `x.yml` is an invalid one.
+- The file `.omnigrex/workflows/<name>.yaml` names the Workflow: `<name>` is lowercase words of letters and digits joined by hyphens, starts with a letter, and has at most 32 characters.
+- A file has at most 64 KiB and holds exactly one YAML document, without anchors, aliases, or duplicate keys.
+- A Stage, an outcome, and a Profile that a Stage names have a name of at most 64 characters; those of Stages and outcomes are lowercase letters, digits, and underscores that start with a letter.
+- An agent Stage runs once per Attempt unless `max_activations_per_attempt`, from 1 to 1000, allows more: its default is 1, so a Stage in a loop, such as a CI repair, needs it.
+  The next activation moves the Work Item to Human Handoff, unless the Stage [routes its exhausted budget](#routing-an-exhausted-budget).
+
+One invalid file makes every Workflow of the repository unusable.
+[`omnigrex workflow-schema`](commands.md#workflow-schema) writes the schema of all members, and the sections below explain them.
 
 ## State indicators
 
@@ -149,7 +161,7 @@ started_by:
 
 | Entry | Admits |
 | --- | --- |
-| `human` | A person who starts the Workflow by the binding label `omnigrex:workflow:<name>` on the Issue; starting and closing Work Items in Omnigrex itself comes with its UI in a later release |
+| `human` | A person who starts the Workflow, by the binding label `omnigrex:workflow:<name>` on the Issue or [in Omnigrex itself](#acting-in-omnigrex-itself) |
 | `workflow: <name>` | The Work Items that a Dispatcher of the Workflow `<name>` starts, at most `max_per_source`, from 1 to 1000, from one Source Work Item across all its Attempts |
 
 Without `started_by`, only a person starts the Workflow.
@@ -281,9 +293,9 @@ When GitHub fails a Change Proposal read, the call fails, tells the agent to cal
 
 ### Closing a Source Work Item
 
-Closing the Issue of a Source Work Item ends only its own Work Item, as closing any Issue does: its Started Work Items continue, and Omnigrex closes none of them.
-When any of them is open, Omnigrex comments on the closed Issue with the name of each open Started Work Item, such as `W-12`, oldest first, and says that they stay open, whatever the state of the source's Attempt and whatever its Definition configures.
-Each closure posts one such comment; with none open, it posts nothing.
+Closing a Source Work Item, such as by closing its Issue, ends only that Work Item: its Started Work Items continue, and Omnigrex closes none of them.
+When any of them is open, Omnigrex says so in the conversation of the closed one, and in a comment on its Issue, with the name of each open Started Work Item, such as `W-12`, oldest first, whatever the state of the source's Attempt and whatever its Definition configures.
+Each closure says it once; with none open, it says nothing.
 A `create_work_item` call that is under way when the source closes or moves to Human Handoff starts nothing, unless it created its Work Item before that.
 The comment is presentation only: when GitHub refuses it, such as on a locked Issue, Omnigrex logs the failure and moves nothing to Human Handoff.
 
@@ -310,15 +322,26 @@ Plan revisions and pins are kept as long as their Work Item's records, also afte
 
 ## Outcome guidance and published output
 
+Every outcome of an agent Stage has one of these kinds, which says who may declare it with which evidence:
+
+| Kind | Roles that declare it | Evidence and effect |
+| --- | --- | --- |
+| `change_proposal_published` | Developer | The open Change Proposal stands at the head that this Turn published |
+| `review_approved`, `review_changes_requested` | Reviewer | The Reviewer's own [Review](#reviews) with that verdict of the current head |
+| `plan_published` | Planner | The plan as the Stage output, which becomes the next [plan revision](#other-definition-rules) |
+| `done` | Developer, Reviewer, Dispatcher | None |
+| `needs_human_input` | Every Role | A question that waits for its answer, or human input that arrived during the Turn; the Stage waits too, and goes on with the answer or the input |
+| `blocked` | Every Role | None; the Work Item moves to Human Handoff with the summary as the reason |
+
 An agent Stage's outcome may carry a `description` of 1 to 1000 characters that says when to declare it.
 The Turn's prompt lists every outcome of its Stage as `- <name> (<kind>)`, followed by `: <description>` on the same line when the outcome has one.
-A `github_checks` or `github_merge` outcome takes no description, since no agent declares it.
+A `github_checks`, `github_merge`, or `repository_publish` outcome takes no description, since no agent declares it.
 
 ```yaml
 outcomes:
   published:
     kind: change_proposal_published
-    description: Declare once the Change Proposal you published implements the whole Issue.
+    description: Declare once the Change Proposal you published implements the whole Work Item.
     actions:
       - github_comment:
           text: The Change Proposal is ready.
@@ -347,7 +370,7 @@ Logs never show the output.
 
 Omnigrex posts the [notice of every Human Handoff](#mirroring-to-the-linked-issue) itself, with its cause and the agent's output, so a `github_comment` in `on_handoff` is only for something to say beside it.
 `include_agent_output` is valid in an agent Stage's outcome actions and in `on_handoff`, `include_handoff_cause` only in `on_handoff`, and `redact` only beside one of them.
-A `github_checks` or `github_merge` outcome, `on_start`, `on_limit_exhausted`, and `on_cancel` have no agent output, and a Definition that asks for it there is rejected.
+A `github_checks`, `github_merge`, or `repository_publish` outcome, `on_start`, `on_limit_exhausted`, and `on_cancel` have no agent output, and a Definition that asks for it there is rejected.
 An `omnigrex_event` action in an agent Stage's outcome actions carries the outcome's summary and Stage output to the prompt of the Stage it activates, redacted unless the action sets the sibling member `redact: false`, as in `{omnigrex_event: proposal.published, redact: false}`; it takes `redact` nowhere else.
 
 The comment appends the explanation, the quoted detail, and the agent output after its text.
@@ -460,11 +483,17 @@ The prompt quotes what people, bots, agents, and Omnigrex wrote, and names an ou
 A Turn after a change of the description is told that it changed, and by whom.
 What Omnigrex adds to an Issue is no part of the description that agents read: its hidden markers and the marked block that follows the description, with the `Started from`, `Planned in`, and `Depends on` lines of a created Work Item.
 
+### Acting in Omnigrex itself
+
+A later release brings the Omnigrex UI, in which people do what they do on GitHub today: start, answer, run actions, review, resume, and close.
+Where this reference speaks of a person who acts in Omnigrex, it means that UI.
+Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
+
 ### Reviews
 
 A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
-A person can also give a Review in Omnigrex itself, once a later release brings its UI, on the head that the Change Proposal has at that moment.
+A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), on the head that the Change Proposal has at that moment.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
 A Dispatcher does not have that tool and reads them with `list_conversation`, which returns every Review too.
@@ -482,11 +511,10 @@ An inline comment stays as it was when Omnigrex recorded the Review, because Git
 Omnigrex mirrors a Work Item on its Linked Issue, and the Issue on the Work Item ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
 Mirroring runs beside the Workflow: an entry appears in Omnigrex first and on the Issue a moment later, and a failure to mirror it neither stops the work nor fails the agent's `post_message` or `request_clarification`.
 The operator can turn it off for the whole installation; [GitHub collaboration](../operators/github-collaboration.md) says what works then, and what is not caught up once it is on again.
-People act in Omnigrex itself through its UI, which a later release brings; until then only agents and Omnigrex write there.
 
 Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:
 
-- what people say and do in Omnigrex, as "**Name** in Omnigrex:" with the text; answers to single questions show the number of each question in the comment with the round, the label of the chosen option, and what the person wrote, and name the questions left open;
+- what people say and do [in Omnigrex itself](#acting-in-omnigrex-itself), as "**Name** in Omnigrex:" with the text; answers to single questions show the number of each question in the comment with the round, the label of the chosen option, and what the person wrote, and name the questions left open;
 - a person's Review in Omnigrex while the Work Item has no pull request; any other one goes on the pull request instead, once and in their order, also when the Work Item has no Linked Issue;
 - the messages that agents post with `post_message`;
 - question rounds, with the options and the recommendation of each question;
@@ -510,7 +538,7 @@ While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigr
 
 When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item for the same place meanwhile, so their order stays: Reviews on the pull request and entries on the Issue do not wait for each other.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
-The failure stays on the Work Item with its cause and time until mirroring works again; until the UI shows it, the operator finds it in the [log](../observability/application.md).
+The failure stays on the Work Item with its cause and time until mirroring works again; the operator finds it in the [log](../observability/application.md).
 An entry that was given up stays off the Issue or the pull request; the conversation in Omnigrex is complete.
 
 ## Workflow triggers
@@ -542,7 +570,7 @@ triggers:
 
 `actor` is the lowest repository role that may fire the trigger: `write`, the default, `maintain`, or `admin`.
 Omnigrex reads the actor's repository `role_name`, and a custom repository role counts only as the legacy permission GitHub reports for it, `read`, `write`, or `admin`.
-Omnigrex checks a role only for what people do on GitHub: a person who gives a [Review](#reviews) or runs an [action](#declared-actions) in Omnigrex itself, once a later release brings its UI, needs none.
+Omnigrex checks a role only for what people do on GitHub: a person who gives a [Review](#reviews) or runs an [action](#declared-actions) [in Omnigrex itself](#acting-in-omnigrex-itself) needs none.
 An event that an actor below the policy causes on GitHub is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
 `reactivates` names the finished Attempt states from which the trigger starts a new Attempt at its Stage, as [Resume and reactivation](#resume-and-reactivation) describes: a non-empty list of unique states, `completed` and `human_handoff`, or `true` for both.
 `false`, the default, reactivates from neither.
@@ -659,13 +687,14 @@ After the Issue's closure cancelled the latest Attempt, a trigger that reactivat
 Such a trigger is matched on the Workflow Definition of the current default branch, the one the new Attempt would use, not on the ended Attempt's snapshot.
 When the default branch has no valid Definition of the Work Item's Workflow, a trigger that reactivates from the ended Attempt's state in that Attempt's snapshot starts nothing: Omnigrex consumes its label and explains on the Issue why.
 A review or push whose revision is no longer the Change Proposal's head starts no Attempt.
-A Work Item whose Issue was closed and then reopened is dormant, and three triggers start its next Attempt in the same way, each of which ends the dormancy:
+A Work Item that was closed and then reopened, such as with its Issue, is dormant, and three triggers start its next Attempt in the same way, each of which ends the dormancy:
 
 - adding the Workflow's binding label `omnigrex:workflow:<name>` again starts the Stage of `workflow.started`, and adding the binding label of another Workflow binds the Work Item to that Workflow and starts its Stage of `workflow.started`; either needs the Workflow's [`started_by`](#started-work-items) to list `human`, unless a Dispatcher started the Work Item into that Workflow;
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
 - a trigger with `reactivates` starts its own Stage.
 
-While the Issue is closed, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
+While the Work Item is closed, such as with its Issue, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
+When the Work Item and its Issue differ because GitHub collaboration was off, [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) says which of the two counts.
 The binding label of the Work Item's own Workflow stays on the Issue, so its comment says to reopen the Issue, then remove the label and add it again.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
 The next retires the question rounds of the earlier Attempts, so an answer to an earlier question, or an `/omnigrex amend` of such an answer, reaches no Turn of the new Attempt.
@@ -882,7 +911,7 @@ That time counts towards the `deadline` of a Stage that waits for it.
 Omnigrex does not check commit messages, a text that a person edited, or what an agent wrote while an earlier Workflow closed the Issue: a closing keyword for the Issue there, such as `Fixes #12`, makes GitHub close it with the merge, which ends the Work Item.
 A closure of the Issue that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again; the Work Item is closed after the actions of `merged`.
 Whether GitHub's closure of the Issue or Omnigrex's closing of the Work Item comes first, `merged` is recorded once, its actions run before the Work Item is closed, and with `ends_attempt: true` the Attempt is COMPLETED.
-While those actions run, only a person who closes the Work Item in Omnigrex, once a later release brings its UI, closes it earlier; an Issue that somebody reopens meanwhile is closed again with the Work Item.
+While those actions run, only a person who closes the Work Item [in Omnigrex itself](#acting-in-omnigrex-itself) closes it earlier; an Issue that somebody reopens meanwhile is closed again with the Work Item.
 With `close_on_merge: false`, a person who closes the Issue while the actions of `merged` run completes an Attempt that `merged` ends, and an action that then fails for good is only logged.
 Otherwise that closure cancels the Attempt after `merged`: the actions of `merged` still run, the Workflow's `on_cancel` actions run, and no further Stage starts, as for any other closure.
 The Stage reads the Issue on every poll and again right before it merges, so when a human closes the Issue while the Stage polls a Pull Request that is not merged, nothing is merged and the closure cancels the Attempt.

@@ -244,7 +244,9 @@ func (runtime *Runtime) BuildProcess(profile runtimeprofile.Profile, key executi
 // Configure returns the connection to the scripted agent of one launch.
 func (runtime *Runtime) Configure(_ context.Context, preparation turnlaunch.Preparation) (agent.Connect, error) {
 	return func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
-		return &connection{runtime: runtime, key: preparation.Key, endpoint: preparation.MCP, identity: identity}, nil
+		return &connection{
+			runtime: runtime, key: preparation.Key, endpoint: preparation.MCP, identity: identity, instructions: preparation.Inputs.Instructions,
+		}, nil
 	}, nil
 }
 
@@ -403,7 +405,9 @@ type connection struct {
 	key      execution.Key
 	endpoint agent.MCPEndpoint
 	identity agent.SessionIdentity
-	nextID   int
+	// instructions are the composed instructions that the launch configured.
+	instructions string
+	nextID       int
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
@@ -446,7 +450,7 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
 	connection.runtime.mutex.Lock()
-	turn := Turn{Profile: profile, Prompt: prompt}
+	turn := Turn{Profile: profile, Prompt: prompt, Instructions: connection.instructions}
 	if contract, built := connection.runtime.built[connection.key.AgentTurnID]; built {
 		turn.Runtime = &contract
 	}

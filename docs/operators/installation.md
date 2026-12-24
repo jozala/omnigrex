@@ -84,11 +84,11 @@ Complete these focused procedures before startup:
 5. Coordinate [repository configuration](../repository-owners/connect-a-repository.md) with each owner.
 
 Exported shell variables override `.env` values.
-Inspect the effective orchestrator selection without printing secrets:
+Inspect the effective images, platform, and backend without printing secrets, and compare them with the selected Release:
 
 ```sh
 docker compose config --format json |
-  jq '.services.orchestrator | {image, backend: .environment.OMNIGREX_EXECUTION_BACKEND}'
+  jq '.services.orchestrator | {image} + (.environment | {OMNIGREX_PI_IMAGE, OMNIGREX_PI_PLATFORM, OMNIGREX_EXECUTION_BACKEND})'
 docker compose config --quiet
 ```
 
@@ -153,8 +153,8 @@ Run repository doctor for every managed repository and require every line to rep
 Use the Developer App's Advanced page to inspect or redeliver a real webhook and require HTTP `202 Accepted`.
 Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
 Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
-Users then start a Work Item by adding the binding label of a Workflow Definition on the default branch; see [Your first Work Item](../users/first-work-item.md).
-To move an installation with an earlier schema baseline to this release, follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md) instead.
+Users then start work on an Issue by adding the binding label of a Workflow Definition on the default branch; see [Your first Work Item](../users/first-work-item.md).
+To replace an installation with an earlier schema baseline, follow [Installations that need a fresh database](upgrades.md#installations-that-need-a-fresh-database) instead.
 
 ## HTTPS ingress
 

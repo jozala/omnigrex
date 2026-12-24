@@ -265,7 +265,7 @@ var (
 	errMissingRoleDisplayName      = errors.New("role display name is unavailable for signing")
 )
 
-const postedBodyTooLongMessage = "comment body with signature exceeds GitHub limit; shorten the body without changing its meaning"
+const postedBodyTooLongMessage = "text with its signature exceeds GitHub limit, which Omnigrex keeps for every text; shorten it without changing its meaning"
 
 // placeholderMarkerOperationID stands in for the reservation UUID when
 // measuring the exact posted length. Reservation IDs are UUIDs, so the
@@ -419,7 +419,7 @@ var toolCatalog = []mcp.ToolDefinition{
 	{Name: mcp.ToolOpenPR, Description: "Open the scoped branch as a Pull Request for the current Work Item. Omnigrex adds the line that names the Work Item, and the line that closes its Linked Issue when the Workflow closes the Work Item after the merge, so write no closing keyword, such as Fixes or Closes, for that Issue: not in the title or the body, which is refused when the Workflow keeps the Work Item open, and not in a commit message, which would close the Issue too.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "title": mcp.StringSchema(1, 256), "body": mcp.StringSchema(1, 65536),
 	}, "operation_id", "title", "body"), Class: mcp.MutationTool},
-	{Name: mcp.ToolSubmitReview, Description: "Submit a native review for the scoped Pull Request head.", InputSchema: mcp.ObjectSchema(map[string]any{
+	{Name: mcp.ToolSubmitReview, Description: "Submit your Review of the scoped Pull Request head, which Omnigrex posts as a native review and records as the evidence of a review outcome.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(),
 		"event":        map[string]any{"type": "string", "enum": []string{"APPROVE", "REQUEST_CHANGES"}},
 		"body":         publicationBodySchema(0),
@@ -434,7 +434,7 @@ var toolCatalog = []mcp.ToolDefinition{
 			}, "path", "line", "side", "body"),
 		},
 	}, "operation_id", "event"), Class: mcp.MutationTool},
-	{Name: mcp.ToolPostMessage, Description: "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and, a moment later, on the Linked Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
+	{Name: mcp.ToolPostMessage, Description: "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and, a moment later, on its Linked Issue if it has one.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "body": publicationBodySchema(1),
 	}, "operation_id", "body"), Class: mcp.MutationTool},
 	{Name: mcp.ToolCommentOnPullRequest, Description: "Add an idempotent comment to the scoped Pull Request.", InputSchema: mcp.ObjectSchema(map[string]any{

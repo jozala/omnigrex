@@ -32,10 +32,9 @@ A [`github_checks` Stage on the default branch](../reference/repository-configur
 On a default branch that requires approving reviews, the repository owner must also let the Developer App bypass that requirement, or its merges hand off; the reference describes the recommended bypass and its accepted risk, [Deliver a milestone](../repository-owners/deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) shows how to set it up, and doctor reports a missing bypass as a notice.
 
 Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
-The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; an existing installation adds it to the Developer App at the Omnigrex 2.0 cutover.
+The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; a [legacy installation](omnigrex-2-cutover.md#4-update-the-github-apps) lacks it.
 After upgrading to human clarification support, add **Issue comment** to the Developer App subscriptions and rerun preflight.
-The Repository subscription supplies `repository.created` for onboarding.
-GitHub also supplies the default `installation.created` and `installation_repositories.added` deliveries.
+Doctor requires the **Repository** subscription too, although Omnigrex does nothing with its events, nor with the installation events that GitHub sends to every App.
 
 Enable the webhook with:
 
@@ -96,9 +95,8 @@ See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) a
 
 ## Clarification command delivery
 
-The Developer App's `issue_comment` subscription, together with `issues`, also feeds the [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) that agents read: without it, agents see no comment written after the binding.
+The Developer App's `issue_comment` subscription delivers the commands in new comments and, together with `issues`, feeds the [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) that agents read: without it, agents see no comment written after the binding.
 Its `pull_request_review` subscription feeds the conversation with the [Reviews](../reference/repository-configuration.md#reviews) of people and bots: without it, `list_reviews` returns only those that the Reviewer submitted, and no review on GitHub starts a Stage.
-New commands in the comments of a Work Item's Issue require it too.
 The orchestrator checks the exact human actor's current repository permission through the metadata-read collaborator-permission endpoint; Issue authorship alone is not authority.
 Accepted input is durable before its visible acknowledgment, so delivery retries reconcile the acknowledgment without queueing the response twice.
 If an acknowledgment is missing, inspect webhook-delivery processing and the Developer App's installation, subscription, Metadata-read and Issues-write permissions rather than resubmitting edited comments or resetting the Workflow.

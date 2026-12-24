@@ -7,7 +7,7 @@ package agentinstructions_test
 // Reviewer, and the Planner, says that requirements come from human
 // comments and that bot and Omnigrex comments are context, unless the Stage
 // instructions name an Omnigrex-authored text, such as the plan in the
-// Issue description or a plan comment, as the requirement.
+// description of the Work Item, as the requirement.
 //
 // The guidance is composed into the Agent instructions that the Runtime
 // Process receives (Compose), not into the Turn's prompt that the scenario
@@ -40,9 +40,9 @@ func TestRoleGuidanceNamesHumanCommentsAsRequirements(t *testing.T) {
 	// Each Role serves a Stage whose instructions name an Omnigrex-authored
 	// text, the plan, without any word the guidance is checked for.
 	stages := map[role.ID]agentinstructions.Stage{
-		role.Developer: {ID: "development", Role: role.Developer, Instructions: "Implement the plan in the Issue description."},
+		role.Developer: {ID: "development", Role: role.Developer, Instructions: "Implement the plan in the description."},
 		role.Reviewer:  {ID: "review", Role: role.Reviewer, Instructions: "Review the Change Proposal against the plan."},
-		role.Planner:   {ID: "planning", Role: role.Planner, Instructions: "Investigate the Issue and write an implementation plan."},
+		role.Planner:   {ID: "planning", Role: role.Planner, Instructions: "Investigate the Work Item and write an implementation plan."},
 	}
 	for id, stage := range stages {
 		t.Run(string(id), func(t *testing.T) {

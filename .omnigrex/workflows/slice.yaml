@@ -1,28 +1,34 @@
 # The slice Workflow: one vertical slice of a milestone, from plan to merge.
 #
-# A Planner plans the slice from its Issue and the milestone plan it pinned,
-# and the plan continues directly into ATDD: an agent of its own Profile and
-# Agent Session writes the failing acceptance tests, commits them alone, and
-# opens the Change Proposal. The Developer implements the slice on it without
-# changing those tests, a CI gate waits for its checks with a repair loop, an
-# integrity Reviewer compares the tests with the ATDD commit, and a
-# correctness Reviewer checks the slice against the approved record, its
+# A Planner plans the slice from its description and the milestone plan it
+# pinned, and the plan continues directly into ATDD: an agent of its own
+# Profile and Agent Session writes the failing acceptance tests, commits them
+# alone, and opens the Change Proposal. The Developer implements the slice on
+# it without changing those tests, a CI gate waits for its checks with a
+# repair loop, an integrity Reviewer compares the tests with the ATDD commit,
+# and a correctness Reviewer checks the slice against the approved record, its
 # decision records, and its documentation. Then the merge Stage merges the
 # head that the correctness Reviewer approved. A conflict returns to the
 # implementing Developer's Agent Session, whose resolution runs CI and both
 # reviews again.
 #
 # The milestone Workflow's Dispatcher starts slices with create_work_item,
-# and a human can also start one by adding the label
-# omnigrex:workflow:slice. A slice tells its milestone when it merged
-# (slice.finished), when one of its Stages waits for an answer
+# and a person can also start one on a Work Item in Omnigrex, or by adding the
+# label omnigrex:workflow:slice to an Issue. A slice tells its milestone when
+# it merged (slice.finished), when one of its Stages waits for an answer
 # (slice.asks), and when it stopped in a Human Handoff (slice.stopped);
-# Omnigrex itself sends work_item.closed when it is closed. Humans answer
-# a slice's questions on the slice Issue. The Stages run the Agent Profiles
-# named planner, atdd, developer, integrity-reviewer, and
-# correctness-reviewer of .omnigrex/team/.
+# Omnigrex itself sends work_item.closed when it is closed, as it is after its
+# merge. Humans answer a slice's questions on the slice's own Work Item. The
+# Stages run the Agent Profiles named planner, atdd, developer,
+# integrity-reviewer, and correctness-reviewer of .omnigrex/team/.
 # docs/repository-owners/deliver-a-milestone.md explains how to adopt and
 # change it.
+#
+# A slice has a Linked Issue when its milestone has one. There labels show the
+# active Stage, and comments show the slice plan and the ATDD commit. A slice
+# without a Linked Issue skips both and runs all the same: agents read the
+# plan with get_plan and the ATDD commit in the conversation, whose Stage
+# outputs hold them.
 #
 #   planning --plan.ready--> atdd --atdd.published--> development --proposal.published--> ci
 #
@@ -51,9 +57,9 @@ stages:
     profile: planner
     instructions: >-
       Plan this slice of the milestone.
-      The requirement is this Issue's description, also when an agent or
-      Omnigrex wrote it, the milestone plan that get_plan returns at level 1,
-      and the human comments.
+      The requirement is the description of this Work Item, also when an agent
+      or Omnigrex wrote it, the milestone plan that get_plan returns at level
+      1, and what humans wrote in the conversation.
       Name the decisions of the milestone's approved record that this slice
       implements, so the Developer records them with the code, and the
       acceptance scenarios that show the slice works.
@@ -72,7 +78,7 @@ stages:
           - omnigrex_event: plan.ready
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -85,7 +91,8 @@ stages:
     instructions: >-
       Write the acceptance tests of this slice from the slice plan that
       get_plan returns and the milestone plan at level 1, which are the
-      requirement together with this Issue.
+      requirement together with this Work Item's description and what humans
+      wrote in its conversation.
       Verify locally that they fail for the reason the slice has not been
       built yet, commit them alone, and open one Change Proposal with that
       commit.
@@ -108,7 +115,7 @@ stages:
           - omnigrex_event: atdd.published
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -121,7 +128,8 @@ stages:
     instructions: >-
       Implement this slice on the Change Proposal that the ATDD Stage opened.
       The requirement is the slice plan that get_plan returns, the milestone
-      plan at level 1, and this Issue with its human comments.
+      plan at level 1, and this Work Item's description with what humans
+      wrote in its conversation.
       Make the acceptance tests pass without changing the tests of the ATDD
       commit that the event names.
       Write the decision records that the slice plan names with the code, and
@@ -138,7 +146,7 @@ stages:
           - omnigrex_event: proposal.published
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -173,7 +181,8 @@ stages:
       CI runs and their job logs, and repair the cause rather than the
       symptom, without changing the tests of the ATDD commit.
       The requirement is the slice plan that get_plan returns, the milestone
-      plan at level 1, and this Issue with its human comments.
+      plan at level 1, and this Work Item's description with what humans
+      wrote in its conversation.
     inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     # Three repairs per Attempt; the fourth CI failure hands off.
@@ -188,7 +197,7 @@ stages:
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -218,17 +227,17 @@ stages:
     outcomes:
       approved:
         kind: review_approved
-        description: Declare after you approved the current head of the Change Proposal with a native review.
+        description: Declare after you approved the current head of the Change Proposal with submit_review.
         actions:
           - omnigrex_event: integrity.approved
       changes_requested:
         kind: review_changes_requested
-        description: Declare after you requested changes on the current head of the Change Proposal with a native review.
+        description: Declare after you requested changes on the current head of the Change Proposal with submit_review.
         actions:
           - omnigrex_event: review.changes_requested
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -258,17 +267,17 @@ stages:
     outcomes:
       approved:
         kind: review_approved
-        description: Declare after you approved the current head of the Change Proposal with a native review.
+        description: Declare after you approved the current head of the Change Proposal with submit_review.
         actions:
           - omnigrex_event: review.approved
       changes_requested:
         kind: review_changes_requested
-        description: Declare after you requested changes on the current head of the Change Proposal with a native review.
+        description: Declare after you requested changes on the current head of the Change Proposal with submit_review.
         actions:
           - omnigrex_event: review.changes_requested
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -287,7 +296,8 @@ stages:
       In your outcome summary, say what changed since the review and how each
       finding was addressed.
       The requirement is the slice plan that get_plan returns, the milestone
-      plan at level 1, and this Issue with its human comments.
+      plan at level 1, and this Work Item's description with what humans
+      wrote in its conversation.
     inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     # Three fixes per Attempt; the fourth changes-requested review hands off.
@@ -302,7 +312,7 @@ stages:
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source
@@ -340,7 +350,8 @@ stages:
       commit stay unchanged, verify, and publish; CI and both reviews run
       again.
       The requirement is the slice plan that get_plan returns, the milestone
-      plan at level 1, and this Issue with its human comments.
+      plan at level 1, and this Work Item's description with what humans
+      wrote in its conversation.
     inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:developing}
     # Two resolutions per Attempt; the third conflict hands off.
@@ -355,7 +366,7 @@ stages:
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
         actions:
           - omnigrex_event: slice.asks
             to: source

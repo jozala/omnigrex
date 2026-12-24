@@ -15,7 +15,7 @@ These labels are observations maintained by Omnigrex, not commands to force a tr
 Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
 A Workflow whose [`started_by`](../reference/repository-configuration.md#started-work-items) lists no `human` starts only from a Dispatcher Stage of the Workflows it names, so its binding label is removed with a comment that says why.
 The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
-Different Workflows can run on the same Issue one after another, such as `development` and then one of your own that revises its pull request.
+Different Workflows can run on the same Work Item one after another, such as `development` and then one of your own that revises its pull request.
 The shipped `planning` Workflow is no such pair with `development`: it publishes the plan as a [new Work Item](planning.md#plan-in-a-new-work-item), and development goes on there.
 Add the binding label of the next Workflow whenever no Attempt is active: after the last one completed, or in a Human Handoff.
 Omnigrex removes the earlier Workflow's binding label; the conversation, the plans, and the open pull request carry over, and the agents of the new Workflow start with Agent Sessions of their own.
@@ -31,7 +31,7 @@ Each new Attempt has fresh budgets, and every agent continues its own Agent Sess
 The operator of your installation can turn GitHub collaboration off.
 Then nothing on an Issue reaches Omnigrex, and labels and `/omnigrex` commands do nothing, also on a pull request: they stay as they are, without an answer.
 Your pushes, reviews, and plain comments on the pull request still count.
-From the release that brings the Omnigrex UI on, you start Work Items and answer questions there meanwhile.
+You start Work Items and answer questions [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself) meanwhile, which is possible only from the release that brings its UI; before that release, nobody can start or answer while it is off.
 Once the operator turns it on again, what you do from then on counts, and the comments and labels that you added to the Issue before do not: repeat a comment that Omnigrex should know, and remove and add a label that should start something.
 [GitHub collaboration](../operators/github-collaboration.md) has the details.
 
@@ -61,8 +61,8 @@ See the [CI gate reference](../reference/repository-configuration.md#ci-gate-git
 
 ## Side Pull Requests
 
-A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/w-<n>/<stage>`, and a comment on the Issue links it.
-A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, [Commands and labels](commands.md#write-a-command) says what `/omnigrex` commands on it do, `omnigrex:run` on it resumes nothing, and merging it closes no Issue and does not stop the Work Item.
+A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Work Item's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/w-<n>/<stage>`, and a comment on the Issue links it.
+A Side Pull Request is not the Work Item's Change Proposal: reviews and pushes on it start nothing, [Commands and labels](commands.md#write-a-command) says what `/omnigrex` commands on it do, `omnigrex:run` on it resumes nothing, and merging it closes no Issue and does not stop the Work Item.
 When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
 
 ## Close and reopen an Issue
@@ -84,7 +84,8 @@ A label, command, review, or push that the Workflow marks with `reactivates`, wh
 The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/w-<n>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
 If that pull request was merged, nothing starts, whichever Workflow you ask for, and a comment asks for a new Issue.
 While the Turn that the closure stopped is still finishing, nothing starts either, and a comment asks you to try again once it has finished: the binding label of the Issue's own Workflow stays on it, so remove it and add it again, and the one of another Workflow is removed.
-While the Issue is closed, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.
+While the Work Item is closed, such as with its Issue, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.
+When the Work Item and its Issue differ because GitHub collaboration was off, [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) says which of the two counts.
 Adding the binding label again while the Issue is closed starts nothing either, and a comment says that the Issue is closed: the binding label of the Issue's own Workflow stays on it, so reopen the Issue, then remove the label and add it again, and the one of another Workflow is removed.
 An answer that you gave to a question of the earlier Attempt and that no agent received before the work stopped is not delivered to the new Attempt; answer its own questions instead.
 An `/omnigrex amend` of an answer to a question of the earlier Attempt is not delivered to the new Attempt either; use `/omnigrex steer` to change the new Attempt's direction.
@@ -113,7 +114,7 @@ Next: [Human handoffs](human-handoffs.md).
 
 `omnigrex:waiting-for-input` appears alongside the Stage label on the Work Item Issue only, not its Change Proposal.
 It covers [clarification](clarification.md) from a Developer, a Reviewer, a Planner, or a Dispatcher.
-The latest published question round explains which response is needed; no separate progress comment is added.
+The latest question round explains which response is needed; no separate progress comment is added.
 This is an observation, not an activation command or Human Handoff.
 
 An admitted response, including a partial answer, clears the indication when continuation queues, before the next Agent Turn starts.

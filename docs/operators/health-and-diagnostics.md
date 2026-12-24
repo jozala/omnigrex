@@ -61,9 +61,8 @@ Verify actual repository build/tests in controlled work and real ingress through
 ## Webhook intake
 
 Ingress rejects bodies over 25 MiB with HTTP 413 before authentication or recording; GitHub also omits deliveries beyond its own cap.
-Until the configurable Workflow coordinator lands, the orchestrator persists each verified delivery and completes it without effects: it applies no labels, posts no comments, and starts no Agent Turn.
-Installation events no longer provision repository labels.
-See the [current status](../README.md#current-status).
+The orchestrator persists each verified delivery before it answers with HTTP 202 and handles it afterwards.
+Installation events have no effect.
 
 ## Source-checkout diagnostics
 

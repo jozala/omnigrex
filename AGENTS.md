@@ -16,7 +16,7 @@ Read the minimum repository context needed for the change.
 ## Repository map
 
 - `cmd/omnigrex/` - process entry point.
-- `internal/` - Go implementation: `config`, `store`, `github`, `turnexecution`, `runtime/`, `mcp`, `collaboration`, `workspace`, `doctor`, `deployment`, plus supporting packages.
+- `internal/` - Go implementation: `config`, `store`, `coordinator`, `provider/github`, `github`, `turnexecution`, `runtime/`, `mcp`, `collaboration`, `workspace`, `doctor`, `deployment`, plus supporting packages.
 - `internal/store/migrations/` - forward-only embedded PostgreSQL migrations, starting from one clean baseline.
 - `agent/pi/` - common non-root Pi Runtime Process image, owned runner, MCP extension, and qualification fixtures.
 - `.omnigrex/team/` - repository Agent Profiles (one per Workflow Role).
@@ -24,7 +24,7 @@ Read the minimum repository context needed for the change.
 
 ## How to work
 
-- When an Issue is assigned, read it and the relevant code before changing anything; otherwise follow the task's stated requirements. Keep changes focused accordingly.
+- When a Work Item or an Issue is assigned, read it with its conversation and the relevant code before changing anything; otherwise follow the task's stated requirements. Keep changes focused accordingly.
 - Follow `CONTEXT.md` terms and the ADRs that apply; do not reintroduce rejected alternatives.
 - Put any implementation plans or designs you prepare in `docs/plans/`.
 - When making or reviewing a consequential product, engineering, operations, Workflow, or architectural decision, load the `omnigrex-decision-records` skill and follow its recording guidance.

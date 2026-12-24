@@ -60,4 +60,4 @@ An agent sees a GitHub comment only after its webhook was processed.
 Renaming the tools changes every Role Policy and Agent Profile, while the number of tools, and so the series budget of [decision 0103](0103-count-the-dispatcher-role-in-a-2150-series-target.md), stays.
 
 ## Links
-- [M8 plan, section 2.2](../plans/m8-native-work-items.md#22-conversation), UI-Q6 to Q8 and Q46
+- [M8 plan, section 2.2](../plans/m8-native-work-items.md#22-conversation), UI-Q6 to Q8, Q17, Q31, Q33, Q42, and Q46

@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Health and diagnostics](health-and-diagnostics.md)
 
-> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; Omnigrex 2.0 has no terminal verification.
+> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; the configurable Workflows have no terminal verification.
 > See the [current status](../README.md#current-status).
 
 Read the Human Handoff's cause in the orchestrator log `a Work Item moved to Human Handoff` ([application observability](../observability/application.md)) and identify the failed prerequisite or uncertain mutation first.
@@ -39,7 +39,7 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | --- | --- |
 | No Developer webhook deliveries | App event subscriptions, Recent deliveries, DNS/TLS, proxy logs, firewall, exact path |
 | Agents do not see a comment, an edit of the Issue, or a review by a person or a bot | Whether [GitHub collaboration](github-collaboration.md) is or was off, for what happened on the Issue: Omnigrex missed that, so ask its author to repeat it. Otherwise its webhook, such as `issue_comment`, `issues`, or `pull_request_review`, in the Developer App's Recent deliveries: Omnigrex reads these from webhooks alone, so one it missed stays missing until you redeliver it; when GitHub no longer lists it, ask its author to repeat what matters in a new comment or review |
-| A message, a question, a Human Handoff notice, or a published plan is missing on the Issue, a Work Item that a Workflow created has no Issue although the one it comes from had one then, or, once a later release brings the UI to give one, a person's Review in Omnigrex on the pull request | Whether [GitHub collaboration](github-collaboration.md) was off, for everything but the Review: nothing of that time appears on the Issue later. Otherwise the error `the mirroring of a Work Item gave something up` in the [application log](../observability/application.md), which names the cause; a temporary failure is tried again for about two hours and not logged before |
+| A message, a question, a Human Handoff notice, or a published plan is missing on the Issue, a Work Item that a Workflow created has no Issue although the one it comes from had one then, or a person's Review [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself) on the pull request | Whether [GitHub collaboration](github-collaboration.md) was off, for everything but the Review: nothing of that time appears on the Issue later. Otherwise the error `the mirroring of a Work Item gave something up` in the [application log](../observability/application.md), which names the cause; a temporary failure is tried again for about two hours and not logged before |
 | Delivery HTTP 401 | Exact match between local and GitHub webhook secrets |
 | Readiness fails | PostgreSQL, backend access, protected images/state, compatibility results, healthcheck time budget |
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |

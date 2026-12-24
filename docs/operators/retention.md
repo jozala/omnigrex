@@ -4,7 +4,7 @@
 
 ## Session retention
 
-Closing the Issue of a Work Item ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
+Closing a Work Item, which people do by closing its Issue and Omnigrex [after a merge](../reference/repository-configuration.md#closing-after-a-merge), ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
 Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
@@ -29,7 +29,7 @@ Session retention never removes a Work Item's coordinator records: its plan revi
 The [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) of a Work Item is kept forever.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
-Their retention countdown starts after Issue closure, not after an individual Turn finishes or a Change Proposal becomes ready.
+Their retention countdown starts when the Work Item is closed, not after an individual Turn finishes or a Change Proposal becomes ready.
 There is no separate log retention setting or size quota; monitor disk capacity because complete logs can contain substantial primary-execution output.
 
 ## Protect images and bindings

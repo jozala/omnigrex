@@ -108,6 +108,11 @@ An accepted one stands in the Conversation as its person's; one that is not admi
 Omnigrex tells the person who acts there why, but ignores a command on GitHub whose action does not start ended work again.
 _Avoid_: Button, command (only the way to run one on GitHub), manual trigger
 
+**Inbox**:
+The Work Items of all repositories that need a person: those that wait for input, are in Human Handoff, have an Idle Attempt, or are COMPLETED with an open Change Proposal.
+A Work Item without a Workflow is never in it, and its filter "involving me" shows those that the person created or acted on.
+_Avoid_: Notifications, queue, to-do list
+
 **Idle Attempt**:
 An ACTIVE Workflow Attempt with no Stage activation active or queued, such as after an outcome that neither emits an `omnigrex_event` nor ends the Attempt, until a human trigger starts its next Stage.
 Idle is a presentation of ACTIVE that the Definition's `idle` state indicator shows, not an Attempt state of its own; an Attempt that waits for a human answer is not idle.

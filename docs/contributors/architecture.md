@@ -3,7 +3,8 @@
 [Contributor guide](README.md) · [Domain language](../../CONTEXT.md)
 
 Omnigrex separates durable Workflow coordination from runtime-specific agent execution.
-GitHub holds human-readable work and review artifacts; PostgreSQL holds the operational ledger, jobs, identities, and mutation/recovery state.
+PostgreSQL holds the Work Items with their conversations, and the operational ledger, jobs, identities, and mutation/recovery state.
+GitHub is the Code Host with the repositories and pull requests, and mirrors a Work Item on its Linked Issue, if it has one.
 
 ```text
 GitHub webhooks -> durable intake -> Workflow coordination -> Agent Turn
@@ -52,7 +53,7 @@ The kind and the origin of an entry alone decide whether it is posted, and by wh
 The title, description, and state are written as they are now and not as a queue of changes; the aggregate holds which revision the Issue has and since when (`repository.Mirror`), by which an edit on the Issue is told from Omnigrex's own write and from an older one.
 It also holds whether a closing or reopening in Omnigrex waits to be seen on the Issue (`Mirror.StateWaits`); until then that act stands, and the poll of a `github_merge` Stage and a binding take an Issue that waits for its reopening as open (`WorkItem.Reopening`).
 While GitHub collaboration is off (`Config.CollaborationOff`), `issueOf` answers that no Work Item has a Linked Issue, and the worker hands every lane to an Issue as handled (`Mirroring.Retire`).
-What stays of a closing or reopening from that time is only that the two differ (`Mirror.LeftApart`), which asks for no write: a poll and a deferred state change nothing by it, and a person's closing or reopening of the Issue, and what starts an Attempt on it (`closedTo`), go by the state that the Issue has then.
+What stays of a closing or reopening from that time is only that the two differ (`Mirror.LeftApart`), which asks for no write: a poll and a deferred state change nothing by it, and a person's closing or reopening of the Issue, and a label, a command, or `omnigrex:run` on the Issue or the pull request that starts an Attempt (`closedTo`), go by the state that the Issue has then.
 Such a start reopens a closed Work Item in a save of its own before the one of the start, because no closed Work Item changes its Workflow.
 A comment and a created Issue carry a marker by which a try after a lost response finds them.
 What people do in Omnigrex is in `operations.go` (edit, close, reopen, and create or link an Issue) and in `human_actions.go` (messages, resuming, and the actions of a Workflow): both store the change and its entry, and the lanes bring them to the Issue.
@@ -127,6 +128,7 @@ Reopening leaves the Work Item dormant; a binding, `omnigrex:run`, or a reactiva
 `admitStart` decides every start of a Workflow by a person, by a binding or through `StartWorkflow`: on a Work Item without a Workflow, after an Attempt ended, and on a dormant one, but never beside an active Attempt; another Workflow supersedes the earlier one's Participants and queues the removal of its binding label.
 That path carries the open association, adopts the branch's marked open Pull Request, or scopes the Turn on the branch head, refuses merged work with a comment, and queues the release of the Participant retention and the retirement of the earlier Attempts' clarification rounds, with their inputs that no Turn received yet, in the save that starts the Attempt; an `/omnigrex amend` of an input of a retired round is admitted retired and never reaches a Turn.
 While the Work Item is closed, also when its closing in Omnigrex is not on the Issue yet, or while the Issue is closed and no reopening of it waits, every human trigger that would start an Attempt, the binding label included, is refused with a comment; the refused binding label of the Work Item's own Workflow stays on the Issue, so its refusal says to reopen the Issue, then remove the label and add it again.
+A Work Item and an Issue that were left apart follow [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) instead.
 A closure queues its retention only while the Work Item has a live Participant, one that a tried or DONE Turn submission of an activation running it provisioned and that is not retired as collected, and no live retention, and the retention, which runs after any release queued before it, schedules nothing when that no longer holds once those effects ended: a release that failed for good leaves the retention live, and one that retired every Participant as collected leaves nothing to retain.
 Only an untried release, which a later closure skipped, never took effect, so that closure schedules no second retention beside the live one.
 A recovered Turn's mutation recovery scope carries the Change Proposal of its persisted intent at its pinned head, with the head and base branches its Turn request froze, so a lost `submit_review` response reconciles.

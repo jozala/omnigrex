@@ -7,56 +7,159 @@ A fresh-install smoke does not prove historical upgrade compatibility; follow a 
 Create a coordinated backup before every application, PostgreSQL, or Runtime Profile upgrade.
 Use the same backend, logical namespace, protected images, and selected Compose file set throughout.
 
-## Omnigrex 2.0 clean-baseline cutover
+## Installations that need a fresh database
 
 <a id="publication-association-upgrade-precondition"></a>
 <a id="execution-platform-cutover-precondition"></a>
 
-The Omnigrex 2.0 configurable-coordinator cutover replaces every earlier PostgreSQL migration with one clean schema baseline.
-There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database.
-Startup and migration refuse a database that holds the migration history of any earlier baseline, without converting or deleting it.
-The same holds for the release that gives Work Items their own identity: its schema is a new clean baseline, so it refuses the database of every earlier release and needs a fresh installation on an empty one.
-The earlier publication-association and execution-platform upgrade preconditions applied only to databases on that legacy history.
-Follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md), and never point this release at a legacy installation's database.
+Some releases start from a new clean schema baseline, for which there is no migration path: they need a fresh installation on an empty database.
+Startup refuses a database that holds the migration history of an earlier baseline, without converting or deleting it, so never point such a release at the database of an earlier installation.
 
-### Placeholders of publish Stages
+- An installation with the legacy code-defined Workflow follows [Replace a legacy installation](omnigrex-2-cutover.md).
+- An installation whose repositories have Workflow Definitions already follows [Upgrade to the release that brings the UI](#upgrade-to-the-release-that-brings-the-ui).
 
-The release that gives Work Items their own identity also changes the `path` and `message` of a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages).
-The placeholders `{issue}` and `{source_issue}` are gone; use `{work_item}` and `{source_work_item}` instead.
-Their value is the Work Item's reference, such as `w-12`, and no longer an Issue number, such as `12`, so write `#{issue}` as `{work_item}`, without the `#`.
-A plan is therefore published to another path than before, such as `docs/plans/milestone-w-12.md` instead of `docs/plans/milestone-34.md`; files that an earlier release published stay where they are.
-One Definition that still uses a removed placeholder is invalid, which makes every Workflow of its repository unusable: doctor fails, and every binding is rejected.
-The earlier release rejects the new placeholders in the same way, so merge the changed Definitions when you deploy the new release, not before.
+The earlier publication-association and execution-platform upgrade preconditions applied only to databases with the legacy migration history.
 
-### Renamed input and agent tools
+## Upgrade to the release that brings the UI
 
-The release that gives Work Items their own identity also reads the Work Item from its own [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) instead of the Issue.
-The Stage input `issue` is now `work_item`, and the agent tools `get_issue`, `list_issue_comments`, and `comment_on_issue` are now `get_work_item`, `list_conversation`, and `post_message`.
-A Definition that still takes `issue` is invalid, with the same effect as a removed placeholder, and an instruction that names a former tool sends its agent to a tool that does not exist.
-Search the Stage instructions, the Agent Profiles, and the [repository skills](../repository-owners/repository-skills.md) for the former tool names too: nothing rejects them there.
-In your own copies, also change an instruction that sends an agent to a comment of Omnigrex's for an agent's output or a plan, because the conversation no longer holds that text in the comment's entry: `list_conversation` returns the Stage output, and `get_plan` the plan.
-Merge the changed Definitions and Agent Profiles when you deploy the new release, not before, because the earlier release rejects `work_item`.
-This applies to every managed repository, also to one without a publish Stage.
+From this release on, Omnigrex owns the Work Items with their conversations, and a GitHub Issue only mirrors one ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
+So it needs an empty database, and it changes the names that Workflow Definitions, Agent Profiles, and skills use.
+Deploy the new version and merge the changed files in one step: each version rejects the Definitions of the other one, and a single invalid Definition makes every Workflow of its repository unusable.
 
-### Human Handoff notices
+1. **Prepare the repositories.**
+   For every managed repository, prepare a pull request with the [changes to its Definitions, Profiles, and skills](#what-to-change-in-your-definitions-profiles-and-skills), and do not merge it yet.
+   When the new Release has another Pi image than your installation, a repository with a [development environment](../repository-owners/development-environments.md) of its own needs an image that is built from the new one: qualify and publish it, and put its new digest into the same pull request, as [Runtime Profile image change](#runtime-profile-image-change) describes.
+   Do not provision it yet: steps 2 and 7 do, and a Microsandbox home that you use now is replaced in step 5.
+2. **Prepare the deployment** in a directory of its own, from the files of the new Release, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
+   Work in a shell of its own, because `COMPOSE_FILE` and other exported variables differ.
+   Nothing of this step touches the running installation.
+   - Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, never from your earlier `.env`: with the earlier images the earlier version starts on the empty database, and the new version then needs another empty one.
+   - Leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty, because the results of the earlier images can keep the new version from starting.
+   - Carry over your other values, the directory `secrets/`, the Compose files of your own, such as those for storage or agent guidance, which `COMPOSE_FILE` must name again, and what these files mount, such as the directory `agent-instructions/` with your [agent guidance](agent-policy.md).
+     The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), and the new directory exists already, so copy its content with `sudo cp -Rp /path/to/earlier/secrets/. secrets/`.
+     Compare the files with `sudo ls -ln secrets/`, because `docker compose config` does not notice a missing one.
+     The GitHub Apps stay as they are, with their permissions, subscriptions, and keys.
+   - Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so people can go on working through GitHub.
+   - Search the copied agent guidance, `common.md` and the files in `roles/`, for the renamed tools and the other points of [the list that nothing reports](#what-nothing-reports), and change it there.
+     Every agent gets this text from the first start on, and preflight passes whatever it says.
+   - Pull with `docker pull --platform=linux/amd64` also every image that the `.omnigrex/environment.yaml` of a managed repository names, as it will be after step 8.
+     For Docker that provisions it.
+     For Microsandbox it only shows that the registry serves the exact image; step 7 provisions it, because step 5 replaces the native home.
+   - [Check the prepared Definitions](#check-the-prepared-definitions) with the new image.
+   - Compare the effective images and platform with those of the new Release, with the command under [Configure Apps, secrets, and ingress](installation.md#4-configure-apps-secrets-and-ingress): an exported variable overrides `.env`.
+     After step 5, a wrong image costs another empty database or a start that fails.
+3. **Finish the running work.**
+   Ask people to stop adding binding labels and `omnigrex:run`.
+   Let every running Attempt complete or stop in a Human Handoff, or close its Issue.
+   The new installation knows nothing of the earlier Work Items, their plans, and their Agent Sessions, so finish a milestone with its slices if you can.
+4. **Stop, back up, and take down the earlier version.**
+   Stop it as [Stop writers](backup.md#stop-writers) describes, which closes ingress first, and create a coordinated [recovery set](backup.md#create-the-coordinated-recovery-set) with the configuration, the secrets, the deployed commit, and every image digest.
+   It is the only way back.
+   Do not restart the deployment, with which that section ends.
+   Run `docker compose down` in the earlier deployment directory with its `COMPOSE_FILE` instead: it stops PostgreSQL too and keeps the volumes.
+5. **Provide fresh storage**, as [Replace a legacy installation](omnigrex-2-cutover.md#3-provide-fresh-storage) describes, and never use the earlier database again with the new version.
+6. **Remove leftover branches** of an earlier fresh installation of this version, as [Leftover branches](#leftover-branches) describes.
+   The release before this one names its branches `omnigrex/issue-<number>`, which no new Work Item uses.
+7. **Start the new version** from its directory, with ingress still closed.
+   First repeat the comparison of the effective images from step 2, in the shell in which you start it.
+   For Microsandbox, next pull into the fresh native home the Pi image and every repository image of step 2, as [Provision exact images](backends.md#provision-exact-images) describes.
+   Then start it as [Start the selected bundle](installation.md#6-start-the-selected-bundle) describes, but leave out the `doctor` command, which cannot pass before step 8.
+   With a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) again if the volume with the sign-in is new.
+8. **Merge the prepared pull requests** right after it, and run [repository preflight](health-and-diagnostics.md#repository-preflight) for every managed repository: every line must be `PASS`.
+   Check [liveness and readiness](health-and-diagnostics.md#liveness-and-readiness) too.
+9. **Reopen ingress and verify it.**
+   Write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
+   Do not redeliver a webhook from before the upgrade, because an old one of a binding label starts work.
+   GitHub does not repeat what it could not deliver while ingress was closed, so a label that somebody added meanwhile started nothing: remove it and add it again.
+10. **Start unfinished work again.**
+    An Issue still has its binding label, which starts nothing by itself.
+    Reopen the Issue if you closed it in step 3, close its pull request without merging it, then remove the label and add it again.
+    The new Work Item takes over the title, the description, and the comments of the Issue, and works on a new branch.
 
-Omnigrex posts a notice of every Human Handoff on the Linked Issue itself, with the cause, the agent's reason or output, and how to resume.
-The shipped templates therefore no longer have a `github_comment` in `on_handoff`.
-Remove yours from the Definitions of every managed repository, or the Issue says the same twice; keep one only when it says something else.
-Keep an `omnigrex_event` in `on_handoff`, such as the `slice.stopped` of `slice.yaml`.
-When the comment was the only action, delete `on_handoff` itself: an empty `on_handoff` makes the Definition invalid, which makes every Workflow of its repository unusable.
-Remove the comment when you deploy the new release or later, not before, because the earlier release posts no notice of its own.
-A Definition that still has the comment stays valid.
-The notice always leaves the deployment's credentials out; a comment with `redact: false` did not.
+To roll back, close ingress and take the new version down with `docker compose down`.
+Close the pull requests from its branches `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>`, and delete those branches, because the restored version does not know them.
+Then [restore](restore.md) the recovery set with the previous release and its configuration, and revert the merged pull requests of step 8 in the same step.
+Reopen the earlier pull requests that you closed in step 10 before people resume their Work Items.
+An Issue that you reopened in step 10, or on which somebody first started work with the new version, needs its binding label removed and added again, because the restored version holds it as closed or does not know it.
 
-### Declared actions instead of commands
+### What to change in your Definitions, Profiles, and skills
 
-The same release replaces the trigger `github_command` with [`omnigrex_action`](../reference/repository-configuration.md#declared-actions).
-A Definition that still has a `github_command` trigger is invalid, with the same effect as a removed placeholder.
-Change every such trigger in the Workflow Definitions of every managed repository:
+Copy the shipped files that you use again: all five Workflow Definitions of this repository's [`.omnigrex/workflows/`](../../.omnigrex/workflows/) changed, and in [`.omnigrex/team/`](../../.omnigrex/team/) the Profiles `dispatcher.md`, `planner.md`, and `integrity-reviewer.md`.
+If your repository took over the skills `omnigrex-code-review` or `omnigrex-implementation` of [`.agents/skills/`](../../.agents/skills/), copy them again too.
+In files of your own, make the following changes.
 
-1. Rename `github_command` to `omnigrex_action`, and add the required `description`, one line that says what the action does.
-2. Remove `on`: the command now works on the Issue and on the Work Item's Change Proposal alike.
+A Definition with one of these former names is invalid, so doctor fails and every binding of the repository is rejected:
+
+| Former | Now | What else to change |
+| --- | --- | --- |
+| Stage input `issue` | [`work_item`](../reference/repository-configuration.md#stage-inputs) | |
+| Trigger `github_command` | [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) | The members, as [below](#from-github_command-to-omnigrex_action) |
+| Trigger `github_pull_request_review` | [`review`](../reference/repository-configuration.md#reviews) | Nothing: its values, `actor`, and `reactivates` stay |
+| Action `github_issue_create` | [`work_item_create`](../reference/repository-configuration.md#outcome-guidance-and-published-output) | Nothing: its members stay; with `redact: false`, only the Work Item holds the agent's text as written, and its Issue never gets the deployment's credentials |
+| Action `github_issue_description_update` | [`work_item_description_update`](../reference/repository-configuration.md#outcome-guidance-and-published-output) | As for `work_item_create` |
+| `github_label` in `started_by` | [`human`](../reference/repository-configuration.md#started-work-items) | Only there: `github_label` triggers and indicators stay as they are |
+| Placeholders `{issue}` and `{source_issue}` of a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) | `{work_item}` and `{source_work_item}` | Their value is `w-12` instead of `12`, so write `#{issue}` as `{work_item}`, without the `#`; a plan goes to another path than before, such as `docs/plans/milestone-w-12.md`, and files that are published already stay where they are |
+
+#### Check the prepared Definitions
+
+No command checks prepared Definitions completely: only [repository preflight](health-and-diagnostics.md#repository-preflight) does, on the default branch and with the new version running.
+So find as much as you can before you take the earlier version down.
+
+1. Write the schema of the new version, and validate every Definition against it with a JSON Schema validator, here [check-jsonschema](https://check-jsonschema.readthedocs.io/) in the checkout of the repository:
+
+   ```sh
+   docker run --rm --platform linux/amd64 'REGISTRY/ORCHESTRATOR@sha256:DIGEST' workflow-schema > workflow-definition.schema.json
+   check-jsonschema --schemafile workflow-definition.schema.json .omnigrex/workflows/*.yaml
+   ```
+
+   Another validator must read YAML 1.2: one that reads YAML 1.1 takes the key `on` for `true` and rejects valid files.
+
+   The schema finds the former names of the table above, except the placeholders.
+2. Search the publish Stages for `{issue}` and `{source_issue}`, which the schema accepts in `path` and `message`, and for `#{work_item}`, which gives `#w-12`.
+3. Check by hand what the schema does not see:
+   - Every Definition has a Stage on `workflow.started`, and something sends every event that a Stage subscribes to.
+   - Every [`omnigrex_action`](#from-github_command-to-omnigrex_action) has a `description`, no `on` or `actor`, and a name that no other action of its Definition has.
+   - `.omnigrex/team/` has every Agent Profile that a Stage names, with a Role that may declare the Stage's outcomes.
+   - `.omnigrex/workflows/` has every Workflow that a `started_by` names, and [nothing but Definitions](../reference/repository-configuration.md#workflow-definition-files).
+
+The schema and this list do not cover every rule, so preflight can still fail; then correct the files on the default branch and run it again.
+
+#### What nothing reports
+
+Search the Definitions, the Agent Profiles, the [repository skills](../repository-owners/repository-skills.md), and the operator's own [agent guidance](agent-policy.md) for the following:
+
+1. Add the top-level member [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge) to a Definition whose Work Items must stay open after their pull request was merged, whoever merges it.
+   A Definition whose `merged` outcome starts a further Stage needs it, because nothing starts after the merge without it.
+2. Remove a `github_comment` in `on_handoff` that only tells of the Human Handoff, because Omnigrex posts a [notice of its own](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
+   Keep an `omnigrex_event` there, such as the `slice.stopped` of `slice.yaml`, and delete `on_handoff` when nothing is left in it: an empty one is invalid.
+   The notice always leaves the deployment's credentials out; a comment with `redact: false` did not.
+3. Rename the agent tools: `get_issue` is now `get_work_item`, `list_issue_comments` is `list_conversation`, `comment_on_issue` is `post_message`, and `list_pull_request_reviews` is `list_reviews`.
+   `list_reviews` returns the [Reviews](../reference/repository-configuration.md#reviews) that Omnigrex recorded as `entries`, the newest page first and older ones with `before`, and no `head_sha`; `get_pull_request` tells the current head.
+4. Let instructions name the description of the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) instead of the Issue and its comments, because a Work Item may have no Issue.
+   Where the description is the requirement also when Omnigrex wrote it, such as a published plan, say the same of one that an agent wrote: the description of a Started Work Item has the agent that started it as its author.
+   An agent reads such a description as context otherwise.
+5. Send agents to the Stage output, which `list_conversation` returns, or to the plan, which `get_plan` returns, instead of the comment that shows it: the entry of such a comment holds only its own text.
+6. In the instructions of a Dispatcher, name Work Items by `W-12` instead of an Issue number.
+   `list_work_items` returns `state` instead of `issue_state` and names in `depends_on` instead of keys, and the plans of `get_plan` have the member `work_item` instead of `issue`.
+7. Change a comment that points to the linking comment of a created Issue, because the created Issue is a [sub-issue](../reference/repository-configuration.md#the-issue-of-a-created-work-item) instead.
+   It has no binding label either, so change a search or an automation that looks for one.
+8. Change names in free text and outside Omnigrex, such as in instructions, the filters of CI workflows, and rulesets:
+
+   | Former | Now |
+   | --- | --- |
+   | Published milestone plan `docs/plans/milestone-<issue>.md` | `docs/plans/milestone-w-<n>.md` |
+   | Work Item branch `omnigrex/issue-<number>` | `omnigrex/w-<n>` |
+   | Publish Stage branch `omnigrex/publish/issue-<number>/<stage>` | `omnigrex/publish/w-<n>/<stage>` |
+
+The operator's alerts and dashboards may need a change too: the metrics keep their names, but the `tool` attribute of `omnigrex.tool.calls` and `omnigrex.tool.duration` has the new tool names, and log messages about Started Work Items and about the end of a Work Item were removed or reworded, as were tables and columns of the coordinator, so compare what you match with [Observability](../observability/application.md).
+
+The evidence of a review changes too: a review outcome needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage, so one that somebody submits by hand as the Reviewer App no longer counts.
+An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.
+
+### From `github_command` to `omnigrex_action`
+
+1. Rename the member, and add the required `description`, one line that says what the action does.
+2. Remove `on`: the command works on the Issue and on the Work Item's Change Proposal alike.
    Where one Stage took the command in both places, with two triggers, keep one action, because two of the same name are invalid.
    Where one Stage took a command on the Issue and another took the same command on the Change Proposal, give the two actions different names.
 3. Remove `actor`: every person with repository write permission can run the command.
@@ -80,61 +183,8 @@ to this one:
 ```
 
 People keep writing `/omnigrex <name>` as before.
-Merge the changed Definitions when you deploy the new release, not before, because the earlier release rejects `omnigrex_action`.
-The shipped templates `planned-development.yaml` and `milestone.yaml` already declare their actions, so copy them again or change your own copies.
 
-### Starts by a person and closing after a merge
-
-In [`started_by`](../reference/repository-configuration.md#started-work-items), the entry `human` replaces `github_label`, because it admits a start by a person whatever the way: today by the binding label, and in Omnigrex itself once a later release has its UI.
-A Definition that still lists `github_label` there is invalid, with the same effect as a removed placeholder.
-Change it in every Definition that has a `started_by`, and leave every `github_label` trigger, action, and indicator as it is:
-
-```yaml
-started_by:
-  - human
-```
-
-The same release closes a Work Item and its Issue [after its pull request was merged](../reference/repository-configuration.md#closing-after-a-merge), also when a person merges it.
-Add the top-level member `close_on_merge: false` to a Definition whose Work Items must stay open then.
-A Definition whose `merged` outcome starts a further Stage needs it: without it, nothing starts after the merge.
-Merge both changes when you deploy the new release, not before, because the earlier release rejects `human` and `close_on_merge`.
-The shipped template `slice.yaml` already lists `human`.
-
-### Review trigger and review tool
-
-The same release keeps the [Reviews](../reference/repository-configuration.md#reviews) of a Change Proposal in the conversation of its Work Item.
-Change these in every managed repository when you deploy it, not before, because the earlier release rejects the new trigger:
-
-1. Rename the trigger `github_pull_request_review` to `review` in the Workflow Definitions; its values `approved` and `changes_requested`, `actor`, and `reactivates` stay.
-   A Definition that still has the former trigger is invalid, with the same effect as a removed placeholder.
-2. Rename the agent tool `list_pull_request_reviews` to `list_reviews` in the Stage instructions, the Agent Profiles, and the repository skills; nothing rejects the former name there.
-   The new tool returns the Reviews as Omnigrex recorded them, as `entries` with a verdict and the judged commit, the newest page first, and reads older ones with `before`.
-   It returns no `head_sha`; `get_pull_request` tells the current head.
-
-The shipped templates use neither, so they need no change for this.
-A review outcome now needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage.
-A review that somebody submits by hand as the Reviewer App no longer counts.
-An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.
-
-### Actions that create and describe Work Items
-
-The same release replaces two actions of Workflow Definitions.
-Change them in every managed repository when you deploy it, not before, because the earlier release rejects the new names:
-
-1. Rename `github_issue_create` to [`work_item_create`](../reference/repository-configuration.md#outcome-guidance-and-published-output), and `github_issue_description_update` to `work_item_description_update`; their members stay.
-   One of them means less than before: with `redact: false`, only the Work Item holds the agent's text as written, and the Issue never gets the deployment's credentials.
-   A Definition that still has a former name is invalid, with the same effect as a removed placeholder; the error calls the former name an `unknown member`.
-2. Change the instructions of your own Dispatcher Profile and Stages: agents read Work Items by names such as `W-12` instead of an Issue number.
-   `list_work_items` returns `state` instead of `issue_state` and names in `depends_on` instead of keys, and the plans of `get_plan` have the member `work_item` instead of `issue`.
-3. Change the instructions of your own Stages that name the description as the requirement when Omnigrex wrote it: the description of a Started Work Item now has the agent that started it as its author, so name it as the requirement also when an agent or Omnigrex wrote it, as `slice.yaml` does.
-   Nothing reports a Stage that you miss: its agent reads such a description as context.
-4. Copy `planning.yaml`, `planned-development.yaml`, `milestone.yaml`, `slice.yaml`, and `team/dispatcher.md` again or change your own copies, because all of them changed.
-5. Change a comment of your own that points to the linking comment of a created Issue: Omnigrex posts none any more, and the created Issue is a sub-issue instead.
-
-The Issue of a Started Work Item no longer has the binding label of its Workflow, so change a search or an automation of yours that reads it there.
-Both actions change the Work Item in Omnigrex, and its Issue follows a moment later; a failure of GitHub no longer moves the Work Item to Human Handoff.
-
-### Leftover branches
+## Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.
 A new Work Item continues a branch `omnigrex/w-<n>` that already exists, even when an unrelated Work Item left it.
@@ -251,20 +301,3 @@ See [decision 0029](../decisions/0029-preserve-historical-pid-budgets-and-size-n
 Require [readiness and repository preflight](health-and-diagnostics.md), verify ingress if changed, and run controlled work appropriate to the upgrade.
 Check retained image/state availability rather than assuming a healthy new Participant proves old Sessions can continue.
 Record the deployed revision, digests, configured contract, qualification artifact if used, and observed outcome privately.
-
-
-## Conversation contract cutover
-
-> **Legacy Workflow.** This cutover applied to the legacy code-defined Workflow, which this revision does not provide.
-> See the [current status](../README.md#current-status).
-
-The short-reference and explicit-assessment contract in [decision 0062](../decisions/0062-use-short-conversation-references-and-explicit-assessments.md) is a clean compatibility boundary.
-Before upgrading to this contract, finish or explicitly stop all active Workflows using existing lifecycle controls.
-Do not upgrade while an old-format question, checkpoint or acknowledgment publication is interrupted or uncertain: reconcile it under the old deployment first or explicitly stop the affected Workflow.
-Retain historical records, but do not expect UUID commands, reference backfill, old-renderer reconciliation or continuation of old-format publications across the upgrade.
-Do not delete history or automatically reactivate completed Workflows.
-Evaluate the new contract on fresh Work Items, including a separately authorized post-deployment real-provider conversation assessment; deterministic fixtures alone do not establish tone or semantic interpretation quality.
-Within the new contract, publication freezes exact rendered payloads before external effects and retains exact-operation recovery after restart.
-An acknowledgment reservation whose POST outcome is uncertain is reconciled against its frozen artifact; absence is not permission to repost, and admission deduplication does not prove visible receipt delivery.
-A proven client rejection (for example a rate-limit response) durably releases only that POST attempt, allowing a delivery retry to reserve the same frozen receipt again.
-Timeouts, server failures, transport failures and lost responses do not release ownership; stale rejection reports cannot release a later attempt.

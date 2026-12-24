@@ -17,8 +17,8 @@ The Reviewer's Review is still posted as a native review, and is recorded once t
 A person's Review from the UI is posted on the pull request as a comment under their name.
 The trigger `review: approved | changes_requested` replaces `github_pull_request_review`.
 
-### What the implementation settled (2026-12-23)
-
+## Amendment (2026-12-23)
+The implementation settled what the decision left open:
 The evidence of a review outcome is the latest Review of the declaring activation on the associated Change Proposal, which must have the verdict on the head that Omnigrex reads then; the review watermark is gone.
 `submit_review` records the Review before it reports success, and recovery records it before it settles a call whose response was lost.
 Before it reserves or posts a review, it applies the check of the record itself, so a review that could not be recorded, such as one with an inline comment without a text, is refused with what to correct, and nothing reaches GitHub.
@@ -26,7 +26,7 @@ The recorded Review leaves out the credentials of the Reviewer's Turn and of the
 Recovery accepts only a review of the Reviewer App with the exact marker, text, and commit, and takes the verdict from the call when the review was dismissed since, by a person or by branch protection after a push.
 Every other review on the pull request is recorded when its submission is delivered, whatever its author or state; a review without a verdict is recorded as `commented` and starts nothing, and so does a verdict of a bot or of a person whose repository role is too low.
 Its text and inline comments are those that GitHub returns at that moment, and its verdict and commit those of the event, so a dismissal that comes first loses neither.
-An edit on GitHub changes the text of the Review and marks it edited, and nothing else; a dismissal changes nothing.
+An edit on GitHub changes the text of the Review and marks it edited, and nothing else; a dismissal changes nothing (UI-Q53).
 An inline comment is recorded on the lines and sides of the commit that its review judged, also when a push moved or outdated it since; a range may start on the other side of the diff.
 One on a whole file is recorded without a line, although GitHub reports line 1 for it, and so is one on lines that no diff can have; an inline comment without a text is left out.
 GitHub sends no subscribed event for an edited or deleted inline comment, so a Review keeps its inline comments as they were recorded, and `list_review_threads` shows the threads as they are (accepted, UI-Q42).
@@ -52,4 +52,4 @@ It also amends [decision 0079](0079-activate-stages-only-through-explicit-trigge
 A branch that requires a person's approval still needs one on GitHub.
 
 ## Links
-- [M8 plan, section 2.5](../plans/m8-native-work-items.md#25-reviews), UI-Q12, Q25, and Q26
+- [M8 plan, section 2.5](../plans/m8-native-work-items.md#25-reviews), UI-Q12, Q25, Q26, Q42, and Q53
