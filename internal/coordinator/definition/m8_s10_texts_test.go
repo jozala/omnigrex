@@ -70,7 +70,8 @@ func agentFacingTexts(t *testing.T) map[string]string {
 			triggers, _ := member(t, stages, name)["triggers"].([]any)
 			for _, trigger := range triggers {
 				if declared, _ := trigger.(map[string]any); declared[definition.TriggerAction] != nil {
-					texts[fmt.Sprintf("%s, action %s", at, declared[definition.TriggerAction])] = fmt.Sprint(declared["description"])
+					description, _ := declared["description"].(string)
+					texts[fmt.Sprintf("%s, action %s", at, declared[definition.TriggerAction])] = description
 				}
 			}
 		}
@@ -96,13 +97,13 @@ var aboutIssues = regexp.MustCompile(`(?i:\bsub-issues?\b|\bnative reviews?\b)|\
 // was red when it was written.
 func TestShippedTextsForAgentsSpeakOfTheWorkItem(t *testing.T) {
 	texts := agentFacingTexts(t)
-	// The list holds one of each kind, so an empty one proves nothing.
+	// The list holds one of each kind, so an empty text proves nothing.
 	for _, at := range []string{
-		".omnigrex/workflows/milestone.yaml, Stage design, instructions", ".omnigrex/workflows/slice.yaml, Stage merge, outcome merged",
+		".omnigrex/workflows/milestone.yaml, Stage design, instructions", ".omnigrex/workflows/slice.yaml, Stage integrity_review, outcome approved",
 		".omnigrex/workflows/milestone.yaml, Stage publish_plan, action dispatch", ".omnigrex/team/dispatcher.md",
 	} {
-		if _, found := texts[at]; !found {
-			t.Errorf("the agent-facing texts lack %q", at)
+		if texts[at] == "" {
+			t.Errorf("the agent-facing texts lack %q, or it is empty", at)
 		}
 	}
 	for _, at := range slices.Sorted(maps.Keys(texts)) {

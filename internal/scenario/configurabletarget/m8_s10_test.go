@@ -27,6 +27,7 @@ package configurabletarget_test
 // the files, also those of Stages that no scenario reaches.
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -192,14 +193,75 @@ func wantTold(t *testing.T, turn requested, texts ...string) {
 	}
 }
 
+// wantAnswered checks that turn is told the answer A1 to R1 with every one of
+// texts. The question itself, which shows every option, does not count.
+func wantAnswered(t *testing.T, turn requested, texts ...string) {
+	t.Helper()
+	for line := range strings.Lines(turn.Prompt) {
+		if strings.Contains(line, " gave the answer A1 to R1: ") {
+			if missing := holds(texts...)(line); missing != "" {
+				t.Errorf("the answer in the prompt of %s on %s %s:\n%s", turn.stage, turn.workItem, missing, line)
+			}
+			return
+		}
+	}
+	t.Errorf("the prompt of %s on %s holds no answer A1 to R1:\n%s", turn.stage, turn.workItem, turn.Prompt)
+}
+
+// wantSlicesListed checks that answer, of list_work_items, lists exactly want in this
+// order, each as "<key> <Work Item> <what it depends on>", and names no Issue.
+func wantSlicesListed(t *testing.T, answer string, want ...string) {
+	t.Helper()
+	var list struct {
+		WorkItems []listedItem `json:"work_items"`
+	}
+	if err := json.Unmarshal([]byte(answer), &list); err != nil {
+		t.Fatalf("list_work_items = %s: %v", answer, err)
+	}
+	var got []string
+	for _, item := range list.WorkItems {
+		var dependsOn []string
+		if err := json.Unmarshal(item.DependsOn, &dependsOn); err != nil {
+			t.Fatalf("the depends_on of %s in list_work_items = %s: %v", item.Key, item.DependsOn, err)
+		}
+		got = append(got, fmt.Sprintf("%s %s %q", item.Key, item.WorkItem, dependsOn))
+	}
+	if !slices.Equal(got, want) || anIssue.MatchString(answer) {
+		t.Errorf("list_work_items lists %q, want %q, and no Issue (M8 plan section 2.7):\n%s", got, want, answer)
+	}
+}
+
+// wantPlansOf checks that answer, of get_plan, holds the plan of the slice
+// reference as its own and pins that of W-1 alone, and names no Issue.
+func wantPlansOf(t *testing.T, answer, reference string) {
+	t.Helper()
+	type plan struct {
+		Level    int    `json:"level"`
+		WorkItem string `json:"work_item"`
+		Text     string `json:"text"`
+	}
+	var plans struct {
+		Current plan   `json:"current_plan"`
+		Pinned  []plan `json:"pinned_plans"`
+	}
+	if err := json.Unmarshal([]byte(answer), &plans); err != nil {
+		t.Fatalf("get_plan = %s: %v", answer, err)
+	}
+	if plans.Current != (plan{WorkItem: reference, Text: s9SlicePlan}) || !slices.Equal(plans.Pinned, []plan{{Level: 1, WorkItem: "W-1"}}) || anIssue.MatchString(answer) {
+		t.Errorf("get_plan = %s, want the plan of %s, the pinned plan of W-1 at level 1, and no Issue (M8 plan section 2.7)", answer, reference)
+	}
+}
+
 // wantDescriptionIsTheRequirement checks that the Stage of turn tells its agent
-// to take the description as the requirement. The built-in guidance makes a text
+// in one sentence to take the description as the requirement. The built-in guidance makes a text
 // that an agent wrote a requirement only when the Stage says so.
 func wantDescriptionIsTheRequirement(t *testing.T, turn requested) {
 	t.Helper()
 	_, own, _ := strings.Cut(turn.Instructions, "\n## Current Stage: ")
 	stage, _, _ := strings.Cut(own, "\n## ")
-	if !strings.Contains(stage, "requirement") || !strings.Contains(stage, "description") {
+	if !slices.ContainsFunc(strings.SplitAfter(strings.Join(strings.Fields(stage), " "), ". "), func(sentence string) bool {
+		return strings.Contains(sentence, "requirement") && strings.Contains(sentence, "description")
+	}) {
 		t.Errorf("the instructions of %s on %s do not name the description as the requirement:\n%s", turn.stage, turn.workItem, stage)
 	}
 }
@@ -501,25 +563,24 @@ func TestMilestoneDeliversOnNativeWorkItems(t *testing.T) {
 
 		// What the agents were asked.
 		wantTold(t, milestoneTurns[0], unlinkedTitle, unlinkedDescription)
-		wantTold(t, milestoneTurns[1], "Plain English", fileName)
+		wantAnswered(t, milestoneTurns[1], "Plain English", fileName)
 		wantTold(t, milestoneTurns[2], dispatchText)
 		wantTold(t, first[0], "S1: a slice of the greeting", "Deliver S1 of the milestone plan.")
-		wantTold(t, first[1], sliceAnswer)
+		wantAnswered(t, first[1], sliceAnswer)
 		wantTold(t, second[0], "S2: a slice of the greeting", "Deliver S2 of the milestone plan.")
 		run.milestone.wantPlanReads(s9PlanOne, s9PlanOne, s9PlanOne)
 		for index, plan := range wantToolAnswers(t, run.Run, baseline.Developer, toolGetPlan, nil, nil) {
-			wantNames(t, fmt.Sprintf("the plans of the Developer %d", index+1), plan.Text, "W-1")
+			wantPlansOf(t, plan.Text, []string{"W-2", "W-3"}[index])
 		}
 		for index, read := range wantToolAnswers(t, run.Run, integrityReviewer, listConversation, nil, nil) {
 			if holds("ATDD commit: 0123456789abcdef0123456789abcdef01234567")(read.Text) != "" {
 				t.Errorf("list_conversation of the integrity Reviewer %d lacks the ATDD commit, which nothing else holds without an Issue:\n%s", index+1, read.Text)
 			}
 		}
-		// The first list is empty, and S2 is listed with its dependency from
-		// the fourth on.
 		lists := wantToolAnswers(t, run.Run, dispatcher, toolListWorkItems, nil, nil, nil, nil, nil, nil)
-		if holds("S2", "W-3", "depends_on", "W-2")(lists[3].Text) != "" || anIssue.MatchString(lists[3].Text) {
-			t.Errorf("list_work_items = %s, want S2 W-3, which depends on W-2, and no Issue (M8 plan section 2.7)", lists[3].Text)
+		firstListed, secondListed := `S1 W-2 []`, `S2 W-3 ["W-2"]`
+		for index, want := range [][]string{nil, {firstListed}, {firstListed}, {secondListed, firstListed}, {secondListed, firstListed}, {secondListed, firstListed}} {
+			wantSlicesListed(t, lists[index].Text, want...)
 		}
 		run.wantNeutral()
 
@@ -614,11 +675,13 @@ func TestMilestoneDeliversOnALinkedIssue(t *testing.T) {
 		run.wantNeutral()
 
 		// The Issue of the milestone. Omnigrex itself says that it opened a Side
-		// Pull Request.
-		side := holds("Side Pull Request", "docs/plans/milestone-w-1.md")
+		// Pull Request, and from which Stage.
+		side := func(stage string) func(string) string {
+			return holds("Side Pull Request", "docs/plans/milestone-w-1.md", "`"+stage+"`")
+		}
 		wantComments(t, run.mirrored(number),
 			didBy(ann, "milestone"), holds("/omnigrex dispatch", "/omnigrex redesign"), saidBy(ann, note, ""),
-			holds("**"+ann.Name+"** in Omnigrex:", "dispatch", dispatchText), side, holds(started), holds(resolvedComment), side)
+			holds("**"+ann.Name+"** in Omnigrex:", "dispatch", dispatchText), side("publish_plan"), holds(started), holds(resolvedComment), side("publish_final"))
 		for _, shown := range []struct {
 			stage        string
 			labels, want []string
