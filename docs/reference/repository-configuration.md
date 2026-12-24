@@ -283,7 +283,7 @@ Each listed Work Item shows:
 | `key` | The key that `create_work_item` started it under |
 | `work_item` | Its Issue, such as `Issue #12` |
 | `title` | The title it was started with |
-| `workflow` | Its Workflow, which a human's rebinding may have changed |
+| `workflow` | Its Workflow, the latest that was started on it |
 | `depends_on` | The keys it depends on, an empty list for none |
 | `issue_state` | `open` or `closed`, as Omnigrex recorded the Issue's state |
 | `attempt` | Its latest Attempt, absent before Omnigrex bound it: `state` is `active`, `idle`, `waiting_for_input`, `human_handoff`, `completed`, or `cancelled`; `active_stage` is the Stage that runs, waits for an answer, or is queued first, and in Human Handoff the Stage that a resume restarts; `handoff_cause` is the cause of a Human Handoff, such as `BLOCKED`; `state_since` is the RFC 3339 time since when it waits for an answer, is in Human Handoff, or is idle, absent for any other state and for a time Omnigrex did not record, such as one from before this member existed |
