@@ -3,8 +3,9 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 The development Workflow gives a repository the behavior of the legacy code-defined Workflow.
-A Developer implements the Issue and opens a Change Proposal, a CI gate waits for its checks and lets the Developer repair failures, and a Reviewer approves it or requests changes that the Developer addresses.
-Agents can ask the humans of the Issue a question, a stuck Work Item moves to Human Handoff, and closing the Issue stops the work.
+A Developer implements the Work Item and opens a Change Proposal, a CI gate waits for its checks and lets the Developer repair failures, and a Reviewer approves it or requests changes that the Developer addresses.
+Agents can ask the humans a question, a stuck Work Item moves to Human Handoff, and closing the Work Item with its Issue stops the work.
+A person merges the approved Change Proposal, which [closes the Work Item](../users/workflow-and-labels.md#after-a-merge).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml).
 Its comments explain each Stage.
@@ -50,14 +51,14 @@ While `ci` waits, the Issue shows `omnigrex:waiting-for-ci`, and while `review` 
 The `ci` Stage selects the checks that branch protection or rulesets require on the base branch, or every observed check when none is required, and hands the Work Item off when they have not finished after 2 hours.
 To gate on named checks instead, replace `checks: required` with a list; see [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages).
 
-Every agent Stage has a `needs_input` outcome, so its agent can ask a question on the Issue and continue with the answer; see [clarification](../users/clarification.md).
+Every agent Stage has a `needs_input` outcome, so its agent can ask the humans a question and continue with the answer; see [clarification](../users/clarification.md).
 Every agent Stage also has a `blocked` outcome, which moves the Work Item to Human Handoff with the agent's reason.
 Every outcome of an agent Stage has a `description` that tells the agent when to declare it; the agent's prompt lists each outcome with its description, so adapt the descriptions when you change what a Stage does.
 Every agent Stage takes the `work_item` input, so its prompt quotes the Work Item's title, its whole description, and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), the newest entries that fit a bound, each attributed as written by a human, an agent, Omnigrex, or a bot; the Stages after `development` also take the Change Proposal and the event that activated them, such as the failing checks or the review's summary.
-Every agent Stage's instructions name the Issue description as the requirement, together with the human comments, also when Omnigrex wrote the description, such as a plan that a [planning Workflow](planning-workflow.md) published, since the agents' built-in guidance otherwise treats Omnigrex-authored text as context.
+Every agent Stage's instructions name the description of the Work Item as the requirement, together with what humans wrote in its conversation, also when Omnigrex wrote the description, such as a plan that a [planning Workflow](planning-workflow.md) published, since the agents' built-in guidance otherwise treats Omnigrex-authored text as context.
 The `ci_fix`, `review`, and `review_fix` instructions carry the repair and fix-loop guidance: a CI repair reads the failing checks' diagnostics and keeps earlier review findings addressed, a review of a changed head checks the earlier findings again, and a fix addresses every finding and says in its summary what changed since the review.
 The Developer's and the Reviewer's own guidance, which Omnigrex adds to every Stage they run, requires a fresh mergeability check against the default branch before a Change Proposal is declared published or approved; see [Stage inputs](../reference/repository-configuration.md#stage-inputs) for what a Stage's prompt can carry.
-Omnigrex posts a notice of every Human Handoff on the Issue, so the Workflow needs no `on_handoff` comment for it.
+Omnigrex posts a notice of every Human Handoff itself, so the Workflow needs no `on_handoff` comment for it.
 The notice says how to resume, explains why the work stopped, quotes the detail, and for a `blocked` outcome shows the agent's reason, without the deployment's credentials; see [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
 Add a `github_comment` to `on_handoff` only to say something beside the notice, such as whom to ask in your team.
 

@@ -92,7 +92,7 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 ## Work Item collaboration commands
 
-On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
+On the first nonblank line of a new comment on the Work Item's Issue, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
 The configurable coordinator admits these commands only while the Work Item has an active Attempt.
 A command on a Work Item without one, by an actor below repository write permission, or by a bot or GitHub App is ignored without an acknowledgment.
@@ -102,6 +102,7 @@ Input for any other agent is queued and delivered when that agent next runs on t
 There are no built-in planning or delivery commands: the shipped templates declare their own [actions](repository-configuration.md#declared-actions), such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
 These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
 On a pull request, these commands are ignored without an acknowledgment, because they work only on the Issue.
+A Work Item without a Linked Issue takes no command at all, also not on its pull request.
 
 A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow [declares the action](repository-configuration.md#declared-actions) of that name.
 On the Issue and on the Work Item's current Change Proposal, it activates that Stage when its author has repository write permission, and is otherwise ignored without an acknowledgment.
@@ -122,7 +123,7 @@ For an answer to single questions, it lists only the answered ones there and the
 For an amendment, it names the input that is amended and lists no question as answered; when the amended answer was one to single questions, it names those that this answer left open.
 The `body` of a record is the text of the input.
 When a person answered single questions of a round instead of the whole round with one text, it names each answered question with the label of the chosen option and what the person wrote, and then the questions that the answer leaves open, whose IDs the record also holds in `open_questions`.
-Single questions are answered in Omnigrex, through its UI, which a later release brings; an answer on GitHub is always one text.
+Single questions are answered [in Omnigrex itself](repository-configuration.md#acting-in-omnigrex-itself); an answer on GitHub is always one text.
 In that `body`, every question ID, label, and text stands in quotes with backslash escapes, such as `\\d` for `\d`, so undo the escapes before you use one.
 An amendment of such an answer is a record of its own with free text, and the answer that it amends stays as it was given.
 A `clarification_history` record holds its questions with their `options`, each with `id` and `label`, and the ID of the `recommended` one.

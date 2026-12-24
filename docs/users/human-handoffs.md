@@ -122,7 +122,7 @@ A merge that conflicts with the base branch is no handoff: the Workflow decides 
 
 ## Publish handoffs
 
-A publish Stage writes a plan that Omnigrex holds into the repository through a Side Pull Request, which is never the Issue's Change Proposal, and hands off rather than write or merge anything else.
+A publish Stage writes a plan that Omnigrex holds into the repository through a Side Pull Request, which is never the Work Item's Change Proposal, and hands off rather than write or merge anything else.
 `PUBLISH_REFUSED` quotes why: the Work Item holds no plan to publish yet, a placeholder of the Stage's path or message has no value for this Work Item, GitHub refused the branch, the commit, the Side Pull Request, the comment that links it on the Issue, such as on a locked or deleted Issue, or the merge, with GitHub's answer, another branch's name, such as `omnigrex/publish` or `omnigrex/publish/w-<n>`, blocks the Stage's branch, another pull request uses the Stage's branch, a required check failed, the Side Pull Request conflicts with the default branch or is behind one that requires up-to-date branches, the open Side Pull Request is at a commit that the Stage did not record, someone pushed to the Stage's branch while it wrote the plan, or someone else closed it, merged it at another head, retargeted it, or pushed to it before the Stage published the plan through it, with or without `merge`.
 A missing plan needs a Planner Stage to publish one first; a path or message that does not fit needs the repository owner to change the [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages).
 A branch that blocks the Stage's branch needs to be renamed or deleted before you resume.

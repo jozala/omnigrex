@@ -3,7 +3,7 @@
 **A self-hosted platform for coordinating software-development agents through GitHub.**
 
 Turn a GitHub Issue into a Change Proposal produced by a Developer agent and evaluated by a separate Reviewer agent.
-Omnigrex manages the Workflow, agent permissions, persistent Agent Sessions, retries, and human handoffs while keeping Issues, Pull Requests, and reviews in GitHub.
+Omnigrex owns the Work Item with its conversation and manages the Workflow, agent permissions, persistent Agent Sessions, retries, and human handoffs, while you go on working with Issues and Pull Requests in GitHub.
 
 ```text
 GitHub Issue -> Developer -> Pull Request -> Reviewer -> Human review
@@ -13,11 +13,11 @@ GitHub Issue -> Developer -> Pull Request -> Reviewer -> Human review
 
 ## What works today
 
-Omnigrex 2.0 replaces the legacy code-defined Workflow with configurable Workflows that each repository defines.
-A repository commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, and adding the label `omnigrex:workflow:<name>` to an Issue starts it.
-The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions on the Issue, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
-The [planned-development Workflow](docs/repository-owners/planning-workflow.md) adds a Planner whose plan replaces the Issue description, and a human starts the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
-[New-Issue planning](docs/repository-owners/new-issue-planning.md) publishes the plan as a new Work Item with an Issue of its own instead, which a human then binds to the development Workflow.
+Each repository defines its Workflows.
+It commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, and adding the label `omnigrex:workflow:<name>` to an Issue starts it on a Work Item, which the Issue then mirrors.
+The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
+The [planned-development Workflow](docs/repository-owners/planning-workflow.md) adds a Planner whose plan replaces the description, and a human starts the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
+[New-Issue planning](docs/repository-owners/new-issue-planning.md) publishes the plan as a new Work Item instead, on which a human then starts the development Workflow.
 [Milestone delivery](docs/repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with a human, who approves it with `/omnigrex dispatch`; a Dispatcher then starts its slices, each slice plans, writes acceptance tests, implements, passes CI and two reviews, and merges on its own, and the Planner accepts the delivery against the approved design.
 [Commands and labels](docs/users/commands.md) lists every `/omnigrex` command and Omnigrex label.
 Moving from a legacy installation is a [fresh installation](docs/operators/omnigrex-2-cutover.md).
@@ -28,7 +28,7 @@ The platform underneath:
 - A durable execution platform that runs authorized Agent Turns in persistent Agent Sessions across disposable execution environments.
 - A generic MCP gateway with explicit grants, reusable GitHub and clarification capabilities, and `complete_stage`.
 - Repository-owned Agent Profiles, model selection, skills, and development environments.
-- Separate GitHub Apps for development and independent native reviews.
+- Separate GitHub Apps for development and independent reviews.
 - Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger built from one clean schema baseline.
 
 Omnigrex is in active early development toward its first dogfooding iteration.

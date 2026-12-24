@@ -3,7 +3,8 @@
 [Contributor guide](README.md) · [Domain language](../../CONTEXT.md)
 
 Omnigrex separates durable Workflow coordination from runtime-specific agent execution.
-GitHub holds human-readable work and review artifacts; PostgreSQL holds the operational ledger, jobs, identities, and mutation/recovery state.
+PostgreSQL holds the Work Items with their conversations, and the operational ledger, jobs, identities, and mutation/recovery state.
+GitHub is the Code Host with the repositories and pull requests, and mirrors a Work Item on its Linked Issue, if it has one.
 
 ```text
 GitHub webhooks -> durable intake -> Workflow coordination -> Agent Turn
@@ -52,7 +53,7 @@ The kind and the origin of an entry alone decide whether it is posted, and by wh
 The title, description, and state are written as they are now and not as a queue of changes; the aggregate holds which revision the Issue has and since when (`repository.Mirror`), by which an edit on the Issue is told from Omnigrex's own write and from an older one.
 It also holds whether a closing or reopening in Omnigrex waits to be seen on the Issue (`Mirror.StateWaits`); until then that act stands, and the poll of a `github_merge` Stage and a binding take an Issue that waits for its reopening as open (`WorkItem.Reopening`).
 While GitHub collaboration is off (`Config.CollaborationOff`), `issueOf` answers that no Work Item has a Linked Issue, and the worker hands every lane to an Issue as handled (`Mirroring.Retire`).
-What stays of a closing or reopening from that time is only that the two differ (`Mirror.LeftApart`), which asks for no write: a poll and a deferred state change nothing by it, and a person's closing or reopening of the Issue, and what starts an Attempt on it (`closedTo`), go by the state that the Issue has then.
+What stays of a closing or reopening from that time is only that the two differ (`Mirror.LeftApart`), which asks for no write: a poll and a deferred state change nothing by it, and a person's closing or reopening of the Issue, and a label, a command, or `omnigrex:run` on the Issue or the pull request that starts an Attempt (`closedTo`), go by the state that the Issue has then.
 Such a start reopens a closed Work Item in a save of its own before the one of the start, because no closed Work Item changes its Workflow.
 A comment and a created Issue carry a marker by which a try after a lost response finds them.
 What people do in Omnigrex is in `operations.go` (edit, close, reopen, and create or link an Issue) and in `human_actions.go` (messages, resuming, and the actions of a Workflow): both store the change and its entry, and the lanes bring them to the Issue.

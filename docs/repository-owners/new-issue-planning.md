@@ -2,10 +2,10 @@
 
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
-The planning Workflow lets a Planner turn an Issue into an implementation plan and publish the plan as a new Work Item with an Issue of its own.
-The new one, a [Planned Work Item](../../CONTEXT.md), is what a Developer later implements with the [development Workflow](development-workflow.md).
-Planning and implementation are two Workflows on two Issues: the Issue you planned never moves, and nothing implements the plan until a human decides to.
-To plan and implement on the same Issue instead, with the plan in its description, [adopt the planned-development Workflow](planning-workflow.md).
+The planning Workflow lets a Planner write an implementation plan for a Work Item and publish the plan as a new Work Item.
+The new one, a [Planned Work Item](../../CONTEXT.md), is what a Developer later implements with the [development Workflow](development-workflow.md); it gets an Issue of its own when the planned one has a Linked Issue.
+Planning and implementation are two Workflows on two Work Items: the one you planned never moves, and nothing implements the plan until a human decides to.
+To plan and implement on the same Work Item instead, with the plan in its description, [adopt the planned-development Workflow](planning-workflow.md).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/planning.yaml`](../../.omnigrex/workflows/planning.yaml).
 Its comments explain the Stage.
@@ -21,21 +21,21 @@ The Definition declares `omnigrex:planning` as the Stage's status, and the indic
 ## What the Workflow does
 
 1. A human adds the label `omnigrex:workflow:planning` to an Issue, which starts the `planning` Stage.
-2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans of the Issue a question or declare itself blocked.
+2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans a question or declare itself blocked.
 3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 4. The `work_item_create` action creates the new Work Item with the title of the planned one and the plan as its description; no Workflow runs on it.
 5. The template's comment says how to continue, and the Attempt is COMPLETED.
-6. Omnigrex creates the new Work Item's Issue a moment later through the Developer App, with the labels you configure and a "Planned in #N" line below the plan, and adds it to the planned Issue as a sub-issue, so both link each other.
+6. When the planned Work Item has a Linked Issue, Omnigrex creates one for the new Work Item a moment later through the Developer App, with the labels you configure and a "Planned in #N" line below the plan, and adds it to the planned Issue as a sub-issue, so both link each other.
 
-The planned Issue stays open; Omnigrex never closes it.
-Close it yourself when the new Issue makes it redundant.
+The planned Work Item stays open with its Issue; Omnigrex never closes it.
+Close it yourself when the new one makes it redundant.
 
 ## Implement the plan
 
 Read the new Issue and edit its description if the plan needs a change.
 Then add the label `omnigrex:workflow:development` to the new Issue; you need at least repository write permission.
 The development Workflow starts on the new Issue, and its Developer reads the whole plan from the description through the `work_item` input.
-The input names the new Work Item as opened by Omnigrex, and the development Workflow's agent Stages name the Issue description as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
+The input names the new Work Item as opened by Omnigrex, and the development Workflow's agent Stages name the description of the Work Item as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
 A Workflow of your own that you start on a Planned Work Item needs the same instruction, since the Role guidance otherwise treats text that Omnigrex wrote as context.
 A Planned Work Item pins no plan: no Dispatcher started it, so its agents' `get_plan` lists only its own plans, and the plan it was created from is its description.
 
@@ -56,7 +56,6 @@ To create Work Items on which a Workflow starts without a human, use a Dispatche
 | `redact` | As for `github_comment`, but `redact: false` keeps the agent's text as written in the Work Item only: the Issue never gets the deployment's credentials |
 
 An action without `text` needs `include_agent_output` or, in `on_handoff`, `include_handoff_cause`.
-A Work Item without a Linked Issue can be planned too: its new Work Item then gets no Issue either.
 Nothing waits for GitHub: the new Work Item exists at once, and Omnigrex retries the creation of its Issue and the sub-issue, as [the Issue of a created Work Item](../reference/repository-configuration.md#the-issue-of-a-created-work-item) describes.
 The action may stand wherever `github_comment` may, for example in an outcome of kind `done`, where it publishes the summary.
 See the [repository configuration reference](../reference/repository-configuration.md#outcome-guidance-and-published-output) for how the output is rendered and when `complete_stage` refuses one that would not fit.

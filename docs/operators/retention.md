@@ -4,7 +4,7 @@
 
 ## Session retention
 
-Closing the Issue of a Work Item ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
+Closing a Work Item, which people do by closing its Issue and Omnigrex [after a merge](../reference/repository-configuration.md#closing-after-a-merge), ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
 Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.

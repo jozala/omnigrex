@@ -17,7 +17,7 @@ They are defaults: every variant in [Change the templates](#change-the-templates
 - On a default branch that requires approving reviews, give the Developer App the bypass that [Merge into a branch that requires approving reviews](#merge-into-a-branch-that-requires-approving-reviews) recommends, or every merge hands off to a human.
 - The Developer App needs no permission beyond those of the [GitHub Apps guide](../operators/github-apps.md): it already creates Issues, opens and merges pull requests, and writes the plan's branch.
 - If a required check lints your Markdown, such as its links, exclude `docs/plans/milestone-*.md` from it, as this repository's link check does, or change the `path` of both publish Stages to a place the check skips.
-  Omnigrex publishes the plan verbatim, so a plan that links a file that a slice creates later fails that check on the Side Pull Request, and the publish Stage hands the milestone off; the Planner's instructions ask it to write repository paths in code spans or as full GitHub URLs of existing files, since the plan also appears in the Issue description, where GitHub does not resolve relative links, but a check is safer than a promise.
+  Omnigrex publishes the plan verbatim, so a plan that links a file that a slice creates later fails that check on the Side Pull Request, and the publish Stage hands the milestone off; the Planner's instructions ask it to write repository paths in code spans or as full GitHub URLs of existing files, since the plan also appears in the description of the Issue, where GitHub does not resolve relative links, but a check is safer than a promise.
 
 ## Copy the Definitions and Agent Profiles
 
@@ -45,20 +45,21 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
 ## Run a milestone
 
 1. Open an Issue that describes the milestone, and add the label `omnigrex:workflow:milestone`.
-2. The Planner grills you on the Issue with its built-in discovery procedure; answer each question round with `/omnigrex answer`, as [clarification](../users/clarification.md) describes.
-3. The plan replaces the Issue description and ends with the approved record: every question by its short reference, your answer quoted verbatim, and the clause it settles.
+2. The Planner grills you with its built-in discovery procedure; answer each question round with `/omnigrex answer`, as [clarification](../users/clarification.md) describes.
+3. The plan replaces the description and ends with the approved record: every question by its short reference, your answer quoted verbatim, and the clause it settles.
    Nothing else runs until you comment.
 4. For a new design, write your feedback and comment `/omnigrex redesign`.
    To approve the design, comment `/omnigrex dispatch`; the lines after the command reach the Dispatcher as guidance, such as which slice to start with.
 5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-w-<n>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
-6. The Dispatcher starts each slice that can start now as a new Work Item, whose Issue follows a moment later, says "Started from #N", and shows as a sub-issue of the milestone, and reports what it started on the milestone Issue.
-7. Each slice runs on its own Issue.
+6. The Dispatcher starts each slice that can start now as a new Work Item, whose Issue follows a moment later, says "Started from #N", and shows as a sub-issue of the milestone, and reports what it started.
+7. Each slice runs on its own Work Item.
    When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue; to drop a slice, close its Issue.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.
 
 A later `/omnigrex redesign` writes a new plan revision, which stays unpublished until your next `/omnigrex dispatch` publishes it and wakes the Dispatcher; meanwhile the Dispatcher starts slices from the published plan, and every slice keeps reading the plan it was started under, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
 `/omnigrex dispatch` on a completed milestone starts it again from the publish Stage.
-Closing the milestone's Issue closes none of its slices: they continue, and Omnigrex comments with the slices that stay open.
+Closing the milestone closes none of its slices: they continue, and Omnigrex comments with the slices that stay open.
+A milestone without a Linked Issue starts slices without one: labels and comments are skipped, and the plans, the Dispatcher's updates, and the ATDD commits stand in the conversations.
 
 ## The milestone template
 
@@ -66,12 +67,12 @@ Closing the milestone's Issue closes none of its slices: they continue, and Omni
 | --- | --- | --- | --- |
 | `design` | `planner` | The Attempt starts, or a human comments `/omnigrex redesign` | 10 |
 | `publish_plan` | A [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) with `merge` | A human comments `/omnigrex dispatch`, also on a completed milestone, or acceptance finds gaps | None |
-| `dispatch` | `dispatcher` | The plan is published, or a slice finished, asks, stopped, or its Issue closed | 200 |
+| `dispatch` | `dispatcher` | The plan is published, or a slice finished, asks, stopped, or was closed | 200 |
 | `main_checks` | A [CI gate on the default branch](../reference/repository-configuration.md#checks-on-the-default-branch) with `checks: all` and a 4h deadline | The Dispatcher declares every slice resolved | None |
 | `acceptance` | `planner` | `main_checks` passed, failed, or timed out | 3 |
 | `publish_final` | A publish Stage with `merge` | Acceptance accepted the delivery | None |
 
-`design`'s `designed` outcome replaces the Issue description with the plan and comments how to go on; it emits no event, so the milestone is idle until a human's command.
+`design`'s `designed` outcome replaces the description with the plan and comments how to go on; it emits no event, so the milestone is idle until a human's command.
 The `dispatch` budget lets each slice wake the Dispatcher a few times, and the `slice` Definition's `started_by` admits at most 40 slices per milestone, across all its Attempts.
 `acceptance` runs at most three times per Attempt: when the third also finds gaps, its follow-up slices still run, and the next `main_checks` result moves the milestone to Human Handoff instead of starting a fourth acceptance.
 
@@ -79,21 +80,21 @@ The `dispatch` budget lets each slice wake the Dispatcher a few times, and the `
 
 Each time it wakes, the Dispatcher reads the plan with `get_plan` and the state of its slices with `list_work_items`; the event that woke it only says why.
 Events replace each other while it is busy, such as while it waits for your answer or while `main_checks` runs, so it acts on that state, never on the event alone.
-It counts a slice as resolved when its Change Proposal merged or a human closed its Issue, and starts only the slices that can start now: not started yet, with every slice they depend on merged, in the plan's order, which is their priority.
+It counts a slice as resolved when its Change Proposal merged or a human closed it, and starts only the slices that can start now: not started yet, with every slice they depend on merged, in the plan's order, which is their priority.
 It records each slice's dependencies with `depends_on`, which Omnigrex shows but does not enforce.
 Its Profile keeps at most 4 slices in flight, slices started and not resolved; Omnigrex does not enforce that limit either.
-Before it starts a slice that depends on a slice that a human closed, it asks the milestone's author on the milestone Issue and waits for the answer.
+Before it starts a slice that depends on a slice that a human closed, it asks the milestone's author and waits for the answer.
 
 When a slice asks a question or stops in a Human Handoff, the slice sends `slice.asks` or `slice.stopped`, which wakes the Dispatcher.
 When the milestone itself stops in a Human Handoff, its slices go on with their own work, and their events wake no Dispatcher until you resume the milestone.
 On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, with the slice's key, Work Item, and title, such as S3 W-12 "Add the greeting file", by which you find its Issue among the sub-issues of the milestone Issue, its state, the Stage, and a mention of the milestone's author.
 It skips a slice that an earlier relay already covered with the same state and the same `state_since`, the time that `list_work_items` reports for the state, so a slice that asks or stops a second time is relayed again.
-It cannot read the slice Issue, so it quotes a slice's question or stop only when that slice's own event woke it; otherwise you read the details on the slice Issue.
+It cannot read the slice's description or conversation, so it quotes a slice's question or stop only when that slice's own event woke it; otherwise you read the details on the slice Issue.
 When the same wake asks you a question of its own, the relays go into that question.
 It never answers a slice's question or resumes a slice: you do that on the slice Issue.
-It declares `dispatched` when it started a slice or relayed a question, a stop, or a wait, which posts its short status comment, and `waiting` otherwise, which posts nothing, so the milestone Issue shows only what changed.
+It declares `dispatched` when it started a slice or relayed a question, a stop, or a wait, which posts its short status update on the milestone Issue, and `waiting` otherwise, which posts nothing, so the Issue shows only what changed.
 When every slice is resolved and the plan has no slice left to start, it declares `all_resolved`, which comments that the milestone waits for the checks and starts `main_checks`.
-It declares it once per round, that is once after it last started a slice or read a new plan revision: a merge also closes the slice's Issue, which wakes the Dispatcher a second time, and its Profile then has it declare `waiting`, so the checks and the acceptance run once.
+It declares it once per round, that is once after it last started a slice or read a new plan revision: a merge also closes the slice, which wakes the Dispatcher a second time, and its Profile then has it declare `waiting`, so the checks and the acceptance run once.
 
 ### How acceptance works
 
@@ -120,7 +121,7 @@ It checks the default branch against the approved record clause by clause and re
 | `merge` | A [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), `squash` | The correctness review approved | None |
 | `resolve_conflict` | `developer` | The merge found a conflict, or a head behind a branch that requires up-to-date branches | 2 |
 
-- `planning` reads the slice Issue and the milestone plan with `get_plan` at level 1, and writes a slice plan that names the decisions the slice implements; the plan is posted on the slice Issue and continues directly into `atdd`.
+- `planning` reads the slice's description and conversation and, with `get_plan` at level 1, the milestone plan, and writes a slice plan that names the decisions the slice implements; the plan is posted on the slice Issue and continues directly into `atdd`.
 - `atdd` writes the acceptance tests, verifies locally that they fail for the right reason, commits them alone, and opens the Change Proposal; its outcome posts the ATDD commit and the failing output on the slice Issue.
   No CI run proves the tests red by default.
 - `development` implements on that Change Proposal without changing the ATDD commit's tests, writes the decision records that the slice plan names, and documents user-facing changes.
@@ -148,7 +149,8 @@ Its inputs lose `change_proposal`, since `plan.ready` carries no Change Proposal
     instructions: >-
       Implement this slice test first.
       The requirement is the slice plan that get_plan returns, the milestone
-      plan at level 1, and this Issue with its human comments.
+      plan at level 1, and this Work Item's description with what humans
+      wrote in its conversation.
       Write the acceptance tests first, verify locally that they fail for
       the reason the slice has not been built yet, and commit them alone.
       Then make them pass without changing them, write the decision records
@@ -210,7 +212,8 @@ Give `atdd` the second trigger, an optional `event` input, and a budget of two, 
     instructions: >-
       Implement this slice on the Change Proposal that the ATDD Stage opened.
       The requirement is the slice plan that get_plan returns, the milestone
-      plan at level 1, and this Issue with its human comments.
+      plan at level 1, and this Work Item's description with what humans
+      wrote in its conversation.
       Make the acceptance tests pass without changing the tests of the ATDD
       commit, which the Stage output that starts with "ATDD commit:" names;
       list_conversation returns it.

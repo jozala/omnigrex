@@ -4,7 +4,7 @@
 
 This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex amend`, and `/omnigrex steer`; [Commands and labels](commands.md) lists them with every other `/omnigrex` command and Omnigrex label.
 
-A Developer, Reviewer, Planner, or Dispatcher Turn can publish a question round on the Work Item, which Omnigrex shows on its Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+A Developer, Reviewer, Planner, or Dispatcher Turn can publish a question round on the Work Item, which Omnigrex shows on its Linked Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.
 The Issue may show `omnigrex:waiting-for-input` a moment before the comment with the questions appears.
 When GitHub fails for a while, the comment follows later; when GitHub refuses it for good, such as on a locked Issue, or fails for more than about two hours, it never appears, while the Work Item keeps the questions and waits.
 If the label stays without a comment, unlock the Issue if it is locked, and ask the operator to look for the [mirroring failure](../observability/application.md) in the log and to read the questions where that page says; you can then answer the round by its identifier as usual.
@@ -91,7 +91,7 @@ No `omnigrex:run` is needed and no timeout or inactivity period decides an unans
 An accepted partial answer is enough to continue discussion.
 All input pending at next-Turn preparation is delivered together, preserving its content, identity, author, and order, without an artificial collection delay.
 Later input waits for another Turn; an active Turn is not automatically interrupted.
-Pending input fences successful Stage handoff and native review submission until delivery and explicit agent assessment, but does not undo already-published commits or native reviews.
+Pending input fences successful Stage handoff and the Reviewer's `submit_review` until delivery and explicit agent assessment, but does not undo already-published commits or reviews.
 When input for an agent arrives while its Turn runs, the agent yields to it by declaring `needs_human_input`, and continues at once in a new Turn with that input.
 An assessment that records material uncertainty also fences handoff and review submission until the agent asks again or assesses the input anew.
 An answer or amendment for an agent that is not running is queued and reaches that agent when it next runs on the Work Item.

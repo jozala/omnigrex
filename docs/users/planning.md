@@ -3,17 +3,17 @@
 [User guide](README.md) · [Clarification and steering](clarification.md) · [Commands and labels](commands.md)
 
 A repository that adopts the [planned-development Workflow](../repository-owners/planning-workflow.md) lets a Planner write an implementation plan before any code is written.
-The plan replaces the Issue description, you read it and give feedback, and implementation starts only when you say so.
+The plan replaces the description of the Work Item and its Issue, you read it and give feedback, and implementation starts only when you say so.
 A repository that adopts [new-Issue planning](../repository-owners/new-issue-planning.md) has the Planner publish the plan as a new Work Item instead, as [Plan in a new Work Item](#plan-in-a-new-work-item) describes.
 The legacy planning command `omnigrex:plan`, its labels, and its tools were removed with the legacy coordinator.
 
 ## Start planning
 
 Write the Issue as [Your first Work Item](first-work-item.md) describes, then add the label `omnigrex:workflow:planned-development`; you need repository write permission or higher.
-The Planner investigates the Issue and the repository while the Issue shows `omnigrex:planning`.
+The Planner investigates the Work Item and the repository while the Issue shows `omnigrex:planning`.
 It may ask you a question on the Issue, as [clarification](clarification.md) describes, and continue with your answer.
 
-When the plan is ready, Omnigrex replaces the Issue description with it and comments how to continue.
+When the plan is ready, Omnigrex replaces the description with it and comments how to continue.
 The Issue then shows `omnigrex:plan-ready`: nothing runs until you comment.
 Your original description is gone from the Issue; Omnigrex keeps it as an earlier revision, and GitHub in the description's edit history.
 
@@ -36,7 +36,7 @@ The comment that follows each plan says so.
 ## Implement the plan
 
 Comment `/omnigrex implement` to start the implementation; you need repository write permission or higher, and a command from anyone else, or from an App or bot, is ignored.
-The Developer implements the plan in the Issue description and opens a pull request, and the work continues as in the [development Workflow](workflow-and-labels.md): CI, review, and repairs, with the same labels.
+The Developer implements the plan in the description and opens a pull request, and the work continues as in the [development Workflow](workflow-and-labels.md): CI, review, and repairs, with the same labels.
 
 A command waits while a Stage runs.
 If you comment `/omnigrex implement` while the Planner is still working, implementation starts once the plan is published and implements that plan, and `omnigrex:plan-ready` never shows.
@@ -44,7 +44,7 @@ If you comment `/omnigrex replan` and then `/omnigrex implement`, the Developer 
 
 ## Agents and the plan
 
-Every agent of the Workflow reads the current description and the newest comments when its Turn starts.
+Every agent of the Workflow reads the current description and the newest entries of the conversation when its Turn starts.
 The agent's prompt says that Omnigrex last wrote the description, so agents treat the plan as the requirement only where their Stage instructions say so, as the Developer's do.
 The author of the current description is whoever last changed it, so once you edit the plan, agents read the whole description as yours.
 
@@ -52,7 +52,7 @@ The author of the current description is whoever last changed it, so once you ed
 
 In a repository that adopted [new-Issue planning](../repository-owners/new-issue-planning.md), add the label `omnigrex:workflow:planning` to an Issue; you need repository write permission or higher.
 The Planner may ask you questions in the Issue; then Omnigrex creates a new Work Item with your title and the plan as its description.
-Its own Issue appears a moment later as a sub-issue of yours and says "Planned in #N" below the plan.
+An Issue of its own appears a moment later as a sub-issue of yours and says "Planned in #N" below the plan.
 Read the plan, edit the new Issue if it needs a change, and add `omnigrex:workflow:development` to the new Issue to implement it; your Issue stays open until you close it.
 The agents of the development Workflow read the new Work Item as opened by Omnigrex, and their Stage instructions name its description as the requirement, also when Omnigrex wrote it.
 
