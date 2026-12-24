@@ -135,7 +135,7 @@ type Config struct {
 	// UIAddress is the address of the Omnigrex UI, which what is mirrored to
 	// an Issue links to, or "" for no links (UI-Q43).
 	UIAddress string
-	// CollaborationOff turns the collaboration on GitHub off (UI-Q13): the
+	// CollaborationOff turns GitHub collaboration off (UI-Q13): the
 	// intake takes nothing up from an Issue, its comments, or its labels but
 	// whether it is closed, which the core only records.
 	CollaborationOff bool

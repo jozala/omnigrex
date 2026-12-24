@@ -15,7 +15,7 @@ import (
 
 // run mirrors the Work Items beside the effects (UI-Q41), tells the GitHub
 // provider the address of the UI, which the mirrored entries link to (UI-Q43),
-// and tells both the provider and the core when the collaboration on GitHub is
+// and tells both the provider and the core when GitHub collaboration is
 // off (UI-Q13).
 // run needs a database, a GitHub, and a runtime, so the test reads it instead,
 // as TestTheCoordinatorIsComposedWithTheTelemetryPort does.

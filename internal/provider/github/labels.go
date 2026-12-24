@@ -190,7 +190,7 @@ func Labels(parsed definition.Definition) []string {
 	return slices.Compact(labels)
 }
 
-// CollaborationKinds returns the kinds of the collaboration on GitHub that a
+// CollaborationKinds returns the kinds of GitHub collaboration that a
 // Definition uses, sorted and without duplicates: github_label as an indicator
 // or a trigger, and the actions that comment and label. They have an effect only
 // for a Work Item with a Linked Issue (UI-Q14).

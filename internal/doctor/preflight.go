@@ -580,7 +580,7 @@ func removedSettingsNotice(ctx context.Context, content definition.Content, comm
 }
 
 // withoutEffectNotices returns the Notice that names each Workflow Definition
-// with the kinds in it that have no effect while the collaboration on GitHub is
+// with the kinds in it that have no effect while GitHub collaboration is
 // off, or none (UI-Q14). Such a Definition is valid.
 func withoutEffectNotices(definitions definition.Set) []string {
 	var affected []string

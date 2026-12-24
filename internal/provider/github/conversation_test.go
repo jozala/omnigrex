@@ -418,7 +418,7 @@ func TestAReviewOfOmnigrexTellsItsWorkItem(t *testing.T) {
 	}
 }
 
-// While the collaboration on GitHub is off, nothing on an Issue reaches the
+// While GitHub collaboration is off, nothing on an Issue reaches the
 // core but its closing and its reopening, which the core only records, and no
 // command in a comment on it acts. Comments and commands on a Pull Request are
 // passed on, for the core to record or ignore (UI-Q42, Q52).

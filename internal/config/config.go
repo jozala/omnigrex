@@ -97,7 +97,7 @@ type Config struct {
 	// UIURL is the address at which people open the Omnigrex UI, which what is
 	// mirrored to GitHub links to, or "" for no link (UI-Q43).
 	UIURL string
-	// GitHubCollaborationOff turns the collaboration on GitHub off for the whole
+	// GitHubCollaborationOff turns GitHub collaboration off for the whole
 	// deployment: every Work Item is treated as one without a Linked Issue.
 	GitHubCollaborationOff                bool
 	GitHubDeveloperAppID                  int64
