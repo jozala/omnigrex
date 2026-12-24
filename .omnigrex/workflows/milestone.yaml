@@ -8,12 +8,12 @@
 # Pull Request and starts the Dispatcher, which starts each slice of the plan
 # as a Started Work Item of the slice Workflow once the slices it depends on
 # merged, and relays their questions and stops here, in its output. When
-# every slice is resolved, the milestone waits for every
-# check on the default branch's head, and the same Planner, in its design
-# Agent Session, accepts the delivery against the approved record: accepted
-# publishes the plan with a delivered status and ends the Attempt, and
-# gaps_found publishes a revision with the remaining work, from which the
-# Dispatcher starts follow-up slices.
+# every slice is resolved, the milestone waits for every check on the default
+# branch's head, and the same Planner, in its design Agent Session, accepts
+# the delivery against the approved record: accepted publishes the plan with
+# a delivered status and ends the Attempt, and gaps_found publishes a
+# revision with the remaining work, from which the Dispatcher starts
+# follow-up slices.
 #
 # A person starts it on a Work Item in Omnigrex, or by adding the label
 # omnigrex:workflow:milestone to an Issue, and runs an action in Omnigrex, or

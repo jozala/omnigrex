@@ -1,12 +1,12 @@
 # The slice Workflow: one vertical slice of a milestone, from plan to merge.
 #
 # A Planner plans the slice from its description and the milestone plan it
-# pinned, and the plan continues directly into ATDD: an agent of its own Profile and
-# Agent Session writes the failing acceptance tests, commits them alone, and
-# opens the Change Proposal. The Developer implements the slice on it without
-# changing those tests, a CI gate waits for its checks with a repair loop, an
-# integrity Reviewer compares the tests with the ATDD commit, and a
-# correctness Reviewer checks the slice against the approved record, its
+# pinned, and the plan continues directly into ATDD: an agent of its own
+# Profile and Agent Session writes the failing acceptance tests, commits them
+# alone, and opens the Change Proposal. The Developer implements the slice on
+# it without changing those tests, a CI gate waits for its checks with a
+# repair loop, an integrity Reviewer compares the tests with the ATDD commit,
+# and a correctness Reviewer checks the slice against the approved record, its
 # decision records, and its documentation. Then the merge Stage merges the
 # head that the correctness Reviewer approved. A conflict returns to the
 # implementing Developer's Agent Session, whose resolution runs CI and both
