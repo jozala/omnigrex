@@ -530,7 +530,7 @@
   },
   {
     "name": "post_message",
-    "description": "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and, a moment later, on the Linked Issue.",
+    "description": "Post a message in the conversation of the current Work Item, once per operation_id. Humans read it there and, a moment later, on its Linked Issue if it has one.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -4,7 +4,7 @@ package agentinstructions_test
 // coordinator composes for a production Reviewer Turn name only tools the
 // built-in Role Policy grants the Reviewer, name complete_stage as the way
 // the Stage ends, and tell the Reviewer that a review outcome needs its own
-// native review, submitted with submit_review on the current head, before it
+// Review, submitted with submit_review on the current head, before it
 // is declared. The Developer's instructions (stage_tools_test.go) must not
 // name submit_review, which the Developer is not granted, so that guidance is
 // composed for the Reviewer alone.
@@ -51,6 +51,6 @@ func TestReviewerStageInstructionsNameOnlyGrantedToolsAndTheReviewEvidence(t *te
 		t.Error("the Reviewer Stage instructions do not name `complete_stage` as the way the Stage ends")
 	}
 	if !evidence {
-		t.Error("the Reviewer Stage instructions do not say that a review outcome needs the native review submitted with `submit_review` on the current head")
+		t.Error("the Reviewer Stage instructions do not say that a review outcome needs its own Review submitted with `submit_review` on the current head")
 	}
 }

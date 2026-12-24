@@ -46,10 +46,10 @@ A recommendation is not a human decision.
 
 #### Publish the plan
 
-Nothing of the plan shows on GitHub before your Stage ends; use `post_message` only for short progress notes.
+Humans see nothing of the plan before your Stage ends; use `post_message` only for short progress notes.
 When the plan is complete, declare the Stage's `plan_published` outcome with `complete_stage`, with the whole plan as Markdown in its `output` and a one-line `summary`.
 The output is the plan revision that Omnigrex records and that the outcome's actions publish whole, as Markdown; Omnigrex numbers the revisions and records the default-branch commit you investigated, so call `refresh_default_branch` first when the plan must reflect the latest default branch.
-An output over 60,000 bytes, or one that would not fit on GitHub once published, is rejected and nothing is recorded: shorten it and declare again in the same Turn.
-When a consequential decision that the Issue, the repository, and earlier answers do not settle blocks the plan, ask with `request_clarification` and declare the Stage's `needs_human_input` outcome; the Stage continues once a human answers.
+An output over 60,000 bytes, or one that an action of the outcome could not publish whole, is rejected and nothing is recorded: shorten it and declare again in the same Turn.
+When a consequential decision that the Work Item, the repository, and earlier answers do not settle blocks the plan, ask with `request_clarification` and declare the Stage's `needs_human_input` outcome; the Stage continues once a human answers.
 Assess every delivered answer with `assess_human_input` before you declare the plan.
 When you cannot write a plan at all, declare the Stage's `blocked` outcome with the reason as its summary, so a human decides.
