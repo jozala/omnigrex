@@ -144,38 +144,54 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 // An acceptance with gaps revises the plan and leaves the description as the
 // last design wrote it, and get_plan returns the published revision, which
 // need not be the latest one. So a redesign starts from the revision that the
-// index lists first.
+// index lists first, takes up a redesign that this one names as not approved,
+// and gives no key a second meaning, since the Dispatcher starts no key twice.
 func TestRedesignStartsFromTheLatestPlanRevision(t *testing.T) {
-	design := s9Stage(t, s9Template(t, milestoneTemplatePath), "design", "agent", "planner")
-	instructions := strings.Join(strings.Fields(design.Instructions()), " ")
-	for _, want := range []string{
-		"after an earlier design in this Workflow, the latest revision of your plan, together with what humans wrote in its conversation since",
-		"Read that revision with get_plan, by the name that its index lists first",
-		"When it names a redesign that nobody approved, read that revision too",
+	wantMilestoneInstructions(t, "design", "planner",
+		"The requirement is the description of the Work Item as its opener wrote it, with what humans wrote in its conversation, or, after an earlier design in this Workflow, the latest revision of your plan, with what humans wrote in the conversation since that design.",
+		"Read that revision with get_plan, by the name that its index lists first:",
+		"When it names a redesign that is not approved, read that revision too, take up what still holds, and drop the line that names it.",
 		"Take over what a human changed in the description.",
-		"keep the key of each slice that was started",
-	} {
-		if !strings.Contains(instructions, want) {
-			t.Errorf("design instructions lack %q:\n%s", want, instructions)
-		}
-	}
+		"In a redesign, an unchanged slice keeps its key, and new or changed work gets a key that no revision used.",
+	)
+}
+
+// Feedback for a redesign is a wish until a dispatched plan takes it up
+// (decisions 0100, 0102), so it changes nothing that the Dispatcher starts,
+// whereas the author's guidance and answers to it do.
+func TestDispatcherDeliversThePublishedPlan(t *testing.T) {
+	wantMilestoneInstructions(t, "dispatch", "dispatcher",
+		"Deliver the milestone plan that get_plan returns, which is the requirement, together with what humans wrote in the conversation of this Work Item, such as the guidance given with the latest action dispatch.",
+		"What humans wrote to ask for a redesign, and their answers to the Planner about it, count only once a published plan takes them up.",
+		"Start nothing for a redesign that the plan names as not approved.",
+	)
 }
 
 // A redesign that nobody dispatched is a later plan revision than the one
 // that the slices delivered, and the description and the Planner's Session
 // hold it. The acceptance judges the published plan (decisions 0100, 0102)
-// and hands the redesign on to the next design.
+// and hands the redesign on to the next design, in a line that the
+// Dispatcher and the slices, which read that plan too, cannot take for work.
 func TestAcceptanceJudgesThePublishedPlan(t *testing.T) {
-	acceptance := s9Stage(t, s9Template(t, milestoneTemplatePath), "acceptance", "agent", "planner")
-	instructions := strings.Join(strings.Fields(acceptance.Instructions()), " ")
-	for _, want := range []string{
-		"against the approved record of the plan that get_plan returns without arguments",
-		"That plan is the published one, so base your output on it.",
-		"marks as not published is a redesign that nobody approved",
-		"count nothing of it as a gap or as delivered, and name it in your output by its revision",
-	} {
+	wantMilestoneInstructions(t, "acceptance", "planner",
+		"clause by clause, against the approved record of the published plan, which get_plan returns without arguments,",
+		"Base your output on that plan.",
+		"What humans wrote to ask for a redesign, and their answers to you about it, count only once a published plan takes them up.",
+		"A later revision that the index marks as not published is not approved, also when the description or your Session holds it: judge nothing by it.",
+		"Name it, such as P2, in one line outside the slices that says what it would change, that it is not approved, and that no slice delivers it; keep such a line that the plan already has.",
+		"The clauses of a slice that the milestone's author told the Dispatcher to drop are no gap; say that they were dropped.",
+		"lists each gap as a slice, under a key that no revision used,",
+	)
+}
+
+// wantMilestoneInstructions checks that a Stage of milestone.yaml has whole
+// statements in its instructions, so a "not" within one fails.
+func wantMilestoneInstructions(t *testing.T, name, profile string, wants ...string) {
+	t.Helper()
+	instructions := strings.Join(strings.Fields(s9Stage(t, s9Template(t, milestoneTemplatePath), name, "agent", profile).Instructions()), " ")
+	for _, want := range wants {
 		if !strings.Contains(instructions, want) {
-			t.Errorf("acceptance instructions lack %q:\n%s", want, instructions)
+			t.Errorf("%s instructions lack %q:\n%s", name, want, instructions)
 		}
 	}
 }
