@@ -186,9 +186,9 @@ func TestWorkItemsStartedInOneTurnAreAdmittedInStartOrder(t *testing.T) {
 	})
 }
 
-// list_work_items shows a Started Work Item's current Workflow: after a
-// human rebinds it from slice to feature, it lists feature, while its link
-// keeps the Workflow it was started into (M7-Q28, Q77).
+// list_work_items shows a Started Work Item's current Workflow and title: after
+// a human renames it and rebinds it from slice to feature, it lists feature,
+// while its link keeps the Workflow it was started into (M7-Q28, Q77).
 func TestListWorkItemsShowsTheWorkflowOfARebinding(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
@@ -198,6 +198,9 @@ func TestListWorkItemsShowsTheWorkflowOfARebinding(t *testing.T) {
 		startMilestone(t, run, maintainer, source)
 		started := wantOneIssueCreatedAndLinked(t, run).Number
 		dormant(run, maintainer, started)
+		if err := run.GitHub().EditIssueTitle(maintainer, started, "S1: Renamed"); err != nil {
+			t.Fatal(err)
+		}
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Built the feature."))
 		run.AddLabel(maintainer, started, featureLabel)
 		run.Step()
@@ -208,8 +211,8 @@ func TestListWorkItemsShowsTheWorkflowOfARebinding(t *testing.T) {
 		run.Step()
 		settle(run)
 		lists := wantToolAnswers(t, run, dispatcher, toolListWorkItems, nil)
-		if object := listedObject(t, lists[0].Text, "S1"); !strings.Contains(object, `"workflow":"feature"`) {
-			t.Errorf("list_work_items's S1 after the rebinding = %s, want the Workflow feature", object)
+		if object := listedObject(t, lists[0].Text, "S1"); !strings.Contains(object, `"workflow":"feature"`) || !strings.Contains(object, `"title":"S1: Renamed"`) {
+			t.Errorf("list_work_items's S1 after the rebinding = %s, want the Workflow feature and the new title", object)
 		}
 	})
 }
