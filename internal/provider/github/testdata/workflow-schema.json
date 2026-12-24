@@ -941,7 +941,7 @@
       ],
       "properties": {
         "actor": {
-          "description": "The lowest repository role that may fire the human trigger (Q16); write without it.",
+          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role.",
           "enum": [
             "write",
             "maintain",

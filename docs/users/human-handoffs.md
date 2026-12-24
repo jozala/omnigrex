@@ -14,7 +14,7 @@ The restarted Stage keeps what its trigger supplied, such as the text of the com
 If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
 A restarted CI gate evaluates the checks of the pull request's current head anew.
 No agent runs in a restarted CI gate, merge Stage, or publish Stage, so the next agent that runs is told why the work stopped and receives those comments.
-A restarted merge Stage merges the head that the Reviewer approved, even when the approval came in an earlier Attempt, as long as no later review requested changes; see [Merge handoffs](#merge-handoffs).
+A restarted merge Stage merges the head that the Reviewer approved, even when the approval came in an earlier Attempt, as long as the Reviewer requested no changes since; see [Merge handoffs](#merge-handoffs).
 A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
 If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/w-<n>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.

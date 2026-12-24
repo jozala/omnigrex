@@ -158,7 +158,7 @@ func (api *GitHub) ListPullRequestFiles(_ context.Context, credential, _, _ stri
 }
 
 func (api *GitHub) ListPullRequestReviews(_ context.Context, credential, owner, repository string, number int) ([]githubapi.Review, error) {
-	api.Record("list_pull_request_reviews", credential, owner, repository, number, "")
+	api.Record("list_native_reviews", credential, owner, repository, number, "")
 	if api.ListedReviews != nil {
 		return api.ListedReviews, nil
 	}
@@ -309,10 +309,10 @@ func (api *GitHub) SubmitReview(_ context.Context, credential, _, _ string, numb
 	return githubapi.Review{ID: 801, NodeID: "PRR_801", State: state, CommitID: request.CommitID, User: githubapi.User{ID: 91, Login: "reviewer-app"}, HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801"}, nil
 }
 
-// Credentials returns fixed Role credentials or an injected error.
 // ReviewerLogin is the bot login of the Reviewer App.
 const ReviewerLogin = "reviewer-app[bot]"
 
+// Credentials returns fixed Role credentials or an injected error.
 type Credentials struct {
 	Developer, Reviewer           string
 	DeveloperCalls, ReviewerCalls int

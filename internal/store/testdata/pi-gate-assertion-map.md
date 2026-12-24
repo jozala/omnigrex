@@ -193,8 +193,8 @@ Every other coordinated mode keeps the walking skeleton `piGateWorkflow`, so the
 | The native review is submitted once with the Reviewer credential authority (`reviewer-token`) and is `APPROVED` | W main loop, `reviewCalls`, `review.State`, and the fake's credential check |
 | The Reviewer reads CI exactly once, its workspace is discarded, and its long Session history is retained and secret-free | W main loop, unchanged platform assertions, now on the configurable coordinator's Participant |
 
-The gate's native review is attributed to `omnigrex-reviewer[bot]`, the Reviewer App, since the `review_approved` evidence admits only a review with Reviewer authority.
-Since slice S5 of M8 the evidence is the Review that `submit_review` recorded, so the coordinator needs no credential of the Reviewer App for it.
+The gate's native review is attributed to `omnigrex-reviewer[bot]`, the Reviewer App, with which `submit_review` posts it.
+The `review_approved` evidence is the Review that `submit_review` recorded, so the coordinator needs no credential of the Reviewer App for it.
 
 ### Fixture work for the implementer
 

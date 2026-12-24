@@ -91,10 +91,13 @@ Change these in every managed repository when you deploy it, not before, because
 1. Rename the trigger `github_pull_request_review` to `review` in the Workflow Definitions; its values `approved` and `changes_requested`, `actor`, and `reactivates` stay.
    A Definition that still has the former trigger is invalid, with the same effect as a removed placeholder.
 2. Rename the agent tool `list_pull_request_reviews` to `list_reviews` in the Stage instructions, the Agent Profiles, and the repository skills; nothing rejects the former name there.
-   The new tool returns the Reviews as Omnigrex recorded them, with a verdict and the judged commit, and no `head_sha`; `get_pull_request` tells the current head.
+   The new tool returns the Reviews as Omnigrex recorded them, as `entries` with a verdict and the judged commit, the newest page first, and reads older ones with `before`.
+   It returns no `head_sha`; `get_pull_request` tells the current head.
 
 The shipped templates use neither, so they need no change for this.
-A review outcome now needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage, so an instruction that has it approve in any other way, such as with the GitHub CLI, no longer works.
+A review outcome now needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage.
+A review that somebody submits by hand as the Reviewer App no longer counts.
+An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.
 
 ### Leftover branches
 

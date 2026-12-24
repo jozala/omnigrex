@@ -102,7 +102,7 @@ func (reactivation Reactivation) encode() any {
 }
 
 // Trigger is one trigger of a Stage, in Definition order: its kind, its
-// value (the event, label, action name, review state, or push target), its
+// value (the event, label, action name, review verdict, or push target), its
 // actor policy (write, maintain, or admin; "" for omnigrex_event and
 // omnigrex_action), the
 // finished Attempt states it reactivates from (Q12, Q16), whether it
@@ -242,7 +242,7 @@ func (trigger stageTrigger) occurrence() string {
 func triggerSchema() map[string]any {
 	properties := map[string]any{
 		memberActor: map[string]any{
-			"description": "The lowest repository role that may fire the human trigger (Q16); write without it.",
+			"description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role.",
 			"type":        "string", "enum": []any{ActorWrite, ActorMaintain, ActorAdmin},
 		},
 		memberReactivates: map[string]any{

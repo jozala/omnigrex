@@ -476,15 +476,17 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
-A person can also give a Review in Omnigrex itself, on the head that the Change Proposal has at that moment.
+A person can also give a Review in Omnigrex itself, once a later release brings its UI, on the head that the Change Proposal has at that moment.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
+A Dispatcher does not have that tool and reads them with `list_conversation`, which returns every Review too.
 
 The record is the evidence of `review_approved` and `review_changes_requested`: the latest Review that the Reviewer submitted in the same activation of its Stage must have that verdict on the Change Proposal's current head.
 An approval that somebody gave on GitHub, also one by hand as the Reviewer App, is no such evidence.
 
 A Review keeps its verdict and its commit.
 When a review is edited on GitHub, the Review shows the new text and is marked edited; when it is dismissed there, nothing changes, so the Reviewer's approval still counts.
+To stop a merge after such an approval, see [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads).
 An inline comment stays as it was when Omnigrex recorded the Review, because GitHub sends Omnigrex no event of its later edit or deletion; `list_review_threads` shows the threads as they are on GitHub, with their replies.
 
 ### Mirroring to the Linked Issue
@@ -551,7 +553,8 @@ triggers:
 
 `actor` is the lowest repository role that may fire the trigger: `write`, the default, `maintain`, or `admin`.
 Omnigrex reads the actor's repository `role_name`, and a custom repository role counts only as the legacy permission GitHub reports for it, `read`, `write`, or `admin`.
-An event that an actor below the policy causes is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
+Omnigrex checks a role only for what people do on GitHub: a person who gives a [Review](#reviews) or runs an [action](#declared-actions) in Omnigrex itself needs none.
+An event that an actor below the policy causes on GitHub is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
 `reactivates` names the finished Attempt states from which the trigger starts a new Attempt at its Stage, as [Resume and reactivation](#resume-and-reactivation) describes: a non-empty list of unique states, `completed` and `human_handoff`, or `true` for both.
 `false`, the default, reactivates from neither.
 `omnigrex_event` triggers take no modifier but `from: started`, which [Events to the Source Work Item](#events-to-the-source-work-item) describes.
@@ -560,7 +563,7 @@ An event that an actor below the policy causes is ignored, and so is every event
 A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence.
 Omnigrex removes the label when its activation starts or its queued request is dropped or ends with the Attempt, through a Human Handoff or an outcome that ends the Attempt, so the label stays on the Issue or the Pull Request it was added to while the request waits in the queue, also when GitHub delivers the event again; a request that the budget refuses consumes it at once.
 Its label is never a label that Omnigrex owns or an indicator of its Definition.
-One occurrence activates at most one Stage, so no two triggers of a Definition name the same action, or the same label, review state, or push target on the same target; one Stage may subscribe a label on the Issue and another the same label on the Change Proposal.
+One occurrence activates at most one Stage, so no two triggers of a Definition name the same action, or the same label, review verdict, or push target on the same target; one Stage may subscribe a label on the Issue and another the same label on the Change Proposal.
 
 A trigger with `on: change_proposal` fires only on the Work Item's current Change Proposal, in the Work Item's repository, and resolves it as reviews and pushes do, below; on any other Pull Request, and while the Work Item has none, the label starts nothing.
 Its actor policy applies as on the Issue, and so does every report of a trigger that starts nothing, such as for a closed Issue or merged work: it is posted on the Issue, and the trigger label is removed from the Pull Request.

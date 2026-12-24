@@ -21,12 +21,14 @@ The trigger `review: approved | changes_requested` replaces `github_pull_request
 
 The evidence of a review outcome is the latest Review of the declaring activation on the associated Change Proposal, which must have the verdict on the head that Omnigrex reads then; the review watermark is gone.
 `submit_review` records the Review before it reports success, and recovery records it before it settles a call whose response was lost.
+Before it reserves or posts a review, it applies the check of the record itself, so a review that could not be recorded, such as one with an inline comment without a text, is refused with what to correct, and nothing reaches GitHub.
+The recorded Review leaves out the credentials of the Reviewer's Turn and of the deployment, as a message does; one that recovery records leaves out the deployment's alone, because those of the ended Turn are no longer known.
 Recovery accepts only a review of the Reviewer App with the exact marker, text, and commit, and takes the verdict from the call when the review was dismissed since, by a person or by branch protection after a push.
 Every other review on the pull request is recorded when its submission is delivered, whatever its author or state; a review without a verdict is recorded as `commented` and starts nothing, and so does a verdict of a bot or of a person whose repository role is too low.
 Its text and inline comments are those that GitHub returns at that moment, and its verdict and commit those of the event, so a dismissal that comes first loses neither.
 An edit on GitHub changes the text of the Review and marks it edited, and nothing else; a dismissal changes nothing.
 An inline comment is recorded on the lines and sides of the commit that its review judged, also when a push moved or outdated it since; a range may start on the other side of the diff.
-One on a whole file is recorded without a line, although GitHub reports line 1 for it.
+One on a whole file is recorded without a line, although GitHub reports line 1 for it, and so is one on lines that no diff can have; an inline comment without a text is left out.
 GitHub sends no subscribed event for an edited or deleted inline comment, so a Review keeps its inline comments as they were recorded, and `list_review_threads` shows the threads as they are (accepted, UI-Q42).
 An edit whose event overtakes the one of the submission is ignored, because the submission reads the current text.
 A Review that a person gives in Omnigrex judges the Change Proposal's head at that moment, so the operation fails and records nothing while GitHub cannot tell the head, and the person submits it again.
@@ -43,7 +45,7 @@ Posting a UI Review through an App as a native approval was rejected, because it
 
 ## Consequences
 This amends [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) in the source of review evidence.
-It also amends [decision 0079](0079-activate-stages-only-through-explicit-triggers.md) and [decision 0091](0091-complete-stage-inputs-and-the-resume-context.md), whose review trigger and review input now belong to the core, and [decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md), whose evidence watermarks are gone.
+It also amends [decision 0079](0079-activate-stages-only-through-explicit-triggers.md) and [decision 0091](0091-complete-stage-inputs-and-the-resume-context.md), whose review trigger and review input now belong to the core, and [decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md), whose evidence watermarks are gone and whose provider no longer has a review trigger, since `review` is one of the core.
 [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) stays, because GitHub still needs a separate identity for native reviews.
 A branch that requires a person's approval still needs one on GitHub.
 
