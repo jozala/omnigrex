@@ -36,7 +36,8 @@ Deploy the new version and merge the changed files in one step: each version rej
    - Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, never from your earlier `.env`: with the earlier images the earlier version starts on the empty database, and the new version then needs another empty one.
    - Leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty, because the results of the earlier images can keep the new version from starting.
    - Carry over your other values, the directory `secrets/`, the Compose files of your own, such as those for storage or agent guidance, which `COMPOSE_FILE` must name again, and what these files mount, such as the directory `agent-instructions/` with your [agent guidance](agent-policy.md).
-     The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), so copy them with `sudo cp -Rp`.
+     The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), and the new directory exists already, so copy its content with `sudo cp -Rp /path/to/earlier/secrets/. secrets/`.
+     Compare the files with `sudo ls -ln secrets/`, because `docker compose config` does not notice a missing one.
      The GitHub Apps stay as they are, with their permissions, subscriptions, and keys.
    - Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so people can go on working through GitHub.
    - Search the copied agent guidance, `common.md` and the files in `roles/`, for the renamed tools and the other points of [the list that nothing reports](#what-nothing-reports), and change it there.
@@ -44,7 +45,7 @@ Deploy the new version and merge the changed files in one step: each version rej
    - Pull with `docker pull --platform=linux/amd64` also every image that the `.omnigrex/environment.yaml` of a managed repository names, as it will be after step 8.
      For Docker that provisions it.
      For Microsandbox it only shows that the registry serves the exact image; step 7 provisions it, because step 5 replaces the native home.
-   - Write the schema of the new version with `docker run --rm --platform linux/amd64 <new orchestrator image> workflow-schema > workflow-definition.schema.json`, and validate the prepared Definitions with it.
+   - [Check the prepared Definitions](#check-the-prepared-definitions) with the new image.
    - Compare the effective images and platform with those of the new Release, with the command under [Configure Apps, secrets, and ingress](installation.md#4-configure-apps-secrets-and-ingress): an exported variable overrides `.env`.
      After step 5, a wrong image costs another empty database or a start that fails.
 3. **Finish the running work.**
@@ -62,7 +63,7 @@ Deploy the new version and merge the changed files in one step: each version rej
 7. **Start the new version** from its directory, with ingress still closed.
    First repeat the comparison of the effective images from step 2, in the shell in which you start it.
    For Microsandbox, next pull into the fresh native home the Pi image and every repository image of step 2, as [Provision exact images](backends.md#provision-exact-images) describes.
-   Then start it as [Start the selected bundle](installation.md#6-start-the-selected-bundle) describes.
+   Then start it as [Start the selected bundle](installation.md#6-start-the-selected-bundle) describes, but leave out the `doctor` command, which cannot pass before step 8.
    With a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) again if the volume with the sign-in is new.
 8. **Merge the prepared pull requests** right after it, and run [repository preflight](health-and-diagnostics.md#repository-preflight) for every managed repository: every line must be `PASS`.
    Check [liveness and readiness](health-and-diagnostics.md#liveness-and-readiness) too.
@@ -98,6 +99,26 @@ A Definition with one of these former names is invalid, so doctor fails and ever
 | Action `github_issue_description_update` | [`work_item_description_update`](../reference/repository-configuration.md#outcome-guidance-and-published-output) | As for `work_item_create` |
 | `github_label` in `started_by` | [`human`](../reference/repository-configuration.md#started-work-items) | Only there: `github_label` triggers and indicators stay as they are |
 | Placeholders `{issue}` and `{source_issue}` of a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) | `{work_item}` and `{source_work_item}` | Their value is `w-12` instead of `12`, so write `#{issue}` as `{work_item}`, without the `#`; a plan goes to another path than before, such as `docs/plans/milestone-w-12.md`, and files that are published already stay where they are |
+
+#### Check the prepared Definitions
+
+No command checks prepared Definitions completely: only [repository preflight](health-and-diagnostics.md#repository-preflight) does, on the default branch and with the new version running.
+So find as much as you can before you take the earlier version down.
+
+1. Write the schema of the new version, and validate every Definition against it with a JSON Schema validator:
+
+   ```sh
+   docker run --rm --platform linux/amd64 'REGISTRY/ORCHESTRATOR@sha256:DIGEST' workflow-schema > workflow-definition.schema.json
+   ```
+
+   It finds the former names of the table above, except the placeholders.
+2. Search the publish Stages for `{issue}` and `{source_issue}`, which the schema accepts in `path` and `message`.
+3. Check by hand what the schema does not see:
+   - Every Definition has a Stage on `workflow.started`, and something sends every event that a Stage subscribes to.
+   - `.omnigrex/team/` has every Agent Profile that a Stage names, with a Role that may declare the Stage's outcomes.
+   - `.omnigrex/workflows/` has every Workflow that a `started_by` names, and [nothing but Definitions](../reference/repository-configuration.md#workflow-definition-files).
+
+The schema and this list do not cover every rule, so preflight can still fail; then correct the files on the default branch and run it again.
 
 #### What nothing reports
 

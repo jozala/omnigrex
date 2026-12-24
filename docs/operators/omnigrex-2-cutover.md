@@ -55,7 +55,8 @@ Stage the release's deployment files in a directory of its own, as [installation
 Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the [selected Release](installation.md#3-resolve-and-provision-images) instead, and leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty: the legacy images would start the legacy release on the fresh database.
 Compare the effective images and platform with the selected Release, with the command under [Configure Apps, secrets, and ingress](installation.md#4-configure-apps-secrets-and-ingress), because an exported variable overrides `.env`.
 Pull with `docker pull --platform=linux/amd64` also every image that the `.omnigrex/environment.yaml` of a managed repository will name.
-The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group).
+The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), and the new directory exists already, so copy its content with `sudo cp -Rp /path/to/legacy/secrets/. secrets/`.
+Compare the files with `sudo ls -ln secrets/`, because `docker compose config` does not notice a missing one.
 Reconcile them with [deployment configuration](../reference/deployment-configuration.md):
 
 - `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` is removed; set `OMNIGREX_PARTICIPANT_RETENTION_DURATION` instead if you had changed the 30-day default.
@@ -68,7 +69,7 @@ A removed setting that is still present in `.env` is ignored.
 
 If an earlier fresh installation left `omnigrex/w-*` or `omnigrex/publish/w-*` branches in a managed repository, first remove its [leftover branches](upgrades.md#leftover-branches).
 For Microsandbox, first pull into the fresh native home, which holds no image, the Pi image and every image that the `.omnigrex/environment.yaml` of a managed repository will name, as [Provision exact images](backends.md#provision-exact-images) describes.
-Start the selected bundle on the fresh storage, as [installation](installation.md#6-start-the-selected-bundle) describes, with ingress still closed.
+Start the selected bundle on the fresh storage, as [installation](installation.md#6-start-the-selected-bundle) describes, with ingress still closed, but leave the `doctor` command until the prepared changes are merged.
 Let the repository owners merge their prepared changes, and require readiness and a repository doctor with every line `PASS` for each managed repository.
 Then reopen ingress, write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
 Do not redeliver a webhook from before the cutover, because an old one of a label could start work.
@@ -77,10 +78,12 @@ Then ask each repository's users to start one small Work Item with its binding l
 ## Prepare the repositories
 
 Each repository owner adds at least one Workflow Definition `.omnigrex/workflows/<name>.yaml` to the default branch.
+When the selected Release has another Pi image than the legacy installation, a repository with a [development environment](../repository-owners/development-environments.md) of its own also needs an image that is built from the new one: qualify and publish it, and put its new digest into the same change, as [Runtime Profile image change](upgrades.md#runtime-profile-image-change) describes.
 The [development Workflow](../repository-owners/development-workflow.md) reproduces the legacy Workflow; copy its Definition, which declares the legacy labels, such as `omnigrex:pr-ready` and `omnigrex:needs-human`, as its state indicators.
 Every agent Stage names an Agent Profile of `.omnigrex/team/`, and several Profiles may share a Role.
 Repository doctor and binding check all Definitions and Profiles together, and one invalid file makes every Workflow of the repository unusable; [Agent Profiles](../reference/repository-configuration.md#agent-profiles) says what each of them checks.
 A name of an earlier configurable release in a Definition makes the set invalid too; [What to change in your Definitions, Profiles, and skills](upgrades.md#what-to-change-in-your-definitions-profiles-and-skills) lists them.
+[Check the prepared Definitions](upgrades.md#check-the-prepared-definitions) before the cutover window.
 `.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
 The [planned-development Workflow](../repository-owners/planning-workflow.md) adds a planning Stage before the development Stages, and the [new-Issue planning](../repository-owners/new-issue-planning.md) template plans in a separate Workflow that publishes the plan as a new Work Item; see the [planning guide](../users/planning.md).
 
