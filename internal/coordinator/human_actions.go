@@ -60,9 +60,10 @@ type ActionResult struct {
 
 // AvailableAction is one Human Action of a Work Item (UI-Q12): a Declared one,
 // of an omnigrex_action trigger with its Description and Input, or a built-in
-// one, of which ActionStart exists once for each Workflow. Reason is why it is not Admissible now, as acting would be refused. Key
-// is the idempotency key that everyone who sees the Work Item as it is now has
-// for an action that moves the Workflow, and "" for a message.
+// one, of which ActionStart exists once for each Workflow. Reason is why it is
+// not Admissible now, as acting would be refused. Key is the idempotency key
+// that everyone who sees the Work Item as it is now has for an action that moves
+// the Workflow, and "" for a message.
 type AvailableAction struct {
 	Name               string
 	Declared           bool

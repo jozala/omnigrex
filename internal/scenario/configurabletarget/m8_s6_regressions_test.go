@@ -5,6 +5,7 @@ package configurabletarget_test
 // GitHub acting first.
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -287,6 +289,92 @@ func TestAnActionOnAMergedChangeProposalSaysMerged(t *testing.T) {
 		result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionDeclared, Name: "polish", By: ann, Key: "polish-merged"})
 		if run.must(err); result.Accepted || result.Reason != "the Change Proposal #1 of the Work Item was merged, so no Stage works on it again." {
 			t.Errorf("polish = %+v, want it refused because the Change Proposal was merged", result)
+		}
+	})
+}
+
+// publishingDefinition plans the Work Item, publishes the plan through a Side
+// Pull Request, and has the Dispatcher start the slice S1.
+const publishingDefinition = `version: 1
+` + startedByHuman + `stages:
+  plan:
+    profile: planner
+    instructions: Write the plan.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      planned:
+        kind: plan_published
+        actions:
+          - omnigrex_event: plan.ready
+  publish:
+    kind: repository_publish
+    document: plan
+    path: docs/plans/{work_item}.md
+    message: "Publish the plan of {work_item}"
+    triggers:
+      - omnigrex_event: plan.ready
+    outcomes:
+      published:
+        actions:
+          - omnigrex_event: plan.published
+  dispatch:
+    profile: dispatcher
+    instructions: Start the slices.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: plan.published
+    outcomes:
+      dispatched:
+        kind: done
+`
+
+// Ann's Work Item without a Linked Issue publishes its plan and starts another
+// one. The texts on GitHub name it W-1, and what Omnigrex would comment on its
+// Issue, also when Ann closes it, stands in its conversation alone.
+func TestAWorkItemWithoutAnIssuePublishesAndStarts(t *testing.T) {
+	t.Parallel()
+	files := s3Files(publishingDefinition, s3Slice("started_by:\n  - workflow: milestone\n    max_per_source: 5\n"), nil)
+	mirrorScenario(t, "publishes-and-starts-without-an-issue", files, "", func(t *testing.T, mirror *mirrorRun) {
+		run := &lifecycleRun{mirror}
+		run.create(false)
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", "Planned the greeting.", "# Plan\n\nGreet."))
+		run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", "Started S1."))
+		run.Script(baseline.Developer, scriptedagent.Finish("asks", "Which language?"))
+		run.start("milestone", ann)
+		run.inState("milestone", 1, repository.AttemptActive)
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		run.settled()
+
+		projection := run.GitHub().Projection()
+		if len(projection.PullRequests) != 1 || len(projection.Issues) != 1 {
+			t.Fatalf("Pull Requests = %+v and Issues = %+v, want the Side Pull Request and the slice", projection.PullRequests, projection.Issues)
+		}
+		side, slice := projection.PullRequests[0].Number, projection.Issues[0].Number
+		if body := visible(run.pullRequestsOf(run.GitHub(), scenario.Repository)[0].Body); body != "Omnigrex publishes revision P1 of the plan of W-1 to `docs/plans/w-1.md` from the Stage `publish`.\n\n"+
+			"This Side Pull Request is not the Change Proposal of W-1: merging it publishes the plan and does not close W-1." {
+			t.Errorf("body of the Side Pull Request = %q", body)
+		}
+		if body := run.issue(slice).Body; !strings.Contains(body, "\nStarted from W-1.\n") {
+			t.Errorf("body of the slice = %q, want the line Started from W-1.", body)
+		}
+		for _, text := range []string{
+			fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this Work Item to `docs/plans/w-1.md` from the Stage `publish`. It is not this Work Item's Change Proposal.", side),
+			fmt.Sprintf("Omnigrex started #%d from this Work Item in the Workflow `slice`.", slice),
+		} {
+			if entries := run.conversation(); !slices.ContainsFunc(entries, func(entry configurabletarget.ConversationEntry) bool {
+				return entry.Text == text && entry.Author.Kind == configurabletarget.PersonOmnigrex && entry.CommentID == 0
+			}) {
+				t.Errorf("conversation = %+v, want the message %q by Omnigrex that is of no comment", entries, text)
+			}
+		}
+		reported := func(entry configurabletarget.ConversationEntry) bool {
+			return strings.HasPrefix(entry.Text, "This Work Item was closed, but closing it closes none of the Work Items that Omnigrex started from it.") &&
+				strings.Contains(entry.Text, fmt.Sprintf("#%d", slice))
+		}
+		if entries := run.conversation(); !slices.ContainsFunc(entries, reported) {
+			t.Errorf("conversation = %+v, want the report of the slice that stays open", entries)
 		}
 	})
 }
