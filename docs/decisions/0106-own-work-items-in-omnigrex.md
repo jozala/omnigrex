@@ -100,4 +100,4 @@ Omnigrex's database becomes the only complete record of a Work Item, so its back
 Activity missed while the integration is off is not caught up.
 
 ## Links
-- [M8 plan](../plans/m8-native-work-items.md) and [design record](../plans/native-work-items-and-ui-design-record.md), UI-Q1 to Q3, Q5, Q13 to Q18, Q27, Q31 to Q33, and Q41 to Q43
+- [M8 plan](../plans/m8-native-work-items.md) and [design record](../plans/native-work-items-and-ui-design-record.md), UI-Q1 to Q3, Q5, Q13 to Q18, Q26, Q27, Q29, Q31 to Q33, Q41 to Q43, Q49, Q51, and Q52

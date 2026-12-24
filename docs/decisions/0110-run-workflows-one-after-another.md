@@ -59,4 +59,4 @@ A Work Item whose Change Proposal was merged starts nothing new, because it has 
 Each Workflow keeps its own Participants ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)).
 
 ## Links
-- [M8 plan, section 2.6](../plans/m8-native-work-items.md#26-lifecycle), UI-Q28 to Q30, Q50, and Q55
+- [M8 plan, section 2.6](../plans/m8-native-work-items.md#26-lifecycle), UI-Q28 to Q30, Q38, Q42, Q50, and Q55
