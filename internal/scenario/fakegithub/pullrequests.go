@@ -160,10 +160,10 @@ func (server *Server) merge(actor *account, target *item, closesReferences bool)
 	return merged
 }
 
-// KeepReferencedIssuesOpen makes a merge close no
-// Issue that the Pull Request's body references, as GitHub closes none for
-// a merge into a base other than the default branch, so a scenario can
-// exercise what follows a merge whose Issue stays open.
+// KeepReferencedIssuesOpen makes a merge close no Issue that the Pull
+// Request's body references, as GitHub closes none for a merge into a base
+// other than the default branch, so a scenario can exercise what follows a
+// merge whose Issue stays open.
 func (server *Server) KeepReferencedIssuesOpen() {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
