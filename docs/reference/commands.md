@@ -115,11 +115,14 @@ See [clarification and steering](../users/clarification.md) for partial answers,
 
 Developer, Reviewer, Planner, and Dispatcher can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
-The Turn's prompt states how many human inputs were delivered to it and lists each; an answer has its round and the questions it answers, which are all questions of the round for one text, whether the text settles them or not.
+The Turn's prompt states how many human inputs were delivered to it.
+When all records of the collections together exceed 96 KiB, the prompt gives only that number, and `get_collaboration_record` returns the records.
+Otherwise it lists each input; an answer has its round and the questions it answers, which are all questions of the round for one text, whether the text settles them or not.
 For an answer to single questions, it lists only the answered ones there and then names the questions that the answer leaves open.
 For an amendment, it names the input that is amended and lists no question as answered; when the amended answer was one to single questions, it names those that this answer left open.
 The `body` of a record is the text of the input.
 When a person answered single questions of a round instead of the whole round with one text, it names each answered question with the label of the chosen option and what the person wrote, and then the questions that the answer leaves open, whose IDs the record also holds in `open_questions`.
+Single questions are answered in Omnigrex, through its UI, which a later release brings; an answer on GitHub is always one text.
 In that `body`, every question ID, label, and text stands in quotes with backslash escapes, such as `\\d` for `\d`, so undo the escapes before you use one.
 An amendment of such an answer is a record of its own with free text, and the answer that it amends stays as it was given.
 A `clarification_history` record holds its questions with their `options`, each with `id` and `label`, and the ID of the `recommended` one.

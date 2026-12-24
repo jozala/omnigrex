@@ -920,11 +920,6 @@
         },
         {
           "required": [
-            "github_pull_request_review"
-          ]
-        },
-        {
-          "required": [
             "github_push"
           ]
         },
@@ -937,11 +932,16 @@
           "required": [
             "omnigrex_event"
           ]
+        },
+        {
+          "required": [
+            "review"
+          ]
         }
       ],
       "properties": {
         "actor": {
-          "description": "The lowest repository role that may fire the human trigger (Q16); write without it.",
+          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role.",
           "enum": [
             "write",
             "maintain",
@@ -966,14 +966,6 @@
           "description": "The label whose addition to the Issue, or to its Change Proposal with on: change_proposal, activates the Stage.",
           "maxLength": 50,
           "minLength": 1,
-          "type": "string"
-        },
-        "github_pull_request_review": {
-          "description": "The review state whose submission on the Change Proposal activates the Stage.",
-          "enum": [
-            "approved",
-            "changes_requested"
-          ],
           "type": "string"
         },
         "github_push": {
@@ -1033,6 +1025,14 @@
               "uniqueItems": true
             }
           ]
+        },
+        "review": {
+          "description": "The verdict of a person's Review of the Change Proposal, on GitHub or in Omnigrex, that activates the Stage.",
+          "enum": [
+            "approved",
+            "changes_requested"
+          ],
+          "type": "string"
         }
       },
       "type": "object"

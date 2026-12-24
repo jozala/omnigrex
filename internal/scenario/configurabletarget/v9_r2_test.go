@@ -71,7 +71,7 @@ var v9RefusedFix = v9Idle(`  human_fix:
     instructions: Address the changes a maintainer requested.
     inputs: [change_proposal, review]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published

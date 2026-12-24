@@ -6,7 +6,6 @@ package repositorytest
 // specified before the implementation.
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -94,14 +93,13 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 					t.Fatalf("Get() before the grant = (%+v, %v), want no grant", got.Attempts, err)
 				}
 				item.Attempts[0].Activations[0].Capabilities = slices.Clone(grant)
-				item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":4000001}`)
 				saved(t, repositories, item)
 				got, err := repositories.WorkItems.Get(t.Context(), item.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if activation := got.Attempts[0].Activations[0]; activation.Capabilities == nil || !slices.Equal(activation.Capabilities, grant) || string(activation.EvidenceState) != `{"review":4000001}` {
-					t.Errorf("Get() activation = %+v, want the grant %q and the provider's evidence state", activation, grant)
+				if activation := got.Attempts[0].Activations[0]; activation.Capabilities == nil || !slices.Equal(activation.Capabilities, grant) {
+					t.Errorf("Get() activation = %+v, want the grant %q", activation, grant)
 				}
 			})
 		}
@@ -126,22 +124,11 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 		{"GrantOfAPendingActivation", withEventsAndEffects, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 		}},
-		{"EvidenceStateWithoutAGrant", activeAttempt, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":1}`)
-		}},
-		{"EvidenceStateThatIsNotJSON", activeAttempt, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
-			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`-`)
-		}},
 		{"ChangedGrant", grantedActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item", "submit_review"}
 		}},
 		{"RemovedGrant", grantedActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[0].Capabilities = nil
-			item.Attempts[0].Activations[0].EvidenceState = nil
-		}},
-		{"ChangedEvidenceState", grantedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":9}`)
 		}},
 	} {
 		t.Run("SaveRejects"+tc.name, func(t *testing.T) {
@@ -171,11 +158,10 @@ func requestedProjection(repositories repository.Repositories, t *testing.T, ite
 }
 
 // grantedActivation stores Attempt 1, active, whose activation recorded its
-// Turn grant and the provider's evidence state.
+// Turn grant.
 func grantedActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
 	item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
-	item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":7}`)
 	return saved(t, repositories, item)
 }
 

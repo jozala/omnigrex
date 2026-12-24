@@ -13,7 +13,7 @@ _Avoid_: Task, ticket
 
 **Conversation**:
 The one ordered, permanent list of what people, bots, agents, and Omnigrex said about a Work Item, on it and on its Change Proposal, from which prompts are built.
-It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, and refusals, but no state changes, and Reviews are not in it yet.
+It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, refusals, and Reviews, but no state changes.
 _Avoid_: Issue comments, timeline, activity log, chat
 
 **Question round**:
@@ -125,6 +125,12 @@ _Avoid_: Cancelled Workflow, archived
 **Dormant Work Item**:
 A Work Item that was reopened, in Omnigrex or on its Linked Issue, after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
 _Avoid_: Paused, waiting
+
+**Review**:
+One judgement of a Work Item's Change Proposal, by the Reviewer, a person, or a bot: a verdict, approved or changes requested or none, the commit it judged, a text, and inline comments on lines of files.
+It is an entry of the Conversation, wherever it was given, and Omnigrex's record of it, not GitHub's, is the evidence of a review outcome.
+Its verdict and commit never change, also when the review is edited or dismissed on GitHub.
+_Avoid_: Native review (only the review as GitHub holds it), approval (only one verdict)
 
 **Review Cycle**:
 One activation of a Reviewer Stage that evaluates the current Change Proposal within a Workflow Attempt.

@@ -2,6 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -40,6 +43,11 @@ func (core *conversationCore) Record(_ context.Context, _ string, entry reposito
 func (core *conversationCore) EditTexts(_ context.Context, _ integration.WorkItemReference, texts integration.IssueTexts) error {
 	core.edits = append(core.edits, texts)
 	return nil
+}
+
+func (core *conversationCore) IngestReview(ctx context.Context, review integration.Comment, read func(context.Context, *repository.Entry) error) error {
+	core.comments = append(core.comments, review)
+	return read(ctx, &core.comments[len(core.comments)-1].Entry)
 }
 
 const (
@@ -273,5 +281,141 @@ func TestACommentKeepsItsTimeAndNoNUL(t *testing.T) {
 	}
 	if edit := core.edits[0]; *edit.Title != "Greet" || *edit.Description != "Say hello." {
 		t.Errorf("edit = %+v, want its texts without their NUL", edit)
+	}
+}
+
+// reviewedGitHub serves one review with its inline comments.
+type reviewedGitHub struct {
+	participantsGitHub
+	review githubapi.Review
+	inline []githubapi.ReviewComment
+	fail   error
+}
+
+func (fake *reviewedGitHub) GetPullRequestReview(_ context.Context, credential, owner, repository string, number int, id int64) (githubapi.Review, error) {
+	fake.reads = append(fake.reads, fmt.Sprintf("%s: review %d of %s/%s#%d", credential, id, owner, repository, number))
+	return fake.review, nil
+}
+
+func (fake *reviewedGitHub) ListPullRequestReviewComments(_ context.Context, credential, owner, repository string, number int, id int64) ([]githubapi.ReviewComment, error) {
+	fake.reads = append(fake.reads, fmt.Sprintf("%s: comments of review %d of %s/%s#%d", credential, id, owner, repository, number))
+	return fake.inline, fake.fail
+}
+
+// A submitted review becomes a Review with the verdict and the commit of the
+// event, which GitHub no longer tells once it is dismissed or the branch moved,
+// with its text as it is now, and with its inline comments on the lines of the
+// commit that it judged (UI-Q6, Q25, Q53). An edit reads the text alone.
+func TestASubmittedReviewIsIngestedAsItWasJudged(t *testing.T) {
+	one, three, five, nine := 1, 3, 5, 9
+	pull := githubapi.Issue{ID: 70, Number: 9, Body: agentMarker, User: developer}
+	event := githubapi.Review{
+		ID: 81, State: "changes_requested", Body: "Too formal.", CommitID: "c1", User: human("alice"), HTMLURL: "https://github.com/acme/app/pull/9#pullrequestreview-81", SubmittedAt: commentTime,
+	}
+	now := event
+	now.State, now.CommitID = "DISMISSED", "c2"
+	inline := []githubapi.ReviewComment{
+		{Path: "moved.go", Side: "RIGHT", SubjectType: "line", Line: &nine, OriginalLine: &five, OriginalStartLine: &three, StartSide: "RIGHT", Body: "Range."},
+		{Path: "outdated.go", Side: "LEFT", OriginalLine: &five, Body: "Line."},
+		{Path: "replaced.go", Side: "RIGHT", StartSide: "LEFT", Line: &three, OriginalLine: &three, StartLine: &nine, OriginalStartLine: &nine, Body: "Replaced."},
+		{Path: "file.go", Side: "RIGHT", Line: &one, OriginalLine: &one, SubjectType: "file", Body: "File."},
+	}
+	const readReview, readInline = "token: review 81 of acme/app#9", "token: comments of review 81 of acme/app#9"
+	recorded := &repository.Review{Verdict: "changes_requested", Commit: "c1", Comments: []repository.InlineComment{
+		{Path: "moved.go", StartLine: 3, Line: 5, Side: "RIGHT", Text: "Range."},
+		{Path: "outdated.go", StartLine: 5, Line: 5, Side: "LEFT", Text: "Line."},
+		{Path: "replaced.go", StartSide: "LEFT", StartLine: 9, Line: 3, Side: "RIGHT", Text: "Replaced."},
+		{Path: "file.go", Side: "RIGHT", Text: "File."},
+	}}
+	for name, test := range map[string]struct {
+		action, text string
+		edited       bool
+		review       *repository.Review
+		reads        []string
+	}{
+		"submitted":            {"submitted", "Too formal.", false, recorded, []string{readReview, readInline}},
+		"submitted and edited": {"submitted", "Fine.", true, recorded, []string{readReview, readInline}},
+		"edited":               {"edited", "Fine.", true, nil, []string{readReview}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core, fake := &conversationCore{}, &reviewedGitHub{review: now, inline: inline}
+			fake.review.Body = test.text
+			intake := conversationIntake(core)
+			intake.provider.config.GitHub = fake
+			if err := intake.IngestReview(t.Context(), webhook.ReviewEvent{Repository: home, Action: test.action, PullRequest: pull, Review: event}); err != nil {
+				t.Fatal(err)
+			}
+			want := integration.Comment{
+				WorkItem:       integration.WorkItemReference{ID: "work-item-1", Repository: Repository(home)},
+				ChangeProposal: core.comments[0].ChangeProposal, Associated: core.comments[0].Associated,
+				Entry: repository.Entry{
+					Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: core.comments[0].Entry.Author.ExternalID},
+					At: commentTime, Text: test.text, Operation: "github-review-81", URL: event.HTMLURL, ChangeProposal: 9, Edited: test.edited, Review: test.review,
+				},
+			}
+			if len(core.comments) != 1 || !reflect.DeepEqual(core.comments[0], want) || string(want.Associated) != `{"integration":"github","number":9}` {
+				t.Errorf("ingested %+v, want %+v", core.comments, want)
+			}
+			if !slices.Equal(fake.reads, test.reads) {
+				t.Errorf("reads = %q, want %q", fake.reads, test.reads)
+			}
+		})
+	}
+
+	core, fake := &conversationCore{}, &reviewedGitHub{review: now, fail: errors.New("GitHub is down")}
+	intake := conversationIntake(core)
+	intake.provider.config.GitHub = fake
+	if err := intake.IngestReview(t.Context(), webhook.ReviewEvent{Repository: home, Action: "submitted", PullRequest: pull, Review: event}); !errors.Is(err, fake.fail) {
+		t.Errorf("IngestReview() = %v, want the failure of the read, so that the delivery is tried again", err)
+	}
+}
+
+// Whatever GitHub returns of the inline comments can be recorded: one on lines
+// that no record can hold is recorded on the whole file, one without a side on
+// the changed file, and one without a text says nothing.
+func TestEveryIngestedInlineCommentCanBeRecorded(t *testing.T) {
+	zero, three, five := 0, 3, 5
+	core, fake := &conversationCore{}, &reviewedGitHub{inline: []githubapi.ReviewComment{
+		{Path: "backwards.go", Side: "RIGHT", OriginalLine: &three, OriginalStartLine: &five, StartSide: "RIGHT", Body: "Backwards."},
+		{Path: "zero.go", Side: "LEFT", OriginalLine: &zero, Body: "Zero."},
+		{Path: "sideless.go", OriginalLine: &three, Body: "Sideless."},
+		{Path: "blank.go", Side: "RIGHT", OriginalLine: &three, Body: " \x00\n"},
+	}}
+	intake := conversationIntake(core)
+	intake.provider.config.GitHub = fake
+	if err := intake.IngestReview(t.Context(), webhook.ReviewEvent{
+		Repository: home, Action: "submitted", PullRequest: githubapi.Issue{ID: 70, Number: 9, Body: agentMarker, User: developer},
+		Review: githubapi.Review{ID: 81, State: "commented", CommitID: "c1", User: human("alice"), HTMLURL: "https://github.com/acme/app/pull/9#pullrequestreview-81", SubmittedAt: commentTime},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []repository.InlineComment{
+		{Path: "backwards.go", Side: "RIGHT", Text: "Backwards."},
+		{Path: "zero.go", Side: "LEFT", Text: "Zero."},
+		{Path: "sideless.go", StartLine: 3, Line: 3, Side: "RIGHT", Text: "Sideless."},
+	}
+	if len(core.comments) != 1 || !reflect.DeepEqual(core.comments[0].Entry.Review.Comments, want) {
+		t.Fatalf("ingested %+v, want the inline comments %+v", core.comments, want)
+	}
+	if err := repository.ValidateEntry(core.comments[0].Entry); err != nil {
+		t.Errorf("the entry cannot be recorded: %v", err)
+	}
+}
+
+// A review of the Reviewer App tells by its marker which Work Item it was
+// submitted for, and one that the App submitted without a marker, by hand, does
+// not. Neither shows the marker as its text.
+func TestAReviewOfOmnigrexTellsItsWorkItem(t *testing.T) {
+	reviewer := githubapi.User{ID: 92, Login: "reviewer[bot]", Type: "Bot"}
+	for body, origin := range map[string]string{"Good.\n\n" + agentMarker: "work-item-1", "Good.": ""} {
+		core, fake := &conversationCore{}, &reviewedGitHub{review: githubapi.Review{Body: body}}
+		intake := conversationIntake(core)
+		intake.provider.config.GitHub = fake
+		if err := intake.IngestReview(t.Context(), webhook.ReviewEvent{Repository: home, Action: "submitted", PullRequest: githubapi.Issue{Number: 9}, Review: githubapi.Review{ID: 81, State: "approved", Body: body, User: reviewer}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := core.comments[0]; got.Origin != origin || got.Entry.Text != "Good." || got.Entry.Edited || got.Entry.Author.Kind != repository.PersonOmnigrex {
+			t.Errorf("ingested %+v of %q, want Omnigrex's text, of the Work Item %q", got, body, origin)
+		}
 	}
 }

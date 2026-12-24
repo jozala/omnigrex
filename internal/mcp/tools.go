@@ -25,7 +25,7 @@ const (
 	ToolGetWorkItem            = "get_work_item"
 	ToolListConversation       = "list_conversation"
 	ToolGetPullRequest         = "get_pull_request"
-	ToolListPullRequestReviews = "list_pull_request_reviews"
+	ToolListReviews            = "list_reviews"
 	ToolListReviewThreads      = "list_review_threads"
 	ToolGetCheckRuns           = "get_check_runs"
 	ToolGetCheckRunDiagnostics = "get_check_run_diagnostics"

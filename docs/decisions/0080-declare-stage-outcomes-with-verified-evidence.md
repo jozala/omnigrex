@@ -5,7 +5,7 @@ decision-makers: [Mariusz]
 ---
 # Declare Stage outcomes through `complete_stage` with verified evidence
 
-[Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: it takes review evidence from Omnigrex's own record; until milestone M8 delivers it, the behavior below stays.
+[Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: since milestone M8 the evidence of a review outcome is Omnigrex's own record of the Reviews of the declaring activation, and there is no review watermark.
 
 ## Context
 The legacy Workflow finished each Stage through Role-specific terminal tools, such as `request_review`, whose meaning the code-defined Workflow fixed.

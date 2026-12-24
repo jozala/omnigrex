@@ -31,7 +31,7 @@ A due write always looks at the Issue first, and when a webhook overtakes its re
 A closing or a reopening in Omnigrex stands until Omnigrex sees it on the Issue: it undoes an opposite act there meanwhile (accepted, UI-Q42), and the response to a write does not decide when Omnigrex heard of the Issue since.
 State changes by Omnigrex's own Apps are not ignored, because a merge by a `github_merge` Stage closes the Issue as such an App.
 An Issue that waits for its reopening counts as open for a `github_merge` Stage and for a binding, also after the reopening was given up.
-A secret that a person wrote on the Issue stays there until the next edit of that text in Omnigrex, which is written without secrets.
+A secret that a person wrote on the Issue stays there until somebody removes it there or edits that text in Omnigrex, which writes it without secrets.
 A write follows GitHub's redirect only to the same path of the same repository, so a renamed repository keeps working, and nothing reaches the repository to which an Issue was transferred.
 Every token that Omnigrex uses for a Work Item is limited to the ID of its repository, so nothing reaches another repository that took over the old name of a renamed one either; an entry that is due before Omnigrex learns the new name can be given up and then stays off the Issue.
 The comment of an entry is found again by the entry's kind and operation, and not by its position, which a restored database gives to another entry.

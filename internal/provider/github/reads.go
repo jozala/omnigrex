@@ -261,26 +261,6 @@ func (reads *reads) BranchHead(ctx context.Context) (string, error) {
 	return head, nil
 }
 
-// EvidenceState captures the review watermark (ReviewWatermark) of the
-// Pull Request of reference: its ID and the greatest ID of a native review
-// of it visible now.
-func (reads *reads) EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error) {
-	association, err := DecodePullRequest(reference)
-	if err != nil {
-		return nil, err
-	}
-	repository := reads.subject.Repository
-	reviews, err := reads.github().ListPullRequestReviews(ctx, reads.credential, repository.Owner, repository.Name, int(association.Number))
-	if err != nil {
-		return nil, fmt.Errorf("read the Change Proposal's reviews: %w", err)
-	}
-	watermark := ReviewWatermark{ChangeProposal: association.ID}
-	for _, review := range reviews {
-		watermark.Review = max(watermark.Review, review.ID)
-	}
-	return json.Marshal(watermark)
-}
-
 // Claims implements integration.Provider: the Pull Request a review, a
 // label, or a command is on may be the Work Item's Change Proposal only
 // when it is in the Work Item's repository, from the Work Item's branch, as
@@ -339,59 +319,4 @@ func (provider *Integration) Associated(workItem integration.WorkItemReference, 
 		head = branch(subject)
 	}
 	return reference.HeadRef == head
-}
-
-// ObserveReview implements integration.Provider: it observes the review
-// evidence of a declaration (Q5) on GitHub through the Reviewer App's
-// credential: the Work Item's associated Pull Request, whether it is open,
-// its current head, and the native reviews whose author is the Reviewer
-// App, in submission order. Only a review submitted after the activation
-// started, one whose ID is greater than the activation's review watermark
-// (ReviewWatermark), is evidence of its declaration: a review of an earlier
-// Turn never stands in for this one's. An activation without a watermark of
-// the associated Pull Request, because the Work Item had no Change Proposal
-// or another one when its Turn was first submitted, has no review evidence
-// at all.
-func (provider *Integration) ObserveReview(ctx context.Context, workItem integration.WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error) {
-	subject, err := linkedTo(workItem)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	associated, err := DecodePullRequest(association)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	watermark, err := DecodeReviewWatermark(evidenceState)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	if watermark.ChangeProposal != associated.ID {
-		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation recorded no review watermark of the Work Item's associated Change Proposal, so no review of it is evidence of this activation",
-			definition.ErrOutcomeEvidence)
-	}
-	reviewer, err := provider.reviewerLogin(ctx)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	repository := subject.Repository
-	credential, err := provider.reviewerCredential(ctx, repository)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	github := provider.config.GitHub
-	pullRequest, err := readPullRequest(ctx, github, credential, repository, associated)
-	if err != nil || pullRequest == nil {
-		return definition.ReviewEvidence{}, err
-	}
-	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
-	reviews, err := github.ListPullRequestReviews(ctx, credential, repository.Owner, repository.Name, int(associated.Number))
-	if err != nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
-	}
-	for _, review := range reviews {
-		if strings.EqualFold(review.User.Login, reviewer) && review.ID > watermark.Review {
-			evidence.Reviews = append(evidence.Reviews, definition.NativeReview{State: review.State, Commit: review.CommitID})
-		}
-	}
-	return evidence, nil
 }

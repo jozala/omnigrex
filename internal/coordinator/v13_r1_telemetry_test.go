@@ -492,11 +492,6 @@ func (reads loggedReads) BranchHead(ctx context.Context) (string, error) {
 	return reads.Reads.BranchHead(ctx)
 }
 
-func (reads loggedReads) EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error) {
-	reads.log.record("EvidenceState")
-	return reads.Reads.EvidenceState(ctx, reference)
-}
-
 // handoffCost is what the part of a path that hands off cost: its GitHub
 // requests and credential resolutions, its App login and Reviewer
 // credential lookups, and the reads it asked of the provider, each sorted.

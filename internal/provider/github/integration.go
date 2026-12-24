@@ -61,10 +61,10 @@ type GitHub interface {
 }
 
 // Reader is the part of GitHub that the provider reads for the core
-// (Reads, Evaluate, ObserveReview, TurnContent, and Repository): the
-// repository content of the Definitions and Agent Profiles, the checks, the
-// Issue state, the Change Proposal, branch, and review reads, and the
-// default branch a Turn starts from.
+// (Reads, Evaluate, IngestReview, and Repository): the repository content of
+// the Definitions and Agent Profiles, the checks, the Issue state, the Change
+// Proposal, branch, and review reads, and the default branch a Turn starts
+// from.
 type Reader interface {
 	CIObserver
 	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
@@ -82,10 +82,9 @@ type Reader interface {
 	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
 	ListPullRequests(ctx context.Context, credential, owner, repository string, input githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error)
 	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
-	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
 	// GetPullRequestReview and ListPullRequestReviewComments read a review
-	// that triggered a Stage, with its inline comments, for the review
-	// input of its Turn's prompt (Q17).
+	// that its webhook delivered, with its inline comments, for the record of
+	// it (UI-Q25).
 	GetPullRequestReview(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) (githubapi.Review, error)
 	ListPullRequestReviewComments(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) ([]githubapi.ReviewComment, error)
 }
@@ -114,11 +113,6 @@ type Config struct {
 	// repository owner/repository, which reaches only the one with
 	// repositoryID.
 	Credential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
-	// ReviewerCredential returns the Reviewer App's installation credential
-	// for a repository, through which the core observes the review evidence
-	// of a review outcome (Q5). Without it no review outcome can be
-	// declared.
-	ReviewerCredential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
 	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
 	// particular order. Their events never trigger (Q16). They are
 	// required: GitHub may report an App as a collaborator with write
@@ -127,13 +121,10 @@ type Config struct {
 	// App's login; no trigger is delivered without them.
 	Apps func(ctx context.Context) ([]string, error)
 	// DeveloperLogin returns the Developer App's bot login: only its
-	// comments are Omnigrex's own (Q14). ReviewerLogin returns the Reviewer
-	// App's bot login, the Reviewer authority of a native review (Q5). Both
-	// are required and resolved from each App's own identity, never from
-	// the order of Apps; no comment is deduplicated and no review evidence
-	// is observed without them.
+	// comments are Omnigrex's own (Q14). It is required and resolved from the
+	// App's own identity, never from the order of Apps; no comment is
+	// deduplicated without it.
 	DeveloperLogin func(ctx context.Context) (string, error)
-	ReviewerLogin  func(ctx context.Context) (string, error)
 	// Deliveries is the webhook inbox the intake completes.
 	Deliveries Deliveries
 	// RemoteBase is the Git remote of the repositories a Turn clones and
@@ -160,8 +151,8 @@ func New(config Config) (*Integration, error) {
 		return nil, errors.New("github provider: GitHub and its credential are required")
 	case config.Apps == nil:
 		return nil, errors.New("github provider: the bot logins of the Omnigrex Apps are required")
-	case config.DeveloperLogin == nil || config.ReviewerLogin == nil:
-		return nil, errors.New("github provider: the bot logins of the Developer and Reviewer Apps are required")
+	case config.DeveloperLogin == nil:
+		return nil, errors.New("github provider: the bot login of the Developer App is required")
 	case config.Deliveries == nil:
 		return nil, errors.New("github provider: the webhook deliveries are required")
 	case config.RemoteBase.String() == "":
@@ -248,26 +239,9 @@ func deliveredLabel(ctx context.Context, delivery string) (string, int64) {
 	return "", 0
 }
 
-// reviewerCredential returns the Reviewer App's credential of a repository.
-func (provider *Integration) reviewerCredential(ctx context.Context, repository Repository) (string, error) {
-	if provider.config.ReviewerCredential == nil {
-		return "", errors.New("no Reviewer App credential is configured")
-	}
-	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name, repository.ID)
-	if err != nil {
-		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
-	}
-	return credential, nil
-}
-
 // developerLogin resolves the Developer App's bot login.
 func (provider *Integration) developerLogin(ctx context.Context) (string, error) {
 	return appLogin(ctx, "Developer", provider.config.DeveloperLogin)
-}
-
-// reviewerLogin resolves the Reviewer App's bot login.
-func (provider *Integration) reviewerLogin(ctx context.Context) (string, error) {
-	return appLogin(ctx, "Reviewer", provider.config.ReviewerLogin)
 }
 
 // apps resolves the bot logins of the Omnigrex Apps. No login, or a blank

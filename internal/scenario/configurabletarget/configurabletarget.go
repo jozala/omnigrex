@@ -29,6 +29,7 @@ import (
 	"maps"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -157,7 +158,7 @@ func Compose(composition Composition) (Composed, error) {
 
 // ProviderConfig is the GitHub provider's configuration of a target: the
 // GitHub API client, the installation credentials that credential mints for
-// the Developer and Reviewer Apps, the Apps' bot logins, and the deliveries
+// the Developer App, the Apps' bot logins, and the deliveries
 // the intake completes.
 func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string, repositoryID int64) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
 	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
@@ -171,14 +172,10 @@ func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Co
 		Credential: func(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
 			return credential(ctx, scenario.DeveloperApp, repositoryID)
 		},
-		ReviewerCredential: func(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
-			return credential(ctx, scenario.ReviewerApp, repositoryID)
-		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
 		},
 		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     deliveries,
 		RemoteBase:     remote,
 	}
@@ -229,6 +226,8 @@ type Adapter struct {
 	webhooks    Webhooks
 	processor   *webhook.Processor
 	workItems   repository.WorkItems
+	// conversation holds the Reviews that Intake.SubmitReview returns.
+	conversation repository.Conversation
 
 	mutex      sync.Mutex
 	operations int
@@ -276,7 +275,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems}
+	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems, conversation: platform.Repositories.Conversation}
 	observed.mutex.Lock()
 	defer observed.mutex.Unlock()
 	observed.adapter = adapter
@@ -387,7 +386,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission.ProfileSHA256 = provenance.ProfileSHA256
-	trigger, err := githubprovider.DecodeTriggerInput(turn.TriggerInput)
+	trigger, err := integration.DecodeTriggerInput(turn.TriggerInput)
 	if err != nil {
 		return scenario.Admission{}, err
 	}
@@ -416,9 +415,11 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			if turn.Event != nil {
 				admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
 			}
-		case githubprovider.InputReview:
-			if trigger.Review != nil {
-				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
+		case definition.InputReview:
+			if trigger.Review != "" {
+				// A Review that a person gave in Omnigrex has no GitHub ID.
+				id, _ := strconv.ParseInt(strings.TrimPrefix(trigger.Review, "github-review-"), 10, 64)
+				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(id))
 			}
 		case definition.InputComment:
 			if trigger.Command != nil {

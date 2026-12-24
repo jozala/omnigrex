@@ -91,7 +91,7 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 		Planner: {
 			Role: Planner,
 			MCPTools: []string{
-				"get_work_item", "list_conversation", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+				"get_work_item", "list_conversation", "get_pull_request", "list_reviews", "list_review_threads", "get_check_runs",
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 				"refresh_default_branch", "post_message", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
@@ -103,7 +103,7 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 		Developer: {
 			Role: Developer,
 			MCPTools: []string{
-				"get_work_item", "list_conversation", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+				"get_work_item", "list_conversation", "get_pull_request", "list_reviews", "list_review_threads", "get_check_runs",
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 				"refresh_default_branch", "publish_changes", "open_pr", "post_message", "comment_on_pull_request", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
@@ -116,7 +116,7 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 		Reviewer: {
 			Role: Reviewer,
 			MCPTools: []string{
-				"get_work_item", "list_conversation", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+				"get_work_item", "list_conversation", "get_pull_request", "list_reviews", "list_review_threads", "get_check_runs",
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
 				"refresh_default_branch", "submit_review", "post_message", "comment_on_pull_request", "complete_stage",
 				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",

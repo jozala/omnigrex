@@ -27,8 +27,6 @@ type Recovery struct {
 	// starting head that the Turn was pinned to.
 	TurnChangeProposalID string
 	ExpectedHeadSHA      string
-	// ReviewerActorID is the bootstrapped reviewer actor, or zero.
-	ReviewerActorID int64
 }
 
 // RecoveredChangeProposal is the current Change Proposal of a recovered Turn.

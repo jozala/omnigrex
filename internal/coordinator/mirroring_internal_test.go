@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -619,6 +620,10 @@ func TestWhatIsMirrored(t *testing.T) {
 		"a comment":                                 {repository.Entry{Kind: repository.EntryMessage, Author: conversationAuthor, CommentID: 1}, false},
 		"a bot's comment":                           {repository.Entry{Kind: repository.EntryMessage, Author: bot, CommentID: 1}, false},
 		"an action on the Issue":                    {repository.Entry{Kind: repository.EntryHumanAction, Author: conversationAuthor}, false},
+		"a person's Review in Omnigrex":             {repository.Entry{Kind: repository.EntryReview, Author: ann, ChangeProposal: 8}, true},
+		"one without a Change Proposal":             {repository.Entry{Kind: repository.EntryReview, Author: ann}, true},
+		"the Reviewer's Review":                     {repository.Entry{Kind: repository.EntryReview, Author: agent, ChangeProposal: 8}, false},
+		"a review on the Code Host":                 {repository.Entry{Kind: repository.EntryReview, Author: conversationAuthor, ChangeProposal: 8}, false},
 		"what Omnigrex posted":                      {repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson}, false},
 		"a refusal that was posted":                 {repository.Entry{Kind: repository.EntryRefusal, Author: repository.OmnigrexPerson}, false},
 		"an outcome summary":                        {repository.Entry{Kind: repository.EntryOutcome, Author: agent}, false},
@@ -627,6 +632,35 @@ func TestWhatIsMirrored(t *testing.T) {
 		if got := mirrored(test.entry); got != test.want {
 			t.Errorf("%s: mirrored = %t, want %t", name, got, test.want)
 		}
+	}
+}
+
+// A Review is mirrored with all that it judged, to the Change Proposal of its
+// number, and without a secret, which stays in the conversation as it was
+// written (UI-Q26, Q43).
+func TestAReviewIsMirroredWithItsComments(t *testing.T) {
+	run := mirroringOf(t, true)
+	review := func(secret string) repository.Review {
+		return repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "c1", Comments: []repository.InlineComment{
+			{Path: "a.go", StartSide: repository.ReviewSideLeft, StartLine: 9, Line: 3, Side: repository.ReviewSideRight, Text: "Not " + secret + "."},
+			{Path: secret + ".go", Side: repository.ReviewSideRight, Text: "Why?"},
+		}}
+	}
+	written := review(mirroredSecret)
+	conversation := run.config.Repositories.Conversation
+	entry, err := conversation.Record(t.Context(), run.reference.ID, repository.Entry{
+		Kind: repository.EntryReview, Author: ann, At: run.now, Text: "Drop " + mirroredSecret + ".", Operation: "review:k1", ChangeProposal: 8, Review: &written,
+	})
+	run.must(err)
+	run.drain()
+	want := []integration.MirroredEntry{{
+		Key: entryKey(entry), WorkItem: run.provider.posted[0].WorkItem, Kind: repository.EntryReview, Author: ann, Text: "Drop [REDACTED].", ChangeProposal: 8, Review: review("[REDACTED]"),
+	}}
+	if !reflect.DeepEqual(run.provider.posted, want) {
+		t.Errorf("posted = %+v, want %+v", run.provider.posted, want)
+	}
+	if entries, err := conversation.List(t.Context(), run.reference.ID); err != nil || len(entries) != 1 || !reflect.DeepEqual(*entries[0].Review, review(mirroredSecret)) {
+		t.Errorf("conversation = %+v, %v, want the Review as it was written", entries, err)
 	}
 }
 
@@ -1342,21 +1376,31 @@ func TestACredentialOfTheTurnIsNeverMirrored(t *testing.T) {
 	run.drain()
 	run.wantPosted("Use [REDACTED].")
 
+	recovery := recoveryPorts{coordinator: run.Coordinator, turn: ports.turn}
+	run.must(recovery.RecordMessage(t.Context(), "message-2", "Not "+mirroredSecret+".", 0))
+	entries, err := ports.Conversation(t.Context())
+	run.must(err)
+	if len(entries) != 2 || entries[1].Text != "Not [REDACTED]." {
+		t.Errorf("the conversation = %+v, want the recovered message without the deployment's credential", entries)
+	}
+
 	run.config.Repositories.Collaboration = requestedRounds{}
 	accept := func(collaboration.Round) error { return nil }
 	for name, test := range map[string]struct {
-		introduction, body string
-		option             collaboration.Option
-		refused            bool
-		index              int
+		introduction string
+		question     collaboration.Question
+		refused      bool
+		index        int
 	}{
-		"the introduction":    {"About turn-token.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep it"}, true, 0},
-		"a question":          {"About it.", "Keep turn-token?", collaboration.Option{ID: "keep", Label: "Keep it"}, true, 2},
-		"an option's label":   {"About it.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep turn-token"}, true, 2},
-		"an option's ID":      {"About it.", "Keep it?", collaboration.Option{ID: "turn-token", Label: "Keep it"}, true, 2},
-		"nothing of the kind": {"About it.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep it"}, false, 0},
+		"the introduction":    {"About turn-token.", collaboration.Question{ID: "Q2", Body: "Keep it?"}, true, 0},
+		"a question":          {"About it.", collaboration.Question{ID: "Q2", Body: "Keep turn-token?"}, true, 2},
+		"a question's ID":     {"About it.", collaboration.Question{ID: "turn-token", Body: "Keep it?"}, true, 2},
+		"a replaced ID":       {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Replaces: "turn-token"}, true, 2},
+		"an option's label":   {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Options: []collaboration.Option{{ID: "a", Label: "A"}, {ID: "keep", Label: "Keep turn-token"}}}, true, 2},
+		"an option's ID":      {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Options: []collaboration.Option{{ID: "a", Label: "A"}, {ID: "turn-token", Label: "Keep it"}}}, true, 2},
+		"nothing of the kind": {"About it.", collaboration.Question{ID: "Q2", Body: "Keep it?", Options: []collaboration.Option{{ID: "a", Label: "A"}, {ID: "keep", Label: "Keep it"}}}, false, 0},
 	} {
-		_, err := ports.RequestClarification(t.Context(), "round-1", test.introduction, []collaboration.Question{{ID: "Q1", Body: "Which one?"}, {ID: "Q2", Body: test.body, Options: []collaboration.Option{{ID: "a", Label: "A"}, test.option}}}, accept)
+		_, err := ports.RequestClarification(t.Context(), "round-1", test.introduction, []collaboration.Question{{ID: "Q1", Body: "Which one?"}, test.question}, accept)
 		var rejection *collaboration.RequestValidationError
 		if errors.As(err, &rejection) != test.refused || test.refused && *rejection != (collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: test.index}) {
 			t.Errorf("a round with a credential in %s = %v, want it refused: %t, at %d", name, err, test.refused, test.index)

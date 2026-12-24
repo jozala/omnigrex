@@ -146,10 +146,9 @@ func TestProductionReconcilerFindsExactPullRequestAndReviewArtifacts(t *testing.
 
 	t.Run("submitted review", func(t *testing.T) {
 		reconciliation.Role = role.Reviewer
-		reconciliation.ReviewerActorID = 91
 		api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
 			ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + marker,
-			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"},
+			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: mcptest.ReviewerLogin},
 			HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 		}}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
@@ -183,7 +182,6 @@ func TestProductionReconcilerVerifiesReservedInlineComments(t *testing.T) {
 	}
 	reconciliation := mcptest.ReconciliationContext()
 	reconciliation.Role = role.Reviewer
-	reconciliation.ReviewerActorID = 91
 	reservation := func(signed bool) string {
 		request := `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[{"path":"review.go","line":12,"side":"RIGHT","body":"added"}]}`
 		if !signed {
@@ -206,7 +204,7 @@ func TestProductionReconcilerVerifiesReservedInlineComments(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{
 			Reviews: []githubapi.Review{{
 				ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: body,
-				CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"},
+				CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: mcptest.ReviewerLogin},
 				HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 			}},
 			Threads: threads,
@@ -242,6 +240,12 @@ func TestProductionReconcilerVerifiesReservedInlineComments(t *testing.T) {
 		outdated.OriginalLine = &originalLine
 		run(t, true, []githubapi.ReviewThread{{ID: "PRRT_1", Path: "review.go", Outdated: true, Comments: []githubapi.ReviewComment{outdated}}}, mcp.ReconciliationFound)
 	})
+	t.Run("moved thread matches original location", func(t *testing.T) {
+		moved := signedComment(inlineBody(true))
+		current, original := 15, 12
+		moved.Line, moved.OriginalLine = &current, &original
+		run(t, true, []githubapi.ReviewThread{{ID: "PRRT_1", Path: "review.go", Comments: []githubapi.ReviewComment{moved}}}, mcp.ReconciliationFound)
+	})
 	t.Run("changed inline unresolved", func(t *testing.T) {
 		run(t, true, []githubapi.ReviewThread{{ID: "PRRT_1", Path: "review.go", Comments: []githubapi.ReviewComment{signedComment("added")}}}, mcp.ReconciliationUnresolved)
 	})
@@ -270,7 +274,7 @@ func TestProductionReconcilerRecoversMutationsForRoleRemovedFromPolicyCatalog(t 
 	t.Run("reviewer-authority operation", func(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
 			ID: 802, NodeID: "PRR_802", State: "APPROVED", Body: marker,
-			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 92, Login: "retired-reviewer-app"},
+			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 92, Login: mcptest.ReviewerLogin},
 			HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-802",
 		}}}
 		reconciliation := mcptest.ReconciliationContext()
@@ -324,10 +328,9 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 	t.Run("submitted review", func(t *testing.T) {
 		reviewContext := reconciliation
 		reviewContext.Role = role.Reviewer
-		reviewContext.ReviewerActorID = 91
 		api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
 			ID: 801, NodeID: "PRR_801", State: "APPROVED", Body: "Looks good\n\n" + marker,
-			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"},
+			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: mcptest.ReviewerLogin},
 			HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 		}}}
 		mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"APPROVE","body":"Looks good","comments":[]}`)
@@ -411,42 +414,23 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 	})
 }
 
-func TestProductionReconcilerBootstrapsReviewerActorFromOneExactReview(t *testing.T) {
+func TestProductionReconcilerLeavesConflictingReviewsUnresolved(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
 	reconciliation.Role = role.Reviewer
-	reconciliation.ReviewerActorID = 0
-	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
-	api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
-		ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + marker,
-		CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"},
-		HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
-	}}}
-	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[]}`)
-	mutation.Metadata.ExternalResourceID = "9123:654"
-
-	result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound ||
-		!strings.Contains(string(result.Result), `"actor_id":91`) {
-		t.Fatalf("Reconcile(submit_review) = (%#v, %v)", result, err)
-	}
-}
-
-func TestProductionReconcilerLeavesReviewerActorBootstrapConflictsUnresolved(t *testing.T) {
-	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = role.Reviewer
-	reconciliation.ReviewerActorID = 0
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 	exactReview := githubapi.Review{
 		ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + marker,
-		CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: "reviewer-app"},
+		CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: mcptest.ReviewerLogin},
 		HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 	}
 	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[]}`)
 	mutation.Metadata.ExternalResourceID = "9123:654"
 
+	approved := exactReview
+	approved.State = "APPROVED"
 	for name, reviews := range map[string][]githubapi.Review{
-		"duplicate": {exactReview, exactReview},
+		"duplicate":         {exactReview, exactReview},
+		"the other verdict": {approved},
 		"different marked actor": {exactReview, {
 			ID: 802, NodeID: "PRR_802", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + marker,
 			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 92, Login: "other-reviewer-app"},
@@ -464,10 +448,65 @@ func TestProductionReconcilerLeavesReviewerActorBootstrapConflictsUnresolved(t *
 	}
 }
 
+// Somebody may dismiss the review before recovery reads it, which changes
+// nothing of what the Reviewer judged (UI-Q53): the result has the verdict of
+// the reservation, as the lost response had it.
+func TestRecoveryFindsADismissedReview(t *testing.T) {
+	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
+	reconciliation := mcptest.ReconciliationContext()
+	reconciliation.Role = role.Reviewer
+	for event, state := range map[githubapi.ReviewEvent]string{githubapi.ReviewApprove: "APPROVED", githubapi.ReviewRequestChanges: "CHANGES_REQUESTED"} {
+		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
+			ID: 801, NodeID: "PRR_801", State: "DISMISSED", Body: "Judged\n\n" + marker,
+			CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91, Login: mcptest.ReviewerLogin},
+			HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
+		}}}, &mcptest.ReconciliationPublications{})
+		ports := &conversationPorts{}
+		reconciler.Conversation = ports
+		mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"`+string(event)+`","body":"Judged","comments":[]}`)
+		mutation.Metadata.ExternalResourceID = "9123:654"
+
+		result, err := reconciler.Reconcile(t.Context(), reconciliation, mutation)
+		if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Result), `"state":"`+state+`"`) {
+			t.Errorf("Reconcile(submit_review) of a dismissed %s = (%s %s, %v), want it found as %s", event, result.Disposition, result.Result, err, state)
+		}
+		if len(ports.reviews) != 1 || ports.reviews[0].review.Event != event {
+			t.Errorf("reviews = %+v, want the one %s", ports.reviews, event)
+		}
+	}
+}
+
+// Recovery cannot settle a review whose author it does not know.
+func TestRecoveryNeedsTheReviewerAppsLogin(t *testing.T) {
+	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
+	reconciliation := mcptest.ReconciliationContext()
+	reconciliation.Role = role.Reviewer
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{
+		GitHub: &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
+			ID: 801, NodeID: "PRR_801", State: "APPROVED", Body: marker, CommitID: mcptest.HeadSHA, User: githubapi.User{ID: 91},
+			HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
+		}}},
+		Credentials: loginlessCredentials{&mcptest.Credentials{Reviewer: "reviewer-secret"}}, Publications: &mcptest.ReconciliationPublications{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"APPROVE","body":"","comments":[]}`)
+	mutation.Metadata.ExternalResourceID = "9123:654"
+	if result, err := reconciler.Reconcile(t.Context(), reconciliation, mutation); err == nil {
+		t.Errorf("Reconcile(submit_review) = %+v, want an error, so that recovery tries again", result)
+	}
+}
+
+type loginlessCredentials struct{ *mcptest.Credentials }
+
+func (loginlessCredentials) ReviewerLogin(context.Context) (string, error) {
+	return "", errors.New("GitHub is down")
+}
+
 func TestProductionReconcilerLeavesReviewUnresolvedForDifferentReviewerActor(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
 	reconciliation.Role = role.Reviewer
-	reconciliation.ReviewerActorID = 92
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 	api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
 		ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + marker,

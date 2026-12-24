@@ -43,7 +43,6 @@ import (
 //		Repository      mcpgithub.RepositoryScope
 //		Issue           mcpgithub.IssueScope
 //		ChangeProposal  *RecoveredChangeProposal // ID, PullRequestID, PullRequestNumber, BaseRef, BaseSHA, HeadRef, HeadSHA
-//		ReviewerActorID int64
 //		Turn            RecoveredTurnPin         // ID, AgentParticipantID, AgentSessionID, ExecutionEpoch, ChangeProposalID, ExpectedHeadSHA
 //	}
 //	func ReconciliationContext() RecoveredTurn                                 // the unresolved Developer mutation's Turn

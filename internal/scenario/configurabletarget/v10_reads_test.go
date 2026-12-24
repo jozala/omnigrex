@@ -33,7 +33,9 @@ var v10IssueOnly = strings.Replace(v9Chain(v10Stage("issue_fix", "[work_item]", 
 // base of V10, on the memory target with this test's harness, without the
 // reads of the Issue and its comments that the prompts of its three Turns
 // cost until M8 slice S2 stored the conversation, and with the one read of
-// the comments that starts it at the binding (UI-Q8, Q16).
+// the comments that starts it at the binding (UI-Q8, Q16), and without the
+// three reads of the reviews that the review evidence cost until M8 slice S5
+// recorded them (UI-Q25).
 var v10IssueOnlyReads = map[string]int{
 	"/repos/acme/widgets":                                      4,
 	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
@@ -51,7 +53,6 @@ var v10IssueOnlyReads = map[string]int{
 	"/repos/acme/widgets/pulls":                                1,
 	"/repos/acme/widgets/pulls/2":                              12,
 	"/repos/acme/widgets/pulls/2/files":                        1,
-	"/repos/acme/widgets/pulls/2/reviews":                      3,
 }
 
 // A Definition that acts only on the Issue costs today's reads, also when

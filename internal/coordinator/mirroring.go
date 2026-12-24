@@ -102,8 +102,13 @@ func (coordinator *Coordinator) MirroringFailures(ctx context.Context, workItem 
 // kind and origin alone decide (UI-Q33): what people do in Omnigrex, what
 // agents say, question rounds, and Human Handoff notices are; what came from
 // the Code Host, or is on a Change Proposal already, is not, and neither are
-// Omnigrex's own reports, which are on the Issue already.
+// Omnigrex's own reports, which are on the Issue already. The Review of a
+// person in Omnigrex is posted on the Change Proposal that it judged instead,
+// when it judged one (UI-Q26); the Reviewer's is there already.
 func mirrored(entry repository.Entry) bool {
+	if entry.Kind == repository.EntryReview {
+		return entry.Author.Kind == repository.PersonOmnigrexUser
+	}
 	if entry.CommentID != 0 || entry.ChangeProposal != 0 {
 		return false
 	}
@@ -144,10 +149,12 @@ func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane rep
 func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item repository.WorkItem, entry said) (integration.MirroredEntry, error) {
 	posted := integration.MirroredEntry{
 		Key: entryKey(entry.Entry), WorkItem: referenceOf(item), Kind: entry.Kind, Author: entry.Author,
-		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text),
+		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text), ChangeProposal: entry.ChangeProposal,
 	}
 	var err error
 	switch entry.Kind {
+	case repository.EntryReview:
+		posted.Review = coordinator.redactedReview(*entry.Review)
 	case repository.EntryQuestions, repository.EntryAnswer:
 		posted.Round, posted.Answers, err = coordinator.redactedRound(ctx, item.ID, entry.Entry)
 	case repository.EntryHandoff:
@@ -195,13 +202,13 @@ func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem stri
 		if index < 0 || len(state.Inputs[index].Answers) == 0 {
 			return collaboration.Round{}, nil, nil
 		}
-		id, answers = state.Inputs[index].RoundID, slices.Clone(state.Inputs[index].Answers)
+		id, answers = state.Inputs[index].RoundID, state.Inputs[index].Answers
 	}
 	index := slices.IndexFunc(state.Rounds, func(round collaboration.Round) bool { return round.ID == id })
 	if index < 0 {
 		return collaboration.Round{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no question round %s", workItem, id)
 	}
-	round := state.Rounds[index].Clone()
+	round := state.Rounds[index]
 	round.Introduction = coordinator.redact(round.Introduction)
 	for index := range round.Questions {
 		question := &round.Questions[index]
@@ -268,8 +275,9 @@ var errNothingWritten = errors.New("the Code Host accepted the write of the Issu
 // closed, and links the Issue to a Work Item that has none. What somebody else
 // gave the Issue is applied (applyIssueTexts). When Omnigrex heard of the Issue
 // since it read the Work Item, the response may be older than that, so it does
-// not decide whether the state still waits, and the next write looks again. What the Issue still lacks is requested again, unless this
-// write brought nothing forward (errNothingWritten).
+// not decide whether the state still waits, and the next write looks again.
+// What the Issue still lacks is requested again, unless this write brought
+// nothing forward (errNothingWritten).
 func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repository.WorkItem, written integration.WrittenIssue, state bool) error {
 	_, err := coordinator.change(ctx, mirrored.ID, func(item *repository.WorkItem) error {
 		if item.Issue.ID == 0 {

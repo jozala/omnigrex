@@ -4,8 +4,8 @@ package store_test
 // provider-neutral; approved F2e-3 split, decisions 2 and 3, and decision 3
 // of the F2e split: no GitHub-shaped field may remain in a coordinator table
 // after V12): the coordinator's activations record no GitHub commit, check,
-// review, or Pull Request of the provider's evaluation and evidence, only
-// the provider's opaque state, checks_state and evidence_state. Plan 6.5
+// review, or Pull Request of the provider's evaluation, only the provider's
+// opaque state, checks_state. Plan 6.5
 // edited the baseline in place, since no installation existed before M5;
 // later releases add forward migrations, which these checks read too.
 
@@ -32,10 +32,8 @@ func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) 
 			t.Errorf("coordinator_activations has no column %s of the forward migrations; columns %q", added, columns)
 		}
 	}
-	for _, opaque := range []string{"checks_state", "evidence_state"} {
-		if !slices.Contains(columns, opaque) {
-			t.Errorf("coordinator_activations has no column %s for the provider's opaque state; columns %q", opaque, columns)
-		}
+	if !slices.Contains(columns, "checks_state") {
+		t.Errorf("coordinator_activations has no column checks_state for the provider's opaque state; columns %q", columns)
 	}
 }
 

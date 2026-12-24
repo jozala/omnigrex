@@ -67,8 +67,8 @@ type Collaboration interface {
 	// reservation whose publication was rejected.
 	ReserveCollaborationReceipt(ctx context.Context, workItem, receipt string, artifact collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
 	RejectCollaborationReceipt(ctx context.Context, workItem, receipt string, attempt uint64) error
-	// Get reads the Work Item's collaboration; a Work Item without one has
-	// the empty state.
+	// Get reads the Work Item's collaboration, a copy that the caller may
+	// change; a Work Item without one has the empty state.
 	Get(ctx context.Context, workItem string) (collaboration.State, error)
 	// Retire retires every clarification round of the Work Item's
 	// collaboration (collaboration.State.Retire) before a new Attempt of the

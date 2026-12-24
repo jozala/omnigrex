@@ -162,23 +162,16 @@ func TestAFailureTellsWhatGitHubAnswered(t *testing.T) {
 			t.Errorf("%s: %v, want %q, permanent: %t", test.name, err, test.want, test.permanent)
 		}
 	}
-	widgets.Close()
-	for name, try := range map[string]func() error{"a reading": read(1), "a comment": post} {
-		if err := try(); err == nil || !strings.HasSuffix(err.Error(), "GitHub gave no answer") || errors.Is(err, integration.ErrPermanent) {
-			t.Errorf("%s without a connection: %v, want that GitHub gave no answer, to be tried again", name, err)
-		}
+	late := func() error {
+		expired, cancel := context.WithDeadline(t.Context(), time.Now())
+		defer cancel()
+		_, err := provider.ReadIssue(expired, workItem.Repository, 1)
+		return err
 	}
-}
-
-// A credential of the Reviewer App is limited to the ID of its repository, as
-// the Developer App's is (decision 0106).
-func TestTheReviewerCredentialIsOfOneRepository(t *testing.T) {
-	var asked int64
-	provider := &Integration{config: Config{ReviewerCredential: func(_ context.Context, _, _ string, repositoryID int64) (string, error) {
-		asked = repositoryID
-		return "reviewer-token", nil
-	}}}
-	if _, err := provider.reviewerCredential(t.Context(), Repository{ID: 7, Owner: "acme", Name: "widgets"}); err != nil || asked != 7 {
-		t.Errorf("the credential was asked for the repository %d, %v, want 7", asked, err)
+	widgets.Close()
+	for name, try := range map[string]func() error{"a reading without a connection": read(1), "a comment without a connection": post, "a reading after its deadline": late} {
+		if err := try(); err == nil || !strings.HasSuffix(err.Error(), "GitHub gave no answer") || errors.Is(err, integration.ErrPermanent) {
+			t.Errorf("%s: %v, want that GitHub gave no answer, to be tried again", name, err)
+		}
 	}
 }

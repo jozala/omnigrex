@@ -8,7 +8,7 @@ Inputs:
   - developer (agent) declared the outcome needs_input; list_conversation reads its summary.
   - alice (human) gave the answer A1 to R1: "Use English."
 
-This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head b94e033d2f27cba3a7dcaff837a6fcced4adf56e.
+This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head e18d7992298d34ac7c60ff6be012ef8f8391f8f1.
 
 Human input delivered to this Turn: 1. Read every record with get_collaboration_record (collection human_input, from index 0), assess each input with assess_human_input, and resolve the questions that it settles with resolve_clarification before you call complete_stage.
 - Human input A1 (id Af4cb7ec5-4e32-57fe-b8d9-519651bef846) answers round R1 (id Rmemory-mutation-3, questions "question-1").

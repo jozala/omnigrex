@@ -26,9 +26,9 @@ import (
 )
 
 // closing-waits-for-nothing (UI-Q41): on_cancel acts on the Change Proposal,
-// which only GitHub knows while the Work Item has recorded none. Ann closes the
-// Work Item while GitHub answers nothing about Pull Requests, and that succeeds
-// at once. When GitHub is back, the action looks for the Change Proposal, finds
+// which only GitHub knows while the Work Item has recorded none. Ann answers the
+// agent's question and closes the Work Item while GitHub answers nothing about
+// Pull Requests, and both succeed at once, without a request to GitHub. When GitHub is back, the action looks for the Change Proposal, finds
 // none, and is skipped, and the next one runs.
 func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 	t.Parallel()
@@ -41,7 +41,12 @@ func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 		settle(run.Run)
 		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: strings.TrimSuffix(issuesPath, "issues") + "pulls", Status: http.StatusServiceUnavailable})
 
+		asked := len(run.GitHub().Requests())
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, By: ann, Key: "answer-1", Target: "R1", Text: "In Polish."})
 		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		if requests := run.GitHub().Requests()[asked:]; len(requests) != 0 {
+			t.Errorf("Ann's answer and closing asked GitHub %+v, want nothing", requests)
+		}
 		if item := run.item(1); !item.Closed || run.attemptState() != repository.AttemptCancelled {
 			t.Errorf("W-1 is closed: %t with an Attempt that is %s, want Ann's closing to succeed without GitHub", item.Closed, run.attemptState())
 		}
@@ -56,7 +61,7 @@ func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 		if _, effect := effectOf(t, run.item(1), "github_label_add", cpReadyLabel); effect.State != repository.EffectSkipped {
 			t.Errorf("the action on the Change Proposal is %+v, want it SKIPPED without one", effect)
 		}
-		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), holds(left))
+		wantComments(t, run.mirrored(number), holds(baseline.Question), saidBy(ann, "In Polish.", ""), didBy(ann, "closed"), holds(left))
 	})
 }
 

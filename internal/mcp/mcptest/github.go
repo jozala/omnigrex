@@ -158,7 +158,7 @@ func (api *GitHub) ListPullRequestFiles(_ context.Context, credential, _, _ stri
 }
 
 func (api *GitHub) ListPullRequestReviews(_ context.Context, credential, owner, repository string, number int) ([]githubapi.Review, error) {
-	api.Record(mcp.ToolListPullRequestReviews, credential, owner, repository, number, "")
+	api.Record("list_native_reviews", credential, owner, repository, number, "")
 	if api.ListedReviews != nil {
 		return api.ListedReviews, nil
 	}
@@ -186,7 +186,8 @@ func (api *GitHub) ListPullRequestReviewComments(_ context.Context, credential, 
 	return []githubapi.ReviewComment{}, nil
 }
 
-// ReviewHistory reports whether the live Turn's lineage already submitted a review.
+// ReviewHistory reports whether the live Turn's lineage already submitted a
+// review. It keeps no conversation.
 type ReviewHistory struct {
 	HasPriorReview bool
 	HasErr         error
@@ -200,6 +201,14 @@ func (*ReviewHistory) Authority() execution.TurnAuthority {
 func (history *ReviewHistory) HasPriorSuccessfulReview(context.Context) (bool, error) {
 	history.ReviewChecks++
 	return history.HasPriorReview, history.HasErr
+}
+
+// RecordMessage records nothing.
+func (*ReviewHistory) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+// RecordNativeReview records nothing.
+func (*ReviewHistory) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
 }
 
 func (api *GitHub) ListReviewThreads(_ context.Context, credential, owner, repository string, number int) ([]githubapi.ReviewThread, error) {
@@ -300,6 +309,9 @@ func (api *GitHub) SubmitReview(_ context.Context, credential, _, _ string, numb
 	return githubapi.Review{ID: 801, NodeID: "PRR_801", State: state, CommitID: request.CommitID, User: githubapi.User{ID: 91, Login: "reviewer-app"}, HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801"}, nil
 }
 
+// ReviewerLogin is the bot login of the Reviewer App.
+const ReviewerLogin = "reviewer-app[bot]"
+
 // Credentials returns fixed Role credentials or an injected error.
 type Credentials struct {
 	Developer, Reviewer           string
@@ -321,6 +333,12 @@ func (credentials *Credentials) ReviewerCredential(context.Context, mcpgithub.Re
 		return "", credentials.Err
 	}
 	return credentials.Reviewer, nil
+}
+
+// ReviewerLogin returns ReviewerLogin, the login of the Reviewer App in the
+// fixtures.
+func (credentials *Credentials) ReviewerLogin(context.Context) (string, error) {
+	return ReviewerLogin, credentials.Err
 }
 
 // Publisher records branch publications and returns queued results.

@@ -95,7 +95,7 @@ func TestRunComposesTheCoordinatorWithTheGitHubProvider(t *testing.T) {
 	if !hasField(found.coreConfig, "Provider", found.provider) {
 		t.Errorf("coordinator.New's Config does not set Provider: %s, the provider that githubprovider.New returned", found.provider)
 	}
-	for _, field := range []string{"GitHub", "Credential", "ReviewerCredential", "Apps", "DeveloperLogin", "ReviewerLogin", "Deliveries"} {
+	for _, field := range []string{"GitHub", "Credential", "Apps", "DeveloperLogin", "Deliveries"} {
 		if hasField(found.coreConfig, field, "") {
 			t.Errorf("coordinator.New's Config sets %s, which the GitHub provider owns", field)
 		}

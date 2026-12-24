@@ -33,12 +33,14 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/repository/repositorytest"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -70,6 +72,32 @@ func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 	repositorytest.Run(t, binding)
 	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })
 	t.Run("ChecksEvaluation", func(t *testing.T) { repositorytest.RunChecksEvaluation(t, binding) })
+}
+
+// The database itself keeps what identifies a Review that was given on the
+// Code Host, whose evidence it is, and what it judged: only its text changes,
+// with the edit there (UI-Q6, Q25).
+func TestPostgresKeepsWhatAReviewJudged(t *testing.T) {
+	database, pool := openCleanStore(t, conformanceRoute)
+	repositories := database.CoordinatorRepositories()
+	item := coordinatorWorkItem(t, repositories)
+	if _, err := repositories.Conversation.Record(t.Context(), item.ID, repository.Entry{
+		Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"}, At: time.Now(), Text: "Good.",
+		Operation: "review-1", Activation: "activation-1", ChangeProposal: 12, URL: "https://example.test/review", Review: &repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		"activation_id = 'activation-2'", "change_proposal = 13", "operation = 'review-2'", "url = 'https://example.test/other'", "url = ''",
+		`review = '{"verdict":"changes_requested"}'`, "author_name = 'bob'",
+	} {
+		if _, err := pool.Exec(t.Context(), "UPDATE work_item_conversation SET "+change); err == nil || !strings.Contains(err.Error(), "the entries of a conversation are kept") {
+			t.Errorf("UPDATE of %s error = %v, want the refusal of the conversation's guard", change, err)
+		}
+	}
+	if _, err := pool.Exec(t.Context(), "UPDATE work_item_conversation SET text = 'Better.', edited = true"); err != nil {
+		t.Errorf("UPDATE of the text error = %v, want none", err)
+	}
 }
 
 // TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction: once

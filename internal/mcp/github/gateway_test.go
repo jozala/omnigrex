@@ -461,7 +461,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			mcptest.Initialize(t, gateway, registration)
-			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
+			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListReviewThreads} {
 				response := httptest.NewRecorder()
 				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, name)))
 				body := response.Body.String()
@@ -469,7 +469,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 					t.Fatal(body)
 				}
 			}
-			if ledger.Count() != 3 {
+			if ledger.Count() != 2 {
 				t.Fatal("missing read records")
 			}
 			for _, record := range ledger.Records {
@@ -503,7 +503,7 @@ func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 		t.Fatal(err)
 	}
 	mcptest.Initialize(t, gateway, registration)
-	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
+	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListReviewThreads} {
 		response := httptest.NewRecorder()
 		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, name)))
 		if !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "no_pr_target") {

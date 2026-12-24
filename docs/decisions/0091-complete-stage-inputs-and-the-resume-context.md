@@ -6,6 +6,7 @@ decision-makers: [Mariusz]
 # Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles
 
 [Decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) amends this record: the input `comment` comes from `omnigrex_action`, which replaces `github_command`, and is the text given to the action, on GitHub or in Omnigrex.
+[Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: the source `review` belongs to the core, and its trigger is `review`.
 
 ## Context
 Until phase-two slice V9 a Stage's prompt named the Issue only by reference, and no Stage could receive the text of the command or the review that triggered it.

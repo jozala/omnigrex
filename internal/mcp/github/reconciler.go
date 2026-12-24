@@ -63,7 +63,7 @@ func (reconciler *Provider) reconcileMutation(ctx context.Context, invocation mc
 	case mcp.ToolCommentOnPullRequest:
 		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker)
 	case mcp.ToolSubmitReview:
-		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
+		return reconciler.reconcileReview(ctx, invocation.Ports, reconciliation, mutation)
 	default:
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
@@ -260,10 +260,14 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.Turn
 	return unresolvedReconciliation(), nil
 }
 
-func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation reconciliationScope, mutation recoveredMutation, marker string) (mcp.MutationReconciliation, error) {
+func (reconciler *Provider) reconcileReview(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation) (mcp.MutationReconciliation, error) {
 	if reconciliation.ChangeProposal == nil || mutation.ExternalService != "github" ||
 		!exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, reconciliation.ChangeProposal.PullRequestID) ||
 		!exactTurnExpectedHead(reconciliation, mutation) {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
+	}
+	conversation, ok := ports.(ConversationPorts)
+	if !ok {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	var request struct {
@@ -295,6 +299,10 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 	if err != nil {
 		return mcp.MutationReconciliation{}, err
 	}
+	reviewer, err := reconciler.credentials.ReviewerLogin(ctx)
+	if err != nil {
+		return mcp.MutationReconciliation{}, dependencyError("resolve the Reviewer App")
+	}
 	reviews, err := reconciler.github.ListPullRequestReviews(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, int(reconciliation.ChangeProposal.PullRequestNumber))
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list Pull Request reviews")
@@ -309,11 +317,14 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 			conflict = true
 			continue
 		}
-		if review.CommitID != mutation.ExpectedSHA || review.State != expectedState || review.User.ID <= 0 ||
-			reconciliation.ReviewerActorID != 0 && review.User.ID != reconciliation.ReviewerActorID {
+		// GitHub no longer tells the verdict of a dismissed review, which the
+		// reservation does (UI-Q53).
+		if review.CommitID != mutation.ExpectedSHA || review.State != expectedState && review.State != "DISMISSED" ||
+			review.User.ID <= 0 || !strings.EqualFold(review.User.Login, reviewer) {
 			conflict = true
 			continue
 		}
+		review.State = expectedState
 		matches = append(matches, review)
 	}
 	if len(matches) == 1 && !conflict {
@@ -329,6 +340,13 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 		result, err := encodeReviewResult(matches[0])
 		if err != nil {
 			return unresolvedReconciliation(), nil
+		}
+		written := githubapi.ReviewRequest{Body: request.Body, CommitID: matches[0].CommitID, Event: request.Event}
+		for _, comment := range request.Comments {
+			written.Comments = append(written.Comments, githubapi.ReviewCommentRequest(comment))
+		}
+		if err := conversation.RecordNativeReview(ctx, mutation.ID, written, reconciliation.ChangeProposal.PullRequestNumber); err != nil {
+			return mcp.MutationReconciliation{}, dependencyError("record the review")
 		}
 		return foundReconciliation(result), nil
 	}
@@ -391,18 +409,14 @@ func inlineCommentMatches(got githubapi.ReviewComment, want reservedReviewCommen
 	if got.Body != expectedBody || got.Path != want.Path || got.Side != string(want.Side) {
 		return false
 	}
-	// GitHub nulls the current line once a thread is outdated while retaining
-	// the durable original location, so fall back to it when appropriate.
-	line := got.Line
+	// A push moves the current lines, or outdates the thread, which has none
+	// then. The original ones are those that the review named.
+	line, start := got.OriginalLine, got.OriginalStartLine
 	if line == nil {
-		line = got.OriginalLine
+		line, start = got.Line, got.StartLine
 	}
 	if line == nil || *line != want.Line {
 		return false
-	}
-	start := got.StartLine
-	if start == nil {
-		start = got.OriginalStartLine
 	}
 	if want.StartLine == 0 {
 		return want.StartSide == "" && start == nil && got.StartSide == ""

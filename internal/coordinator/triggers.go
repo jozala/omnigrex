@@ -36,7 +36,7 @@ const refusalPrefix = "attempt-refused-"
 // trigger of the Work Item's Definition (plan section 3.5) or resume it
 // (Q12). kind is a human trigger kind, triggerResume, or triggerBinding for
 // the binding of a dormant Work Item (rebind); value is the label, command
-// name, review state, push target, or Workflow; revision is the reviewed
+// name, verdict of a Review, push target, or Workflow; revision is the reviewed
 // commit or the pushed head, which the request carries (Q15); and
 // permission is the actor's permission, which the core resolves only once
 // the event matched (permits), or nil for a person who acts through Omnigrex.
@@ -71,6 +71,9 @@ type humanEvent struct {
 	actor   repository.Person
 	comment int64
 	text    string
+	// review is the entry of a Review that a person gives in Omnigrex, which
+	// is stored with what it starts.
+	review *repository.Entry
 	// asked marks an event that nobody caused: the query of the admissible
 	// actions (AvailableActions), which knows no text yet.
 	asked bool
@@ -413,7 +416,7 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 		}
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
-		return fmt.Errorf("start Stage %s of Work Item %s: %w", admitted.stage, item.ID, err)
+		return fmt.Errorf("save what %s does to Work Item %s: %w", event.trigger(), item.ID, err)
 	}
 	coordinator.logChange(ctx, item, next)
 	return nil
@@ -566,13 +569,23 @@ func noChangeProposal(stage definition.Stage) integration.Refusal {
 	return integration.Refusal{Reason: fmt.Sprintf("the Work Item has no open Change Proposal, which the Stage `%s` works on.", stage.Name())}
 }
 
+// currentChangeProposal is the reference of the Work Item's current Change
+// Proposal, whatever its state: its association, or, before an outcome
+// recorded one, the one that a resume would adopt (Q20), which is open; nil
+// without one.
+func currentChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, error) {
+	if len(item.ChangeProposal) != 0 {
+		return item.ChangeProposal, nil
+	}
+	branch, err := reads.Branch(ctx)
+	return branch.Adoptable, err
+}
+
 // openChangeProposal is the Work Item's current Change Proposal while it is
-// open: its association, or, before an outcome recorded one, the one that a
-// resume would adopt (Q20); nil without one.
+// open, or nil.
 func (coordinator *Coordinator) openChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, error) {
 	if len(item.ChangeProposal) == 0 {
-		branch, err := reads.Branch(ctx)
-		return branch.Adoptable, err
+		return currentChangeProposal(ctx, reads, item)
 	}
 	read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
 	if err != nil || read.State != integration.ChangeProposalOpen {
@@ -596,13 +609,9 @@ func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, read
 	if len(event.changeProposal) == 0 {
 		return item.ChangeProposal, true, nil
 	}
-	associated := item.ChangeProposal
-	if len(associated) == 0 {
-		branch, err := reads.Branch(ctx)
-		if err != nil || len(branch.Adoptable) == 0 {
-			return nil, false, err
-		}
-		associated = branch.Adoptable
+	associated, err := currentChangeProposal(ctx, reads, item)
+	if err != nil || len(associated) == 0 {
+		return nil, false, err
 	}
 	if !coordinator.config.Provider.Associated(referenceOf(item), associated, event.changeProposal) {
 		coordinator.config.Logger.DebugContext(ctx, "an occurrence on a Change Proposal that is not the Work Item's current one fires no trigger",

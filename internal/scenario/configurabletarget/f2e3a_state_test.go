@@ -1,9 +1,8 @@
 package configurabletarget_test
 
-// Phase-two slice F2e-3a (approved F2e-3 split, decisions 2 and 3): what the
-// GitHub provider records of a github_checks evaluation and of an
-// activation's review evidence is its opaque state, which the scenarios read
-// through the provider's decode helpers.
+// Phase-two slice F2e-3a (approved F2e-3 split, decision 2): what the GitHub
+// provider records of a github_checks evaluation is its opaque state, which
+// the scenarios read through the provider's decode helper.
 
 import (
 	"testing"
@@ -24,15 +23,4 @@ func checksState(t *testing.T, activation repository.Activation) githubprovider.
 		t.Fatalf("decode the checks state of activation %s: %v", activation.ID, err)
 	}
 	return state
-}
-
-// reviewWatermark is the GitHub provider's review watermark of an
-// activation, the zero watermark without one.
-func reviewWatermark(t *testing.T, activation repository.Activation) githubprovider.ReviewWatermark {
-	t.Helper()
-	watermark, err := githubprovider.DecodeReviewWatermark(activation.EvidenceState)
-	if err != nil {
-		t.Fatalf("decode the review watermark of activation %s: %v", activation.ID, err)
-	}
-	return watermark
 }

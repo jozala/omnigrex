@@ -244,9 +244,8 @@ stages:
         ends_attempt: true
 `
 
-// Carry-over 5: a resumed review activation freezes its own review
-// watermark, so the Reviewer App's approval from Attempt 1, on the same head,
-// is no evidence of its declaration (Q5): declaring approved without a new
+// Carry-over 5: the Reviewer's approval from Attempt 1, on the same head, is
+// no evidence of the declaration of a resumed review activation (Q5, UI-Q25): declaring approved without a new
 // review is refused, and Attempt 2 hands off. A resumed review that submits
 // its own approval completes Attempt 2 (the positive variant).
 func TestAResumedReviewCountsOnlyItsOwnApproval(t *testing.T) {
@@ -280,9 +279,6 @@ func TestAResumedReviewCountsOnlyItsOwnApproval(t *testing.T) {
 				}
 				if second := item.Attempts[1]; second.State != tc.want {
 					t.Errorf("Attempt 2 = %+v, want %s", second, tc.want)
-				}
-				if first, second := item.Attempts[0].Activations[1], item.Attempts[1].Activations[0]; reviewWatermark(t, second).Review <= reviewWatermark(t, first).Review {
-					t.Errorf("resumed review watermark %d, Attempt 1's %d, want the resumed one past Attempt 1's approval", reviewWatermark(t, second).Review, reviewWatermark(t, first).Review)
 				}
 			})
 		})
