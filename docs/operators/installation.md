@@ -84,11 +84,11 @@ Complete these focused procedures before startup:
 5. Coordinate [repository configuration](../repository-owners/connect-a-repository.md) with each owner.
 
 Exported shell variables override `.env` values.
-Inspect the effective orchestrator selection without printing secrets:
+Inspect the effective images, platform, and backend without printing secrets, and compare them with the selected Release:
 
 ```sh
 docker compose config --format json |
-  jq '.services.orchestrator | {image, backend: .environment.OMNIGREX_EXECUTION_BACKEND}'
+  jq '.services.orchestrator | {image} + (.environment | {OMNIGREX_PI_IMAGE, OMNIGREX_PI_PLATFORM, OMNIGREX_EXECUTION_BACKEND})'
 docker compose config --quiet
 ```
 

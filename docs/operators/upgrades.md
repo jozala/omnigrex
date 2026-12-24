@@ -28,15 +28,25 @@ Deploy the new version and merge the changed files in one step: each version rej
 
 1. **Prepare the repositories.**
    For every managed repository, prepare a pull request with the [changes to its Definitions, Profiles, and skills](#what-to-change-in-your-definitions-profiles-and-skills), and do not merge it yet.
-   When the new Release has another Pi image than your installation, a repository with a [development environment](../repository-owners/development-environments.md) of its own needs an image that is built from the new one: qualify and provision it, and put its new digest into the same pull request, as [Runtime Profile image change](#runtime-profile-image-change) describes.
+   When the new Release has another Pi image than your installation, a repository with a [development environment](../repository-owners/development-environments.md) of its own needs an image that is built from the new one: qualify and publish it, and put its new digest into the same pull request, as [Runtime Profile image change](#runtime-profile-image-change) describes.
+   Do not provision it yet: steps 2 and 7 do, and a Microsandbox home that you use now is replaced in step 5.
 2. **Prepare the deployment** in a directory of its own, from the files of the new Release, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
+   Work in a shell of its own, because `COMPOSE_FILE` and other exported variables differ.
+   Nothing of this step touches the running installation.
    - Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, never from your earlier `.env`: with the earlier images the earlier version starts on the empty database, and the new version then needs another empty one.
    - Leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty, because the results of the earlier images can keep the new version from starting.
-   - Carry over your other values, the files in `secrets/`, and the Compose files of your own, such as those for storage or [agent guidance](agent-policy.md), which `COMPOSE_FILE` must name again.
+   - Carry over your other values, the directory `secrets/`, the Compose files of your own, such as those for storage or agent guidance, which `COMPOSE_FILE` must name again, and what these files mount, such as the directory `agent-instructions/` with your [agent guidance](agent-policy.md).
+     The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), so copy them with `sudo cp -Rp`.
      The GitHub Apps stay as they are, with their permissions, subscriptions, and keys.
    - Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so people can go on working through GitHub.
-   - Search your own [agent guidance](agent-policy.md), `common.md` and the files in `roles/` of `OMNIGREX_AGENT_INSTRUCTIONS_DIR`, for the renamed tools and the other points of [the list that nothing reports](#what-nothing-reports), and change it in the new directory.
+   - Search the copied agent guidance, `common.md` and the files in `roles/`, for the renamed tools and the other points of [the list that nothing reports](#what-nothing-reports), and change it there.
      Every agent gets this text from the first start on, and preflight passes whatever it says.
+   - Pull with `docker pull --platform=linux/amd64` also every image that the `.omnigrex/environment.yaml` of a managed repository names, as it will be after step 8.
+     For Docker that provisions it.
+     For Microsandbox it only shows that the registry serves the exact image; step 7 provisions it, because step 5 replaces the native home.
+   - Write the schema of the new version with `docker run --rm --platform linux/amd64 <new orchestrator image> workflow-schema > workflow-definition.schema.json`, and validate the prepared Definitions with it.
+   - Compare the effective images and platform with those of the new Release, with the command under [Configure Apps, secrets, and ingress](installation.md#4-configure-apps-secrets-and-ingress): an exported variable overrides `.env`.
+     After step 5, a wrong image costs another empty database or a start that fails.
 3. **Finish the running work.**
    Ask people to stop adding binding labels and `omnigrex:run`.
    Let every running Attempt complete or stop in a Human Handoff, or close its Issue.
@@ -49,8 +59,10 @@ Deploy the new version and merge the changed files in one step: each version rej
 5. **Provide fresh storage**, as [Replace a legacy installation](omnigrex-2-cutover.md#3-provide-fresh-storage) describes, and never use the earlier database again with the new version.
 6. **Remove leftover branches** of an earlier fresh installation of this version, as [Leftover branches](#leftover-branches) describes.
    The release before this one names its branches `omnigrex/issue-<number>`, which no new Work Item uses.
-7. **Start the new version** from its directory, with ingress still closed, as [Start the selected bundle](installation.md#6-start-the-selected-bundle) describes, for Microsandbox with the pull into its fresh native home.
-   Check first that the effective configuration names the images of the new Release, with the command that [installation](installation.md#4-configure-apps-secrets-and-ingress) shows, because an exported variable overrides `.env`.
+7. **Start the new version** from its directory, with ingress still closed.
+   First repeat the comparison of the effective images from step 2, in the shell in which you start it.
+   For Microsandbox, next pull into the fresh native home the Pi image and every repository image of step 2, as [Provision exact images](backends.md#provision-exact-images) describes.
+   Then start it as [Start the selected bundle](installation.md#6-start-the-selected-bundle) describes.
    With a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) again if the volume with the sign-in is new.
 8. **Merge the prepared pull requests** right after it, and run [repository preflight](health-and-diagnostics.md#repository-preflight) for every managed repository: every line must be `PASS`.
    Check [liveness and readiness](health-and-diagnostics.md#liveness-and-readiness) too.
@@ -67,6 +79,7 @@ To roll back, close ingress and take the new version down with `docker compose d
 Close the pull requests from its branches `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>`, and delete those branches, because the restored version does not know them.
 Then [restore](restore.md) the recovery set with the previous release and its configuration, and revert the merged pull requests of step 8 in the same step.
 Reopen the earlier pull requests that you closed in step 10 before people resume their Work Items.
+An Issue that you reopened in step 10, or on which somebody first started work with the new version, needs its binding label removed and added again, because the restored version holds it as closed or does not know it.
 
 ### What to change in your Definitions, Profiles, and skills
 
@@ -263,20 +276,3 @@ See [decision 0029](../decisions/0029-preserve-historical-pid-budgets-and-size-n
 Require [readiness and repository preflight](health-and-diagnostics.md), verify ingress if changed, and run controlled work appropriate to the upgrade.
 Check retained image/state availability rather than assuming a healthy new Participant proves old Sessions can continue.
 Record the deployed revision, digests, configured contract, qualification artifact if used, and observed outcome privately.
-
-
-## Conversation contract cutover
-
-> **Legacy Workflow.** This cutover applied to the legacy code-defined Workflow, which this revision does not provide.
-> See the [current status](../README.md#current-status).
-
-The short-reference and explicit-assessment contract in [decision 0062](../decisions/0062-use-short-conversation-references-and-explicit-assessments.md) is a clean compatibility boundary.
-Before upgrading to this contract, finish or explicitly stop all active Workflows using existing lifecycle controls.
-Do not upgrade while an old-format question, checkpoint or acknowledgment publication is interrupted or uncertain: reconcile it under the old deployment first or explicitly stop the affected Workflow.
-Retain historical records, but do not expect UUID commands, reference backfill, old-renderer reconciliation or continuation of old-format publications across the upgrade.
-Do not delete history or automatically reactivate completed Workflows.
-Evaluate the new contract on fresh Work Items, including a separately authorized post-deployment real-provider conversation assessment; deterministic fixtures alone do not establish tone or semantic interpretation quality.
-Within the new contract, publication freezes exact rendered payloads before external effects and retains exact-operation recovery after restart.
-An acknowledgment reservation whose POST outcome is uncertain is reconciled against its frozen artifact; absence is not permission to repost, and admission deduplication does not prove visible receipt delivery.
-A proven client rejection (for example a rate-limit response) durably releases only that POST attempt, allowing a delivery retry to reserve the same frozen receipt again.
-Timeouts, server failures, transport failures and lost responses do not release ownership; stale rejection reports cannot release a later attempt.
