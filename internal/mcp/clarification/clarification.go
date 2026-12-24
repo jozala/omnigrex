@@ -75,11 +75,6 @@ type RecordPorts interface {
 	GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error)
 }
 
-// ArtifactPorts saves rendered publication artifacts of the live Turn.
-type ArtifactPorts interface {
-	SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error
-}
-
 // RequestPorts reserves a clarification round under the live Turn's fence and confirms its publication.
 type RequestPorts interface {
 	RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error)
@@ -146,21 +141,6 @@ func Capabilities(config Config) (map[string]mcp.Capability, error) {
 		mcp.ToolAssessHumanInput:       assessTool{},
 		mcp.ToolResolveClarification:   resolveTool{},
 	}, nil
-}
-
-// PublicationArtifacts returns the artifact saver of one invocation. It fails
-// closed only when a publication needs to save an artifact.
-func PublicationArtifacts(invocation mcp.Invocation) func(context.Context, string, collaboration.RenderedPublication) error {
-	return func(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-		ports, ok := invocation.Ports.(ArtifactPorts)
-		if !ok {
-			return mcp.ErrToolDependency
-		}
-		if err := ports.SaveCollaborationArtifact(ctx, id, artifact); err != nil {
-			return mcp.OutcomeUnknown(err)
-		}
-		return nil
-	}
 }
 
 // WorkflowMutationMetadata is the internal collaboration resource of a
@@ -304,7 +284,7 @@ func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) 
 		return nil, err
 	}
 	publisher, workflowID := tool.channel.CollaborationPublisher(invocation), clarificationScope.WorkflowID
-	operation := collaboration.Publication{WorkflowID: workflowID, Publisher: publisher, SaveArtifact: PublicationArtifacts(invocation), Confirm: func(ctx context.Context, id string, source collaboration.Source) error {
+	operation := collaboration.Publication{WorkflowID: workflowID, Publisher: publisher, Confirm: func(ctx context.Context, id string, source collaboration.Source) error {
 		if err := ports.ConfirmClarificationPublication(ctx, workflowID, id, source); err != nil {
 			return mcp.OutcomeUnknown(err)
 		}

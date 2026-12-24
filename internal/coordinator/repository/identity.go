@@ -61,8 +61,11 @@ type TextRevision struct {
 	// Updated is when the Code Host last changed the Issue that the texts
 	// were read from, or zero when that is unknown.
 	Updated time.Time
+	// Operation names the submission that wrote the revision in Omnigrex, so
+	// that a repeated one writes none, or is "" for any other revision.
+	Operation string
 }
 
 func sameText(left, right TextRevision) bool {
-	return left.Title == right.Title && left.Description == right.Description && left.Author == right.Author && left.At.Equal(right.At) && left.Updated.Equal(right.Updated)
+	return left.Title == right.Title && left.Description == right.Description && left.Author == right.Author && left.At.Equal(right.At) && left.Updated.Equal(right.Updated) && left.Operation == right.Operation
 }

@@ -287,12 +287,12 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 	// deliveries, and its webhook intake is the Processor's coordinator.
 	provider, err := githubprovider.New(githubprovider.Config{
 		GitHub: prerequisiteResolutions{f.github},
-		Credential: func(context.Context, string, string) (string, error) {
+		Credential: func(context.Context, string, string, int64) (string, error) {
 			return "developer-token", nil
 		},
 		// V2: the Reviewer App's installation credential, the Reviewer
 		// credential authority of submit_review.
-		ReviewerCredential: func(context.Context, string, string) (string, error) {
+		ReviewerCredential: func(context.Context, string, string, int64) (string, error) {
 			return "reviewer-token", nil
 		},
 		Apps: func(context.Context) ([]string, error) {
@@ -605,6 +605,11 @@ func (g *workflowQualificationGitHub) AddIssueLabels(ctx context.Context, creden
 // Issue description.
 func (g *workflowQualificationGitHub) UpdateIssueBody(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.Issue, error) {
 	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue description updates")
+}
+
+// UpdateIssue is not modeled: nobody edits the gate's Work Item in Omnigrex.
+func (g *workflowQualificationGitHub) UpdateIssue(context.Context, string, string, string, int, githubapi.IssueUpdate) (githubapi.Issue, error) {
+	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue updates")
 }
 
 // MergePullRequest and DeleteBranch are not modeled: the Pi gate's

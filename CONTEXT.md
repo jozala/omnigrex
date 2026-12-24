@@ -17,7 +17,7 @@ It holds comments, answers, question rounds, human actions, outcome summaries, r
 _Avoid_: Issue comments, timeline, activity log, chat
 
 **Linked Issue**:
-The Issue on the Code Host that mirrors a Work Item.
+The Issue on the Code Host that mirrors a Work Item: its title, description, and state in both directions, what people say and do, and what agents and Omnigrex say, but no outcome summaries, Stage outputs, or plans.
 An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.
 _Avoid_: Source Issue
 

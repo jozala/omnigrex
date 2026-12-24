@@ -101,7 +101,7 @@ stages:
 // posts its receipt with.
 type piGateCredentials struct{}
 
-func (piGateCredentials) RepositoryCredential(context.Context, string, string) (string, error) {
+func (piGateCredentials) RepositoryCredential(context.Context, string, string, int64) (string, error) {
 	return "developer-token", nil
 }
 

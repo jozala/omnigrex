@@ -55,9 +55,9 @@ func (counted *lookups) count(config *configurabletarget.Composition) {
 		counted.add("reviewer login")
 		return reviewer(ctx)
 	}
-	provider.ReviewerCredential = func(ctx context.Context, owner, repository string) (string, error) {
+	provider.ReviewerCredential = func(ctx context.Context, owner, repository string, id int64) (string, error) {
 		counted.add("reviewer credential " + owner + "/" + repository)
-		return credential(ctx, owner, repository)
+		return credential(ctx, owner, repository, id)
 	}
 }
 

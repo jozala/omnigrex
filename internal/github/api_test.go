@@ -515,6 +515,26 @@ func TestAPIClientRejectsCrossOriginPagination(t *testing.T) {
 	}
 }
 
+// GitHub redirects the requests of an Issue that was transferred, so the
+// comments are those of an Issue of another repository.
+func TestAPIClientTellsTheCommentsOfATransferredIssue(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/repos/acme/widgets/issues/17/comments" {
+			http.Redirect(writer, request, "/repositories/2/issues/4/comments", http.StatusMovedPermanently)
+			return
+		}
+		_, _ = fmt.Fprint(writer, `[{"id":501,"node_id":"IC_501","body":"First","html_url":"https://github.test/acme/other/issues/4#issuecomment-501","issue_url":"https://api.github.test/repos/acme/other/issues/4","user":{"id":7,"login":"octocat"},"created_at":"2026-09-03T10:00:00Z","updated_at":"2026-09-03T10:00:00Z"}]`)
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatalf("NewAPIClient() error = %v", err)
+	}
+	if _, err := client.ListIssueComments(context.Background(), "installation-token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrOtherResource) || !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		t.Errorf("ListIssueComments() error = %v, want ErrOtherResource", err)
+	}
+}
+
 func TestAPIClientRejectsMalformedIssueURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(writer, `{"id":1700,"node_id":"I_1700","number":17,"title":"Issue","state":"open","html_url":"not a URL"}`)

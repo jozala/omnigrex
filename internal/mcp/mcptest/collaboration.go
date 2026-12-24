@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -18,6 +17,8 @@ type ClarificationLedger struct {
 	Limit               int
 	Published           bool
 	Source              collaboration.Source
+	// ConfirmErr fails the next confirmation.
+	ConfirmErr error
 }
 
 func (f *ClarificationLedger) RequestClarification(_ context.Context, id string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
@@ -38,6 +39,10 @@ func (f *ClarificationLedger) ConfirmClarificationPublication(_ context.Context,
 	if id != f.Round.ID || source.ID == "" {
 		panic("incorrect publication correlation")
 	}
+	if err := f.ConfirmErr; err != nil {
+		f.ConfirmErr = nil
+		return err
+	}
 	f.Published = true
 	f.Source = source
 	return nil
@@ -52,37 +57,9 @@ func (f *ClarificationLedger) ResolveClarification(_ context.Context, operation,
 	return nil
 }
 
-// ClarificationLostGitHub loses the response of each issue comment it accepts
-// and lists the comment back, optionally tampered.
-type ClarificationLostGitHub struct {
-	*GitHub
-	Posted githubapi.IssueComment
-	Posts  int
-	Tamper bool
-}
-
-func (f *ClarificationLostGitHub) CreateIssueComment(_ context.Context, _ string, _, _ string, _ int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	f.Posts++
-	f.Posted = githubapi.IssueComment{ID: 701, NodeID: "IC_701", HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-701", Body: githubapi.JoinBodyParts(request.Body, request.Marker)}
-	return githubapi.IssueComment{}, context.DeadlineExceeded
-}
-
-func (f *ClarificationLostGitHub) ListIssueComments(context.Context, string, string, string, int) ([]githubapi.IssueComment, error) {
-	comment := f.Posted
-	if f.Tamper {
-		comment.Body += " changed"
-	}
-	return []githubapi.IssueComment{comment}, nil
-}
-
 func (f *ClarificationLedger) GetCollaborationRecord(_ context.Context, _, _, _, collection string, index, offset int) (collaboration.RecordPage, error) {
 	if collection != "human_input" || index != 1 || offset != 4096 {
 		return collaboration.RecordPage{}, collaboration.ErrInvalid
 	}
 	return collaboration.RecordPage{Content: "second record, second chunk", Index: index, Total: 2}, nil
-}
-
-func (f *ClarificationLedger) SaveCollaborationArtifact(_ context.Context, id string, artifact collaboration.RenderedPublication) error {
-	f.Round.Artifact = &artifact
-	return nil
 }

@@ -43,12 +43,6 @@ states:
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
 
 on_handoff:
-  - github_comment:
-      text: >-
-        Omnigrex stopped working on this slice and needs a human.
-        Resolve the cause, then add the label omnigrex:run to resume.
-      include_handoff_cause: true
-      include_agent_output: true
   - omnigrex_event: slice.stopped
     to: source
 

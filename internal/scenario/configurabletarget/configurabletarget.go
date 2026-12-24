@@ -160,7 +160,7 @@ func Compose(composition Composition) (Composed, error) {
 // GitHub API client, the installation credentials that credential mints for
 // the Developer and Reviewer Apps, the Apps' bot logins, and the deliveries
 // the intake completes.
-func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
+func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string, repositoryID int64) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
 	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
 	// from it.
 	remote, err := gitremote.ParseBaseURL("https://github.test")
@@ -169,11 +169,11 @@ func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Co
 	}
 	return githubprovider.Config{
 		GitHub: github,
-		Credential: func(ctx context.Context, _, _ string) (string, error) {
-			return credential(ctx, scenario.DeveloperApp)
+		Credential: func(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
+			return credential(ctx, scenario.DeveloperApp, repositoryID)
 		},
-		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
-			return credential(ctx, scenario.ReviewerApp)
+		ReviewerCredential: func(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
+			return credential(ctx, scenario.ReviewerApp, repositoryID)
 		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
@@ -204,8 +204,9 @@ type Platform struct {
 	Gateway     *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
-	// Credential mints an installation token of the App slug.
-	Credential func(ctx context.Context, app string) (string, error)
+	// Credential mints an installation token of the App slug for the
+	// repository with repositoryID.
+	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
 	Now        func() time.Time
 	// Deployment is the Run's deployment configuration, which the
 	// coordinator is configured with as cmd/omnigrex configures it.
@@ -248,8 +249,10 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	inbox := &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}
+	provider := ProviderConfig(platform.GitHub, platform.Credential, inbox)
+	provider.UIAddress = platform.Deployment.UIAddress
 	composed, err := Compose(Composition{
-		Provider: ProviderConfig(platform.GitHub, platform.Credential, inbox),
+		Provider: provider,
 		Core: coordinator.Config{
 			Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions:  platform.Sessions,
@@ -285,7 +288,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 // webhook.IssueCollaboration over the Work Item collaboration of store, which
 // checks the answering actor's permission and publishes each receipt with the
 // Developer App's credential that credential mints.
-func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string) (string, error)) *webhook.IssueCollaboration {
+func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string, repositoryID int64) (string, error)) *webhook.IssueCollaboration {
 	return &webhook.IssueCollaboration{Store: store, API: github, Credentials: developerCredentials(credential)}
 }
 
@@ -299,10 +302,10 @@ func collaborationOf(platform Platform, webhooks Webhooks) *webhook.IssueCollabo
 
 // developerCredentials mints the Developer App's credential of every
 // repository.
-type developerCredentials func(ctx context.Context, app string) (string, error)
+type developerCredentials func(ctx context.Context, app string, repositoryID int64) (string, error)
 
-func (credential developerCredentials) RepositoryCredential(ctx context.Context, _, _ string) (string, error) {
-	return credential(ctx, scenario.DeveloperApp)
+func (credential developerCredentials) RepositoryCredential(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
+	return credential(ctx, scenario.DeveloperApp, repositoryID)
 }
 
 // Coordinator is the composed coordinator.
@@ -316,12 +319,12 @@ func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution
 	return adapter.coordinator.BindTurn(claimed)
 }
 
-// Workers are the webhook Processor, the coordinator's result consumer, and
-// its effect worker.
+// Workers are the webhook Processor and the coordinator's workers, as
+// cmd/omnigrex runs them.
 func (adapter *Adapter) Workers() []scenario.Worker {
 	return []scenario.Worker{
 		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), scenario.WorkerFunc(adapter.coordinator.ProcessEffects),
-		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions),
+		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions), scenario.WorkerFunc(adapter.coordinator.Mirror),
 	}
 }
 

@@ -1,0 +1,232 @@
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// The operations are what people do with a Work Item in Omnigrex itself, beside
+// the Human Actions (human_actions.go). Each one takes effect before it returns,
+// and the mirroring brings it to the Linked Issue later (UI-Q41). Of the
+// operations in this file, only LinkIssue reads the Code Host; decision 0106
+// tells what else does. The key of its Submission makes it act once, as that of
+// a Human Action does (UI-Q12): a repeated one changes nothing and returns who
+// acted first, whatever happened since. A refusal has its reason and changes
+// nothing, and its key is still free.
+
+const (
+	// MaxTitle bounds a title that is written in Omnigrex, in characters, and
+	// MaxDescription a description, in bytes, so that an Issue can hold both,
+	// with what Omnigrex adds to its body.
+	MaxTitle       = 256
+	MaxDescription = 60000
+)
+
+// notAdmitted is the reason for which an operation was refused.
+type notAdmitted string
+
+func (reason notAdmitted) Error() string { return string(reason) }
+
+func refusal(format string, arguments ...any) error {
+	return notAdmitted(fmt.Sprintf(format, arguments...))
+}
+
+// ReplaceTexts replaces the title and the description of the Work Item with a
+// revision by the submission's person (UI-Q5), which keeps the key. Texts that
+// the Work Item has already are accepted without a revision.
+func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, title, description string, submission Submission) (ActionResult, error) {
+	submission, operation, err := submission.checked("edit")
+	if err != nil {
+		return ActionResult{}, err
+	}
+	title = strings.TrimSpace(title)
+	by := submission.By
+	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
+		by = submission.By
+		if index := slices.IndexFunc(item.Texts, func(revision repository.TextRevision) bool { return revision.Operation == operation }); index >= 0 {
+			by = item.Texts[index].Author
+			return errUnchanged
+		}
+		latest := item.Texts[len(item.Texts)-1]
+		switch {
+		case title == "" || utf8.RuneCountInString(title) > MaxTitle || strings.ContainsAny(title, "\x00\r\n"):
+			return refusal("a title has 1 to %d characters on one line.", MaxTitle)
+		case !coordinator.config.Provider.ShowsTitle(title):
+			return refusal("nothing of the title is left without Omnigrex's own marks and control characters.")
+		case latest.Title == title && latest.Description == description:
+			return errUnchanged
+		// A description from the Code Host may be longer, and a new title keeps it.
+		case latest.Description != description && (len(description) > MaxDescription || strings.ContainsRune(description, 0)):
+			return refusal("a description has at most %d bytes, without NUL characters.", MaxDescription)
+		}
+		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: by, At: coordinator.config.Now(), Operation: operation})
+		requestIssueWrite(item)
+		return nil
+	})
+	return resultOf(by, err)
+}
+
+// resultOf is the result of an operation that by did, or that failed with err.
+func resultOf(by repository.Person, err error) (ActionResult, error) {
+	var reason notAdmitted
+	if errors.As(err, &reason) {
+		return ActionResult{Reason: string(reason)}, nil
+	}
+	if err != nil {
+		return ActionResult{}, err
+	}
+	return ActionResult{Accepted: true, By: by}, nil
+}
+
+// operate applies the operation action to the Work Item once: apply changes it
+// and returns the text of the entry that tells of that, which names the
+// submission's person and holds its key.
+func (coordinator *Coordinator) operate(ctx context.Context, workItem, action string, submission Submission, apply func(item *repository.WorkItem) (string, error)) (ActionResult, error) {
+	submission, operation, err := submission.checked(action)
+	if err != nil {
+		return ActionResult{}, err
+	}
+	by := submission.By
+	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
+		// The Work Item is read before its conversation, as in move.
+		text, err := "", error(nil)
+		first, repeated, failure := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
+		if failure == nil && !repeated {
+			if text, err = apply(item); err != nil {
+				// Looked up again: what an equal submission did since may be the
+				// reason of this refusal.
+				first, repeated, failure = coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
+			}
+		}
+		switch {
+		case failure != nil:
+			return failure
+		case repeated:
+			by = first.By
+			return errUnchanged
+		case err != nil:
+			return err
+		}
+		by = submission.By
+		item.Entries = append(item.Entries, coordinator.humanAction(by, operation, text)...)
+		return nil
+	})
+	return resultOf(by, err)
+}
+
+// Close closes the Work Item, which ends its Attempt as closing its Linked
+// Issue does (close).
+func (coordinator *Coordinator) Close(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
+	return coordinator.operate(ctx, workItem, "close", submission, func(item *repository.WorkItem) (string, error) {
+		if item.Closed {
+			return "", refusal("%s is closed already.", repository.WorkItemName(item.Number))
+		}
+		if _, err := coordinator.close(ctx, item, false); err != nil {
+			return "", err
+		}
+		requestStateWrite(item)
+		return "Closed the Work Item.", nil
+	})
+}
+
+// Reopen reopens the closed Work Item, as reopening its Linked Issue does:
+// nothing runs until somebody starts it again.
+func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
+	return coordinator.operate(ctx, workItem, "reopen", submission, func(item *repository.WorkItem) (string, error) {
+		if !item.Closed {
+			return "", refusal("%s is not closed.", repository.WorkItemName(item.Number))
+		}
+		reopen(item)
+		requestStateWrite(item)
+		return "Reopened the Work Item.", nil
+	})
+}
+
+// requestStateWrite requests that the Linked Issue, if any, gets the state of
+// the Work Item.
+func requestStateWrite(item *repository.WorkItem) {
+	item.Mirror.StateWaits = item.Mirrored()
+	requestIssueWrite(item)
+}
+
+// CreateIssue asks for a new Issue for the Work Item, which has none (UI-Q15,
+// Q16). The mirroring creates it and links it. Once that gave up, this asks
+// again, and what the earlier tries may have created is found.
+func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
+	return coordinator.operate(ctx, workItem, "create_issue", submission, func(item *repository.WorkItem) (string, error) {
+		if err := coordinator.admitsLink(ctx, *item); err != nil {
+			return "", err
+		}
+		if item.Mirror.Asked.IsZero() {
+			item.Mirror.Asked = coordinator.config.Now()
+		}
+		item.Mirror.Changes++
+		return "Asked for a Linked Issue.", nil
+	})
+}
+
+// admitsLink refuses to link an Issue to a Work Item that has one, or for
+// which one is being created.
+func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.WorkItem) error {
+	name := repository.WorkItemName(item.Number)
+	if item.Issue.ID != 0 {
+		return refusal("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue))
+	}
+	if item.Closed {
+		return refusal("%s is closed; reopen it first.", name)
+	}
+	lanes, err := coordinator.config.Repositories.Mirroring.Lanes(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	for _, lane := range lanes {
+		if lane.Lane == repository.MirrorIssue && lane.Handled < item.Mirror.Changes {
+			return refusal("an Issue for %s is being created already.", name)
+		}
+	}
+	return nil
+}
+
+// LinkIssue links the Work Item, which has no Linked Issue, to the open Issue
+// number of its repository, which belongs to no Work Item (UI-Q15, Q16). The
+// comments that the Issue has become entries, and the mirroring then gives it
+// the title and description of the Work Item. A comment made between reading
+// the Issue and linking it is left out (UI-Q42).
+func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, number int64, submission Submission) (ActionResult, error) {
+	var issue repository.LinkedIssue
+	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem) (string, error) {
+		if err := coordinator.admitsLink(ctx, *item); err != nil {
+			return "", err
+		}
+		existing, err := coordinator.config.Provider.ReadIssue(ctx, item.Repository, number)
+		if err != nil {
+			return "", refusal("%v.", err)
+		}
+		issue = existing.Issue
+		item.Issue = issue
+		item.Mirror.Title, item.Mirror.Description, item.Mirror.StateWaits = repository.MirroredText{}, repository.MirroredText{}, false
+		requestIssueWrite(item)
+		if len(item.Attempts) != 0 {
+			requestProjection(item)
+		}
+		var others []integration.Comment
+		for _, comment := range existing.Comments {
+			if comment.Origin != item.ID {
+				others = append(others, comment)
+			}
+		}
+		item.Entries = backfilled(others)
+		return fmt.Sprintf("Linked %s.", coordinator.config.Provider.NameSubject(issue)), nil
+	})
+	if errors.Is(err, repository.ErrExists) {
+		return ActionResult{Reason: coordinator.config.Provider.NameSubject(issue) + " belongs to another Work Item."}, nil
+	}
+	return result, err
+}

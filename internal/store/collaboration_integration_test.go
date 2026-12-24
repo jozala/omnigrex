@@ -219,6 +219,60 @@ func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *tes
 	}
 }
 
+// A question round whose tool response was lost is proved absent only when it
+// was not published: a published one stays, for the recovery to find.
+func TestOnlyAnUnpublishedRoundIsProvedAbsent(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for number, published := range map[int]bool{968: true, 969: false} {
+		fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, number, role.Developer, "")
+		questions := []collaboration.Question{{ID: "Q1", Body: "Compatibility policy?"}}
+		mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "ask", ToolName: "request_clarification", Request: json.RawMessage(`{"questions":[{"id":"Q1","body":"Compatibility policy?"}]}`), ExternalService: "github", ExternalResourceID: "fixture-issue"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = database.StartMutation(ctx, lease, mutation.ID); err != nil {
+			t.Fatal(err)
+		}
+		round, err := database.RequestClarification(ctx, lease, mutation.ID, questions, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if published {
+			if err := database.ConfirmClarificationPublication(ctx, fixture.owner.ID, round.ID, collaboration.Source{Channel: "fixture", ID: "published"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := database.MarkMutationUnknown(ctx, lease, mutation.ID, errors.New("response lost")); err != nil {
+			t.Fatal(err)
+		}
+		expireAgentTurnExecution(t, pool, ctx, lease.JobLease.ID, lease.ID)
+		if _, err := database.RecoverExpiredAgentTurn(ctx, lease.ID, lease.ExecutionEpoch); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.ReconcileClarificationNonPublication(ctx, fixture.owner.ID, lease.ID, mutation.ID); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
+			t.Errorf("published %t: proof before the Turn stopped = %v, want it unsettled", published, err)
+		}
+		stop, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "absence-stop", time.Minute)
+		if err != nil || stop == nil {
+			t.Fatal(stop, err)
+		}
+		if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, *stop); err != nil {
+			t.Fatal(err)
+		}
+		absent, err := database.ReconcileClarificationNonPublication(ctx, fixture.owner.ID, lease.ID, mutation.ID)
+		if err != nil || absent == published {
+			t.Errorf("published %t: absent = %t, %v, want the opposite", published, absent, err)
+		}
+		after, err := database.GetClarificationRound(ctx, fixture.owner.ID, round.ID)
+		if err != nil || after.Published != published || after.PublicationFailed == published {
+			t.Errorf("published %t: round = %+v, %v", published, after, err)
+		}
+	}
+}
+
 func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

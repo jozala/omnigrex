@@ -38,7 +38,7 @@ type CollaborationAPI interface {
 	CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 }
 type CollaborationCredentials interface {
-	RepositoryCredential(context.Context, string, string) (string, error)
+	RepositoryCredential(context.Context, string, string, int64) (string, error)
 }
 
 // TriggerCommands reports whether a Work Item's Workflow subscribes a
@@ -75,11 +75,14 @@ type CommentEvent struct {
 	Comment       githubapi.IssueComment
 }
 
-// IssueEdit is an issues.edited event: the Issue as Editor left it.
+// IssueEdit is an issues.edited event: the Issue as Editor left it, whether its
+// title was edited, and its body before, or nil when that was not edited.
 type IssueEdit struct {
-	Repository Repository
-	Issue      githubapi.Issue
-	Editor     githubapi.User
+	Repository  Repository
+	Issue       githubapi.Issue
+	Editor      githubapi.User
+	TitleEdited bool
+	BodyBefore  *string
 }
 
 // ReceiptOperation is the operation of the marker of the comment that
@@ -202,7 +205,7 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 		}
 		command = collaboration.Command{Kind: "invalid", Body: afterCommandLine(payload.Comment.Body)}
 	}
-	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName)
+	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName, claim.RepositoryID)
 	if err != nil {
 		return true, err
 	}
@@ -287,13 +290,23 @@ func (adapter *IssueCollaboration) ingestEdit(ctx context.Context, claim Claim) 
 		return nil
 	}
 	var payload struct {
-		Issue  githubapi.Issue `json:"issue"`
-		Sender githubapi.User  `json:"sender"`
+		Issue   githubapi.Issue `json:"issue"`
+		Sender  githubapi.User  `json:"sender"`
+		Changes struct {
+			Title *struct{} `json:"title"`
+			Body  *struct {
+				From string `json:"from"`
+			} `json:"body"`
+		} `json:"changes"`
 	}
 	if json.Unmarshal(claim.Payload, &payload) != nil || payload.Issue.ID != claim.IssueID || int64(payload.Issue.Number) != claim.IssueNumber || payload.Issue.ID <= 0 {
 		return ErrMalformedPayload
 	}
-	return adapter.Conversation.IngestEdit(ctx, IssueEdit{Repository: repositoryOf(claim), Issue: payload.Issue, Editor: payload.Sender})
+	edit := IssueEdit{Repository: repositoryOf(claim), Issue: payload.Issue, Editor: payload.Sender, TitleEdited: payload.Changes.Title != nil}
+	if payload.Changes.Body != nil {
+		edit.BodyBefore = &payload.Changes.Body.From
+	}
+	return adapter.Conversation.IngestEdit(ctx, edit)
 }
 
 // PublishReceipt publishes the exact reserved acknowledgment of one human

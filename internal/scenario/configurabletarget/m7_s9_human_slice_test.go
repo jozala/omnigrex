@@ -58,7 +58,7 @@ func TestHumanBoundSliceRunsWithoutAMilestone(t *testing.T) {
 		for what, text := range map[string]string{
 			"the slice plan":                     planPhrase(s9SlicePlan),
 			"the ATDD commit and failing output": "ATDD commit: 0123456789abcdef0123456789abcdef01234567",
-			"the Human Handoff comment":          "stopped working on this slice",
+			"the Human Handoff comment":          handoffNotice,
 		} {
 			if !slices.ContainsFunc(comments, func(body string) bool { return strings.Contains(body, text) }) {
 				t.Errorf("Omnigrex comments on the slice #%d lack %s %q:\n%s", slice, what, text, strings.Join(comments, "\n----\n"))

@@ -26,7 +26,8 @@ package configurabletarget_test
 //   - Comments (entry 11), except the Human Handoff comment on the Issue:
 //     the legacy coordinator's first Omnigrex comment on the Issue after it
 //     labelled the Issue omnigrex:needs-human stays compared, as entry 11
-//     requires, and V3 posts it through v3Workflow's on_handoff comment.
+//     requires, and the mirrored notice of the Human Handoff is its
+//     counterpart (UI-Q33), without v3Workflow's on_handoff comment.
 //   - V3 scope, the fix Turn's status label: the legacy coordinator shows
 //     omnigrex:developing on the Issue while a Developer Turn addresses
 //     requested changes. V2 rejected a status label of two Stages, so

@@ -190,7 +190,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		} else {
 			changed.end(index, declaration, classifyEnding(result.Technical))
 		}
-		_, err = coordinator.saveChange(ctx, item)
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			stale++
 			continue

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -376,8 +377,8 @@ func TestAWorkflowCommentIsRecordedWithoutTheTextItIncludes(t *testing.T) {
 		run.again(number, againLabel)
 		settle(run.Run)
 
-		if lost() != 1 || len(run.commentsOn(number)) != 2 {
-			t.Fatalf("lost responses = %d and comments = %+v, want one and the two of the Workflow", lost(), run.commentsOn(number))
+		if comments, notices := omnigrexCommentsOn(t, run.Run, number), len(mirroredEntries(t, omnigrexCommentsOn(t, run.Run, number))); lost() != 1 || len(comments) != 3 || notices != 1 {
+			t.Fatalf("lost responses = %d and comments = %q, want one, and the two of the Workflow and the mirrored Human Handoff notice", lost(), comments)
 		}
 		entries := run.conversation()
 		for _, text := range []string{plannedText, handoffText} {
@@ -822,6 +823,19 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			through(t, run)
 			return run
 		}, 2, nil},
+		"a refusal with several lines": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
+			run, maintainer, issue, _ := readableRun(t, observed(repositories), workflowFile(kindsWorkflow))
+			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The licence needs a decision."))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			through(t, run)
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": "version: 1\n\"first line\\nsecond line\\n\\nlast line\": 1\n"})
+			run.AddLabel(maintainer, issue, legacyStartLabel)
+			through(t, run)
+			if comments := slices.DeleteFunc(omnigrexCommentsOn(t, run, issue), mirroredComment.MatchString); len(comments) != 1 || !strings.Contains(comments[0], "first line\nsecond line\n\nlast line") {
+				t.Fatalf("Omnigrex's comments = %q, want one refusal with several lines", comments)
+			}
+			return run
+		}, 1, nil},
 		"links and reports of Started Work Items": {func(t *testing.T, repositories repository.Repositories) *scenario.Run {
 			var intake *configurabletarget.Intake
 			run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), s2Files())
@@ -859,6 +873,17 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// What Omnigrex mirrors is an entry before it is a comment: here the
+				// one notice of a Human Handoff.
+				for _, comment := range comments {
+					if mirroredComment.MatchString(comment) && !strings.Contains(comment, "needs a human") {
+						t.Errorf("the mirrored comment %q is no notice of a Human Handoff", comment)
+					}
+				}
+				if notices := len(mirroredEntries(t, comments)); notices != countKind(entries, "Human Handoff notice") {
+					t.Errorf("mirrored comments = %d, want one for each Human Handoff notice of %+v", notices, entries)
+				}
+				comments = slices.DeleteFunc(comments, mirroredComment.MatchString)
 				if len(comments) != test.want {
 					t.Errorf("Omnigrex's comments = %q, want %d", comments, test.want)
 				}
@@ -882,6 +907,36 @@ func TestEveryCommentOfOmnigrexIsAnEntry(t *testing.T) {
 			})
 		}
 	}
+}
+
+// mirroredComment matches the marker of a mirrored entry, which holds the
+// entry's key.
+var mirroredComment = regexp.MustCompile(`operation=entry-([0-9a-f]+) -->`)
+
+// mirroredEntries are the keys of the entries that comments mirror, each of
+// which may be mirrored once.
+func mirroredEntries(t *testing.T, comments []string) []string {
+	t.Helper()
+	var keys []string
+	for _, comment := range comments {
+		if match := mirroredComment.FindStringSubmatch(comment); match != nil {
+			if slices.Contains(keys, match[1]) {
+				t.Errorf("the entry %s is mirrored more than once in %q", match[1], comments)
+			}
+			keys = append(keys, match[1])
+		}
+	}
+	return keys
+}
+
+func countKind(entries []configurabletarget.ConversationEntry, kind configurabletarget.EntryKind) int {
+	count := 0
+	for _, entry := range entries {
+		if entry.Kind == kind {
+			count++
+		}
+	}
+	return count
 }
 
 // errRecord is the failure of a failingRecord.

@@ -25,14 +25,6 @@ states:
   human_handoff: {github_label: omnigrex:needs-human}
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
 
-on_handoff:
-  - github_comment:
-      text: >-
-        Omnigrex stopped working on this Issue and needs a human.
-        Resolve the cause, then add the label omnigrex:run to resume.
-      include_handoff_cause: true
-      include_agent_output: true
-
 stages:
   planning:
     profile: planner

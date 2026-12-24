@@ -140,7 +140,7 @@ func (coordinator *Coordinator) receive(ctx context.Context, source string, even
 		}
 		changed := &engine{item: &item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now(), head: head}
 		changed.receive(event)
-		saved, err := coordinator.saveChange(ctx, item)
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

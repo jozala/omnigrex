@@ -112,7 +112,12 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			call.actor = call.app.bot
 			server.requests = append(server.requests, Request{Actor: call.actor.login, Method: raw.Method, Path: raw.URL.Path})
 			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
-			if fault == nil || fault.AfterApply {
+			switch {
+			case !server.reaches(credential):
+				// The repository is private, so GitHub does not tell that it
+				// exists.
+				answer = failure(http.StatusNotFound, "Not Found")
+			case fault == nil || fault.AfterApply:
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
 			}
 			if fault != nil && fault.Truncated {
@@ -188,6 +193,18 @@ func (server *Server) appOfToken(credential string) *installation {
 	return minted.app
 }
 
+// reaches reports whether an installation token is for this repository, too.
+func (server *Server) reaches(credential string) bool {
+	minter := server
+	if server.first != nil {
+		minter = server.first
+		minter.mutex.Lock()
+		defer minter.mutex.Unlock()
+	}
+	minted := minter.tokens[credential]
+	return minted != nil && (len(minted.repositories) == 0 || slices.Contains(minted.repositories, server.repositoryID))
+}
+
 // serveApp answers the App JWT endpoints.
 func (server *Server) serveApp(call request) (int, any, *apiError) {
 	segments := call.segments
@@ -196,13 +213,24 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 		if err != nil || id != call.app.app.InstallationID {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
+		var limit struct {
+			RepositoryIDs []int64 `json:"repository_ids"`
+		}
+		if len(call.body) != 0 && json.Unmarshal(call.body, &limit) != nil {
+			return 0, nil, failure(http.StatusBadRequest, "Problems parsing JSON")
+		}
+		for _, id := range limit.RepositoryIDs {
+			if id != server.repositoryID && !slices.ContainsFunc(server.added, func(added *Server) bool { return added.repositoryID == id }) {
+				return 0, nil, failure(http.StatusUnprocessableEntity, "There is at least one repository that does not exist or is not accessible to the parent installation.")
+			}
+		}
 		expiresAt := server.now().Add(installationTokenLifetime)
 		permissions := call.app.app.Permissions
 		if permissions == nil {
 			permissions = defaultPermissions
 		}
 		minted := fmt.Sprintf("ghs_fake_%s_%d", strings.ReplaceAll(call.app.app.Slug, "-", "_"), server.newID(tokenIDs))
-		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt}
+		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt, repositories: limit.RepositoryIDs}
 		return http.StatusCreated, map[string]any{
 			"token": minted, "expires_at": expiresAt, "repository_selection": "selected",
 			"permissions": permissions,
@@ -341,17 +369,21 @@ func (server *Server) routeIssue(call *request, target *item, rest []string) (in
 	case len(rest) == 0 && call.method == http.MethodPatch:
 		var input struct {
 			State *string `json:"state"`
+			Title *string `json:"title"`
 			Body  *string `json:"body"`
 		}
 		decoder := json.NewDecoder(bytes.NewReader(call.body))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Body == nil ||
+		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Title == nil && input.Body == nil ||
 			input.State != nil && *input.State != "open" && *input.State != "closed" {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state and the body of an Issue update")
+			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state, the title, and the body of an Issue update")
+		}
+		if input.Title != nil && strings.TrimSpace(*input.Title) == "" {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: title can't be blank")
 		}
 		call.details = map[string]string{}
+		server.setTexts(call.actor, target, input.Title, input.Body)
 		if input.Body != nil {
-			server.setBody(call.actor, target, *input.Body)
 			call.details["class"] = string(classify(*input.Body))
 		}
 		if input.State != nil {

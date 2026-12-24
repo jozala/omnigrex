@@ -481,7 +481,7 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 	if err != nil {
 		return "", err
 	}
-	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name)
+	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name, 0)
 }
 
 // checkAgentProfiles loads every Workflow Definition of .omnigrex/workflows

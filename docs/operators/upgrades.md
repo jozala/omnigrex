@@ -38,6 +38,17 @@ In your own copies, also change an instruction that sends an agent to a comment 
 Merge the changed Definitions and Agent Profiles when you deploy the new release, not before, because the earlier release rejects `work_item`.
 This applies to every managed repository, also to one without a publish Stage.
 
+### Human Handoff notices
+
+Omnigrex posts a notice of every Human Handoff on the Linked Issue itself, with the cause, the agent's reason or output, and how to resume.
+The shipped templates therefore no longer have a `github_comment` in `on_handoff`.
+Remove yours from the Definitions of every managed repository, or the Issue says the same twice; keep one only when it says something else.
+Keep an `omnigrex_event` in `on_handoff`, such as the `slice.stopped` of `slice.yaml`.
+When the comment was the only action, delete `on_handoff` itself: an empty `on_handoff` makes the Definition invalid, which makes every Workflow of its repository unusable.
+Remove the comment when you deploy the new release or later, not before, because the earlier release posts no notice of its own.
+A Definition that still has the comment stays valid.
+The notice always leaves the deployment's credentials out; a comment with `redact: false` did not.
+
 ### Declared actions instead of commands
 
 The same release replaces the trigger `github_command` with [`omnigrex_action`](../reference/repository-configuration.md#declared-actions).

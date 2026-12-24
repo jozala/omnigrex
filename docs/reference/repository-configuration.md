@@ -122,8 +122,10 @@ A Work Item's current plan is its latest plan revision that a [publish Stage](#p
 A revision written after the latest published one becomes the current plan only once a publish Stage publishes it, so pins and `get_plan` keep taking the published plan meanwhile.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
 A `github_label_add`, `github_label_remove`, or `github_comment` action may set `on: change_proposal` to act on the Work Item's current Change Proposal instead of its Issue, as in `{github_label_add: work:ready, on: change_proposal}`; `on: issue` is the default.
-Omnigrex resolves that Change Proposal when it queues the action, so every retry acts on the same Pull Request: the Work Item's recorded Change Proposal, or else the one open Pull Request of its branch that the Developer App opened with its marker.
-An action queued while the Work Item has none is skipped and logged: it never runs, uses no retry, and never moves the Work Item to Human Handoff, whatever its `ignore_failure`.
+That is the Change Proposal that the Work Item has recorded when the action is queued, or else the one open Pull Request of its branch that the Developer App opened with its marker, which Omnigrex looks for when it is the action's turn.
+Every retry acts on the Pull Request that was found.
+An action for which there is none is skipped and logged: it never runs, uses no retry, and never moves the Work Item to Human Handoff, whatever its `ignore_failure`.
+A failure to look for it on GitHub counts as a failed try of the action.
 The Issue's state indicators and every report stay on the Issue.
 An outcome of kind `needs_human_input` emits no `omnigrex_event` within its Work Item, though it may send one with `to: source`, which goes when its activation starts waiting: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
@@ -171,7 +173,7 @@ Omnigrex records `depends_on` with the link and shows it, but does not act on it
 A call again of a key that an earlier call reserved finishes what that call was admitted for, without counting against `max_per_source` again.
 Until its Issue is recorded, though, the call is checked again, `started_by` included, so a Workflow that no longer admits the Source Work Item's Workflow refuses it as pending, as described below.
 Once its Issue is recorded, the call binds it without a `started_by` or `max_per_source` check; the binding still loads the default branch's Definitions, so it needs them valid and the Workflow defined.
-The new Issue is created through the Developer App with a "Started from #N" line that names the Source Work Item's Issue, a "Depends on #N" line for each Work Item of `depends_on`, in the call's order, the body rendered like a [Stage output](#outcome-guidance-and-published-output), so a mention stays live only for the human participants of the Source Work Item's Issue and nothing is cut, and a hidden Omnigrex marker of the Source Work Item and the key.
+The new Issue is created through the Developer App with the body rendered like a [Stage output](#outcome-guidance-and-published-output), so a mention stays live only for the human participants of the Source Work Item's Issue and nothing is cut, then a block with a "Started from #N" line that names the Source Work Item's Issue and a "Depends on #N" line for each Work Item of `depends_on`, in the call's order, and a hidden Omnigrex marker of the Source Work Item and the key.
 The "Depends on #N" lines count toward the size that the body must fit in.
 Omnigrex leaves out of the title and body the credentials of the Dispatcher's Turn, as it does for any published output, and records the title without them on the link, so a refusal that names the key's Work Item never repeats a credential.
 It carries the labels and the Workflow's binding label, which shows the binding.
@@ -358,6 +360,7 @@ Logs never show the output.
 | `include_handoff_cause` | In `on_handoff` only: appends an explanation of the Human Handoff's cause and its detail, such as the Stage whose budget was used up or the action that failed |
 | `redact` | Optional, default `true`: the appended agent text is the redacted copy; `false` publishes it as written |
 
+Omnigrex posts the [notice of every Human Handoff](#mirroring-to-the-linked-issue) itself, with its cause and the agent's output, so a `github_comment` in `on_handoff` is only for something to say beside it.
 `include_agent_output` is valid in an agent Stage's outcome actions and in `on_handoff`, `include_handoff_cause` only in `on_handoff`, and `redact` only beside one of them.
 A `github_checks` or `github_merge` outcome, `on_start`, `on_limit_exhausted`, and `on_cancel` have no agent output, and a Definition that asks for it there is rejected.
 An `omnigrex_event` action in an agent Stage's outcome actions carries the outcome's summary and Stage output to the prompt of the Stage it activates, redacted unless the action sets the sibling member `redact: false`, as in `{omnigrex_event: proposal.published, redact: false}`; it takes `redact` nowhere else.
@@ -387,7 +390,8 @@ It must write something: an object without `text` sets `include_agent_output` or
 It may stand wherever `github_comment` may, with the same rules for `include_agent_output`, `include_handoff_cause`, `redact`, and `ignore_failure`, but it takes no `on`, since it acts on the Issue only.
 It never compares the description with an earlier read, so it overwrites a human edit made while the agent worked, or one that removed the marker of its earlier try.
 A retry whose earlier try GitHub applied finds that try's marker in the description and writes nothing, so a human edit made since stays.
-`complete_stage` sizes a Stage output under it as under a comment, and rejects one that would not fit.
+The [marked block](#mirroring-to-the-linked-issue) of what Omnigrex adds to the Issue stays below the new description.
+`complete_stage` sizes a Stage output under it as under a comment, less 4,096 bytes that are kept free for that block, and rejects one that would not fit.
 
 `github_issue_create` creates a new Issue in the Work Item's repository through the Developer App and then comments on the Work Item's Issue with a link to it, so the two Issues link both ways.
 It takes the members of `github_comment` except `on`, may stand wherever `github_comment` may, and, like `github_issue_description_update`, its `text` is optional but it must write something.
@@ -439,6 +443,10 @@ Omnigrex reads the Work Item from its own records, and the review with its inlin
 The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.
 A newer queued request of a Stage replaces an older one with its own inputs, and a reactivating trigger gives its new Attempt's Stage the trigger's own inputs.
 
+`omnigrex:run` restarts the interrupted activation with the inputs that its trigger supplied, such as the command's text, as [Resume and reactivation](#resume-and-reactivation) describes, and a refused Stage with the inputs of the trigger that its budget refused.
+When the restarted activation lacks a required input other than `change_proposal` that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
+A restarted activation without an open Change Proposal works on none and can open one, as [Resume and reactivation](#resume-and-reactivation) describes, while any other activation that requires `change_proposal` without one hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
+
 ### The conversation of a Work Item
 
 Omnigrex stores one conversation per Work Item, forever, and builds the `work_item` input and the context of a resumed Turn from it.
@@ -462,11 +470,41 @@ The entry of a `github_comment` action's comment is its `text` alone: the agent 
 The prompt quotes what people, bots, agents, and Omnigrex wrote, and names an outcome, a Stage output, a plan, and a Human Handoff in one line with the tool that reads it: `list_conversation`, or `get_plan` for a plan.
 `list_conversation` returns the newest entries whose texts fit 64,000 characters, says how many older ones it left out, and reads those with its `before` argument.
 A Turn after a change of the description is told that it changed, and by whom.
-What Omnigrex adds to an Issue is no part of the description that agents read: its hidden markers, and the `Started from` and `Depends on` lines of a Started Work Item.
+What Omnigrex adds to an Issue is no part of the description that agents read: its hidden markers and the marked block that follows the description, with the `Started from` and `Depends on` lines of a Started Work Item.
 
-`omnigrex:run` restarts the interrupted activation with the inputs that its trigger supplied, such as the command's text, as [Resume and reactivation](#resume-and-reactivation) describes, and a refused Stage with the inputs of the trigger that its budget refused.
-When the restarted activation lacks a required input other than `change_proposal` that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
-A restarted activation without an open Change Proposal works on none and can open one, as [Resume and reactivation](#resume-and-reactivation) describes, while any other activation that requires `change_proposal` without one hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
+### Mirroring to the Linked Issue
+
+Omnigrex mirrors a Work Item on its Linked Issue, and the Issue on the Work Item ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
+Mirroring runs beside the Workflow: an entry appears in Omnigrex first and on the Issue a moment later, and a failure to mirror it neither stops the work nor fails the agent's `post_message` or `request_clarification`.
+People act in Omnigrex itself through its UI, which a later release brings; until then only agents and Omnigrex write there.
+
+Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:
+
+- what people say and do in Omnigrex, as "**Name** in Omnigrex:" with the text;
+- the messages that agents post with `post_message`;
+- question rounds;
+- the notice of every Human Handoff, with its cause, the detail, the output or summary of the `blocked` declaration that caused it, and how to resume; an output that does not fit in the comment beside the rest is left out whole, which the notice says, and stays in Omnigrex.
+
+It does not post the summary of an outcome, a Stage output, or a plan; a Workflow shows those with a [`github_comment` action](#outcome-guidance-and-published-output).
+It does not repeat on the Issue what GitHub already shows: comments and actions of people there, the comments that agents write with `comment_on_pull_request`, and Reviews.
+A comment shows a person's display name only.
+When the deployment sets [`OMNIGREX_UI_URL`](deployment-configuration.md), a comment for a person and an Issue that a person asks Omnigrex to create link to the Work Item; the comments for agents, the notices, and the Issue of a Started Work Item do not.
+Omnigrex leaves the deployment's credentials out of everything it mirrors, and it refuses a question round that shows a credential of its own Turn.
+A credential that a person wrote on the Issue stays there until somebody edits that text.
+
+The title and the description follow each other in both directions, each on its own.
+When one of them was changed on both sides before Omnigrex could mirror it, the last write wins, and the other text stays in the Work Item's history.
+An edit of the Issue that Omnigrex hears of late, after a newer text replaced it, stays there too.
+The time of a change on GitHub is the time at which the Issue last changed in any way, so something else that touches the Issue meanwhile, such as a label, can let the older of the two texts win.
+A title of which Omnigrex could write nothing to the Issue, such as one with control characters only, is refused in Omnigrex.
+Omnigrex writes its own additions in a block of the Issue's body after the description, between two hidden markers; keep your text outside that block, since an edit inside it changes nothing in Omnigrex.
+Closing or reopening the Issue does the same to the Work Item, and the other way round.
+While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigrex undoes an opposite act on the Issue.
+
+When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item meanwhile, so their order stays.
+When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
+The failure stays on the Work Item with its cause and time until mirroring works again; until the UI shows it, the operator finds it in the [log](../observability/application.md).
+An entry that was given up stays off the Issue; the conversation in Omnigrex is complete.
 
 ## Workflow triggers
 

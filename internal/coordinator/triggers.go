@@ -328,17 +328,19 @@ const (
 // the Issue of a label or a command, or by the number that a pushed branch
 // carries; for an occurrence on a Change Proposal, the one that is associated
 // with it, or, while none is, the one that it claims and may belong to
-// (Provider.Claims).
+// (Provider.Claims). No event concerns a Work Item that nobody started, which
+// runs no Workflow.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (integration.WorkItemReference, repository.WorkItem, bool, error) {
-	if event.workItem.Issue.ID != 0 || event.workItem.Number != 0 {
-		return coordinator.find(ctx, event.workItem)
-	}
-	named, err := coordinator.associatedWith(ctx, event.workItem, event.associated)
-	if err != nil {
-		return integration.WorkItemReference{}, repository.WorkItem{}, false, err
+	named, onChangeProposal := event.workItem, event.workItem.Issue.ID == 0 && event.workItem.Number == 0
+	if onChangeProposal {
+		var err error
+		if named, err = coordinator.associatedWith(ctx, named, event.associated); err != nil {
+			return integration.WorkItemReference{}, repository.WorkItem{}, false, err
+		}
 	}
 	reference, item, found, err := coordinator.find(ctx, named)
-	if err != nil || !found {
+	found = found && len(item.Attempts) != 0
+	if err != nil || !found || !onChangeProposal {
 		return reference, item, found, err
 	}
 	return reference, item, coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal), nil
@@ -410,7 +412,7 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 			return fmt.Errorf("store the Definition snapshot: %w", err)
 		}
 	}
-	if _, err := coordinator.saveChange(ctx, next); err != nil {
+	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		return fmt.Errorf("start Stage %s of Work Item %s: %w", admitted.stage, item.ID, err)
 	}
 	coordinator.logChange(ctx, item, next)
@@ -644,6 +646,9 @@ func (coordinator *Coordinator) Subscriptions(ctx context.Context, workItemID, k
 	if err != nil {
 		return nil, fmt.Errorf("read Work Item %s: %w", workItemID, err)
 	}
+	if len(item.Attempts) == 0 {
+		return nil, nil
+	}
 	restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
 	if err != nil {
 		return nil, err
@@ -719,8 +724,12 @@ type subscribed struct {
 // the Work Item, on, which it loads when nil. A trigger must reactivate from
 // the state of a finished Attempt. One that does not is returned as it is
 // declared, but subscribes nothing. A reactivating trigger of a Workflow that
-// the default branch cannot run is refused with the reason (governing).
+// the default branch cannot run is refused with the reason (governing). A Work
+// Item that nobody started subscribes nothing.
 func (coordinator *Coordinator) subscription(ctx context.Context, reads integration.Reads, item repository.WorkItem, on *governing, kind, value string, onChangeProposal bool) (subscribed, bool, error) {
+	if len(item.Attempts) == 0 {
+		return subscribed{}, false, nil
+	}
 	if on == nil {
 		loaded, err := coordinator.governing(ctx, reads, item)
 		if err != nil {
