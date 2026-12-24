@@ -15,7 +15,7 @@ import (
 // decision 0108).
 type HumanAction struct {
 	Kind ActionKind
-	// Name is the name of a declared action.
+	// Name is the name of a declared action, or the Workflow to start.
 	Name string
 	// Target is what an answer or an amendment is for: the short reference
 	// of the question round, such as R1, or of the accepted input, such as
@@ -73,8 +73,8 @@ type ActionResult struct {
 // section 2.4 returns it.
 type AvailableAction struct {
 	Kind ActionKind
-	// Name is the name of a declared action, its button's label, and "" for
-	// a built-in action.
+	// Name is the name of a declared action, its button's label, the Workflow
+	// that a start starts, and "" for any other built-in action.
 	Name string
 	// Description and Input are the declaration's: Input is none, optional,
 	// or required, and optional when the Definition says nothing (UI-Q11).
@@ -160,6 +160,8 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 		result, err = core.ResumeWork(ctx, id, submission)
 	case ActionComment:
 		result, err = core.Comment(ctx, id, submission)
+	case ActionStart:
+		result, err = actions.startWorkflow(ctx, id, action.Name, submission)
 	case ActionEdit:
 		result, err = core.ReplaceTexts(ctx, id, action.Target, action.Text, submission)
 	case ActionClose:
