@@ -102,8 +102,13 @@ func (coordinator *Coordinator) MirroringFailures(ctx context.Context, workItem 
 // kind and origin alone decide (UI-Q33): what people do in Omnigrex, what
 // agents say, question rounds, and Human Handoff notices are; what came from
 // the Code Host, or is on a Change Proposal already, is not, and neither are
-// Omnigrex's own reports, which are on the Issue already.
+// Omnigrex's own reports, which are on the Issue already. The Review of a
+// person in Omnigrex is posted on the Change Proposal that it judged instead,
+// when it judged one (UI-Q26); the Reviewer's is there already.
 func mirrored(entry repository.Entry) bool {
+	if entry.Kind == repository.EntryReview {
+		return entry.Author.Kind == repository.PersonOmnigrexUser
+	}
 	if entry.CommentID != 0 || entry.ChangeProposal != 0 {
 		return false
 	}
@@ -144,10 +149,18 @@ func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane rep
 func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item repository.WorkItem, entry said) (integration.MirroredEntry, error) {
 	posted := integration.MirroredEntry{
 		Key: entryKey(entry.Entry), WorkItem: referenceOf(item), Kind: entry.Kind, Author: entry.Author,
-		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text),
+		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text), ChangeProposal: entry.ChangeProposal,
 	}
 	var err error
 	switch entry.Kind {
+	case repository.EntryReview:
+		review := *entry.Review
+		review.Comments = slices.Clone(review.Comments)
+		for index := range review.Comments {
+			comment := &review.Comments[index]
+			comment.Path, comment.Text = coordinator.redact(comment.Path), coordinator.redact(comment.Text)
+		}
+		posted.Review = review
 	case repository.EntryQuestions:
 		posted.Round, err = coordinator.redactedRound(ctx, item.ID, entry.Round)
 	case repository.EntryHandoff:

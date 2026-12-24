@@ -790,8 +790,8 @@ type Provider interface {
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
 	// failure and never retries it or hands off for it.
 	NestStartedWorkItem(ctx context.Context, link StartedLink) error
-	// PostEntry posts an entry of a conversation on the Linked Issue, once
-	// under its key (UI-Q17, Q33). A failure that no retry cures, such as an
+	// PostEntry posts an entry of a conversation on the Linked Issue, or on
+	// its Change Proposal, once under its key (UI-Q17, Q26, Q33). A failure that no retry cures, such as an
 	// Issue that refuses comments, is ErrPermanent, as for every method of
 	// mirroring.
 	PostEntry(ctx context.Context, entry MirroredEntry) error
@@ -816,7 +816,8 @@ type Provider interface {
 }
 
 // MirroredEntry is an entry of the conversation that the provider posts on
-// the Linked Issue of WorkItem in its own words (Provider.PostEntry).
+// the Linked Issue of WorkItem in its own words (Provider.PostEntry), or on the
+// Change Proposal of the number ChangeProposal, unless that is 0.
 type MirroredEntry struct {
 	// Key is the core's deterministic key, under which the entry is posted
 	// once.
@@ -828,11 +829,14 @@ type MirroredEntry struct {
 	Author          repository.Person
 	RoleDisplayName string
 	// Text is what the entry says, without the deployment's secrets. Round is
-	// the question round of a QUESTIONS entry, and Handoff the context of the
-	// Human Handoff of a HANDOFF entry, both without them too.
-	Text    string
-	Round   collaboration.Round
-	Handoff ActionContext
+	// the question round of a QUESTIONS entry, Handoff the context of the Human
+	// Handoff of a HANDOFF entry, and Review what a REVIEW entry judged, all
+	// without them too.
+	Text           string
+	Round          collaboration.Round
+	Handoff        ActionContext
+	Review         repository.Review
+	ChangeProposal int64
 }
 
 // IssueWrite is what the Linked Issue of WorkItem has to take over

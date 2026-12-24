@@ -226,6 +226,8 @@ type Adapter struct {
 	webhooks    Webhooks
 	processor   *webhook.Processor
 	workItems   repository.WorkItems
+	// conversation holds the Reviews that Intake.SubmitReview returns.
+	conversation repository.Conversation
 
 	mutex      sync.Mutex
 	operations int
@@ -273,7 +275,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems}
+	adapter := &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor, workItems: platform.Repositories.WorkItems, conversation: platform.Repositories.Conversation}
 	observed.mutex.Lock()
 	defer observed.mutex.Unlock()
 	observed.adapter = adapter

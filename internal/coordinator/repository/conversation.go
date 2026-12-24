@@ -239,6 +239,25 @@ func validReview(review Review) bool {
 		!slices.ContainsFunc(review.Comments, func(comment InlineComment) bool { return !validInlineComment(comment) })
 }
 
+// Lines names the lines of the file that comment is on, with a space before
+// them, such as " lines 3-5", or nothing for a comment on the whole file.
+func (comment InlineComment) Lines() string {
+	side := map[string]string{ReviewSideLeft: "before the change", ReviewSideRight: "after the change"}
+	text := fmt.Sprintf(" lines %d-%d", comment.StartLine, comment.Line)
+	switch {
+	case comment.Line == 0:
+		return ""
+	case comment.StartSide != "":
+		return fmt.Sprintf(" from line %d %s to line %d %s", comment.StartLine, side[comment.StartSide], comment.Line, side[comment.Side])
+	case comment.StartLine == comment.Line:
+		text = fmt.Sprintf(" line %d", comment.Line)
+	}
+	if comment.Side == ReviewSideLeft {
+		text += " " + side[ReviewSideLeft]
+	}
+	return text
+}
+
 func validInlineComment(comment InlineComment) bool {
 	if comment.Path == "" || strings.TrimSpace(comment.Text) == "" || strings.ContainsRune(comment.Path+comment.Text, 0) {
 		return false

@@ -31,6 +31,9 @@ GitHub sends no subscribed event for an edited or deleted inline comment, so a R
 An edit whose event overtakes the one of the submission is ignored, because the submission reads the current text.
 A Review that a person gives in Omnigrex judges the Change Proposal's head at that moment, so the operation fails and records nothing while GitHub cannot tell the head, and the person submits it again.
 Without a Change Proposal it has no commit and starts nothing.
+The mirroring of [decision 0106](0106-own-work-items-in-omnigrex.md) posts it once, in its place among the other entries: on the pull request that it judged, or on the Linked Issue when it judged none.
+The comment has the person's display name, the verdict, the commit, the text, and each inline comment after its file and lines, because an inline comment of its own would need a native review.
+A repeated key returns who gave the first Review, as for every other operation in Omnigrex.
 A verdict of either origin is admitted by the same rules, but only one on GitHub needs a repository role, and only its refusal is reported on the Linked Issue.
 A Work Item takes over the comments that its Issue had, and no reviews: its Change Proposal is opened after it, so a review of a pull request from before that is not recorded.
 
@@ -40,6 +43,7 @@ Posting a UI Review through an App as a native approval was rejected, because it
 
 ## Consequences
 This amends [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) in the source of review evidence.
+It also amends [decision 0079](0079-activate-stages-only-through-explicit-triggers.md) and [decision 0091](0091-complete-stage-inputs-and-the-resume-context.md), whose review trigger and review input now belong to the core, and [decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md), whose evidence watermarks are gone.
 [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) stays, because GitHub still needs a separate identity for native reviews.
 A branch that requires a person's approval still needs one on GitHub.
 

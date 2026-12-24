@@ -3,6 +3,8 @@ package configurabletarget
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -128,9 +130,19 @@ func (observed *Intake) SubmitReview(ctx context.Context, reference string, subm
 			Path: comment.Path, StartLine: comment.StartLine, Line: comment.Line, Side: comment.Side, Text: comment.Text,
 		})
 	}
-	entry, err := adapter.coordinator.SubmitReview(ctx, id, coordinator.Submission{By: by, Key: submission.Key, Text: submission.Text}, verdict, comments)
+	result, err := adapter.coordinator.SubmitReview(ctx, id, coordinator.Submission{By: by, Key: submission.Key, Text: submission.Text}, verdict, comments)
+	if err := refusedOr(err, result.Accepted, result.Reason); err != nil {
+		return Review{}, err
+	}
+	entries, err := adapter.conversation.List(ctx, id)
 	if err != nil {
 		return Review{}, err
 	}
-	return reviewOf(entry), nil
+	index := slices.IndexFunc(entries, func(entry repository.Entry) bool {
+		return entry.Kind == repository.EntryReview && entry.Operation == "review:"+submission.Key
+	})
+	if index < 0 || entries[index].Author != result.By {
+		return Review{}, fmt.Errorf("the conversation holds no Review %s by %s", submission.Key, result.By.Name)
+	}
+	return reviewOf(entries[index]), nil
 }

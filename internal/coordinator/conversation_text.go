@@ -141,29 +141,6 @@ func verdictText(review repository.Review) string {
 	return verdict + " at commit " + review.Commit
 }
 
-// sideWords tell which side of the diff a line is on.
-var sideWords = map[string]string{repository.ReviewSideLeft: "before", repository.ReviewSideRight: "after"}
-
-// linesText names the lines of the file that comment is on, or nothing for a
-// comment on the whole file.
-func linesText(comment repository.InlineComment) string {
-	text := ""
-	switch {
-	case comment.Line == 0:
-	case comment.StartSide != "":
-		return fmt.Sprintf(" from line %d %s the change to line %d %s the change",
-			comment.StartLine, sideWords[comment.StartSide], comment.Line, sideWords[comment.Side])
-	case comment.StartLine == comment.Line:
-		text = fmt.Sprintf(" line %d", comment.Line)
-	default:
-		text = fmt.Sprintf(" lines %d-%d", comment.StartLine, comment.Line)
-	}
-	if comment.Side == repository.ReviewSideLeft {
-		text += " before the change"
-	}
-	return text
-}
-
 // MaxReview bounds, in characters, the text of the review input with its
 // inline comments (Q17).
 const MaxReview = 16000
@@ -208,7 +185,7 @@ func reviewInput(triggerInput json.RawMessage, conversation []said) (string, err
 			break
 		}
 		// A path may hold any character Git allows, so it is quoted too.
-		fmt.Fprintf(&text, "  - Inline comment on %s%s: %s\n", strconv.Quote(comment.Path), linesText(comment), bounded(comment.Text))
+		fmt.Fprintf(&text, "  - Inline comment on %s%s: %s\n", strconv.Quote(comment.Path), comment.Lines(), bounded(comment.Text))
 	}
 	if cut {
 		fmt.Fprintf(&text, "  The Review was truncated to %d characters of its text and inline comments; read it whole with %s.\n", MaxReview, mcp.ToolListReviews)
@@ -323,7 +300,7 @@ func renderConversation(text *strings.Builder, entries []said) {
 		}
 		text := entry.text
 		for _, comment := range entry.Review.Comments {
-			text += fmt.Sprintf("\n%s%s: %s", comment.Path, linesText(comment), comment.Text)
+			text += fmt.Sprintf("\n%s%s: %s", comment.Path, comment.Lines(), comment.Text)
 		}
 		return strings.TrimPrefix(text, "\n")
 	}

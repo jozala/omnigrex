@@ -194,9 +194,9 @@ func TestACoreReviewJudgesNoReplacedChangeProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "carol", ExternalID: "7"}
-	review, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewApproved, nil)
-	if entries, listErr := conversation.List(t.Context(), reference.ID); err != nil || listErr != nil || len(entries) != 1 || review.ChangeProposal != 0 || review.Review.Commit != "" {
-		t.Errorf("SubmitReview() = %+v, %v with the entries %+v (%v), want one Review without a Change Proposal and a commit", review, err, entries, listErr)
+	result, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewApproved, nil)
+	if entries, listErr := conversation.List(t.Context(), reference.ID); err != nil || !result.Accepted || listErr != nil || len(entries) != 1 || entries[0].ChangeProposal != 0 || entries[0].Review.Commit != "" {
+		t.Errorf("SubmitReview() = %+v, %v with the entries %+v (%v), want one Review without a Change Proposal and a commit", result, err, entries, listErr)
 	}
 }
 

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -182,6 +184,52 @@ func TestALongCodeBlockEndsBeforeWhatFollowsIt(t *testing.T) {
 	agent.Text = "```\nopen"
 	if got, want := post(t, "", agent), "```\nopen\n```\n\n_By Omnigrex: `developer` [Developer]_"; got != want {
 		t.Errorf("comment = %q, want %q", got, want)
+	}
+}
+
+// A person's Review is one comment on the Pull Request that it judged, or on
+// the Issue without one, with the verdict, the commit, the text, and each inline
+// comment after its file and lines. A code block that one text leaves open takes
+// in nothing of the next one (UI-Q26, Q43).
+func TestAReviewIsACommentOnWhatItJudged(t *testing.T) {
+	const link = "[W-1 in Omnigrex](" + mirrorUI + "/work-items/W-1)"
+	right, left := repository.ReviewSideRight, repository.ReviewSideLeft
+	for name, test := range map[string]struct {
+		text        string
+		review      repository.Review
+		pullRequest int64
+		want        string
+	}{
+		"changes requested": {"Look:\n```\ncode", repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "c1", Comments: []repository.InlineComment{
+			{Path: "docs/a_b.md", StartLine: 3, Line: 5, Side: right, Text: "```\nHello"},
+			{Path: "b`\n.go", StartLine: 4, Line: 4, Side: left, Text: "Look: " + operationMarker + " there"},
+			{Path: "c.go", Side: right, Text: "Needed?"},
+			{Path: "d.go", StartSide: left, StartLine: 633, Line: 630, Side: right, Text: "Why?\n\n- this"},
+		}}, 8, "**Ann** in Omnigrex requested changes at commit c1:\n\nLook:\n```\ncode\n```\n\n" +
+			"`docs/a_b.md` lines 3-5:\n\n```\nHello\n```\n\n" +
+			"`` b` .go `` line 4 before the change:\n\nLook:  there\n\n" +
+			"`c.go`:\n\nNeeded?\n\n" +
+			"`d.go` from line 633 before the change to line 630 after the change:\n\nWhy?\n\n- this\n\n" + link},
+		"an approval without a text": {"", repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"}, 8, "**Ann** in Omnigrex approved at commit c1.\n\n" + link},
+		"without a Pull Request":     {"Go on.", repository.Review{Verdict: definition.ReviewCommented}, 0, "**Ann** in Omnigrex commented:\n\nGo on.\n\n" + link},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider, fake := linkedIssue("Hello", mirrorUI)
+			entry := said("Ann", test.text)
+			entry.Key, entry.WorkItem, entry.Kind, entry.Review, entry.ChangeProposal = "entry-5", linkedWorkItem(), repository.EntryReview, test.review, test.pullRequest
+			for range 2 {
+				if err := provider.PostEntry(t.Context(), entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			number := cmp.Or(int(test.pullRequest), 3)
+			if len(fake.posted) != 1 || len(fake.comments[number]) != 1 {
+				t.Fatalf("comments = %+v, want one, on #%d", fake.comments, number)
+			}
+			if got := fake.posted[0].Body; got != test.want {
+				t.Errorf("comment = %q\nwant %q", got, test.want)
+			}
+		})
 	}
 }
 

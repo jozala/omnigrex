@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -617,6 +618,10 @@ func TestWhatIsMirrored(t *testing.T) {
 		"a comment":                                 {repository.Entry{Kind: repository.EntryMessage, Author: conversationAuthor, CommentID: 1}, false},
 		"a bot's comment":                           {repository.Entry{Kind: repository.EntryMessage, Author: bot, CommentID: 1}, false},
 		"an action on the Issue":                    {repository.Entry{Kind: repository.EntryHumanAction, Author: conversationAuthor}, false},
+		"a person's Review in Omnigrex":             {repository.Entry{Kind: repository.EntryReview, Author: ann, ChangeProposal: 8}, true},
+		"one without a Change Proposal":             {repository.Entry{Kind: repository.EntryReview, Author: ann}, true},
+		"the Reviewer's Review":                     {repository.Entry{Kind: repository.EntryReview, Author: agent, ChangeProposal: 8}, false},
+		"a review on the Code Host":                 {repository.Entry{Kind: repository.EntryReview, Author: conversationAuthor, ChangeProposal: 8}, false},
 		"what Omnigrex posted":                      {repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson}, false},
 		"a refusal that was posted":                 {repository.Entry{Kind: repository.EntryRefusal, Author: repository.OmnigrexPerson}, false},
 		"an outcome summary":                        {repository.Entry{Kind: repository.EntryOutcome, Author: agent}, false},
@@ -625,6 +630,35 @@ func TestWhatIsMirrored(t *testing.T) {
 		if got := mirrored(test.entry); got != test.want {
 			t.Errorf("%s: mirrored = %t, want %t", name, got, test.want)
 		}
+	}
+}
+
+// A Review is mirrored with all that it judged, to the Change Proposal of its
+// number, and without a secret, which stays in the conversation as it was
+// written (UI-Q26, Q43).
+func TestAReviewIsMirroredWithItsComments(t *testing.T) {
+	run := mirroringOf(t, true)
+	review := func(secret string) repository.Review {
+		return repository.Review{Verdict: definition.ReviewChangesRequested, Commit: "c1", Comments: []repository.InlineComment{
+			{Path: "a.go", StartSide: repository.ReviewSideLeft, StartLine: 9, Line: 3, Side: repository.ReviewSideRight, Text: "Not " + secret + "."},
+			{Path: secret + ".go", Side: repository.ReviewSideRight, Text: "Why?"},
+		}}
+	}
+	written := review(mirroredSecret)
+	conversation := run.config.Repositories.Conversation
+	entry, err := conversation.Record(t.Context(), run.reference.ID, repository.Entry{
+		Kind: repository.EntryReview, Author: ann, At: run.now, Text: "Drop " + mirroredSecret + ".", Operation: "review:k1", ChangeProposal: 8, Review: &written,
+	})
+	run.must(err)
+	run.drain()
+	want := []integration.MirroredEntry{{
+		Key: entryKey(entry), WorkItem: run.provider.posted[0].WorkItem, Kind: repository.EntryReview, Author: ann, Text: "Drop [REDACTED].", ChangeProposal: 8, Review: review("[REDACTED]"),
+	}}
+	if !reflect.DeepEqual(run.provider.posted, want) {
+		t.Errorf("posted = %+v, want %+v", run.provider.posted, want)
+	}
+	if entries, err := conversation.List(t.Context(), run.reference.ID); err != nil || len(entries) != 1 || !reflect.DeepEqual(*entries[0].Review, review(mirroredSecret)) {
+		t.Errorf("conversation = %+v, %v, want the Review as it was written", entries, err)
 	}
 }
 

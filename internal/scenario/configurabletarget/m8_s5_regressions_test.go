@@ -7,6 +7,7 @@ package configurabletarget_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -126,6 +127,15 @@ func TestACoreReviewJudgesTheChangeProposalThatThereIs(t *testing.T) {
 		run.wantStages("carol's Reviews", "respond")
 		run.wantReviews(recorded(carol, configurabletarget.VerdictApproved, "", early),
 			recorded(carol, configurabletarget.VerdictChangesRequested, run.reviewed().HeadSHA, late))
+		for number, texts := range map[int][2]string{reviewedPull - 1: {early, late}, reviewedPull: {late, early}} {
+			var bodies string
+			for _, comment := range run.commentsOn(number) {
+				bodies += comment.Body + "\n"
+			}
+			if strings.Count(bodies, texts[0]) != 1 || strings.Contains(bodies, texts[1]) {
+				t.Errorf("comments on #%d = %q, want %q once and not %q (UI-Q33)", number, bodies, texts[0], texts[1])
+			}
+		}
 	})
 }
 
@@ -155,13 +165,16 @@ func TestACoreReviewThatStartsNothingIsRecorded(t *testing.T) {
 			"without a key":                 {Person: carol, Verdict: configurabletarget.VerdictApproved},
 			"without a person":              {Key: "review-4", Verdict: configurabletarget.VerdictApproved},
 			"of a GitHub account":           {Person: onGitHub(configurabletarget.PersonGitHubUser, githubapi.User{ID: 7, Login: "alice"}), Key: "review-4", Verdict: configurabletarget.VerdictApproved},
-			"a request without a word":      {Person: carol, Key: "review-4", Verdict: configurabletarget.VerdictChangesRequested, Text: " \n"},
 			"of an unknown verdict":         {Person: carol, Key: "review-4", Verdict: "excellent", Text: remark},
 			"with a comment without a file": {Person: carol, Key: "review-4", Verdict: configurabletarget.VerdictNone, Comments: []configurabletarget.InlineComment{{Line: 1, StartLine: 1, Side: "RIGHT", Text: remark}}},
 		} {
 			if err := give(invalid); !errors.Is(err, repository.ErrInvalid) {
 				t.Errorf("a Review %s = %v, want ErrInvalid", name, err)
 			}
+		}
+
+		if err := give(configurabletarget.ReviewSubmission{Person: carol, Key: "review-4", Verdict: configurabletarget.VerdictChangesRequested, Text: " \n"}); err == nil || errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("a request for changes without a word = %v, want a refusal with its reason", err)
 		}
 
 		head := run.reviewed().HeadSHA
@@ -171,6 +184,49 @@ func TestACoreReviewThatStartsNothingIsRecorded(t *testing.T) {
 		run.wantStages("carol's Reviews")
 		if got := run.commentsOn(reviewedPull - 1); len(got) != len(issue) {
 			t.Errorf("comments of the Linked Issue = %+v, want none about the Reviews after %+v", got, issue)
+		}
+	})
+}
+
+// GitHub accepts the comment of carol's first Review and its response is lost,
+// and it refuses the one of her second Review at first. Each Review is on the
+// pull request once all the same, in their order, also after dan and carol
+// repeat the keys, and none is ingested as a comment (UI-Q12, Q26, Q41).
+func TestACoreReviewIsPostedOnce(t *testing.T) {
+	t.Parallel()
+	const first, second = "Greet them by name.", "Now it reads well."
+	reviewScenario(t, "core-review-posted-once", reactingWorkflow(), func(t *testing.T, run *reviewedRun) {
+		run.propose()
+		run.react()
+		comments := issuePathOf(reviewedPull) + "/comments"
+		lost := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: comments, Body: first, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+		down := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: comments, Body: second, Status: http.StatusServiceUnavailable, Times: 2})
+		before := len(run.commentsOn(reviewedPull))
+		give := func(person configurabletarget.Person, key string, verdict configurabletarget.Verdict, text string) {
+			t.Helper()
+			_, err := run.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{Person: person, Key: key, Verdict: verdict, Text: text})
+			run.must(err)
+		}
+		give(carol, "review-1", configurabletarget.VerdictNone, first)
+		give(carol, "review-2", configurabletarget.VerdictApproved, second)
+		run.settled()
+		give(dan, "review-1", configurabletarget.VerdictApproved, "Not mine.")
+		give(carol, "review-2", configurabletarget.VerdictApproved, second)
+		run.settled()
+
+		if lost() != 1 || down() != 2 {
+			t.Errorf("lost responses = %d and refused comments = %d, want 1 and 2", lost(), down())
+		}
+		posted := run.commentsOn(reviewedPull)[before:]
+		if len(posted) != 2 || !strings.Contains(posted[0].Body, first) || !strings.Contains(posted[1].Body, second) {
+			t.Errorf("comments on the pull request = %+v, want one for each Review in their order", posted)
+		}
+		head := run.reviewed().HeadSHA
+		run.wantReviews(recorded(carol, configurabletarget.VerdictNone, head, first), recorded(carol, configurabletarget.VerdictApproved, head, second))
+		for _, entry := range run.conversation() {
+			if entry.Kind != configurabletarget.EntryReview && (strings.Contains(entry.Text, first) || strings.Contains(entry.Text, second)) {
+				t.Errorf("the entry %+v repeats a Review, want its comment not ingested", entry)
+			}
 		}
 	})
 }
