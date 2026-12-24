@@ -369,11 +369,11 @@ func TestAnIssueClosedDuringAMergeCanBeReopened(t *testing.T) {
 // that she starts runs to its end all the same: a github_merge Stage does not
 // take the closed Issue for a closing, also once the reopening was given up, and
 // neither does the binding label of bob. The Issue is reopened with the next
-// write that GitHub takes.
+// write that GitHub takes. The Workflow keeps W-1 open after the merge.
 func TestAReopeningThatWaitsKeepsTheWorkGoing(t *testing.T) {
 	t.Parallel()
 	for name, givenUp := range map[string]bool{"a-reopening-outlives-the-closed-issue": false, "a-reopening-that-was-given-up": true} {
-		mirrorScenario(t, name, workflowFile(mergeWorkflow), "", func(t *testing.T, run *mirrorRun) {
+		mirrorScenario(t, name, workflowFile(keptOpen(mergeWorkflow)), "", func(t *testing.T, run *mirrorRun) {
 			number := run.openIssueAfter(run.GitHub(), 0, "Add a greeting", "Greet new contributors.")
 			scriptProposal(run.Run)
 			approveWith(run.Run, setMergeability(run.Run, "unknown"))

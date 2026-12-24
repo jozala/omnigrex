@@ -56,10 +56,10 @@ package configurabletarget_test
 //     before it declares all_resolved, which is the head main_checks
 //     evaluates. No branch is protected, so a Side Pull Request merges once
 //     it is mergeable.
-//   - In milestone-delivers-three-slices a merge closes no slice Issue, so
-//     each merged slice wakes the Dispatcher once, through slice.finished
-//     (fakegithub's KeepReferencedIssuesOpen); the Dispatcher counts the
-//     merged Change Proposal as resolved (M7-Q69).
+//   - In milestone-delivers-three-slices a merge closes no slice, so each
+//     merged slice wakes the Dispatcher once, through slice.finished
+//     (newS9RunKeepingSlicesOpen); the Dispatcher counts the merged Change
+//     Proposal as resolved (M7-Q69).
 //   - The path of the published plan is not settled; the scenarios read the
 //     one file that each Side Pull Request changes, on its branch
 //     omnigrex/publish/w-<N>/<stage> (M7-Q54 as amended during S7).
@@ -199,9 +199,22 @@ func renamedProfile(base, from, name string) string {
 // scripted Profiles the templates bind.
 func newS9Run(t *testing.T, target issuesTarget) *s9Run {
 	t.Helper()
+	return newS9RunOf(t, target, readTemplate(t, sliceTemplate))
+}
+
+// newS9RunKeepingSlicesOpen is newS9Run with slices that stay open after their
+// merge (close_on_merge: false, UI-Q30).
+func newS9RunKeepingSlicesOpen(t *testing.T, target issuesTarget) *s9Run {
+	t.Helper()
+	return newS9RunOf(t, target, keptOpen(readTemplate(t, sliceTemplate)))
+}
+
+// newS9RunOf is newS9Run with the slice template slice.
+func newS9RunOf(t *testing.T, target issuesTarget, slice string) *s9Run {
+	t.Helper()
 	files := map[string]string{
 		milestoneTemplate: readTemplate(t, milestoneTemplate),
-		sliceTemplate:     readTemplate(t, sliceTemplate),
+		sliceTemplate:     slice,
 	}
 	intake := &configurabletarget.Intake{}
 	t.Cleanup(func() {
@@ -602,13 +615,10 @@ func (run *s9Run) wantDispatcherWokenBy(admission int, event string, sender int)
 func TestMilestoneDeliversThreeSlices(t *testing.T) {
 	t.Parallel()
 	onIssuesTargets(t, func(t *testing.T, target issuesTarget) {
-		run := newS9Run(t, target)
-		// A merge closes no slice Issue, so each merged slice wakes the
-		// Dispatcher once, with slice.finished: whether the work_item.closed
-		// of a merge that also closes the Issue joins that wake depends on
-		// delivery timing, which no template decides, and
-		// closed-slice-counts-as-resolved covers work_item.closed.
-		run.GitHub().KeepReferencedIssuesOpen()
+		// A merge closes no slice, so each merged slice wakes the Dispatcher
+		// once, with slice.finished: TestMergeClosingASliceStartsOneAcceptance
+		// covers the work_item.closed of a merge that closes the slice.
+		run := newS9RunKeepingSlicesOpen(t, target)
 		run.design(s9PlanOne)
 
 		wantIssueAdmissions(t, run.Run, "design PLANNER #1")

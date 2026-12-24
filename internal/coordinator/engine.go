@@ -56,6 +56,12 @@ const (
 	// queues, and applyIssueState would drain again from inside it. An
 	// Issue that is gone fails it for good at once.
 	effectApplyIssueState = "apply_issue_state"
+	// effectCloseWorkItem closes the Work Item after an outcome that merged its
+	// Change Proposal, in the write that records the effect DONE (UI-Q30). It
+	// is queued after the outcome's actions, whose Attempt has ended, so an
+	// action that failed for good does not hold the closing back. It closes
+	// nothing that was closed or started again since.
+	effectCloseWorkItem = "close_work_item"
 	// effectReportStarted comments on the subject of a Source Work Item
 	// that was closed with the Started Work Items that stay open
 	// (reportOpenStarted, M7-Q72).
@@ -72,6 +78,7 @@ const (
 	listRetention        = "retention"
 	listOnStart          = "on_start"
 	listEnd              = "end"
+	listClose            = "close"
 	listOutcome          = "outcome"
 	listOnLimitExhausted = "on_limit_exhausted"
 	// listRoute names the on_limit_exhausted hook of the Stage it names when
@@ -670,7 +677,10 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // credentials, unless its action sets redact: false (LL3). An event with to:
 // source is sent to the Source Work Item instead (send, M7-Q24), and
 // delivered after the Attempt's completion for an outcome with
-// ends_attempt. An outcome of a
+// ends_attempt. An outcome that merged the Change Proposal ends the Attempt at
+// once, COMPLETED with ends_attempt and CANCELLED without, unless the Workflow
+// keeps the Work Item open: the outcome's actions still run, and then the Work
+// Item is closed (effectCloseWorkItem, UI-Q30). An outcome of a
 // kind that hands off, blocked, moves the Attempt to Human Handoff with
 // cause BLOCKED once its actions queued, naming the
 // activation, whose declaration records the reason (Q5, Q12), as the one
@@ -688,8 +698,10 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		engine.handOff(repository.Handoff{Cause: ending.cause, Activation: activation.ID, Interrupted: activation.ID, Detail: ending.detail}, nil)
 		return
 	}
+	stage, _ := engine.definition.Stage(activation.Stage)
+	closes := stage.Closes(declaration.Outcome) && engine.definition.ClosesOnMerge()
+	engine.completing = declaration.EndsAttempt || closes
 	if declaration.EndsAttempt {
-		engine.completing = true
 		for position := range attempt.Activations {
 			if attempt.Activations[position].State == repository.ActivationPending {
 				engine.endActivation(&attempt.Activations[position])
@@ -697,7 +709,6 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 			}
 		}
 	}
-	stage, _ := engine.definition.Stage(activation.Stage)
 	var sent []repository.Event
 	for position, action := range stage.OutcomeActions(declaration.Outcome) {
 		if action.Kind == definition.ActionEvent {
@@ -717,7 +728,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	// Attempt completed when the event wakes it unless an action failed
 	// for good first; any other outcome's are delivered after the outcome's
 	// other actions, as its change already shows.
-	if !declaration.EndsAttempt {
+	if !declaration.EndsAttempt && !closes {
 		for _, event := range sent {
 			engine.deliver(event)
 		}
@@ -729,10 +740,20 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		}, nil)
 		return
 	}
-	if declaration.EndsAttempt {
+	switch {
+	case closes && declaration.EndsAttempt:
+		attempt.State = repository.AttemptCompleted
+	case closes:
+		engine.cancel()
+	case declaration.EndsAttempt:
 		engine.enqueue(activation.ID, listEnd, 0, effectCompleteAttempt, "")
+	}
+	if engine.completing {
 		for _, event := range sent {
 			engine.deliver(event)
+		}
+		if closes {
+			engine.enqueue(activation.ID, listClose, 0, effectCloseWorkItem, "")
 		}
 		return
 	}

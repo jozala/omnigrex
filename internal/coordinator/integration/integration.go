@@ -71,6 +71,9 @@ const (
 	// reopened, as its Value says with that word; the core reads its current
 	// state, since the state is level-based (Q12).
 	TriggerLifecycle = "lifecycle"
+	// TriggerMerged reports that the Change Proposal which Associated names was
+	// merged, whoever merged it (UI-Q30).
+	TriggerMerged = "merged"
 	// TriggerPresentation reports that someone other than the provider
 	// changed what presents the Work Item's states, such as removed an
 	// indicator; the core has its states presented again, since the
@@ -91,7 +94,7 @@ type Trigger struct {
 	// occurrence, which deduplicates it.
 	Delivery string
 	// Kind is a Definition trigger kind, such as github_label, or one of
-	// TriggerBinding, TriggerResume, TriggerLifecycle, and
+	// TriggerBinding, TriggerResume, TriggerLifecycle, TriggerMerged, and
 	// TriggerPresentation; Value is the
 	// value a Definition subscribes to, such as the label work:notes, or
 	// the Workflow of a binding.
@@ -641,6 +644,11 @@ type Evaluation struct {
 	// (definition.Stage.Closes) reports it, since the closure of the
 	// subject defers to its active activation's next poll (M7-Q25).
 	SubjectClosed bool
+	// Merged reports that the Change Proposal was merged while the Stage
+	// waited, but not as the Stage merges it, such as at a head that nobody
+	// approved, and that the Definition closes the Work Item after a merge: the
+	// core closes it without an outcome, which cancels the Attempt (UI-Q30).
+	Merged bool
 	// Published, beside a decided outcome of a Stage that publishes a plan
 	// (definition.Stage.Publishes), is the number of the plan revision that
 	// the provider wrote, which may be an earlier revision of the request's

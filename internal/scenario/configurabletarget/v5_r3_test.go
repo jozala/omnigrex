@@ -95,7 +95,7 @@ func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T)
 func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Redo(true)))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()

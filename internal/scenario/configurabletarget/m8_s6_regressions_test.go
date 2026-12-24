@@ -1,0 +1,292 @@
+package configurabletarget_test
+
+// Regression scenarios of M8 slice S6 "Lifecycle" that its implementation
+// needed besides the acceptance scenarios (m8_s6_test.go): crashes, races, and
+// GitHub acting first.
+
+import (
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
+)
+
+// commentsPathOf is where a comment on the Issue number is posted.
+func commentsPathOf(number int) string { return issuePathOf(number) + "/comments" }
+
+// The comment of merged fails for good, and W-1 is closed all the same: the
+// Attempt completed with the merge, so nothing is handed off (UI-Q30).
+func TestAFailedActionOfAMergeClosesTheWorkItemAllTheSame(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "failed-action-closes", true, func(t *testing.T, run *lifecycleRun) {
+		run.GitHub().KeepReferencedIssuesOpen()
+		run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodPost, Path: commentsPathOf(linkedIssue), Body: mergedComment, Status: http.StatusUnprocessableEntity})
+		run.proposes("published")
+		run.approves()
+		number := run.opened(deliveryFlow)
+		settleForADay(run.Run)
+		run.wantMergedRecorded()
+		run.wantClosed(deliveryFlow, number, repository.AttemptCompleted)
+		if handoff := run.item(1).Attempts[0].Handoff; handoff != nil {
+			t.Errorf("Handoff = %+v, want none: the Attempt had completed", handoff)
+		}
+	})
+}
+
+// GitHub closes the Issue with the merge (Closes #N) before Omnigrex closes W-1.
+// The event cuts off neither the outcome nor its actions, and Omnigrex leaves
+// the state of the Issue alone (UI-Q30).
+func TestGitHubClosingTheIssueFirstCutsNothingOff(t *testing.T) {
+	t.Parallel()
+	for workflow, state := range map[string]repository.AttemptState{
+		deliveryFlow: repository.AttemptCompleted, lingeringFlow: repository.AttemptCancelled,
+	} {
+		lifecycleScenario(t, "github-closes-first/"+workflow, true, func(t *testing.T, run *lifecycleRun) {
+			// The events of the merge are handled before the first try of its
+			// comment.
+			closed := false
+			run.GitHub().BeforeCall(http.MethodPost, commentsPathOf(linkedIssue), func() {
+				run.must(run.StepOthers(t.Context()))
+				closed = run.issue(linkedIssue).State == "closed"
+			})
+			run.proposes("published")
+			run.approves()
+			number := run.opened(workflow)
+			run.settled()
+			if !closed {
+				t.Error("the Issue was open when Omnigrex commented on the merge, want GitHub to have closed it")
+			}
+			run.wantMergedRecorded()
+			run.wantClosed(workflow, number, state)
+			comments := slices.DeleteFunc(run.mirrored(number), func(comment string) bool { return !strings.Contains(comment, mergedComment) })
+			if len(comments) != 1 {
+				t.Errorf("comments of merged = %q, want one", comments)
+			}
+			if states := run.setStates(number); len(states) != 0 {
+				t.Errorf("Omnigrex set the Issue to the states %q, want none", states)
+			}
+		})
+	}
+}
+
+// Between the merged outcome and the closing after its actions, nothing starts
+// on W-1: it counts as closed for every way to act.
+func TestNothingStartsWhileAMergeCloses(t *testing.T) {
+	t.Parallel()
+	closed := regexp.MustCompile(`the Work Item is closed`)
+	lifecycleScenario(t, "nothing-starts-while-closing", true, func(t *testing.T, run *lifecycleRun) {
+		run.GitHub().KeepReferencedIssuesOpen()
+		looked := false
+		run.GitHub().BeforeCall(http.MethodPost, commentsPathOf(linkedIssue), func() {
+			looked = true
+			if item := run.item(1); item.Closed || item.Attempts[0].State != repository.AttemptCompleted {
+				t.Errorf("W-1 is closed: %t, with %s, want it open with its Attempt COMPLETED while the actions run", item.Closed, described(item.Attempts))
+			}
+			run.wantRefused(planningFlow, closed)
+			resume, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionResume, By: ann, Key: "resume-while-closing"})
+			if run.must(err); resume.Accepted || !closed.MatchString(resume.Reason) {
+				t.Errorf("resume = %+v, want it refused because the Work Item is closed", resume)
+			}
+		})
+		run.proposes("published")
+		run.approves()
+		number := run.opened(deliveryFlow)
+		run.settled()
+		if !looked {
+			t.Fatal("Omnigrex posted no comment of merged")
+		}
+		run.wantClosed(deliveryFlow, number, repository.AttemptCompleted)
+	})
+}
+
+// Bob pushes to the Change Proposal and merges it while the merge Stage waits:
+// the Stage never approved that head, but the merge closes W-1 without a Human
+// Handoff (UI-Q30).
+func TestAMergeAtAnotherHeadCloses(t *testing.T) {
+	t.Parallel()
+	for name, linked := range map[string]bool{"linked": true, "unlinked": false} {
+		lifecycleScenario(t, "merge-at-another-head/"+name, linked, func(t *testing.T, run *lifecycleRun) {
+			run.GitHub().KeepReferencedIssuesOpen()
+			run.proposes("published")
+			run.approves(meanwhile(run.Run, func() { run.must(run.GitHub().SetMergeability(run.proposal(), "unknown")) }))
+			number := run.begin(deliveryFlow, linked)
+			run.inState(deliveryFlow, 1, repository.AttemptActive)
+			run.PushBranch(run.bob, changeProposalBranch, map[string]string{"bob.txt": "Greetings from bob.\n"})
+			run.MergePullRequest(run.bob, run.proposal())
+			run.settled()
+			run.wantClosed(deliveryFlow, number, repository.AttemptCancelled)
+			if outcomes := outcomesOf(run.item(1).Attempts[0], "merge"); slices.Contains(outcomes, "merged") {
+				t.Errorf("merge outcomes = %q, want no merged for a head that nobody approved", outcomes)
+			}
+		})
+	}
+}
+
+// Bob merges the Change Proposal of an Attempt in Human Handoff: W-1 is closed,
+// the conversation says who merged, and the Handoff stays recorded. A merge
+// that is delivered again after Carl reopened W-1 closes nothing.
+func TestAMergeInHumanHandoffCloses(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "merge-in-human-handoff", true, func(t *testing.T, run *lifecycleRun) {
+		run.proposes("published")
+		run.Script(baseline.Reviewer, scriptedagent.ExhaustStepBudget(1))
+		number := run.opened(deliveryFlow)
+		run.inState(deliveryFlow, 1, repository.AttemptHumanHandoff)
+		run.MergePullRequest(run.bob, run.proposal())
+		deliveries := run.GitHub().Deliveries()
+		merge := deliveries[len(deliveries)-1]
+		run.settled()
+		run.wantClosed(deliveryFlow, number, repository.AttemptHumanHandoff)
+		if actions := run.actions(); actions[len(actions)-1] != "bob: Merged the Change Proposal." {
+			t.Errorf("human actions = %q, want bob's merge last", actions)
+		}
+
+		run.must(run.core.Reopen(t.Context(), carl, "W-1"))
+		run.settled()
+		if merge.Event != "pull_request" || merge.Action != "closed" {
+			t.Fatalf("the last delivery of the merge is %s.%s, want pull_request.closed", merge.Event, merge.Action)
+		}
+		run.Redeliver(merge.ID)
+		run.settled()
+		if run.item(1).Closed || run.issue(number).State != "open" {
+			t.Error("the merge delivered again closed W-1, want it open since Carl reopened it")
+		}
+		run.wantRefused(planningFlow, regexp.MustCompile(`merged`))
+	})
+}
+
+// Two people start planning at the same time: one start is accepted, and the
+// other one learns that the Attempt is active or ran.
+func TestTwoStartsAtTheSameTimeStartOneAttempt(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "two-starts-at-once", false, func(t *testing.T, run *lifecycleRun) {
+		run.create(false)
+		run.Script(planner, scriptedagent.FinishWithOutput("planned", "Planned the greeting.", "# Plan\n\nGreet."))
+		var results [2]configurabletarget.ActionResult
+		var failures [2]error
+		var both sync.WaitGroup
+		for index, person := range []configurabletarget.Person{ann, carl} {
+			both.Go(func() {
+				results[index], failures[index] = run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{
+					Kind: configurabletarget.ActionStart, Name: planningFlow, By: person, Key: "start-by-" + person.Name,
+				})
+			})
+		}
+		both.Wait()
+		run.settled()
+		for index := range results {
+			run.must(failures[index])
+		}
+		if results[0].Accepted == results[1].Accepted {
+			t.Errorf("results = %+v, want one accepted", results)
+		}
+		run.inState(planningFlow, 1, repository.AttemptCompleted)
+		if stages := admittedStages(run.Run); !slices.Equal(stages, []string{"plan"}) {
+			t.Errorf("admitted Stages = %q, want plan once", stages)
+		}
+	})
+}
+
+// A Work Item without a Linked Issue runs a Workflow that comments on it: the
+// comment is skipped, and the merge closes W-1 (UI-Q14).
+func TestAnActionOnTheIssueIsSkippedWithoutOne(t *testing.T) {
+	t.Parallel()
+	lifecycleScenario(t, "skipped-without-an-issue", true, func(t *testing.T, run *lifecycleRun) {
+		run.proposes("published")
+		run.approves()
+		run.begin(deliveryFlow, false)
+		run.wantMergedRecorded()
+		run.wantClosed(deliveryFlow, 0, repository.AttemptCompleted)
+		if issues := run.GitHub().Projection().Issues; len(issues) != 0 {
+			t.Errorf("Issues = %+v, want none", issues)
+		}
+		for _, mutation := range run.GitHub().Mutations() {
+			if strings.Contains(mutation.Path, "/comments") {
+				t.Errorf("Omnigrex posted %+v, want no comment", mutation)
+			}
+		}
+	})
+}
+
+// askingDefinition is one Stage that asks a question and then waits, and an
+// action on the open Change Proposal.
+const askingDefinition = `version: 1
+close_on_merge: false
+` + startedByHuman + `stages:
+  develop:
+    profile: developer
+    instructions: Implement the Work Item in one Change Proposal.
+    inputs: [work_item]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      opened:
+        kind: change_proposal_published
+      needs_input:
+        kind: needs_human_input
+  polish:
+    profile: developer
+    instructions: Polish the Change Proposal.
+    inputs: [work_item, change_proposal]
+    triggers:
+      - omnigrex_action: polish
+        description: Polish the Change Proposal.
+    outcomes:
+      polished:
+        kind: change_proposal_published
+`
+
+// The agent of a Work Item without a Linked Issue asks a question. Ann then
+// links an Issue, on which bob answers, and the work goes on: the collaboration
+// moved to the Issue (UI-Q15).
+func TestAnIssueLinkedWhileAQuestionIsOpenTakesTheAnswer(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "issue-linked-later-takes-the-answer", workflowFile(askingDefinition), "", func(t *testing.T, mirror *mirrorRun) {
+		run := &lifecycleRun{mirror}
+		run.create(false)
+		run.Script(baseline.Developer, scriptedagent.Finish("needs_input", "Which language?"))
+		run.start("x", ann)
+		if waits := run.item(1).Waits; len(waits) != 1 || !waits[0].Open() {
+			t.Fatalf("waits = %+v, want the Stage to wait for the answer", waits)
+		}
+		number := run.openIssueAfter(run.GitHub(), 1, unlinkedTitle, unlinkedDescription)
+		run.must(run.core.LinkIssue(t.Context(), ann, "W-1", number))
+		run.settled()
+		run.Script(baseline.Developer, scriptedagent.AssessInput("English it is."),
+			scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Published it."))
+		run.Comment(run.bob, number, baseline.Answer)
+		run.settled()
+		run.inState("x", 1, repository.AttemptActive)
+		if run.proposal() == 0 {
+			t.Error("the answer on the linked Issue did not continue the Stage")
+		}
+	})
+}
+
+// Bob merges the Change Proposal of a Workflow with close_on_merge: false while
+// its Attempt is idle: an action that needs an open one is refused, and the
+// reason says that it was merged (UI-Q55).
+func TestAnActionOnAMergedChangeProposalSaysMerged(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "action-on-merged-says-merged", workflowFile(askingDefinition), "", func(t *testing.T, mirror *mirrorRun) {
+		run := &lifecycleRun{mirror}
+		run.create(false)
+		run.proposes("opened")
+		run.start("x", ann)
+		run.MergePullRequest(run.bob, run.proposal())
+		run.settled()
+		run.inState("x", 1, repository.AttemptActive)
+		result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionDeclared, Name: "polish", By: ann, Key: "polish-merged"})
+		if run.must(err); result.Accepted || result.Reason != "the Change Proposal #1 of the Work Item was merged, so no Stage works on it again." {
+			t.Errorf("polish = %+v, want it refused because the Change Proposal was merged", result)
+		}
+	})
+}

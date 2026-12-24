@@ -66,7 +66,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 	t.Parallel()
 	t.Run("a resume of a merged Change Proposal", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, read := v5Run(t, target, v5Fixing)
+			run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Fixing))
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
@@ -88,7 +88,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 	})
 	t.Run("a push on a merged association", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, read := v5Run(t, target, v5Workflow)
+			run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Workflow))
 			scriptProposal(run)
 			scriptApproval(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)

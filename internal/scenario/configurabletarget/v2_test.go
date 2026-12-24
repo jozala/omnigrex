@@ -220,6 +220,12 @@ func workflowFile(content string) map[string]string {
 	return map[string]string{".omnigrex/workflows/x.yaml": content}
 }
 
+// keptOpen is the Workflow workflow whose Work Items stay open after the merge
+// of their Change Proposal (UI-Q30).
+func keptOpen(workflow string) string {
+	return strings.Replace(workflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
+}
+
 // reviewAsApp submits a native review of the open Change Proposal's head as
 // the bot of the installed App slug, through the fake's REST API, outside
 // any MCP tool.

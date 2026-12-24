@@ -229,7 +229,7 @@ func wantNotSaying(t *testing.T, run *scenario.Run, text string) {
 func TestAPushOnAMergedAssociationIsRefusedAsMerged(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Workflow)
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Workflow))
 		scriptProposal(run)
 		scriptApproval(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)

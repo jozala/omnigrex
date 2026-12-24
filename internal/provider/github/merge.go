@@ -29,7 +29,9 @@ const (
 // a Pull Request that was replaced, closed, retargeted, or given another
 // head branch, or whose head moved since the approval, hands off with cause
 // CHANGE_PROPOSAL_CHANGED. A Pull Request that was merged at the approved
-// head, as an earlier poll whose result was lost merged it, is merged. It
+// head, as an earlier poll whose result was lost merged it, is merged, and one that
+// was merged at another head ends the Work Item without an outcome
+// (integration.Evaluation.Merged), unless the Workflow keeps it open. It
 // then waits, polling, until GitHub has computed the Pull Request's
 // mergeability; one that conflicts is conflicted, and so is one that the
 // comparison of its base branch with the approved head finds behind a base
@@ -140,6 +142,11 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	unmerged.Merged, unmerged.State = false, "open"
 	if pullRequest.Merged && head == approved && changedProposal(association, unmerged) == "" {
 		return provider.deleteMerged(ctx, evaluation.at(approved), credential, target, association, false)
+	}
+	if pullRequest.Merged && request.Definition.ClosesOnMerge() {
+		ended := evaluation.base()
+		ended.Merged = true
+		return ended
 	}
 	if changed := changedProposal(association, *pullRequest); changed != "" {
 		return evaluation.handOff(repository.HandoffChangeProposalChanged, changed)

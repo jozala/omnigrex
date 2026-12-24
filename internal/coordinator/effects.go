@@ -292,7 +292,8 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 // busy is retried after firstEffectRetry for as long as it is busy: the Turn
 // ends, so its retries are never exhausted. Either way the failure stays
 // recorded and is logged. The Attempt's completion completes the Attempt in the
-// write that records it DONE (Q28). A claim that another drain took over after
+// write that records it DONE (Q28), and the closing after a merge closes the
+// Work Item in that write (effectCloseWorkItem). A claim that another drain took over after
 // its lease records nothing.
 func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem string, claimed repository.Effect, failure error) error {
 	for range staleRetries {
@@ -315,6 +316,12 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 			if effect.Kind == effectCompleteAttempt && attempt.State == repository.AttemptActive {
 				attempt.State = repository.AttemptCompleted
 				requestProjection(&item)
+			}
+			if stored.Effects[index].Kind == effectCloseWorkItem && !stored.Closed && ended(stored) {
+				if _, err := coordinator.close(ctx, &item, false); err != nil {
+					return err
+				}
+				requestStateWrite(&item)
 			}
 		case errors.Is(failure, errNothingSubmitted):
 			effect.State = repository.EffectSkipped
@@ -367,8 +374,8 @@ func recordedError(err error) string {
 // one (UI-Q14).
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
 	switch effect.Kind {
-	case effectCompleteAttempt:
-		// The completion takes effect in the write that records it.
+	case effectCompleteAttempt, effectCloseWorkItem:
+		// It takes effect in the write that records it.
 		return nil
 	case effectStopTurn:
 		return coordinator.stopTurn(ctx, item.ID, effect)

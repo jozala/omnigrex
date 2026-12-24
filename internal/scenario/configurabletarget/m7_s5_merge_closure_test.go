@@ -212,9 +212,10 @@ func TestMergeStageIsCancelledWhenAHumanClosesTheIssue(t *testing.T) {
 }
 
 // A merge whose response GitHub lost, on a Pull Request whose merge closes
-// no Issue, waits for the next poll, which finds the Change Proposal merged
-// at the approved head, deletes its head branch, and decides merged without
-// merging again; the Issue stays open.
+// no Issue, is found by the next poll, which the merge's own event makes due
+// (UI-Q30): it finds the Change Proposal merged at the approved head, deletes
+// its head branch, and decides merged without merging again. Omnigrex then
+// closes the Work Item and its Issue.
 func TestMergeStageCompletesALostMergeWhoseIssueStaysOpen(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -226,12 +227,6 @@ func TestMergeStageCompletesALostMergeWhoseIssueStaysOpen(t *testing.T) {
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
 
-		if attempts := mustRead(t, read).Attempts; len(attempts) != 1 || attempts[0].State != repository.AttemptActive {
-			t.Fatalf("Attempts = %s after the lost response, want the Attempt ACTIVE until the next poll", described(attempts))
-		}
-		run.AdvanceClock(mergePollInterval)
-		run.Step()
-
 		wantMergedAt(t, run, *approved)
 		if got := merges(run); len(got) != 1 {
 			t.Errorf("merge calls = %+v, want exactly one", got)
@@ -241,8 +236,8 @@ func TestMergeStageCompletesALostMergeWhoseIssueStaysOpen(t *testing.T) {
 		if len(merge) != 1 || merge[0].Outcome != "merged" || !strings.Contains(merge[0].OutcomeSummary, "was merged at") {
 			t.Errorf("merge activations = %+v, want merged with a summary that does not claim the merge method", merge)
 		}
-		if item := mustRead(t, read); item.Closed || issueState(run) != "open" {
-			t.Errorf("Work Item closed %t, Issue %s, want both open", item.Closed, issueState(run))
+		if item := mustRead(t, read); !item.Closed || issueState(run) != "closed" {
+			t.Errorf("Work Item closed %t, Issue %s, want both closed", item.Closed, issueState(run))
 		}
 	})
 }

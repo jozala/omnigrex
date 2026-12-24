@@ -212,7 +212,7 @@ func TestARebindAfterTheReopenAdoptsTheBranchsOpenChangeProposal(t *testing.T) {
 func TestARebindAfterTheReopenOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(keptOpen(walkingSkeleton)))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()

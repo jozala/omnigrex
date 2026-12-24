@@ -329,7 +329,7 @@ func TestAReactivationDoesNotCarryAClosedChangeProposal(t *testing.T) {
 func TestAResumeOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Fixing)
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Fixing))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()

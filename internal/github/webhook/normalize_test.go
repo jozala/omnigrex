@@ -59,6 +59,24 @@ func TestNormalizeIssuesLabeledRun(t *testing.T) {
 	}
 }
 
+// The closing of a Pull Request is an event when it merged it (UI-Q30).
+func TestNormalizeMergedPullRequest(t *testing.T) {
+	result, err := webhook.Normalize(webhook.Delivery{
+		DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "closed",
+		Payload: []byte(`{"action":"closed","repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}},"sender":{"id":7,"login":"bob","type":"User"},
+			"pull_request":{"id":654,"number":21,"merged":true,"base":{"ref":"main","sha":"base123"},"head":{"ref":"feature","sha":"head456"}}}`),
+	})
+	if err != nil {
+		t.Fatalf("Normalize() error = %v", err)
+	}
+	if result.Outcome != webhook.NormalizationSupported || result.Event == nil || result.Event.PullRequest == nil {
+		t.Fatalf("Normalize() = %#v, want a supported event", result)
+	}
+	if event := result.Event; event.Action != "closed" || event.PullRequest.Number != 21 || event.Repository.ID != 9123 || event.Sender == nil || event.Sender.Login != "bob" {
+		t.Errorf("event = %#v, want the merge of #21 in the repository 9123 by bob", event)
+	}
+}
+
 func TestNormalizeIssueLifecycleEvents(t *testing.T) {
 	for _, action := range []string{"closed", "reopened"} {
 		t.Run(action, func(t *testing.T) {
@@ -344,6 +362,7 @@ func TestNormalizeReturnsExplicitIgnoredOutcome(t *testing.T) {
 	tests := []webhook.Delivery{
 		{DeliveryID: validDeliveryID(), EventName: "issues", Action: "opened", Payload: []byte(`{"action":"opened",` + repository + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "closed", Payload: []byte(`{"action":"closed",` + repository + `}`)},
+		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "closed", Payload: []byte(`{"action":"closed",` + repository + `,` + pullRequest + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "unlabeled", Payload: []byte(`{"action":"unlabeled",` + repository + `,"label":{"name":"omnigrex:run"},` + pullRequest + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request_review", Action: "dismissed", Payload: []byte(`{"action":"dismissed",` + repository + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request_review", Action: "submitted", Payload: []byte(`{"action":"submitted",` + repository + `,"review":{"state":"commented"}}`)},

@@ -127,6 +127,19 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: issueWorkItem(event), Actor: humanActor(event.Sender)}, true, nil
 	case event.EventName == "issues" && event.Action == "unlabeled":
 		return intake.presentation(ctx, event)
+	case event.EventName == "pull_request" && event.Action == "closed":
+		// The normalizer passes only the closing of a merge.
+		if !identified(event) || event.PullRequest == nil || event.PullRequest.Number <= 0 {
+			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the merge event of delivery %s lacks its repository or Pull Request identity", event.DeliveryID))
+		}
+		associated, err := numberedPullRequest(event.PullRequest.Number)
+		if err != nil {
+			return integration.Trigger{}, false, err
+		}
+		return integration.Trigger{
+			Delivery: event.DeliveryID, Kind: integration.TriggerMerged, WorkItem: integration.WorkItemReference{Repository: repositoryOf(event)},
+			Associated: associated, Actor: humanActor(event.Sender),
+		}, true, nil
 	}
 	return intake.humanTrigger(ctx, event)
 }

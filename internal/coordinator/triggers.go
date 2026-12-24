@@ -429,6 +429,7 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 // it. An occurrence that already requested an activation, delivered again,
 // changes nothing more but its label's consumption.
 func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, on *governing) (admission, error) {
+	item.Closed = ended(item)
 	if event.kind == triggerBinding {
 		return coordinator.admitStart(ctx, reads, event, item, on)
 	}
@@ -520,8 +521,12 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// No occurrence of an action carries the Change Proposal that its Stage
 	// takes or evaluates, so the Work Item's current one does.
 	if takes := stage.RequiresInput(definition.InputChangeProposal); trigger.Kind == definition.TriggerAction && (takes || live) {
-		if item.ChangeProposal, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
+		merged := int64(0)
+		if item.ChangeProposal, merged, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
 			return admission{}, err
+		}
+		if merged != 0 {
+			return refusing(integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: merged}), nil
 		}
 		if takes && len(item.ChangeProposal) == 0 {
 			return refusing(noChangeProposal(stage)), nil
@@ -604,17 +609,26 @@ func noChangeProposal(stage definition.Stage) integration.Refusal {
 
 // openChangeProposal is the Work Item's current Change Proposal while it is
 // open: its association, or, before an outcome recorded one, the one that a
-// resume would adopt (Q20); nil without one.
-func (coordinator *Coordinator) openChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, error) {
+// resume would adopt (Q20); nil without one, and then the number of the one
+// that was merged, if any.
+func (coordinator *Coordinator) openChangeProposal(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, int64, error) {
 	if len(item.ChangeProposal) == 0 {
 		branch, err := reads.Branch(ctx)
-		return branch.Adoptable, err
+		if err != nil || len(branch.Adoptable) != 0 || len(branch.Merged) == 0 {
+			return branch.Adoptable, 0, err
+		}
+		return nil, branch.Merged[len(branch.Merged)-1], nil
 	}
 	read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
-	if err != nil || read.State != integration.ChangeProposalOpen {
-		return nil, err
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case read.State == integration.ChangeProposalOpen:
+		return item.ChangeProposal, 0, nil
+	case read.State == integration.ChangeProposalMerged:
+		return nil, read.Number, nil
 	}
-	return item.ChangeProposal, nil
+	return nil, 0, nil
 }
 
 // concernsChangeProposal reports whether a review, a push, or a label,

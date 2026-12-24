@@ -40,7 +40,8 @@ var _ integration.Core = (*Coordinator)(nil)
 // Receive implements integration.Core: it applies one trigger of the
 // provider. A binding binds the Issue's Work Item (applyBinding); the
 // closure and the reopening of an Issue change its Work Item's lifecycle
-// (Q12); a change of what presents a Work Item's states has them presented
+// (Q12); a merge closes the Work Item of its Change Proposal (applyMerge); a
+// change of what presents a Work Item's states has them presented
 // again (present); a human trigger may fire a human trigger of the Work
 // Item's Definition or resume it (applyHuman). Every effect of a trigger is
 // idempotent, so a trigger that is delivered again after an effect, because
@@ -68,6 +69,8 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 			return err
 		}
 		return coordinator.applyIssueState(ctx, workItem, trigger)
+	case integration.TriggerMerged:
+		return coordinator.applyMerge(ctx, trigger)
 	case integration.TriggerPresentation:
 		if err := namesIssue(trigger); err != nil {
 			return err
@@ -479,6 +482,53 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		return true, nil
 	}
 	return true, fmt.Errorf("record the Issue state of Work Item %s: %w", id, repository.ErrStale)
+}
+
+// applyMerge closes the Work Item whose recorded Change Proposal was merged,
+// unless the Definition of its latest Attempt keeps it open (UI-Q30), and then
+// its Linked Issue. While a Stage that merges Change Proposals waits, its poll,
+// due now, finds the merge and closes the Work Item (close). So does the merged
+// outcome of such a Stage after its actions (effectCloseWorkItem).
+func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integration.Trigger) error {
+	id, err := coordinator.config.Repositories.WorkItems.WithChangeProposal(ctx, trigger.WorkItem.Repository.ID, trigger.Associated)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find the Work Item of a merged Change Proposal: %w", err)
+	}
+	if _, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+		if ended(*item) || len(item.Attempts) == 0 {
+			return errUnchanged
+		}
+		restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
+		if err != nil {
+			return err
+		}
+		if !restored.ClosesOnMerge() {
+			return errUnchanged
+		}
+		deferred, err := coordinator.close(ctx, item, true)
+		if err != nil {
+			return err
+		}
+		if !deferred {
+			requestStateWrite(item)
+		}
+		item.Entries = append(item.Entries, coordinator.humanAction(trigger.Actor, trigger.Delivery, "Merged the Change Proposal.")...)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return coordinator.drain(ctx, id)
+}
+
+// ended reports whether the Work Item is closed, or is closed once the actions
+// of the outcome that merged its Change Proposal ran (effectCloseWorkItem).
+func ended(item repository.WorkItem) bool {
+	return item.Closed || !item.Dormant && slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+		return effect.Kind == effectCloseWorkItem && effect.State == repository.EffectPending && effect.Attempt == len(item.Attempts)
+	})
 }
 
 // endedAttempt are the log attributes of the latest Attempt of a Work Item

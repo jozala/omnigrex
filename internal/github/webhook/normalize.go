@@ -201,6 +201,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			Number int64  `json:"number"`
 			NodeID string `json:"node_id"`
 			Body   string `json:"body"`
+			Merged bool   `json:"merged"`
 			Base   struct {
 				Ref string `json:"ref"`
 				SHA string `json:"sha"`
@@ -254,7 +255,18 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			return Normalization{Outcome: NormalizationIgnored}, nil
 		}
 	case "pull_request":
-		if delivery.Action == "labeled" {
+		switch delivery.Action {
+		case "opened":
+		case "synchronize":
+			if strings.TrimSpace(payload.Before) == "" {
+				return Normalization{}, malformed("pull_request.synchronize has no previous head SHA")
+			}
+		case "closed":
+			// Closing a Pull Request without a merge changes nothing (UI-Q30).
+			if payload.PullRequest == nil || !payload.PullRequest.Merged {
+				return Normalization{Outcome: NormalizationIgnored}, nil
+			}
+		case "labeled":
 			if payload.Label == nil || strings.TrimSpace(payload.Label.Name) == "" {
 				return Normalization{}, malformed("pull_request.labeled has no label identity")
 			}
@@ -265,11 +277,8 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			if strings.HasPrefix(payload.Label.Name, WorkflowBindingLabelPrefix) {
 				return Normalization{Outcome: NormalizationIgnored}, nil
 			}
-		} else if delivery.Action != "opened" && delivery.Action != "synchronize" {
+		default:
 			return Normalization{Outcome: NormalizationIgnored}, nil
-		}
-		if delivery.Action == "synchronize" && strings.TrimSpace(payload.Before) == "" {
-			return Normalization{}, malformed("pull_request.synchronize has no previous head SHA")
 		}
 	case "pull_request_review":
 		if delivery.Action != "submitted" {
@@ -437,7 +446,7 @@ func supportedEventAction(eventName, action string) bool {
 	case "issues":
 		return action == "labeled" || action == "unlabeled" || action == "closed" || action == "reopened"
 	case "pull_request":
-		return action == "opened" || action == "synchronize" || action == "labeled"
+		return action == "opened" || action == "synchronize" || action == "labeled" || action == "closed"
 	case "pull_request_review":
 		return action == "submitted"
 	case "issue_comment":
