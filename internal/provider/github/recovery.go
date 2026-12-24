@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -48,9 +50,6 @@ func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.Mutati
 		// Turn worked on. A Change Proposal whose refs were never read heads
 		// the Work Item's branch, as the core's Change Proposal
 		// reads find it, and has no base to reconcile an open_pr against.
-		// The Reviewer App's actor ID is not known here: the review's
-		// operation marker, which names the Work Item, the Participant, and
-		// the operation, binds it to the Turn.
 		id := strconv.FormatInt(proposal.ID, 10)
 		head := proposal.HeadRef
 		if head == "" {
@@ -116,6 +115,12 @@ var (
 	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
 	_ mcpgithub.ConversationPorts      = recoveryPorts{}
 )
+
+// RecordNativeReview records a review of the recovered Turn that
+// reconciliation found.
+func (ports recoveryPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
 
 func (ports recoveryPorts) RecoveredMutation(id string) (mcpgithub.PublicationRecord, bool) {
 	record, ok := ports.publication.(*mcpgithub.PublicationRecord)

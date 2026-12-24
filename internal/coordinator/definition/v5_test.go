@@ -2,7 +2,7 @@ package definition_test
 
 // Phase-two slice V5 (plan sections 3.5, 3.6, 3.9, and 3.10; Q4, Q12, Q15,
 // Q16, Q17): the human trigger kinds github_label, omnigrex_action,
-// github_pull_request_review, and github_push, each in a registry file of its
+// review, and github_push, each in a registry file of its
 // own (plan section 6.5), with a per-trigger actor policy and the
 // reactivates flag. The tests are written from the plan before the
 // implementation.
@@ -27,7 +27,7 @@ package definition_test
 //     name is a lowercase word, at most 32 characters, of letters, digits,
 //     and inner hyphens; answer, steer, and amend stay the clarification
 //     commands (decision 0062) and are rejected.
-//   - github_pull_request_review: approved | changes_requested activates the
+//   - review: approved | changes_requested activates the
 //     Stage when an actor submits a native review in that state on the Work
 //     Item's Change Proposal; the review's commit_id is the request's
 //     revision.
@@ -41,7 +41,7 @@ package definition_test
 //     while the Work Item is in Human Handoff or COMPLETED (Q12); without it
 //     the trigger fires only in an active Attempt.
 //   - Inputs (Q17): every trigger provides the work_item input. Only the
-//     triggers that carry a revision, github_pull_request_review and
+//     triggers that carry a revision, review and
 //     github_push, provide change_proposal, at that revision. The event input
 //     is the omnigrex_event that a Stage emitted, which no human trigger is,
 //     so a Stage whose triggers include a human trigger cannot take it.
@@ -116,7 +116,7 @@ stages:
     instructions: Address the changes a maintainer requested.
     inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
         actor: maintain
     outcomes:
       published:
@@ -144,7 +144,7 @@ func TestParseAcceptsEveryHumanTriggerValue(t *testing.T) {
 		return strings.Replace(humanTriggers, notesAction+"        reactivates: true\n", replacement, 1)
 	}
 	for name, content := range map[string]string{
-		"approved review":           trigger("      - github_pull_request_review: approved\n"),
+		"approved review":           trigger("      - review: approved\n"),
 		"admin policy":              trigger("      - github_label: work:notes\n        actor: admin\n"),
 		"write policy":              trigger("      - github_label: work:notes\n        actor: write\n"),
 		"reactivates false":         trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        reactivates: false\n"),
@@ -155,8 +155,8 @@ func TestParseAcceptsEveryHumanTriggerValue(t *testing.T) {
 		"flow-style trigger":        trigger("      - { github_label: work:notes, actor: maintain, reactivates: true }\n"),
 		"label with spaces":         trigger("      - github_label: \"needs release notes\"\n"),
 		"omnigrex-prefixed label":   trigger("      - github_label: omnigrex:notes\n"),
-		"one Stage, many triggers":  trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n      - github_label: work:notes\n      - github_pull_request_review: approved\n"),
-		"review and push of one CP": strings.Replace(humanTriggers, "      - github_pull_request_review: changes_requested\n", "      - github_pull_request_review: approved\n", 1),
+		"one Stage, many triggers":  trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n      - github_label: work:notes\n      - review: approved\n"),
+		"review and push of one CP": strings.Replace(humanTriggers, "      - review: changes_requested\n", "      - review: approved\n", 1),
 	} {
 		if _, err := definition.Parse(definitionX, []byte(content)); err != nil {
 			t.Errorf("%s: Parse() error = %v", name, err)
@@ -186,8 +186,8 @@ func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 		"answer command":                  trigger("      - omnigrex_action: answer\n        description: Runs it.\n"),
 		"steer command":                   trigger("      - omnigrex_action: steer\n        description: Runs it.\n"),
 		"amend command":                   trigger("      - omnigrex_action: amend\n        description: Runs it.\n"),
-		"commented review":                trigger("      - github_pull_request_review: commented\n"),
-		"uppercase review state":          trigger("      - github_pull_request_review: APPROVED\n"),
+		"commented review":                trigger("      - review: commented\n"),
+		"uppercase review state":          trigger("      - review: APPROVED\n"),
 		"push to the default branch":      trigger("      - github_push: main\n"),
 		"read policy":                     trigger("      - github_label: work:notes\n        actor: read\n"),
 		"triage policy":                   trigger("      - github_label: work:notes\n        actor: triage\n"),
@@ -202,7 +202,7 @@ func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 		"label of two Stages":             trigger("      - github_label: work:redo\n"),
 		"label of two Stages in any case": trigger("      - github_label: Work:Redo\n"),
 		"command of two Stages":           strings.Replace(humanTriggers, "      - github_label: work:redo\n", "      - omnigrex_action: release-notes\n        description: Runs it.\n", 1),
-		"review state of two Stages":      trigger("      - github_pull_request_review: changes_requested\n"),
+		"review state of two Stages":      trigger("      - review: changes_requested\n"),
 		"push of two Stages":              trigger("      - github_push: change_proposal\n"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
@@ -227,11 +227,11 @@ func TestHumanTriggersProvideTheirInputs(t *testing.T) {
 	}{
 		"label with the Issue":                  {stage("      - github_label: work:notes\n", "[work_item]"), true},
 		"command with the Issue":                {stage("      - omnigrex_action: release-notes\n        description: Runs it.\n", "[work_item]"), true},
-		"review with the Change Proposal":       {stage("      - github_pull_request_review: approved\n", "[work_item, change_proposal]"), true},
+		"review with the Change Proposal":       {stage("      - review: approved\n", "[work_item, change_proposal]"), true},
 		"label without a Change Proposal":       {stage("      - github_label: work:notes\n", "[work_item, change_proposal]"), false},
 		"command with the Change Proposal":      {stage("      - omnigrex_action: release-notes\n        description: Runs it.\n", "[change_proposal]"), true},
 		"label without an event":                {stage("      - github_label: work:notes\n", "[work_item, event]"), false},
-		"review without an event":               {stage("      - github_pull_request_review: approved\n", "[event]"), false},
+		"review without an event":               {stage("      - review: approved\n", "[event]"), false},
 		"push beside an event that provides it": {strings.Replace(humanTriggers, "    inputs: [work_item, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n", "    inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1), false},
 	} {
 		_, err := definition.Parse(definitionX, []byte(tc.content))
@@ -247,7 +247,7 @@ func TestHumanTriggersProvideTheirInputs(t *testing.T) {
 // A push trigger provides the change_proposal input at the pushed head.
 func TestAPushTriggerProvidesTheChangeProposal(t *testing.T) {
 	content := strings.Replace(humanTriggers, "      - github_push: change_proposal\n        reactivates: true\n", "", 1)
-	mustParse(t, definitionX, strings.Replace(content, "      - github_pull_request_review: changes_requested\n        actor: write\n", "      - github_push: change_proposal\n", 1))
+	mustParse(t, definitionX, strings.Replace(content, "      - review: changes_requested\n        actor: write\n", "      - github_push: change_proposal\n", 1))
 }
 
 // A trigger label is a label the Definition names, so the binding checks it
@@ -298,7 +298,7 @@ func TestSnapshotsMakeTheTriggerDefaultsExplicit(t *testing.T) {
 // 6.5; TestEveryRegisteredKindHasItsOwnFile checks the files).
 func TestRegistriesHoldTheHumanTriggers(t *testing.T) {
 	triggers := definition.Registered().Triggers
-	for _, kind := range []string{"github_label", "github_pull_request_review", "github_push", "omnigrex_action", "omnigrex_event"} {
+	for _, kind := range []string{"github_label", "github_push", "omnigrex_action", "omnigrex_event", "review"} {
 		if !slices.Contains(triggers, kind) {
 			t.Errorf("Registered().Triggers = %q, want %s", triggers, kind)
 		}
@@ -316,13 +316,13 @@ func TestSchemaAndValidatorAgreeOnHumanTriggers(t *testing.T) {
 	}
 	for name, tc := range map[string]schemaCase{
 		"every human trigger":     {content: humanTriggers, valid: true},
-		"approved review":         {content: trigger("      - github_pull_request_review: approved\n"), valid: true},
+		"approved review":         {content: trigger("      - review: approved\n"), valid: true},
 		"flow-style modifiers":    {content: trigger("      - { github_label: work:notes, actor: admin, reactivates: false }\n"), valid: true},
 		"empty label":             {content: trigger("      - github_label: \"\"\n")},
 		"overlong label":          {content: trigger("      - github_label: " + strings.Repeat("l", 51) + "\n")},
 		"uppercase command":       {content: trigger("      - omnigrex_action: Notes\n        description: Runs it.\n")},
 		"overlong command":        {content: trigger("      - omnigrex_action: " + strings.Repeat("n", 33) + "\n        description: Runs it.\n")},
-		"commented review":        {content: trigger("      - github_pull_request_review: commented\n")},
+		"commented review":        {content: trigger("      - review: commented\n")},
 		"push to a branch":        {content: trigger("      - github_push: main\n")},
 		"read policy":             {content: trigger("      - github_label: work:notes\n        actor: read\n")},
 		"non-boolean reactivates": {content: trigger("      - omnigrex_action: release-notes\n        description: Runs it.\n        reactivates: 1\n")},
@@ -333,7 +333,7 @@ func TestSchemaAndValidatorAgreeOnHumanTriggers(t *testing.T) {
 		"Omnigrex's label":        {content: trigger("      - github_label: omnigrex:run\n"), semantic: true},
 		"status label":            {content: trigger("      - github_label: omnigrex:reviewing\n"), semantic: true},
 		"label of two Stages":     {content: trigger("      - github_label: work:redo\n"), semantic: true},
-		"label without a CP":      {content: strings.Replace(humanTriggers, "      - github_pull_request_review: changes_requested\n", "      - github_label: work:fix\n", 1), semantic: true},
+		"label without a CP":      {content: strings.Replace(humanTriggers, "      - review: changes_requested\n", "      - github_label: work:fix\n", 1), semantic: true},
 		"reactivating event":      {content: strings.Replace(humanTriggers, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n        reactivates: true\n", 1), semantic: true},
 	} {
 		schemaErr := validateDocument(t, schema, tc.content)

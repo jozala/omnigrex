@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -549,12 +550,8 @@ type frozenRequest struct {
 // grant recorded on the activation, or, before its first submission, the
 // Role Policy's tools, which it records first, so that every submission of
 // every Turn request of the activation, its continuations included,
-// requests the grant of its first. With the grant it records the
-// provider's evidence state of the Work Item's associated Change Proposal,
-// if it has one, whatever triggered the activation (Reads.EvidenceState),
-// such as its review watermark, so that only a review submitted after the
-// activation started is evidence of its declaration (Q5). With every Turn request's first submission it records
-// the Change Proposal head the request works on (V5 r1 D6): for the
+// requests the grant of its first. With every Turn request's first submission
+// it records the Change Proposal head the request works on (V5 r1 D6): for the
 // activation's first request the revision its request carries, and
 // otherwise the associated Change Proposal's head then, so a continuation
 // works on the head an earlier Turn of the activation pushed; a retried
@@ -600,11 +597,6 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 				}
 			}
 			return frozen, nil
-		}
-		if recorded.Capabilities == nil && associated {
-			if recorded.EvidenceState, err = reads.EvidenceState(ctx, item.ChangeProposal); err != nil {
-				return frozenRequest{}, err
-			}
 		}
 		head := ""
 		var adopted json.RawMessage
@@ -682,9 +674,9 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 //
 // A required Stage input that the Turn would not have fails the submission
 // for good, before any Runtime Process launches, whatever its source: the
-// triggering event, the Change Proposal, or a provider's source that the
-// activation's trigger input does not supply (Provider.SuppliedInputs),
-// such as a command's text that a resume cannot give a Stage the Definition
+// triggering event, the Change Proposal, or a source that the activation's
+// trigger input does not supply (integration.TriggerInput, Provider.SuppliedInputs), such
+// as a command's text that a resume cannot give a Stage the Definition
 // changed to require it. The Issue and a literal every activation has, and
 // a resumed activation without an open Change Proposal works on none and
 // opens one (V5 r2 E5). The first agent Turn since a resume from Human Handoff,
@@ -733,6 +725,14 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 			}
 		case input.Source == definition.InputEvent:
 			if turn.Event == nil {
+				return missingInput(state, input.Source)
+			}
+		case input.Source == definition.InputReview:
+			trigger, err := integration.DecodeTriggerInput(turn.TriggerInput)
+			if err != nil {
+				return fmt.Errorf("%w: the trigger input of activation %s: %w", errPermanent, state.activation.ID, err)
+			}
+			if trigger.Review == "" {
 				return missingInput(state, input.Source)
 			}
 		default:
@@ -1007,11 +1007,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	application.mutex.Lock()
 	launch := application.launch
 	application.mutex.Unlock()
-	var reads integration.Reads
-	if launch != nil {
-		reads = launch.reads
-	}
-	content, err := application.coordinator.config.Provider.TurnContent(ctx, reads, application.work(referenceOf(state.item), launch))
+	content, err := application.coordinator.config.Provider.TurnContent(application.work(referenceOf(state.item), launch))
 	if err != nil {
 		return nil, fmt.Errorf("render the provider's content of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -1022,6 +1018,11 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	}
 	rendered.workItem = fmt.Sprintf("Work Item %s of %s/%s", repository.WorkItemName(item.Number), item.Repository.Owner, item.Repository.Name)
 	rendered.workItemInput = workItemInput(item, conversation)
+	if slices.Contains(turn.sources(), definition.InputReview) {
+		if rendered.reviewInput, err = reviewInput(turn.TriggerInput, conversation); err != nil {
+			return nil, fmt.Errorf("render the Review of Turn %s: %w", key.AgentTurnID, err)
+		}
+	}
 	if turn.Handoff != nil {
 		rendered.resumeContext = resumeContext(conversation, turn.Handoff.At, turn.Handoff.named())
 	}
@@ -1064,19 +1065,21 @@ type prompt struct {
 	content   integration.TurnContent
 	delivered delivered
 	// workItem names the Work Item, workItemInput is its work_item input,
+	// reviewInput the review input, or "" when no Review triggered the Stage,
 	// descriptionNotice tells a change of its description, and resumeContext
 	// what humans wrote since the Human Handoff, for a Turn that resumes one
 	// (LL5).
-	workItem, workItemInput, descriptionNotice, resumeContext string
+	workItem, workItemInput, reviewInput, descriptionNotice, resumeContext string
 }
 
 // delivered is the human input batch of a Turn as its collaboration
-// projection shows it: the count of delivered inputs, and the inputs and
-// the rounds they answer when the projection inlines them.
+// projection shows it: the count of delivered inputs, and the inputs, the
+// earlier ones that they may amend, and the rounds they answer when the
+// projection inlines them.
 type delivered struct {
-	count  int
-	inputs []collaboration.Input
-	rounds []collaboration.Round
+	count           int
+	inputs, earlier []collaboration.Input
+	rounds          []collaboration.Round
 }
 
 // deliveredInput reads the delivered human input of a collaboration
@@ -1090,10 +1093,24 @@ func deliveredInput(projection map[string]json.RawMessage) (delivered, error) {
 	if err := json.Unmarshal(projection["human_input"], &batch.inputs); err != nil {
 		return delivered{}, fmt.Errorf("read the delivered human input: %w", err)
 	}
+	if err := json.Unmarshal(projection["human_input_history"], &batch.earlier); err != nil {
+		return delivered{}, fmt.Errorf("read the earlier human input: %w", err)
+	}
 	if err := json.Unmarshal(projection["clarification_history"], &batch.rounds); err != nil {
 		return delivered{}, fmt.Errorf("read the clarification history: %w", err)
 	}
 	return batch, nil
+}
+
+// amended returns the input that the amendment input amends. One that the
+// batch does not hold has its ID for a reference.
+func (batch delivered) amended(input collaboration.Input) collaboration.Input {
+	for _, inputs := range [][]collaboration.Input{batch.inputs, batch.earlier} {
+		if index := slices.IndexFunc(inputs, func(other collaboration.Input) bool { return other.ID == input.Amends }); index >= 0 {
+			return inputs[index]
+		}
+	}
+	return collaboration.Input{Reference: input.Amends}
 }
 
 func (prompt prompt) Render() (string, error) {
@@ -1173,26 +1190,61 @@ func (prompt prompt) renderChangeProposal(text *strings.Builder) {
 
 // renderDelivered renders the human input delivered to the Turn (decision
 // 0062): where to read it, that every input needs an assessment before any
-// outcome, and each inlined input with the round and questions it answers.
+// outcome, and each inlined input: an answer with the round and questions it
+// answers and those it leaves open, and an amendment, which answers no question
+// by itself, with the input it amends and the questions that the answer at the
+// start of the amendments left open. An agent chose the IDs of the questions,
+// so they are quoted.
 func (prompt prompt) renderDelivered(text *strings.Builder) {
 	if prompt.delivered.count == 0 {
 		return
 	}
 	fmt.Fprintf(text, "\nHuman input delivered to this Turn: %d. Read every record with get_collaboration_record (collection human_input, from index 0), "+
-		"assess each input with assess_human_input, and resolve the questions it answers with resolve_clarification before you call complete_stage.\n", prompt.delivered.count)
+		"assess each input with assess_human_input, and resolve the questions that it settles with resolve_clarification before you call complete_stage.\n", prompt.delivered.count)
 	for _, input := range prompt.delivered.inputs {
 		fmt.Fprintf(text, "- Human input %s (id %s)", input.Reference, input.ID)
-		index := slices.IndexFunc(prompt.delivered.rounds, func(round collaboration.Round) bool { return round.ID == input.RoundID })
-		if index >= 0 {
-			round := prompt.delivered.rounds[index]
-			questions := make([]string, 0, len(round.Questions))
-			for _, question := range round.Questions {
-				questions = append(questions, question.ID)
+		var round collaboration.Round
+		if index := slices.IndexFunc(prompt.delivered.rounds, func(round collaboration.Round) bool { return round.ID == input.RoundID }); index >= 0 {
+			round = prompt.delivered.rounds[index]
+		}
+		if input.Amends != "" {
+			first := prompt.delivered.amended(input)
+			fmt.Fprintf(text, " amends %s", first.Reference)
+			if round.ID != "" {
+				fmt.Fprintf(text, " of round %s (id %s)", round.Reference, round.ID)
 			}
-			fmt.Fprintf(text, " answers round %s (id %s, questions %s)", round.Reference, round.ID, strings.Join(questions, ", "))
+			text.WriteString(".\n")
+			for first.Amends != "" {
+				first = prompt.delivered.amended(first)
+			}
+			if len(first.OpenQuestions) != 0 {
+				fmt.Fprintf(text, "  %s left open the questions %s: this amendment does not settle them unless what the person wrote does.\n", first.Reference, quotedList(first.OpenQuestions))
+			}
+			continue
+		}
+		if round.ID != "" {
+			var questions []string
+			for _, question := range round.Questions {
+				if !slices.Contains(input.OpenQuestions, question.ID) {
+					questions = append(questions, question.ID)
+				}
+			}
+			fmt.Fprintf(text, " answers round %s (id %s, questions %s)", round.Reference, round.ID, quotedList(questions))
 		}
 		text.WriteString(".\n")
+		if len(input.OpenQuestions) != 0 {
+			fmt.Fprintf(text, "  It leaves open the questions %s: this answer does not settle them unless what the person wrote does.\n", quotedList(input.OpenQuestions))
+		}
 	}
+}
+
+// quotedList is texts, each quoted, separated by commas.
+func quotedList(texts []string) string {
+	quoted := make([]string, len(texts))
+	for index, text := range texts {
+		quoted[index] = strconv.Quote(text)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // renderInput renders one input (Q17), after its prefix line, if it has
@@ -1215,6 +1267,8 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 		line = "- " + input.Literal + "\n"
 	case input.Source == definition.InputWorkItem:
 		line = prompt.workItemInput
+	case input.Source == definition.InputReview && prompt.reviewInput != "":
+		line = prompt.reviewInput
 	case input.Source == definition.InputEvent && turn.Event != nil:
 		var event strings.Builder
 		var payload eventPayload
@@ -1432,16 +1486,23 @@ func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.
 // collaboration, every record fenced by the execution's authority.
 
 // RequestClarification rejects a round that shows a credential of the Turn
-// (collaboration.QuestionShowsCredential).
-func (ports turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+// (collaboration.QuestionShowsCredential), also in an ID or an option of a
+// question.
+func (ports turnPorts) RequestClarification(ctx context.Context, operationID, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	secrets := ports.turnSecrets()
-	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, questions, func(round collaboration.Round) error {
-		texts := []string{round.Introduction}
+	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, introduction, questions, func(round collaboration.Round) error {
+		texts := [][]string{{round.Introduction}}
 		for _, question := range round.Questions {
-			texts = append(texts, question.Body)
+			shown := []string{question.ID, question.Replaces, question.Body}
+			for _, option := range question.Options {
+				shown = append(shown, option.ID, option.Label)
+			}
+			texts = append(texts, shown)
 		}
-		for index, text := range texts {
-			if slices.ContainsFunc(secrets, func(secret string) bool { return secret != "" && strings.Contains(text, secret) }) {
+		for index, shown := range texts {
+			if slices.ContainsFunc(secrets, func(secret string) bool {
+				return secret != "" && slices.ContainsFunc(shown, func(text string) bool { return strings.Contains(text, secret) })
+			}) {
 				return &collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: index}
 			}
 		}
@@ -1525,21 +1586,32 @@ func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.Cla
 // input for the Turn's Participant is unassessed, pending, or uncertain, in
 // the same order and words as complete_stage refuses an outcome that does
 // not wait for human input. An open or unresolved round alone fences
-// nothing.
-func (ports turnPorts) AdmitReview(ctx context.Context) error {
+// nothing. A review of which RecordReview could make no entry is refused too,
+// by the check of the record itself, so what is posted can be recorded.
+func (ports turnPorts) AdmitReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error {
 	evidence, err := ports.ObserveClarification(ctx)
 	if err != nil {
 		return err
 	}
-	fenced := evidence.FenceVerdict("submitting a review")
-	if fenced == nil {
+	if fenced := evidence.FenceVerdict("submitting a review"); fenced != nil {
+		message, refused := completestage.HumanInputRefusal(fenced)
+		if !refused {
+			return fenced
+		}
+		return &mcp.CallRejection{Message: message}
+	}
+	return recordable(ports.reviewEntry(operation, text, review, changeProposal))
+}
+
+// recordable refuses the review that entry records when the conversation
+// cannot hold it, and tells the agent what to correct.
+func recordable(entry repository.Entry) error {
+	err := repository.ValidateEntry(entry)
+	if err == nil {
 		return nil
 	}
-	message, refused := completestage.HumanInputRefusal(fenced)
-	if !refused {
-		return fenced
-	}
-	return &mcp.CallRejection{Message: message}
+	reason := strings.TrimPrefix(err.Error(), repository.ErrInvalid.Error()+": ")
+	return &mcp.CallRejection{Message: "The review was not submitted, because Omnigrex could not record it: " + reason + ". Correct it and submit the review again."}
 }
 
 // AdmitTurnMutation refuses every new GitHub mutation and clarification
@@ -1728,12 +1800,10 @@ func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definitio
 	return proposal, err
 }
 
-// ObserveReview observes the review evidence of the Turn's declaration (Q5)
-// through the provider (Provider.ObserveReview): of the Work Item's
-// associated Change Proposal, from the evidence state its activation
-// recorded with its Turn grant, so only a review submitted after the
-// activation started is evidence of its declaration. A Work Item without an
-// association has no review evidence at all.
+// ObserveReview observes the review evidence of the Turn's declaration (Q5,
+// UI-Q25): the Work Item's associated Change Proposal as it is now, and the
+// Reviews of it that the Turn's activation submitted, as they are recorded. A
+// Work Item without an association has no review evidence at all.
 func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvidence, error) {
 	coordinator := ports.coordinator
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -1743,11 +1813,25 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	if len(item.ChangeProposal) == 0 {
 		return definition.ReviewEvidence{}, nil
 	}
-	activation := findActivation(&item, ports.turn.Activation)
-	if activation == nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
+	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	if err != nil {
+		return definition.ReviewEvidence{}, err
 	}
-	return coordinator.config.Provider.ObserveReview(ctx, referenceOf(item), item.ChangeProposal, activation.EvidenceState)
+	proposal, err := reads.ChangeProposal(ctx, item.ChangeProposal)
+	if err != nil || proposal.State == integration.ChangeProposalReplaced {
+		return definition.ReviewEvidence{}, err
+	}
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, item.ID)
+	if err != nil {
+		return definition.ReviewEvidence{}, err
+	}
+	evidence := definition.ReviewEvidence{Associated: true, Open: proposal.State == integration.ChangeProposalOpen, Head: proposal.Head}
+	for _, entry := range entries {
+		if entry.Kind == repository.EntryReview && entry.Activation == ports.turn.Activation && entry.ChangeProposal == proposal.Number {
+			evidence.Reviews = append(evidence.Reviews, definition.Review{Verdict: entry.Review.Verdict, Commit: entry.Review.Commit})
+		}
+	}
+	return evidence, nil
 }
 
 // Recorded reads the declaration recorded on the Turn's activation, which

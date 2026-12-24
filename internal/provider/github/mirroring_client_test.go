@@ -162,4 +162,16 @@ func TestAFailureTellsWhatGitHubAnswered(t *testing.T) {
 			t.Errorf("%s: %v, want %q, permanent: %t", test.name, err, test.want, test.permanent)
 		}
 	}
+	late := func() error {
+		expired, cancel := context.WithDeadline(t.Context(), time.Now())
+		defer cancel()
+		_, err := provider.ReadIssue(expired, workItem.Repository, 1)
+		return err
+	}
+	widgets.Close()
+	for name, try := range map[string]func() error{"a reading without a connection": read(1), "a comment without a connection": post, "a reading after its deadline": late} {
+		if err := try(); err == nil || !strings.HasSuffix(err.Error(), "GitHub gave no answer") || errors.Is(err, integration.ErrPermanent) {
+			t.Errorf("%s: %v, want that GitHub gave no answer, to be tried again", name, err)
+		}
+	}
 }

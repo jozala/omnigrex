@@ -4,7 +4,7 @@
 
 This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex amend`, and `/omnigrex steer`; [Commands and labels](commands.md) lists them with every other `/omnigrex` command and Omnigrex label.
 
-A Developer, Reviewer, Planner, or Dispatcher Turn can publish a clarification round on the Work Item, which Omnigrex shows on its Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+A Developer, Reviewer, Planner, or Dispatcher Turn can publish a question round on the Work Item, which Omnigrex shows on its Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.
 The Issue may show `omnigrex:waiting-for-input` a moment before the comment with the questions appears.
 When GitHub fails for a while, the comment follows later; when GitHub refuses it for good, such as on a locked Issue, or fails for more than about two hours, it never appears, while the Work Item keeps the questions and waits.
 If the label stays without a comment, unlock the Issue if it is locked, and ask the operator to look for the [mirroring failure](../observability/application.md) in the log and to read the questions where that page says; you can then answer the round by its identifier as usual.
@@ -13,6 +13,9 @@ The Stage then waits without a running Turn and continues in a new Turn of the s
 If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
+A question may offer options, which the comment lists after the line "Options:"; if the agent recommends one of them, "(recommended)" follows it.
+The options are suggestions and never limit your answer: name one, change it, or write something else.
+A recommendation is not an answer: a question you leave open stays open, and neither Omnigrex nor the agent takes the recommended option for you.
 A required answer target is never inferred from the round current when the comment is processed.
 Each agent has its own current round: a Reviewer's round never replaces a Developer's, and each stays answerable.
 
@@ -26,6 +29,7 @@ Create a new Issue comment with one command on its first nonblank line, then you
 /omnigrex answer R7
 1. Preserve the existing API.
 2. I cannot decide the retention period yet; what evidence would help?
+3. The option "Keep the old API", but only for one release.
 ```
 
 Repository write, maintain, or admin permission is required; a command by anyone else, or by a bot or GitHub App, is ignored without an acknowledgment.
@@ -58,7 +62,7 @@ Correction to my earlier answer: retain the old API for one release.
 
 The original response and author remain in history alongside the amendment and its actor.
 An unambiguous correction may resolve a contradiction without another question round.
-Materially changed questions or recommendations receive a new round identity; unchanged individual questions may retain their identity.
+A question whose text, options, or recommendation changes gets a new identity in the next round; an unchanged question may keep its own.
 
 ## Steer without a pending question
 

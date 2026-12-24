@@ -179,6 +179,10 @@ func (gatewayCredentials) ReviewerCredential(context.Context, mcpgithub.Reposito
 	return "reviewer-token", nil
 }
 
+func (gatewayCredentials) ReviewerLogin(context.Context) (string, error) {
+	return "omnigrex-reviewer[bot]", nil
+}
+
 type gatewayPublisher struct {
 	mutex   sync.Mutex
 	results []workspace.PublicationResult

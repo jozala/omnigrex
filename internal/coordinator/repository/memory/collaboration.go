@@ -165,7 +165,7 @@ func (collaborations collaborations) Record(_ context.Context, workItem, partici
 	return collaboration.PageRecord(records[index], limit, index, offset)
 }
 
-func (collaborations collaborations) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (collaborations collaborations) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	var round collaboration.Round
 	var rejection *collaboration.RequestValidationError
 	err := collaborations.fenced(ctx, fence, workItem, func(stored *workItemCollaboration, key execution.Key) error {
@@ -179,7 +179,7 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 		}
 		id := "R" + operation
 		if index := slices.IndexFunc(state.Rounds, func(recorded collaboration.Round) bool { return recorded.ID == id }); index >= 0 {
-			round = state.Rounds[index]
+			round = state.Rounds[index].Clone()
 			return nil
 		}
 		unsettled := slices.ContainsFunc(state.Rounds, func(prior collaboration.Round) bool { return !prior.Published && !prior.PublicationFailed })
@@ -206,6 +206,8 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 			})
 			return nil
 		}
+		round.Introduction = introduction
+		state.Rounds[len(state.Rounds)-1] = round.Clone()
 		if preflight != nil {
 			return preflight(round)
 		}

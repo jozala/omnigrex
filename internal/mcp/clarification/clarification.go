@@ -77,7 +77,7 @@ type RecordPorts interface {
 
 // RequestPorts reserves a clarification round under the live Turn's fence and confirms its publication.
 type RequestPorts interface {
-	RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error)
+	RequestClarification(ctx context.Context, operationID, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error)
 	ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error
 }
 
@@ -208,7 +208,23 @@ type requestTool struct {
 }
 
 func (requestTool) Definition() mcp.ToolDefinition {
-	return mcp.ToolDefinition{Name: mcp.ToolRequestClarification, Description: "Publish a new immutable clarification round on the Work Item to ask a human. After it is published, end the Stage by declaring its needs_human_input outcome with complete_stage; the Stage continues in a new Turn of this Session once a human answers, with the answers delivered to that Turn. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. A request without questions is always rejected: to yield to human input that arrived after this Turn started, declare the Stage's needs_human_input outcome with complete_stage instead, and the Stage continues at once in a new Turn of this Session with that input delivered. A request in a Stage that defines no needs_human_input outcome is rejected, because that Stage cannot pause for answers. Inspect the result: status rejected / publication not_applied is nonterminal: nothing was asked, so no answer will come for it. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For yield_with_complete_stage_needs_human_input, ask a question or declare needs_human_input. For continue_without_asking, go on without asking, or finish the Stage with one of its outcomes. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema(), "introduction": mcp.StringSchema(0, 8192), "questions": map[string]any{"type": "array", "maxItems": 50, "items": mcp.ObjectSchema(map[string]any{"id": mcp.StringSchema(1, 128), "body": mcp.StringSchema(1, 8192), "replaces": mcp.StringSchema(1, 128)}, "id", "body")}}, "operation_id", "questions"), Class: mcp.MutationTool}
+	return mcp.ToolDefinition{Name: mcp.ToolRequestClarification, Description: "Publish a new immutable clarification round on the Work Item to ask a human. After it is published, end the Stage by declaring its needs_human_input outcome with complete_stage; the Stage continues in a new Turn of this Session once a human answers, with the answers delivered to that Turn. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward unchanged in body, options with their order, and recommendation, and give a question with any change a new ID with replaces. When a question has a few known answers, offer them as its options, and name the one you recommend, if any, in recommended; the human may choose one, write something else, or leave the question open, and a recommendation is never an answer. A request without questions is always rejected: to yield to human input that arrived after this Turn started, declare the Stage's needs_human_input outcome with complete_stage instead, and the Stage continues at once in a new Turn of this Session with that input delivered. A request in a Stage that defines no needs_human_input outcome is rejected, because that Stage cannot pause for answers. Inspect the result: status rejected / publication not_applied is nonterminal: nothing was asked, so no answer will come for it. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body, options, and recommendation and explain it in introduction, or use a new ID with replaces. For question_shows_credential, remove the credential from the question at question_index, with its options, or from the introduction when that is 0; the question may keep its ID unless the ID shows it. Identical-operation replay stays rejected. For yield_with_complete_stage_needs_human_input, ask a question or declare needs_human_input. For continue_without_asking, go on without asking, or finish the Stage with one of its outcomes. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema(), "introduction": mcp.StringSchema(0, 8192), "questions": map[string]any{"type": "array", "maxItems": 50, "items": questionSchema()}}, "operation_id", "questions"), Class: mcp.MutationTool}
+}
+
+// questionSchema is the schema of one question. The bounds of the options are
+// in prose, because a bound in the schema would mask the rejection that names
+// the question to correct (BindQuestionLimit).
+func questionSchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	return mcp.ObjectSchema(map[string]any{
+		"id": mcp.StringSchema(1, 128), "body": mcp.StringSchema(1, 8192), "replaces": mcp.StringSchema(1, 128),
+		"options": map[string]any{
+			"type": "array", "items": mcp.ObjectSchema(map[string]any{"id": text, "label": text}, "id", "label"),
+			"description": fmt.Sprintf("The answers to choose from, at most %d. Each id has 1 to %d characters and each label, which the human sees exactly as written and not as Markdown, is one line of at most %d characters; both are unique in the question.",
+				collaboration.MaxOptions, collaboration.MaxOptionIDLength, collaboration.MaxOptionLabelLength),
+		},
+		"recommended": map[string]any{"type": "string", "description": "The id of the option you recommend. Say why in the body."},
+	}, "id", "body")
 }
 
 func (tool requestTool) BindDefinition(scope mcp.ToolScope) mcp.ToolDefinition {
@@ -292,7 +308,7 @@ func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) 
 	}}
 	// Authoritative question validation precedes side-effect-free rendering,
 	// but failed preflight must not commit question identities or references.
-	reserved, err := ports.RequestClarification(ctx, invocation.OperationID, request.Questions, func(round collaboration.Round) error {
+	reserved, err := ports.RequestClarification(ctx, invocation.OperationID, request.Introduction, request.Questions, func(round collaboration.Round) error {
 		return publisher.Validate(collaboration.PublicationMessage{WorkflowID: workflowID, Round: round, Signature: request.Signature})
 	})
 	if err != nil {

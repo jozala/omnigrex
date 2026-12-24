@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -117,6 +119,37 @@ func TestListConversationReturnsTheNewestEntriesThatFit(t *testing.T) {
 	}
 }
 
+// list_reviews returns the Reviews of the conversation alone, whole and by the
+// bound of list_conversation, which counts their inline comments too (UI-Q25).
+func TestListReviewsReturnsTheReviewsOfTheConversation(t *testing.T) {
+	review := func(position int64, text string) workitem.Entry {
+		return workitem.Entry{Position: position, Kind: "review", Author: "bob (human)", At: written, Text: "Look.", ChangeProposal: 3, Review: &repository.Review{
+			Verdict: "changes_requested", Commit: "c1", Comments: []repository.InlineComment{{Path: "a.go", StartLine: 3, Line: 5, Side: "LEFT", Text: text}},
+		}}
+	}
+	message := workitem.Entry{Position: 2, Kind: "message", Author: "bob (human)", At: written, Text: "Hello."}
+	entries := []workitem.Entry{review(1, strings.Repeat("ż", workitem.MaxText)), message, review(3, "Shorter.")}
+	const newest = `{"position":3,"kind":"review","author":"bob (human)","at":"2027-01-02T03:04:05Z","text":"Look.","change_proposal":3,` +
+		`"review":{"verdict":"changes_requested","commit":"c1","comments":[{"path":"a.go","start_line":3,"line":5,"side":"LEFT","text":"Shorter."}]}}`
+	for name, test := range map[string]struct {
+		entries         []workitem.Entry
+		arguments, want string
+	}{
+		"none":     {[]workitem.Entry{message}, `{}`, `{"entries":[],"older_entries_left_out":0}`},
+		"one":      {entries[1:], `{}`, `{"entries":[` + newest + `],"older_entries_left_out":0}`},
+		"the rest": {entries, `{}`, `{"entries":[` + newest + `],"older_entries_left_out":1,"note":"Call list_reviews with before 3 to read the entries before these."}`},
+	} {
+		// The provider's port returns a new slice for every call.
+		got, err := call(t, fakeProvider{}, fakePorts{entries: slices.Clone(test.entries)}, mcp.ToolListReviews, test.arguments)
+		if err != nil || got != test.want {
+			t.Errorf("%s: list_reviews = %s, %v\nwant %s", name, got, err, test.want)
+		}
+	}
+	if got, err := call(t, fakeProvider{}, fakePorts{entries: slices.Clone(entries)}, mcp.ToolListReviews, `{"before":3}`); err != nil || !strings.HasPrefix(got, `{"entries":[{"position":1,`) || !strings.HasSuffix(got, `"older_entries_left_out":0}`) {
+		t.Errorf("list_reviews before 3 = %.200s, %v, want the Review at position 1, whole", got, err)
+	}
+}
+
 func indexOf(entries []workitem.Entry, position int64) int {
 	for index, entry := range entries {
 		if entry.Position == position {
@@ -128,7 +161,7 @@ func indexOf(entries []workitem.Entry, position int64) int {
 
 func TestCallsThatCannotBeAnswered(t *testing.T) {
 	failed := errors.New("the repository is gone")
-	for _, name := range []string{mcp.ToolGetWorkItem, mcp.ToolListConversation} {
+	for _, name := range []string{mcp.ToolGetWorkItem, mcp.ToolListConversation, mcp.ToolListReviews} {
 		if _, err := call(t, fakeProvider{err: mcp.ErrInvalidInvocation}, fakePorts{}, name, `{}`); !errors.Is(err, mcp.ErrInvalidInvocation) {
 			t.Errorf("%s of an invalid invocation: error = %v, want ErrInvalidInvocation", name, err)
 		}

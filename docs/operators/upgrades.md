@@ -100,6 +100,22 @@ A Definition whose `merged` outcome starts a further Stage needs it: without it,
 Merge both changes when you deploy the new release, not before, because the earlier release rejects `human` and `close_on_merge`.
 The shipped template `slice.yaml` already lists `human`.
 
+### Review trigger and review tool
+
+The same release keeps the [Reviews](../reference/repository-configuration.md#reviews) of a Change Proposal in the conversation of its Work Item.
+Change these in every managed repository when you deploy it, not before, because the earlier release rejects the new trigger:
+
+1. Rename the trigger `github_pull_request_review` to `review` in the Workflow Definitions; its values `approved` and `changes_requested`, `actor`, and `reactivates` stay.
+   A Definition that still has the former trigger is invalid, with the same effect as a removed placeholder.
+2. Rename the agent tool `list_pull_request_reviews` to `list_reviews` in the Stage instructions, the Agent Profiles, and the repository skills; nothing rejects the former name there.
+   The new tool returns the Reviews as Omnigrex recorded them, as `entries` with a verdict and the judged commit, the newest page first, and reads older ones with `before`.
+   It returns no `head_sha`; `get_pull_request` tells the current head.
+
+The shipped templates use neither, so they need no change for this.
+A review outcome now needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage.
+A review that somebody submits by hand as the Reviewer App no longer counts.
+An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.
+
 ### Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.

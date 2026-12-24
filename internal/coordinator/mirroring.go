@@ -102,8 +102,13 @@ func (coordinator *Coordinator) MirroringFailures(ctx context.Context, workItem 
 // kind and origin alone decide (UI-Q33): what people do in Omnigrex, what
 // agents say, question rounds, and Human Handoff notices are; what came from
 // the Code Host, or is on a Change Proposal already, is not, and neither are
-// Omnigrex's own reports, which are on the Issue already.
+// Omnigrex's own reports, which are on the Issue already. The Review of a
+// person in Omnigrex is posted on the Change Proposal that it judged instead,
+// when it judged one (UI-Q26); the Reviewer's is there already.
 func mirrored(entry repository.Entry) bool {
+	if entry.Kind == repository.EntryReview {
+		return entry.Author.Kind == repository.PersonOmnigrexUser
+	}
 	if entry.CommentID != 0 || entry.ChangeProposal != 0 {
 		return false
 	}
@@ -144,12 +149,14 @@ func (coordinator *Coordinator) mirrorConversation(ctx context.Context, lane rep
 func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item repository.WorkItem, entry said) (integration.MirroredEntry, error) {
 	posted := integration.MirroredEntry{
 		Key: entryKey(entry.Entry), WorkItem: referenceOf(item), Kind: entry.Kind, Author: entry.Author,
-		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text),
+		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text), ChangeProposal: entry.ChangeProposal,
 	}
 	var err error
 	switch entry.Kind {
-	case repository.EntryQuestions:
-		posted.Round, err = coordinator.redactedRound(ctx, item.ID, entry.Round)
+	case repository.EntryReview:
+		posted.Review = coordinator.redactedReview(*entry.Review)
+	case repository.EntryQuestions, repository.EntryAnswer:
+		posted.Round, posted.Answers, err = coordinator.redactedRound(ctx, item.ID, entry.Entry)
 	case repository.EntryHandoff:
 		handoff := item.Attempts[entry.Attempt-1].Handoff
 		posted.Handoff, err = coordinator.actionContext(ctx, item, repository.Effect{
@@ -180,22 +187,40 @@ func (coordinator *Coordinator) roleOf(item repository.WorkItem, activation stri
 	return ""
 }
 
-func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem, id string) (collaboration.Round, error) {
+// redactedRound is the question round that entry asks or, with its answers,
+// answers by single questions, without the deployment's secrets. It is empty
+// for an answer with one text.
+func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem string, entry repository.Entry) (collaboration.Round, []collaboration.QuestionAnswer, error) {
 	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)
 	if err != nil {
-		return collaboration.Round{}, repositoryFailure{fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)}
+		return collaboration.Round{}, nil, repositoryFailure{fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)}
+	}
+	id := entry.Round
+	var answers []collaboration.QuestionAnswer
+	if entry.Kind == repository.EntryAnswer {
+		index := slices.IndexFunc(state.Inputs, func(input collaboration.Input) bool { return input.ID == entry.Input })
+		if index < 0 || len(state.Inputs[index].Answers) == 0 {
+			return collaboration.Round{}, nil, nil
+		}
+		id, answers = state.Inputs[index].RoundID, state.Inputs[index].Answers
 	}
 	index := slices.IndexFunc(state.Rounds, func(round collaboration.Round) bool { return round.ID == id })
 	if index < 0 {
-		return collaboration.Round{}, fmt.Errorf("the collaboration of Work Item %s holds no question round %s", workItem, id)
+		return collaboration.Round{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no question round %s", workItem, id)
 	}
 	round := state.Rounds[index]
 	round.Introduction = coordinator.redact(round.Introduction)
-	round.Questions = slices.Clone(round.Questions)
 	for index := range round.Questions {
-		round.Questions[index].Body = coordinator.redact(round.Questions[index].Body)
+		question := &round.Questions[index]
+		question.Body = coordinator.redact(question.Body)
+		for option := range question.Options {
+			question.Options[option].Label = coordinator.redact(question.Options[option].Label)
+		}
 	}
-	return round, nil
+	for index := range answers {
+		answers[index].Text = coordinator.redact(answers[index].Text)
+	}
+	return round, answers, nil
 }
 
 // mirrorIssue brings the Linked Issue to the Work Item's title, description,
@@ -249,9 +274,10 @@ var errNothingWritten = errors.New("the Code Host accepted the write of the Issu
 // the Work Item as mirrored read it, and, if that was about it, whether it is
 // closed, and links the Issue to a Work Item that has none. What somebody else
 // gave the Issue is applied (applyIssueTexts). When Omnigrex heard of the Issue
-// since it read the Work Item, the response may be older than that, so the next
-// write looks again. What the Issue still lacks is requested again, unless this
-// write brought nothing forward (errNothingWritten).
+// since it read the Work Item, the response may be older than that, so it does
+// not decide whether the state still waits, and the next write looks again.
+// What the Issue still lacks is requested again, unless this write brought
+// nothing forward (errNothingWritten).
 func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repository.WorkItem, written integration.WrittenIssue, state bool) error {
 	_, err := coordinator.change(ctx, mirrored.ID, func(item *repository.WorkItem) error {
 		if item.Issue.ID == 0 {
@@ -261,8 +287,8 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 			}
 		}
 		heard := mirrored.Issue.ID != 0 && item.Mirror.Changes != mirrored.Mirror.Changes
-		if state {
-			item.Mirror.StateWaits = heard || item.Closed != written.Closed
+		if state && !heard {
+			item.Mirror.StateWaits = item.Closed != written.Closed
 		}
 		forward := heard || item.Mirror.StateWaits != mirrored.Mirror.StateWaits || len(item.Texts) != len(mirrored.Texts)
 		for _, field := range issueTexts {
@@ -423,7 +449,7 @@ func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts
 		switch {
 		case says(current):
 			if clear {
-				*held = repository.MirroredText{Revision: max(held.Revision, wrote), At: texts.Updated}
+				*held = repository.MirroredText{Revision: wrote, At: texts.Updated}
 			}
 			if texts.Author != unknownPerson && !slices.ContainsFunc(item.Texts[wrote-1:], func(revision repository.TextRevision) bool { return revision.Author != unknownPerson }) {
 				won = append(won, field)

@@ -98,7 +98,7 @@ func schemaCorpus() map[string]schemaCase {
 		"invalid profile name":    {content: replace("profile: developer", "profile: \"Developer Profile\"")},
 		"non-string instructions": {content: replace("instructions: Implement the Issue and open one Change Proposal.", "instructions: 7")},
 		// V9 (Q17) registers review as an input source, which only a
-		// github_pull_request_review trigger supplies: from the built-in
+		// review trigger supplies: from the built-in
 		// start it is a semantic error, and an unregistered name stays a
 		// schema error.
 		"unknown input source":      {content: replace("inputs: [work_item]", "inputs: [pull_request]")},
@@ -289,7 +289,7 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("registered kind %s is not in the schema", name)
 		}
 	}
-	for _, name := range []string{"github_label", "omnigrex_action", "github_pull_request_review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
+	for _, name := range []string{"github_label", "omnigrex_action", "review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
 		if members[name] && !slices.Contains(kinds, name) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}

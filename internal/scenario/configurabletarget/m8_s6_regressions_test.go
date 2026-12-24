@@ -468,7 +468,7 @@ const pullRequestFlow = `version: 1
         on: change_proposal
       - omnigrex_action: rework
         description: Improve the Change Proposal.
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
       - github_push: change_proposal
     outcomes:
       reworked:

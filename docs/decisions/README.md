@@ -61,7 +61,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0052: Carry current Human Handoff publication across tracking revisions](0052-carry-current-handoff-publication-across-tracking-revisions.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-10-28 |
 | [0053: Export live budget observations in the orchestrator](0053-export-live-budget-observations-in-the-orchestrator.md) | Accepted; budget handoff counter replaced by [0088](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) | 2026-10-27 |
 | [0054: Designate manual pre-1.0 product releases](0054-manual-product-releases.md) | Accepted | 2026-10-30 |
-| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-11-01 |
+| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record; amended 2026-12-23 for the options of questions | 2026-11-01 |
 | [0056: Bound collaboration prompt projections without truncating history](0056-bound-collaboration-prompt-projections.md) | Accepted | 2026-11-01 |
 | [0057: Fence retrieval-only input on durable read coverage](0057-fence-retrieval-only-input-on-durable-read-coverage.md) | Accepted | 2026-11-01 |
 | [0058: Retain paired planning checkpoints in collaboration](0058-retain-paired-planning-checkpoints-in-collaboration.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-11-03 |
@@ -131,9 +131,9 @@ Do not copy an existing ADR into a second record.
 
 - [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10; amended by [0110](0110-run-workflows-one-after-another.md).
 
-- [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
+- [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) and [0109](0109-own-reviews-in-omnigrex.md).
 
-- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md) and [0093](0093-show-a-stage-output-on-github-through-definition-actions.md).
+- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md), [0093](0093-show-a-stage-output-on-github-through-definition-actions.md), and [0109](0109-own-reviews-in-omnigrex.md).
 
 - [0081: Bind agent Stages to named Agent Profiles](0081-bind-agent-stages-to-named-agent-profiles.md) - Accepted, 2026-12-10.
 
@@ -147,7 +147,7 @@ Do not copy an existing ADR into a second record.
 
 - [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md).
 
-- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11; amended by [0106](0106-own-work-items-in-omnigrex.md) and [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
+- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11; amended by [0106](0106-own-work-items-in-omnigrex.md), [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md), and [0109](0109-own-reviews-in-omnigrex.md).
 
 - [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
 
@@ -155,7 +155,7 @@ Do not copy an existing ADR into a second record.
 
 - [0090: Record the Agent Profile content hash per Turn instead of its canonical configuration](0090-record-the-agent-profile-content-hash-per-turn.md) - Accepted, 2026-12-11; amends ADR 0011 and 0081.
 
-- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; comment filter clause and Issue body bound superseded by [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md); amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
+- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; comment filter clause and Issue body bound superseded by [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md); amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) and [0109](0109-own-reviews-in-omnigrex.md).
 
 - [0092: Build the Planner from generic Stage primitives](0092-build-the-planner-from-generic-stage-primitives.md) - Accepted, 2026-12-15; amends 0080 and 0086.
 
@@ -191,7 +191,7 @@ Do not copy an existing ADR into a second record.
 
 - [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0021, 0079, 0087, and 0091.
 
-- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0080.
+- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0079, 0080, 0087, and 0091.
 
 - [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077, 0078, 0085, and 0099.
 

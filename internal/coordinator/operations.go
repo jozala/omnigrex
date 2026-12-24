@@ -198,7 +198,8 @@ func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.
 // number of its repository, which belongs to no Work Item (UI-Q15, Q16). The
 // comments that the Issue has become entries, and the mirroring then gives it
 // the title and description of the Work Item. A comment made between reading
-// the Issue and linking it is left out (UI-Q42).
+// the Issue and linking it is left out, and a closing then may be missed
+// (UI-Q42).
 func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, number int64, submission Submission) (ActionResult, error) {
 	var issue repository.LinkedIssue
 	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem) (string, error) {

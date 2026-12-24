@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -80,7 +82,7 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 			}
 			// An edited comment holds its own text, and a deleted one none.
 			if !entry.Edited && !entry.Deleted {
-				spoken.text = input.Body
+				spoken.text = state.InputText(input)
 			}
 		case repository.EntryHumanAction:
 			if entry.CommentID == 0 {
@@ -121,10 +123,74 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 			spoken.text = fmt.Sprintf("Attempt %d, %s: %s", entry.Attempt, attempt.Handoff.Cause, coordinator.redactedHandoffDetail(attempt))
 		case repository.EntryRefusal:
 			spoken.did = "refused"
+		case repository.EntryReview:
+			spoken.did = "gave a Review with the verdict " + verdictText(*entry.Review)
 		}
 		conversation = append(conversation, spoken)
 	}
 	return item, conversation, nil
+}
+
+// verdictText is the verdict of review with the commit that it judged, such as
+// changes requested at commit 1f2e3d.
+func verdictText(review repository.Review) string {
+	verdict := strings.ReplaceAll(review.Verdict, "_", " ")
+	if review.Commit == "" {
+		return verdict
+	}
+	return verdict + " at commit " + review.Commit
+}
+
+// MaxReview bounds, in characters, the text of the review input with its
+// inline comments (Q17).
+const MaxReview = 16000
+
+// reviewInput renders the review input: the Review that triggerInput names, by
+// its author, with its inline comments, each with its file and lines, as the
+// conversation records it (UI-Q25); "" when no Review triggered the Stage.
+func reviewInput(triggerInput json.RawMessage, conversation []said) (string, error) {
+	trigger, err := integration.DecodeTriggerInput(triggerInput)
+	if err != nil || trigger.Review == "" {
+		return "", err
+	}
+	index := slices.IndexFunc(conversation, func(entry said) bool {
+		return entry.Kind == repository.EntryReview && entry.Operation == trigger.Review
+	})
+	if index < 0 {
+		return "", fmt.Errorf("the conversation holds no Review %s", trigger.Review)
+	}
+	entry, left, cut := conversation[index], MaxReview, false
+	bounded := func(text string) string {
+		runes := []rune(text)
+		if len(runes) > left {
+			runes, cut = runes[:left], true
+		}
+		left -= len(runes)
+		return strconv.Quote(string(runes))
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "- The Review by %s", authorText(entry.Author))
+	if entry.ChangeProposal != 0 {
+		fmt.Fprintf(&text, " of Change Proposal #%d", entry.ChangeProposal)
+	}
+	fmt.Fprintf(&text, " with the verdict %s", verdictText(*entry.Review))
+	if strings.TrimSpace(entry.Text) == "" {
+		text.WriteString(", without a text.\n")
+	} else {
+		fmt.Fprintf(&text, ", with the text %s.\n", bounded(entry.Text))
+	}
+	for _, comment := range entry.Review.Comments {
+		if left == 0 {
+			cut = true
+			break
+		}
+		// A path may hold any character Git allows, so it is quoted too.
+		fmt.Fprintf(&text, "  - Inline comment on %s%s: %s\n", strconv.Quote(comment.Path), comment.Lines(), bounded(comment.Text))
+	}
+	if cut {
+		fmt.Fprintf(&text, "  The Review was truncated to %d characters of its text and inline comments; read it whole with %s.\n", MaxReview, mcp.ToolListReviews)
+	}
+	return text.String(), nil
 }
 
 // targetReference is the short reference of the round that input answers, or
@@ -150,6 +216,13 @@ func questionsText(round collaboration.Round) string {
 	}
 	for _, question := range round.Questions {
 		lines = append(lines, question.ID+": "+question.Body)
+		for _, option := range question.Options {
+			line := "- " + strconv.Quote(option.Label)
+			if option.ID == question.Recommended {
+				line += " (recommended)"
+			}
+			lines = append(lines, line)
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -229,7 +302,14 @@ func renderConversation(text *strings.Builder, entries []said) {
 		if entry.read != "" {
 			return ""
 		}
-		return entry.text
+		if entry.Review == nil {
+			return entry.text
+		}
+		text := entry.text
+		for _, comment := range entry.Review.Comments {
+			text += fmt.Sprintf("\n%s%s: %s", comment.Path, comment.Lines(), comment.Text)
+		}
+		return strings.TrimPrefix(text, "\n")
 	}
 	first, used := len(entries), 0
 	for first > 0 && used+utf8.RuneCountInString(quoted(entries[first-1])) <= MaxConversationText {
@@ -237,7 +317,7 @@ func renderConversation(text *strings.Builder, entries []said) {
 		used += utf8.RuneCountInString(quoted(entries[first]))
 	}
 	cut := first > 0 && !slices.ContainsFunc(entries[first:], func(entry said) bool {
-		return entry.read == "" && hasText(entry.Entry)
+		return hasText(entry.Entry) && quoted(entry) != ""
 	})
 	if cut {
 		first--
@@ -292,7 +372,7 @@ func (ports turnPorts) WorkItem(ctx context.Context) (workitem.WorkItem, error) 
 }
 
 // Conversation returns the conversation of the Turn's Work Item
-// (list_conversation).
+// (list_conversation, list_reviews).
 func (ports turnPorts) Conversation(ctx context.Context) ([]workitem.Entry, error) {
 	_, conversation, err := ports.coordinator.conversation(ctx, ports.turn.WorkItem, ports.turnSecrets()...)
 	if err != nil {
@@ -302,7 +382,7 @@ func (ports turnPorts) Conversation(ctx context.Context) ([]workitem.Entry, erro
 	for _, entry := range conversation {
 		entries = append(entries, workitem.Entry{
 			Position: entry.Position, Kind: strings.ToLower(string(entry.Kind)), Author: authorText(entry.Author), At: entry.At, Text: entry.text,
-			ChangeProposal: entry.ChangeProposal, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
+			ChangeProposal: entry.ChangeProposal, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted, Review: entry.Review,
 		})
 	}
 	return entries, nil
@@ -314,9 +394,10 @@ func (ports turnPorts) RecordMessage(ctx context.Context, operation, text string
 }
 
 // RecordMessage records what the recovered Turn's agent said in a comment
-// that reconciliation found.
+// that reconciliation found, without the deployment's credentials; nobody holds
+// those of the ended Turn any more.
 func (ports recoveryPorts) RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error {
-	return ports.coordinator.recordMessage(ctx, ports.turn, operation, text, changeProposal)
+	return ports.coordinator.recordMessage(ctx, ports.turn, operation, ports.coordinator.redact(text), changeProposal)
 }
 
 func (coordinator *Coordinator) recordMessage(ctx context.Context, turn Turn, operation, text string, changeProposal int64) error {
@@ -324,6 +405,34 @@ func (coordinator *Coordinator) recordMessage(ctx context.Context, turn Turn, op
 		Kind: repository.EntryMessage, Author: repository.Person{Kind: repository.PersonAgent, Name: turn.Profile},
 		Text: text, Operation: operation, Activation: turn.Activation, ChangeProposal: changeProposal,
 	})
+}
+
+// RecordReview records the Review that the Turn's agent submitted
+// (integration.ConversationPorts).
+func (ports turnPorts) RecordReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error {
+	return ports.coordinator.Record(ctx, ports.turn.WorkItem, ports.reviewEntry(operation, text, review, changeProposal))
+}
+
+// reviewEntry is the entry of a Review that the Turn's agent submits.
+func (ports turnPorts) reviewEntry(operation, text string, review repository.Review, changeProposal int64) repository.Entry {
+	return ports.coordinator.reviewEntry(ports.turn, operation, text, review, changeProposal, ports.turnSecrets()...)
+}
+
+// RecordReview records the Review that the recovered Turn's agent submitted in
+// a native review that reconciliation found. The credentials of its Turn are no
+// longer known, so only those of the deployment are left out.
+func (ports recoveryPorts) RecordReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error {
+	return ports.coordinator.Record(ctx, ports.turn.WorkItem, ports.coordinator.reviewEntry(ports.turn, operation, text, review, changeProposal))
+}
+
+// reviewEntry is the entry of the Review that the agent of turn gives now,
+// without secrets.
+func (coordinator *Coordinator) reviewEntry(turn Turn, operation, text string, review repository.Review, changeProposal int64, secrets ...string) repository.Entry {
+	review = coordinator.redactedReview(review, secrets...)
+	return repository.Entry{
+		Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonAgent, Name: turn.Profile}, At: coordinator.config.Now(),
+		Text: coordinator.redact(text, secrets...), Operation: operation, Activation: turn.Activation, ChangeProposal: changeProposal, Review: &review,
+	}
 }
 
 // confirmQuestions confirms that a question round was published, and records

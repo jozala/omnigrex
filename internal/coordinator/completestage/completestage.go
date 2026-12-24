@@ -89,12 +89,9 @@ type Ports interface {
 }
 
 // ReviewPorts are the optional Ports that observe the review evidence of a
-// declaration (Q5): the native reviews of the Work Item's Change Proposal by
-// Reviewer authority. Ports without them serve no review outcome, so its
-// declaration fails closed. An observation that no review can be evidence
-// of the declaration, such as one for an activation without a review
-// watermark of the associated Change Proposal, wraps
-// definition.ErrOutcomeEvidence.
+// declaration (Q5, UI-Q25): the recorded Reviews of the Work Item's Change
+// Proposal by the declaring activation. Ports without them serve no review
+// outcome, so its declaration fails closed.
 type ReviewPorts interface {
 	ObserveReview(ctx context.Context) (definition.ReviewEvidence, error)
 }

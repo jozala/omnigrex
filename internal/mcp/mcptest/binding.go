@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/workitem"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -24,8 +25,8 @@ import (
 // advertisementOrder is the stable tools/list order of the composed tool set.
 var advertisementOrder = []string{
 	mcp.ToolGetCollaborationRecord, mcp.ToolRequestClarification, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification,
-	mcp.ToolRefreshDefaultBranch, mcp.ToolGetWorkItem, mcp.ToolListConversation, mcp.ToolGetPullRequest,
-	mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
+	mcp.ToolRefreshDefaultBranch, mcp.ToolGetWorkItem, mcp.ToolListConversation, mcp.ToolListReviews, mcp.ToolGetPullRequest,
+	mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
 	mcp.ToolGetCheckRunDiagnostics, mcp.ToolListCIRuns, mcp.ToolGetCIRun, mcp.ToolGetCIJobLogs, mcp.ToolSearchCIJobLogs,
 	mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolSubmitReview, mcp.ToolPostMessage,
 	mcp.ToolCommentOnPullRequest,
@@ -291,6 +292,11 @@ func (ports turnPorts) Authority() execution.TurnAuthority { return ports.ledger
 
 // RecordMessage records nothing: the fixtures keep no conversation.
 func (turnPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+// RecordNativeReview records nothing either.
+func (turnPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
+}
 
 // ReplaySource returns the record of a reservation that this ledger returned.
 func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
@@ -585,6 +591,10 @@ func (unboundPorts) ListPublicationReads(context.Context, bool) ([]mcpgithub.Pub
 func (unboundPorts) RecordProposedPublicationTip(context.Context, string, string) error { return nil }
 
 func (unboundPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+func (unboundPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
+}
 
 // replayPorts returns the record of one replay source.
 type replayPorts struct{ source mcpgithub.PublicationRecord }

@@ -204,8 +204,8 @@ func newHarness(t *testing.T) *harness {
 				return credentials.token(ctx, scenario.DeveloperApp)
 			},
 			Apps:           apps(developerBot, reviewerBot),
-			DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
-			Deliveries: h.deliveries, RemoteBase: remote,
+			DeveloperLogin: login(developerBot),
+			Deliveries:     h.deliveries, RemoteBase: remote,
 		},
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(),
@@ -467,6 +467,10 @@ func (credentials appCredentials) DeveloperCredential(ctx context.Context, _ mcp
 
 func (credentials appCredentials) ReviewerCredential(ctx context.Context, _ mcpgithub.RepositoryScope) (string, error) {
 	return credentials.token(ctx, scenario.ReviewerApp)
+}
+
+func (appCredentials) ReviewerLogin(context.Context) (string, error) {
+	return scenario.ReviewerApp + "[bot]", nil
 }
 
 type fakeTurns struct {

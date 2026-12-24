@@ -39,6 +39,10 @@ Approval belongs to a particular head, not every later revision.
 A push to the Pull Request while the Workflow runs, or after it completed, makes the `ci` Stage evaluate the new head and the Reviewer review it again.
 During a Human Handoff, a push only moves the tracked head; `omnigrex:run` resumes the work on it.
 
+Dismissing the Reviewer's review on GitHub changes nothing in Omnigrex: its approval stands, and a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) still merges the approved head.
+A review of your own that requests changes does not withdraw that approval by itself either.
+To stop the merge, close the pull request, which moves the Work Item to Human Handoff, or close the Issue, which ends the Attempt.
+
 ## Waiting for CI before review
 
 After the Developer publishes the Pull Request, the `ci` Stage waits for the checks that branch protection or rulesets require on the base branch, or for every observed check when none is required.

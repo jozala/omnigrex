@@ -976,23 +976,21 @@ type ChangeProposalEvidence struct {
 	Reference           []byte
 }
 
-// ReviewApproved is the state of a native review that approves.
-const ReviewApproved = "APPROVED"
-
 // ReviewEvidence is what the coordinator observed for a review declaration:
 // whether the Work Item has an associated Change Proposal (Q20), whether it
-// is open, its current head, and the native reviews submitted on it with
-// Reviewer authority, by the Reviewer App, in submission order. A human's
-// review is never among them.
+// is open, its current head, and the Reviews of it that the declaring
+// activation submitted, as Omnigrex recorded them, in their order (UI-Q25).
+// Nobody else's Review is ever among them, and what became of the native
+// review on the Code Host since plays no part (UI-Q53).
 type ReviewEvidence struct {
 	Associated, Open bool
 	Head             string
-	Reviews          []NativeReview
+	Reviews          []Review
 }
 
-// NativeReview is one native review: its state, such as APPROVED or
-// CHANGES_REQUESTED, and the commit it reviewed.
-type NativeReview struct{ State, Commit string }
+// Review is one recorded Review: its verdict, such as ReviewApproved, and the
+// commit it judged.
+type Review struct{ Verdict, Commit string }
 
 // Declare resolves the outcome that a Turn of Role actor declares through
 // complete_stage (Q5, Q18): the named outcome must exist, the actor's Role

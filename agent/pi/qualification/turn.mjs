@@ -217,20 +217,20 @@ try {
       // The scoped Pull Request reads report the absence of a Change
       // Proposal as a successful no_pr_target response. The Turn reads no
       // handoff first: no Omnigrex MCP tool reads a handoff.
-      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads'];
-      for (let i=0; i<Math.min(step,3); i++) {
+      const reads = ['get_pull_request','list_review_threads'];
+      for (let i=0; i<Math.min(step,2); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
       }
-      if (step < 3) { name = `omnigrex_${reads[step]}`; args = {}; }
-      if (step === 3) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
-      if (step === 4) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
-      if (step === 5) { if (!result(4).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
-      if (step >= 6 && step < 9) {
-        if (step > 6 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
-        name=`omnigrex_${reads[step-6]}`; args={};
+      if (step < 2) { name = `omnigrex_${reads[step]}`; args = {}; }
+      if (step === 2) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
+      if (step === 3) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
+      if (step === 4) { if (!result(3).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
+      if (step >= 5 && step < 7) {
+        if (step > 5 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
+        name=`omnigrex_${reads[step-5]}`; args={};
       }
-      if (step === 9) {
-        if (result(6).number !== result(5).number || result(7).head_sha !== result(4).head || result(8).head_sha !== result(4).head) throw new Error('post-open observations disagree');
+      if (step === 7) {
+        if (result(5).number !== result(4).number || result(6).head_sha !== result(3).head) throw new Error('post-open observations disagree');
         [name, args] = complete('controlled-handoff', 'Validated explicit absence and post-open scoped reads.');
       }
     } else if (fault === 'long-idle') {
@@ -316,7 +316,7 @@ try {
       // the Change Proposal head that get_pull_request reads.
       if (step === 1) { name = 'omnigrex_get_pull_request'; args = {}; }
       // In lost-terminal-mutation-response a review Stage Turn reads the
-      // native reviews before it reviews. The first Turn finds none and
+      // recorded Reviews before it reviews. The first Turn finds none and
       // loses its submit_review response; the coordinator's infrastructure
       // retry of the recovered Turn finds the reconciled approval of the
       // current head and declares approved on it without reviewing again.
@@ -324,12 +324,12 @@ try {
       const submitStep = reconciling ? 3 : 2;
       if (step === 2) {
         ci(result(1).head?.sha);
-        if (reconciling) { name = 'omnigrex_list_pull_request_reviews'; args = {}; }
+        if (reconciling) { name = 'omnigrex_list_reviews'; args = {}; }
       }
-      const approved = reconciling && step >= 3 && !failedResult && (result(2).reviews ?? []).some(r => r.state === 'APPROVED' && r.commit_id === result(1).head?.sha && r.user?.login === 'omnigrex-reviewer[bot]');
+      const approved = reconciling && step >= 3 && !failedResult && (result(2).entries ?? []).some(r => r.review?.verdict === 'approved' && r.review.commit === result(1).head?.sha);
       if (step === submitStep && !approved) { name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] }; }
       // The review Stage ends by declaring approved, whose evidence is the
-      // native approval of the current head (Q5).
+      // recorded approval of the current head (Q5, UI-Q25).
       if (step === submitStep && approved) [name, args] = complete('controlled-approval', 'The reconciled approval covers the current head and CI passed.');
       if (step === submitStep + 1 && !approved && !failedResult) {
         if (result(submitStep).state !== 'APPROVED') throw new Error('native approval failed');

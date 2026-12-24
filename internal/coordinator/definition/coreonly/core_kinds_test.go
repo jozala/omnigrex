@@ -22,7 +22,7 @@ import (
 func TestCoreRegistersOnlyNeutralKinds(t *testing.T) {
 	want := definition.Registries{
 		StageKinds:   []string{"agent"},
-		Triggers:     []string{"omnigrex_action", "omnigrex_event"},
+		Triggers:     []string{"omnigrex_action", "omnigrex_event", "review"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
 		Actions:      []string{"omnigrex_event"},
 	}

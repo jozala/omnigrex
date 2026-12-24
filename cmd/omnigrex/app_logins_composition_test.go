@@ -10,9 +10,9 @@ package main
 // Expected API, written before it exists:
 //
 //	// withAppLogins returns config with the bot logins of the Omnigrex Apps
-//	// that the GitHub provider takes: Apps, both Apps' logins,
-//	// DeveloperLogin, the Developer App's, and ReviewerLogin, the Reviewer
-//	// App's, each resolved from that App's own identity.
+//	// that the GitHub provider takes: Apps, both Apps' logins, and
+//	// DeveloperLogin, the Developer App's, each resolved from that App's own
+//	// identity.
 //	func (github *configuredGitHub) withAppLogins(config githubprovider.Config) githubprovider.Config
 //
 // run composes the provider's Config through it, so the guard covers the
@@ -133,15 +133,14 @@ func TestTheCoordinatorTakesEachAppsOwnLogin(t *testing.T) {
 	}
 
 	composed := services.withAppLogins(githubprovider.Config{})
-	if composed.Apps == nil || composed.DeveloperLogin == nil || composed.ReviewerLogin == nil {
-		t.Fatalf("composed App logins = Apps %t, DeveloperLogin %t, ReviewerLogin %t, want all three",
-			composed.Apps != nil, composed.DeveloperLogin != nil, composed.ReviewerLogin != nil)
+	if composed.Apps == nil || composed.DeveloperLogin == nil {
+		t.Fatalf("composed App logins = Apps %t, DeveloperLogin %t, want both", composed.Apps != nil, composed.DeveloperLogin != nil)
 	}
 	ctx := context.Background()
 	if login, err := composed.DeveloperLogin(ctx); err != nil || login != "acme-developer[bot]" {
 		t.Errorf("DeveloperLogin() = %q, %v, want the Developer App's bot login", login, err)
 	}
-	if login, err := composed.ReviewerLogin(ctx); err != nil || login != "acme-reviewer[bot]" {
+	if login, err := services.roleCredentials(nil, nil).ReviewerLogin(ctx); err != nil || login != "acme-reviewer[bot]" {
 		t.Errorf("ReviewerLogin() = %q, %v, want the Reviewer App's bot login", login, err)
 	}
 	logins, err := composed.Apps(ctx)

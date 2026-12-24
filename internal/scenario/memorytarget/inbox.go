@@ -86,6 +86,10 @@ func (apps appCredentials) ReviewerCredential(ctx context.Context, repository mc
 	return apps.repositoryToken(ctx, repository, scenario.ReviewerApp)
 }
 
+func (appCredentials) ReviewerLogin(context.Context) (string, error) {
+	return scenario.ReviewerApp + "[bot]", nil
+}
+
 // repositoryToken mints a token only for a repository of the fake GitHub.
 func (apps appCredentials) repositoryToken(ctx context.Context, repository mcpgithub.RepositoryScope, slug string) (string, error) {
 	if !apps.github.HasRepository(repository.Owner, repository.Name) {

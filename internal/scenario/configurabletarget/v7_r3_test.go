@@ -350,7 +350,7 @@ var v7ClosedTriggers = v5Workflow + `  human_fix:
     instructions: Address the changes a maintainer requested.
     inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
         reactivates: true
     outcomes:
       published:

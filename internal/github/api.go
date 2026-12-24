@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -285,34 +286,6 @@ type Review struct {
 	PullRequestURL string    `json:"pull_request_url"`
 	User           User      `json:"user"`
 	SubmittedAt    time.Time `json:"submitted_at"`
-}
-
-type API interface {
-	ResolveRepositoryInstallation(context.Context, string, string, string) (int64, error)
-	VerifyRepositoryInstallation(context.Context, string, int64, string, string) error
-	CreateInstallationToken(context.Context, string, int64) (InstallationToken, error)
-	GetIssue(context.Context, string, string, string, int) (Issue, error)
-	ListIssueComments(context.Context, string, string, string, int) ([]IssueComment, error)
-	GetPullRequest(context.Context, string, string, string, int) (PullRequest, error)
-	ListPullRequests(context.Context, string, string, string, ListPullRequestsRequest) ([]PullRequest, error)
-	ListPullRequestFiles(context.Context, string, string, string, int) ([]PullRequestFile, error)
-	ListPullRequestReviews(context.Context, string, string, string, int) ([]Review, error)
-	ListReviewThreads(context.Context, string, string, string, int) ([]ReviewThread, error)
-	GetCheckRuns(context.Context, string, string, string, int64, string) ([]CheckRun, error)
-	OpenPullRequest(context.Context, string, string, string, OpenPullRequestRequest) (PullRequest, error)
-	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	CreatePullRequestComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	DeleteIssueComment(context.Context, string, string, string, int64) error
-	ListRepositoryLabels(context.Context, string, string, string) ([]Label, error)
-	ListIssueLabels(context.Context, string, string, string, int) ([]Label, error)
-	CreateRepositoryLabel(context.Context, string, string, string, Label) (Label, error)
-	AddIssueLabels(context.Context, string, string, string, int, []string) ([]Label, error)
-	RemoveIssueLabel(context.Context, string, string, string, int, string) error
-	SubmitReview(context.Context, string, string, string, int, ReviewRequest) (Review, error)
-	ResolveDefaultBranch(context.Context, string, string, string) (DefaultBranch, error)
-	ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error)
-	ListRepositoryDirectoryFiles(context.Context, string, string, string, string, string) ([]string, error)
-	FetchRepositoryFile(context.Context, string, string, string, string, string) ([]byte, error)
 }
 
 type APIClient struct {
@@ -664,7 +637,9 @@ func (client *APIClient) GetPullRequestReview(ctx context.Context, installationT
 }
 
 // ListPullRequestReviewComments lists the inline comments of the review
-// reviewID of a Pull Request, in the order GitHub returns them.
+// reviewID of a Pull Request, in the order GitHub returns them. It selects them
+// from all inline comments of the Pull Request, since GitHub's list of one
+// review's comments tells neither their lines nor their sides.
 func (client *APIClient) ListPullRequestReviewComments(ctx context.Context, installationToken, owner, repository string, pullRequestNumber int, reviewID int64) ([]ReviewComment, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return nil, err
@@ -676,11 +651,9 @@ func (client *APIClient) ListPullRequestReviewComments(ctx context.Context, inst
 		return nil, &ConfigurationError{Cause: ErrInvalidReview}
 	}
 	expectedPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repository), pullRequestNumber)
-	path := fmt.Sprintf("%s/reviews/%d/comments?per_page=100", expectedPath, reviewID)
 	seen := make(map[int64]struct{})
-	return listPaginated(client, ctx, installationToken, path, func(comment ReviewComment) error {
-		if comment.ID <= 0 || comment.NodeID == "" || strings.TrimSpace(comment.Path) == "" || comment.User.Login == "" ||
-			comment.PullRequestReviewID == nil || *comment.PullRequestReviewID != reviewID || !resourcePathMatches(comment.PullRequestURL, expectedPath) {
+	comments, err := listPaginated(client, ctx, installationToken, expectedPath+"/comments?per_page=100", func(comment ReviewComment) error {
+		if comment.ID <= 0 || comment.NodeID == "" || strings.TrimSpace(comment.Path) == "" || !resourcePathMatches(comment.PullRequestURL, expectedPath) {
 			return fmt.Errorf("%w: Pull Request review comment response is incomplete or does not match request", ErrInvalidAPIResponse)
 		}
 		if _, exists := seen[comment.ID]; exists {
@@ -689,6 +662,9 @@ func (client *APIClient) ListPullRequestReviewComments(ctx context.Context, inst
 		seen[comment.ID] = struct{}{}
 		return nil
 	})
+	return slices.DeleteFunc(comments, func(comment ReviewComment) bool {
+		return comment.PullRequestReviewID == nil || *comment.PullRequestReviewID != reviewID
+	}), err
 }
 
 func (client *APIClient) ListReviewThreads(ctx context.Context, installationToken, owner, repository string, pullRequestNumber int) ([]ReviewThread, error) {

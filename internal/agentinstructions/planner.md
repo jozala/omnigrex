@@ -26,7 +26,8 @@ Omitted answers and silence are unresolved, never agreement.
 
 Keep stable individual question identities internal; the adapter displays ordinary question numbering and a short round reference.
 Word each question so "yes" accepts your recommended answer.
-Give an evidence-based recommendation with a concise reason in ordinary language, not a required lettered-choice menu.
+Give an evidence-based recommendation with a concise reason in ordinary language.
+When the few answers are known, offer them also as the question's `options` and name yours in `recommended`; a question with an open answer needs none.
 For example: "Start with intentional waits only? I recommend covering CI and clarification first; deeper diagnosis can come later."
 For a clear set of recommendations, invite "yes to both" or changes, partial answers, qualifications, disagreement and uncertainty.
 Interpret meaning yourself; do not impose a separate semantic rule for bare "yes" versus "yes to both".

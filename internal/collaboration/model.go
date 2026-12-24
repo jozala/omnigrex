@@ -28,6 +28,10 @@ type Question struct {
 	Replaces string `json:"replaces,omitempty"`
 	ID       string `json:"id"`
 	Body     string `json:"body"`
+	// Options are the answers that the question offers, if any, and
+	// Recommended is the ID of the one that the agent recommends, or "".
+	Options     []Option `json:"options,omitempty"`
+	Recommended string   `json:"recommended,omitempty"`
 }
 type Resolution struct {
 	Sequence uint64 `json:"sequence,omitempty"`
@@ -64,6 +68,23 @@ type Round struct {
 	Source    *Source `json:"source,omitempty"`
 }
 
+// Clone returns a deep copy of r, so a holder of the copy cannot change the
+// stored round.
+func (r Round) Clone() Round {
+	r.Questions = cloneQuestions(r.Questions)
+	r.Resolutions = slices.Clone(r.Resolutions)
+	for index := range r.Resolutions {
+		resolution := &r.Resolutions[index]
+		resolution.ResponseIDs = slices.Clone(resolution.ResponseIDs)
+		resolution.ConsideredResponseIDs = slices.Clone(resolution.ConsideredResponseIDs)
+	}
+	if r.Source != nil {
+		source := *r.Source
+		r.Source = &source
+	}
+	return r
+}
+
 // HasResolutionEffect proves this operation's complete requested interpretation,
 // not merely equal content from an earlier operation. Coverage and origin are
 // orchestrator metadata; only the origin binds the effect to its reservation.
@@ -96,13 +117,19 @@ func (r Round) HasResolutionEffect(operation string, resolutions []Resolution) b
 }
 
 type Input struct {
-	Reference     string    `json:"reference"`
-	Target        string    `json:"target,omitempty"`
-	ID            string    `json:"id"`
-	Kind          string    `json:"kind"`
-	RoundID       string    `json:"round_id,omitempty"`
-	Amends        string    `json:"amends,omitempty"`
-	Body          string    `json:"body"`
+	Reference string `json:"reference"`
+	Target    string `json:"target,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	RoundID   string `json:"round_id,omitempty"`
+	Amends    string `json:"amends,omitempty"`
+	Body      string `json:"body"`
+	// Answers are the answers to single questions of the round, in place of
+	// Body. InputText is the text that agents see for either.
+	Answers []QuestionAnswer `json:"answers,omitempty"`
+	// OpenQuestions are the IDs of the round's questions that Answers leave
+	// open. Only the record that agents see has them, in place of Answers.
+	OpenQuestions []string  `json:"open_questions,omitempty"`
 	Actor         Actor     `json:"actor"`
 	Source        Source    `json:"source"`
 	AcceptedAt    time.Time `json:"accepted_at"`
@@ -160,10 +187,14 @@ type State struct {
 	Inputs                     []Input                     `json:"inputs"`
 	Receipts                   []Receipt                   `json:"receipts"`
 }
+
+// Command is a human input as it was given. An answer has either Body, one
+// free text for the whole round, or Answers, those to single questions.
 type Command struct {
-	Kind   string
-	Target string
-	Body   string
+	Kind    string
+	Target  string
+	Body    string
+	Answers []QuestionAnswer
 }
 
 // TriggerCommand is an action of a Work Item's Workflow with its Description,
@@ -259,6 +290,9 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			return Round{}, ErrInvalid
 		}
 		seen[q.ID] = true
+		if code := invalidOptions(q); code != "" {
+			return Round{}, &RequestValidationError{Code: code, QuestionIndex: i + 1}
+		}
 		// A stable question identity of the Participant must never acquire
 		// materially different content. Each Participant names its own
 		// questions, so another Participant's identity is no constraint,
@@ -268,7 +302,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 				continue
 			}
 			for _, old := range r.Questions {
-				if old.ID == q.ID && old.Body != q.Body {
+				if old.ID == q.ID && !old.asksTheSame(q) {
 					return Round{}, &RequestValidationError{Code: "question_identity_content_changed", QuestionIndex: i + 1}
 				}
 			}
@@ -293,7 +327,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			supersedesReference = prior.Reference
 		}
 	}
-	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
+	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: cloneQuestions(questions)}
 	// Carry only unchanged decisions owned by this Participant; changed question
 	// identities require new evidence. The source round retains its full history.
 	for _, previous := range s.Rounds {
@@ -386,6 +420,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Rejected: response identity already exists.")
 		}
 	}
+	var answered Round
 	roundID := ""
 	target := ""
 	retired := false
@@ -420,6 +455,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			// not admitted and gets no receipt.
 			return Receipt{}
 		}
+		answered = *found
 		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
 		var found *Input
@@ -453,10 +489,13 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		}
 		return reject(a.Refusal)
 	}
-	if strings.TrimSpace(c.Body) == "" {
+	if strings.TrimSpace(c.Body) == "" && len(c.Answers) == 0 {
 		return reject("Please add nonempty content after the command.")
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Retired: retired}
+	if reason := answered.refuses(c); reason != "" {
+		return reject("Rejected: " + reason)
+	}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Answers: slices.Clone(c.Answers), Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Retired: retired}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}

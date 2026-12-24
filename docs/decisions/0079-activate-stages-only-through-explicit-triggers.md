@@ -7,6 +7,7 @@ decision-makers: [Mariusz]
 
 [Decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) amends this record: the core trigger `omnigrex_action` replaces `github_command`.
 It takes neither `on` nor an actor policy: its command counts on the Issue and on the current Change Proposal, and needs write permission.
+[Decision 0109](0109-own-reviews-in-omnigrex.md) replaces `github_pull_request_review` with the core trigger `review`.
 
 ## Context
 The legacy code-defined Workflow moved between Stages through a built-in transition graph.

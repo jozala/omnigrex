@@ -1,10 +1,13 @@
 package coordinator
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -55,5 +58,67 @@ func TestTheDescriptionNoticeNamesWhoWroteIt(t *testing.T) {
 	}
 	if notice := descriptionNotice(texts, 1); !strings.Contains(notice, "last by Omnigrex;") {
 		t.Errorf("descriptionNotice() = %q, want the change by Omnigrex", notice)
+	}
+}
+
+// Agents see a round with the options of its questions, and the recommended
+// one by a word. A label is quoted, so it cannot read as recommended, and a
+// question without options reads as before (UI-Q9).
+func TestQuestionsShowTheirOptions(t *testing.T) {
+	round := collaboration.Round{Introduction: "Two choices.", Questions: []collaboration.Question{
+		{ID: "language", Body: "Which language?", Recommended: "en", Options: []collaboration.Option{{ID: "pl", Label: `Polish" (recommended)`}, {ID: "en", Label: "English"}}},
+		{ID: "file", Body: "Which file?"},
+	}}
+	want := `Two choices.
+language: Which language?
+- "Polish\" (recommended)"
+- "English" (recommended)
+file: Which file?`
+	if text := questionsText(round); text != want {
+		t.Errorf("questionsText() = %s\nwant %s", text, want)
+	}
+}
+
+// storedCollaboration is a Collaboration that holds state.
+type storedCollaboration struct {
+	repository.Collaboration
+	state collaboration.State
+}
+
+func (stored storedCollaboration) Get(context.Context, string) (collaboration.State, error) {
+	return stored.state, nil
+}
+
+// The conversation shows an answer to single questions by the labels of the
+// chosen options, and its amendment as what the person wrote (UI-Q9).
+func TestTheConversationShowsAnswersByLabel(t *testing.T) {
+	mariusz := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Mariusz", ExternalID: "user-17"}
+	entry := func(kind repository.EntryKind, input string) repository.Entry {
+		return repository.Entry{Kind: kind, Author: mariusz, At: conversationStart, Operation: input, Input: input}
+	}
+	coordinator, _, reference := conversing(t, entry(repository.EntryAnswer, "answer-1"), entry(repository.EntryAmendment, "amend-1"))
+	coordinator.config.Repositories.Collaboration = storedCollaboration{state: collaboration.State{
+		Rounds: []collaboration.Round{{ID: "round-1", Reference: "R1", Questions: []collaboration.Question{
+			{ID: "language", Body: "Which language?", Options: []collaboration.Option{{ID: "pl", Label: "Polish"}}}, {ID: "file", Body: "Which file?"},
+		}}},
+		Inputs: []collaboration.Input{
+			{ID: "answer-1", Reference: "A1", Kind: "answer", Target: "round-1", RoundID: "round-1", Answers: []collaboration.QuestionAnswer{{QuestionID: "language", Option: "pl"}}},
+			{ID: "amend-1", Reference: "A2", Kind: "amend", Target: "answer-1", RoundID: "round-1", Amends: "answer-1", Body: "English after all."},
+		},
+	}}
+	_, conversation, err := coordinator.conversation(t.Context(), reference.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	for _, entry := range conversation {
+		shown = append(shown, entry.did+": "+entry.text)
+	}
+	want := []string{
+		"gave the answer A1 to R1: Question \"language\": chose the option \"Polish\".\nLeft open by this answer: \"file\".",
+		"gave the amendment A2 to A1: English after all.",
+	}
+	if !slices.Equal(shown, want) {
+		t.Errorf("conversation() = %q, want %q", shown, want)
 	}
 }

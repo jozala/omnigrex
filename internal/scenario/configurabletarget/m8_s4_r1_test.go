@@ -461,7 +461,7 @@ func TestTheQueryOfInputsAgreesAfterTheRoundEnded(t *testing.T) {
 func TestAReviewFindsItsWorkItemWithoutTheMarker(t *testing.T) {
 	t.Parallel()
 	onPull := "      - github_label: " + polishActionLabel + "\n        on: change_proposal\n"
-	workflow := v4Replace(t, actionsWorkflow, onPull, onPull+"      - github_pull_request_review: changes_requested\n")
+	workflow := v4Replace(t, actionsWorkflow, onPull, onPull+"      - review: changes_requested\n")
 	actionScenario(t, "review-without-the-marker", workflowFile(workflow), func(t *testing.T, run *actionRun) {
 		run.begin(scriptedagent.OpenChangeProposal("Add the greeting", "Adds what was asked."), scriptedagent.Finish("opened", "Added the greeting."))
 		run.must(run.GitHub().EditPullRequestBody(run.alice, run.proposal(), "Alice explains it herself."))

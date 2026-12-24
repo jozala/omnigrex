@@ -120,8 +120,8 @@ type StageKind struct {
 // the action's value, so that the occurrence fires again when it recurs,
 // such as the removal of a label whose addition fired (Q4). Noun names one
 // occurrence of the kind in what the coordinator reports, such as review.
-// Inputs are the provider's input sources that an occurrence of the kind
-// supplies to the Stage it activates, such as a review (Q17):
+// Inputs are the input sources that an occurrence of the kind supplies to
+// the Stage it activates, such as the text of an action (Q17):
 // a source that some registered trigger kind supplies is one a Stage may
 // take, and only the triggers of the kinds that supply it provide it.
 type TriggerKind struct {

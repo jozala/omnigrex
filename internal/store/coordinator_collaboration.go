@@ -59,7 +59,7 @@ func (collaborations coordinatorCollaboration) Record(ctx context.Context, workI
 // human input is rejected first (repository.WorkItem.CannotPause), without
 // a record: the activation's Stage never changes, so the same request is
 // rejected the same way again.
-func (collaborations coordinatorCollaboration) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (collaborations coordinatorCollaboration) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	lease, err := fencedLease(fence)
 	if err != nil {
 		return collaboration.Round{}, err
@@ -71,7 +71,7 @@ func (collaborations coordinatorCollaboration) Request(ctx context.Context, fenc
 	if cannotPause {
 		return collaboration.Round{}, &collaboration.RequestValidationError{Code: collaboration.StageCannotPause}
 	}
-	round, err := collaborations.RequestClarification(ctx, lease, operation, questions, preflight)
+	round, err := collaborations.RequestClarification(ctx, lease, operation, introduction, questions, preflight)
 	return round, portError(err)
 }
 

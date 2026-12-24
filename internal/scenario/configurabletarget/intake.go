@@ -18,8 +18,8 @@ type Intake struct {
 	mutex    sync.Mutex
 	failures []PermanentFailure
 	logs     []LogRecord
-	// adapter is the target built over the Intake, for HumanActionsOf
-	// and Operations.
+	// adapter is the coordinator composed over the Intake (NewAdapter),
+	// which the core operations of the scenarios act through.
 	adapter *Adapter
 }
 

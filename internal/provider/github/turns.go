@@ -77,19 +77,18 @@ func (provider *Integration) RepositoryCredential(ctx context.Context, workItem 
 }
 
 // TurnContent implements integration.Provider: it renders the inputs that a
-// Turn's Stage takes from GitHub (Q17). The review input is the triggering
-// review with its inline comments, read now, bounded; the comment input is
-// the text of the triggering action, frozen with the activation's request; and the change_proposal input names the Pull Request at its head.
+// Turn's Stage takes from GitHub (Q17). The comment input is the text of the
+// triggering action, frozen with the activation's request, and the
+// change_proposal input names the Pull Request at its head.
 // A Turn on the Work Item's existing branch learns of the Pull Requests from
 // it that were closed without being merged, so it keeps only what it should
-// (V5 r2 E5). A Turn that takes no review reads nothing. The reads use the
-// credential of the launch's reads, when the prompt has them.
-func (provider *Integration) TurnContent(ctx context.Context, opened integration.Reads, work integration.TurnWork) (integration.TurnContent, error) {
+// (V5 r2 E5).
+func (provider *Integration) TurnContent(work integration.TurnWork) (integration.TurnContent, error) {
 	subject, err := inRepository(work.WorkItem)
 	if err != nil {
 		return integration.TurnContent{}, err
 	}
-	trigger, err := DecodeTriggerInput(work.TriggerInput)
+	trigger, err := integration.DecodeTriggerInput(work.TriggerInput)
 	if err != nil {
 		return integration.TurnContent{}, err
 	}
@@ -106,19 +105,8 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 		content.ChangeProposal = fmt.Sprintf("Pull Request #%d at head %s", pullRequest.Number, work.Head)
 		content.Inputs[definition.InputChangeProposal] = "- Change Proposal: " + content.ChangeProposal + ".\n"
 	}
-	prompt := &turnReads{provider: provider, subject: subject}
-	// The launch's reads carry the credential it resolved, which the
-	// prompt reuses, so it resolves none of its own (read parity).
-	if launched, ok := opened.(*reads); ok && launched.subject.Repository.ID == subject.Repository.ID {
-		prompt.credential = launched.credential
-	}
 	if slices.Contains(work.Sources, definition.InputComment) && trigger.Command != nil {
 		content.Inputs[definition.InputComment] = commandEntry(*trigger.Command)
-	}
-	if slices.Contains(work.Sources, InputReview) && trigger.Review != nil {
-		if content.Inputs[InputReview], err = prompt.reviewEntry(ctx, *trigger.Review); err != nil {
-			return integration.TurnContent{}, err
-		}
 	}
 	if work.BranchHead != "" {
 		var text strings.Builder
@@ -132,20 +120,16 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 }
 
 // SuppliedInputs implements integration.Provider: an action supplies the
-// comment input, and a review the review input.
+// comment input.
 func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]string, error) {
-	trigger, err := DecodeTriggerInput(triggerInput)
+	trigger, err := integration.DecodeTriggerInput(triggerInput)
 	if err != nil {
 		return nil, err
 	}
-	var sources []string
-	if trigger.Command != nil {
-		sources = append(sources, definition.InputComment)
+	if trigger.Command == nil {
+		return nil, nil
 	}
-	if trigger.Review != nil {
-		sources = append(sources, InputReview)
-	}
-	return sources, nil
+	return []string{definition.InputComment}, nil
 }
 
 // DescribeLoss implements integration.Provider in the words of the Pull

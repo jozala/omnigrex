@@ -480,7 +480,7 @@ func TestSidePullRequestIsNotChangeProposal(t *testing.T) {
     inputs: [work_item]
     max_activations_per_attempt: 3
     triggers:
-      - github_pull_request_review: approved
+      - review: approved
       - github_push: change_proposal
       - omnigrex_action: respond
         description: Runs respond.

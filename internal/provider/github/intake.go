@@ -52,9 +52,10 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // removed from a Work Item's Issue has its states presented again
 // (presentation); a human's label, trigger command, review, or push may
 // fire a human trigger of the Work Item's Definition or resume it; every
-// other event completes its delivery with no trigger. Events of Omnigrex's own Apps never reach the
-// core (Q16), and the core receives the actor's repository role as the
-// trigger's permission, which it resolves only when it needs it. The
+// other event completes its delivery with no trigger. Events of Omnigrex's own
+// Apps never reach the core (Q16), except the closing and the reopening of an
+// Issue (decision 0106), and the core receives the actor's repository role as
+// the trigger's permission, which it resolves only when it needs it. The
 // Developer App's credential is resolved once for the whole delivery
 // (deliveryCredential). Every effect of a trigger is idempotent, so a
 // delivery that is delivered again after an effect, because a failure was
@@ -216,12 +217,13 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 			proposal = &ChangeProposalReference{Repository: repository, Number: event.PullRequest.Number}
 		}
 	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
-		if event.Review.State != ReviewStateApproved && event.Review.State != ReviewStateChangesRequested {
+		if event.Review.State != definition.ReviewApproved && event.Review.State != definition.ReviewChangesRequested {
 			return integration.Trigger{}, false, nil
 		}
-		trigger.Kind, trigger.Value, trigger.Revision = TriggerReview, event.Review.State, event.Review.CommitID
+		trigger.Kind, trigger.Value, trigger.Revision = definition.TriggerReview, event.Review.State, event.Review.CommitID
 		proposal = &ChangeProposalReference{Repository: repository, ID: event.PullRequest.ID, Number: event.PullRequest.Number, HeadRef: event.PullRequest.HeadRef}
-		input, err := reviewInput(*event.Review, event.PullRequest.Number)
+		// The review was recorded when its delivery was ingested (IngestReview).
+		input, err := json.Marshal(integration.TriggerInput{Review: reviewOperation(event.Review.ID)})
 		if err != nil {
 			return integration.Trigger{}, false, err
 		}
@@ -247,7 +249,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	if proposal != nil {
 		// A label, a command, or the resume label made on a Pull Request
 		// is made on the Change Proposal it may be.
-		trigger.OnChangeProposal = trigger.Kind != TriggerReview && trigger.Kind != TriggerPush
+		trigger.OnChangeProposal = trigger.Kind != definition.TriggerReview && trigger.Kind != TriggerPush
 		if trigger.OnChangeProposal && proposal.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the human event of delivery %s lacks its Pull Request identity", event.DeliveryID))
 		}

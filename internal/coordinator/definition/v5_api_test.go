@@ -37,7 +37,7 @@ func TestParseReadsHumanTriggers(t *testing.T) {
 			{Kind: "omnigrex_event", Value: "proposal.published"},
 			{Kind: "github_push", Value: "change_proposal", Actor: "write", Reactivates: bothStates},
 		},
-		"review_fix": {{Kind: "github_pull_request_review", Value: "changes_requested", Actor: "maintain"}},
+		"review_fix": {{Kind: "review", Value: "changes_requested", Actor: "maintain"}},
 		"notes":      {{Kind: "omnigrex_action", Value: "release-notes", Description: "Write the release notes.", Input: "optional", Reactivates: bothStates}},
 	} {
 		if got := triggersOf(t, parsed, stage); !slices.Equal(got, want) {
@@ -49,7 +49,7 @@ func TestParseReadsHumanTriggers(t *testing.T) {
 // The push trigger of review_fix is its only trigger, with the default policy.
 func TestAPushTriggerIsTheStagesTrigger(t *testing.T) {
 	content := strings.Replace(humanTriggers, "      - github_push: change_proposal\n        reactivates: true\n", "", 1)
-	content = strings.Replace(content, "      - github_pull_request_review: changes_requested\n        actor: maintain\n", "      - github_push: change_proposal\n", 1)
+	content = strings.Replace(content, "      - review: changes_requested\n        actor: maintain\n", "      - github_push: change_proposal\n", 1)
 	if got := triggersOf(t, mustParse(t, definitionX, content), "review_fix"); !slices.Equal(got, []definition.Trigger{{Kind: "github_push", Value: "change_proposal", Actor: "write"}}) {
 		t.Errorf("review_fix Triggers() = %+v, want the push trigger", got)
 	}

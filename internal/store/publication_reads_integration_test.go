@@ -42,7 +42,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			}
 			gateway, registration := openGateway(t, backend, scope)
-			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
+			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListReviewThreads} {
 				response := callGatewayTool(t, gateway, registration, name, map[string]any{}, false)
 				if !existingPR && !strings.Contains(response, "no_pr_target") {
 					t.Fatal(response)
@@ -83,7 +83,6 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			assertHead(mcp.ToolSearchCIJobLogs, final, map[string]any{"job_id": 701, "query": "FAIL"})
 			callGatewayTool(t, gateway, registration, mcp.ToolGetCIJobLogs, map[string]any{"job_id": 901}, true)
 			callGatewayTool(t, gateway, registration, mcp.ToolSearchCIJobLogs, map[string]any{"job_id": 901, "query": "FAIL"}, true)
-			assertHead(mcp.ToolListPullRequestReviews, final, map[string]any{})
 			assertHead(mcp.ToolListReviewThreads, final, map[string]any{})
 			// The authority and expected-head fence remain the starting snapshot.
 			if scope.HeadSHA != base || !existingPR && scope.PullRequest != nil {
@@ -129,9 +128,6 @@ func (api *publicationReadGitHub) GetWorkflowRun(_ context.Context, _, _, _ stri
 }
 func (api *publicationReadGitHub) GetWorkflowRunDetail(_ context.Context, _, _, _ string, id int64, attempt int, _ string, _ int64, head string) (githubapi.CIRunDetail, error) {
 	return githubapi.CIRunDetail{Run: githubapi.CIRun{ID: id, HeadSHA: head, RunAttempt: attempt}}, nil
-}
-func (api *publicationReadGitHub) ListPullRequestReviews(context.Context, string, string, string, int) ([]githubapi.Review, error) {
-	return []githubapi.Review{}, nil
 }
 func (api *publicationReadGitHub) ListReviewThreads(context.Context, string, string, string, int) ([]githubapi.ReviewThread, error) {
 	return []githubapi.ReviewThread{}, nil

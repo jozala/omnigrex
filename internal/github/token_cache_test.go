@@ -75,15 +75,15 @@ func TestInstallationTokenCacheCachesByInstallationAndRefreshesBeforeExpiry(t *t
 		clock,
 	)
 
-	first, err := cache.Token(context.Background(), 41)
+	first, err := cache.RepositoryToken(context.Background(), 41, 0)
 	if err != nil {
 		t.Fatalf("Token() error = %v", err)
 	}
-	again, err := cache.Token(context.Background(), 41)
+	again, err := cache.RepositoryToken(context.Background(), 41, 0)
 	if err != nil {
 		t.Fatalf("cached Token() error = %v", err)
 	}
-	other, err := cache.Token(context.Background(), 42)
+	other, err := cache.RepositoryToken(context.Background(), 42, 0)
 	if err != nil {
 		t.Fatalf("other installation Token() error = %v", err)
 	}
@@ -95,7 +95,7 @@ func TestInstallationTokenCacheCachesByInstallationAndRefreshesBeforeExpiry(t *t
 	}
 
 	clock.Set(now.Add(9*time.Minute + time.Second))
-	refreshed, err := cache.Token(context.Background(), 41)
+	refreshed, err := cache.RepositoryToken(context.Background(), 41, 0)
 	if err != nil {
 		t.Fatalf("refresh Token() error = %v", err)
 	}
@@ -161,7 +161,7 @@ func TestInstallationTokenCacheCollapsesConcurrentRequests(t *testing.T) {
 	errorsFound := make(chan error, callers)
 	for range callers {
 		go func() {
-			token, err := cache.Token(context.Background(), 91)
+			token, err := cache.RepositoryToken(context.Background(), 91, 0)
 			results <- token
 			errorsFound <- err
 		}()
@@ -196,7 +196,7 @@ func TestInstallationTokenCacheWaitCanBeCanceled(t *testing.T) {
 	)
 	first := make(chan error, 1)
 	go func() {
-		_, err := cache.Token(context.Background(), 91)
+		_, err := cache.RepositoryToken(context.Background(), 91, 0)
 		first <- err
 	}()
 	<-started
@@ -205,7 +205,7 @@ func TestInstallationTokenCacheWaitCanBeCanceled(t *testing.T) {
 	waitingContext := &observedContext{Context: baseContext, checked: make(chan struct{})}
 	waiting := make(chan error, 1)
 	go func() {
-		_, err := cache.Token(waitingContext, 91)
+		_, err := cache.RepositoryToken(waitingContext, 91, 0)
 		waiting <- err
 	}()
 	<-waitingContext.checked
@@ -241,10 +241,10 @@ func TestInstallationTokenCacheDoesNotCacheErrors(t *testing.T) {
 		fixedClock{now: now},
 	)
 
-	if _, err := cache.Token(context.Background(), 91); err == nil {
+	if _, err := cache.RepositoryToken(context.Background(), 91, 0); err == nil {
 		t.Fatal("first Token() error = nil, want temporary failure")
 	}
-	token, err := cache.Token(context.Background(), 91)
+	token, err := cache.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("second Token() error = %v", err)
 	}
@@ -268,10 +268,10 @@ func TestInstallationTokenCacheRejectsAndDoesNotCacheInvalidTokens(t *testing.T)
 		fixedClock{now: now},
 	)
 
-	if _, err := cache.Token(context.Background(), 91); !errors.Is(err, githubapi.ErrInvalidInstallationToken) {
+	if _, err := cache.RepositoryToken(context.Background(), 91, 0); !errors.Is(err, githubapi.ErrInvalidInstallationToken) {
 		t.Fatalf("first Token() error = %v, want ErrInvalidInstallationToken", err)
 	}
-	token, err := cache.Token(context.Background(), 91)
+	token, err := cache.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("second Token() error = %v", err)
 	}
@@ -296,11 +296,11 @@ func TestInstallationTokenCachesKeepDeveloperAndReviewerCredentialsSeparate(t *t
 		fixedClock{now: now},
 	)
 
-	developerToken, err := developer.Token(context.Background(), 91)
+	developerToken, err := developer.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("developer Token() error = %v", err)
 	}
-	reviewerToken, err := reviewer.Token(context.Background(), 91)
+	reviewerToken, err := reviewer.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("reviewer Token() error = %v", err)
 	}

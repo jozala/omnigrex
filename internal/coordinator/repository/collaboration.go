@@ -68,8 +68,8 @@ type Collaboration interface {
 	// reservation whose publication was rejected.
 	ReserveCollaborationReceipt(ctx context.Context, workItem, receipt string, artifact collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
 	RejectCollaborationReceipt(ctx context.Context, workItem, receipt string, attempt uint64) error
-	// Get reads the Work Item's collaboration; a Work Item without one has
-	// the empty state.
+	// Get reads the Work Item's collaboration, a copy that the caller may
+	// change; a Work Item without one has the empty state.
 	Get(ctx context.Context, workItem string) (collaboration.State, error)
 	// Retire retires every clarification round of the Work Item's
 	// collaboration (collaboration.State.Retire) before a new Attempt of the
@@ -90,10 +90,10 @@ type Collaboration interface {
 
 	// Request reserves the clarification round of the operation (a
 	// request_clarification reservation) of the live Turn of fence, a Turn
-	// of the Work Item, after
-	// preflight accepted the complete round. A rejected round is recorded
+	// of the Work Item, with its introduction, after preflight accepted the
+	// complete round. A rejected round is recorded
 	// and returned as its *collaboration.RequestValidationError.
-	Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error)
+	Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error)
 	// ConfirmPublication records the verified publication of a round.
 	ConfirmPublication(ctx context.Context, workItem, round string, source collaboration.Source) error
 	// Resolve records the resolutions of the operation (a

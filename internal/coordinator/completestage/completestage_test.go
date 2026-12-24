@@ -156,6 +156,10 @@ func (noCredentials) ReviewerCredential(context.Context, mcpgithub.RepositorySco
 	return "", errors.New("no credential in these tests")
 }
 
+func (noCredentials) ReviewerLogin(context.Context) (string, error) {
+	return "", errors.New("no App in these tests")
+}
+
 func invocation(ports *fakePorts) mcp.Invocation {
 	arguments, _ := json.Marshal(map[string]string{"operation_id": "agent-operation-1", "outcome": "published", "summary": "Added the greeting."})
 	return mcp.Invocation{

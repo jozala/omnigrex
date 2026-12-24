@@ -50,13 +50,3 @@ func (observation *Observation) PullRequest(ctx context.Context, number int64) (
 	}
 	return pullRequest, nil
 }
-
-// PullRequestReviews lists the reviews of one Pull Request of the scoped
-// repository. A failure is a definite, safe observation failure.
-func (observation *Observation) PullRequestReviews(ctx context.Context, number int64) ([]githubapi.Review, error) {
-	reviews, err := observation.provider.github.ListPullRequestReviews(ctx, observation.credential, observation.repository.Owner, observation.repository.Name, int(number))
-	if err != nil {
-		return nil, githubObservationFailure(err)
-	}
-	return reviews, nil
-}

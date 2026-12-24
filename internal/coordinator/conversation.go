@@ -16,10 +16,7 @@ import (
 // Ingest implements integration.Core: it records a comment in the
 // conversation of the Work Item it concerns (UI-Q6), unless Omnigrex posted it
 // for that Work Item. A comment that a conversation holds stays in it, so an
-// edit or a deletion reaches it whatever became of its Change Proposal. The
-// Work Item of any other comment on a Change Proposal is the one that is
-// associated with it, or, while none is, the one that the Change Proposal
-// claims and may belong to (integration.Provider.Claims).
+// edit or a deletion reaches it whatever became of its Change Proposal.
 //
 // It opens the Work Item's collaboration first, so that a command in the
 // comment finds the Work Item also before its first Turn.
@@ -30,23 +27,74 @@ func (coordinator *Coordinator) Ingest(ctx context.Context, comment integration.
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return repository.Entry{}, false, err
 	}
-	if len(comment.ChangeProposal) != 0 {
-		if comment.WorkItem, err = coordinator.associatedWith(ctx, comment.WorkItem, comment.Associated); err != nil {
-			return repository.Entry{}, false, err
-		}
-	}
-	reference, item, found, err := coordinator.find(ctx, comment.WorkItem)
-	if err != nil || !found || comment.Origin == item.ID {
+	item, claims, found, err := coordinator.concernedBy(ctx, comment)
+	if err != nil || !found || !claims {
 		return repository.Entry{}, false, err
-	}
-	if len(comment.ChangeProposal) != 0 && !coordinator.config.Provider.Claims(reference, item.ChangeProposal, comment.ChangeProposal) {
-		return repository.Entry{}, false, nil
 	}
 	if err := coordinator.openCollaboration(ctx, item); err != nil {
 		return repository.Entry{}, false, err
 	}
 	entry, err := coordinator.config.Repositories.Conversation.Record(ctx, item.ID, comment.Entry)
 	return entry, err == nil, err
+}
+
+// concernedBy finds the Work Item that a comment or a Review concerns, unless
+// Omnigrex posted it for that Work Item. The Work Item of one on a Change
+// Proposal is the one that is associated with it, or, while none is, the one
+// that the Change Proposal claims; claims reports whether the Change Proposal
+// may belong to it (integration.Provider.Claims).
+func (coordinator *Coordinator) concernedBy(ctx context.Context, comment integration.Comment) (item repository.WorkItem, claims, found bool, err error) {
+	if len(comment.ChangeProposal) != 0 {
+		if comment.WorkItem, err = coordinator.associatedWith(ctx, comment.WorkItem, comment.Associated); err != nil {
+			return repository.WorkItem{}, false, false, err
+		}
+	}
+	reference, item, found, err := coordinator.find(ctx, comment.WorkItem)
+	if err != nil || !found || comment.Origin == item.ID {
+		return repository.WorkItem{}, false, false, err
+	}
+	claims = len(comment.ChangeProposal) == 0 || coordinator.config.Provider.Claims(reference, item.ChangeProposal, comment.ChangeProposal)
+	return item, claims, true, nil
+}
+
+// IngestReview implements integration.Core. A Review is recorded once, by its
+// submission; an edit changes the text of the recorded one, whatever became of
+// its Change Proposal since.
+func (coordinator *Coordinator) IngestReview(ctx context.Context, review integration.Comment, read func(context.Context, *repository.Entry) error) error {
+	item, claims, found, err := coordinator.concernedBy(ctx, review)
+	if err != nil || !found {
+		return err
+	}
+	recorded, err := coordinator.recordedReview(ctx, item.ID, review.Entry.Operation)
+	if err != nil {
+		return err
+	}
+	entry := review.Entry
+	if entry.Edited && recorded == nil || !entry.Edited && (recorded != nil || !claims) {
+		return nil
+	}
+	if recorded != nil {
+		entry.Review = recorded.Review
+	}
+	if err := read(ctx, &entry); err != nil {
+		return err
+	}
+	return coordinator.Record(ctx, item.ID, entry)
+}
+
+// recordedReview is the entry of the Review that operation recorded in the
+// conversation of workItem, or nil.
+func (coordinator *Coordinator) recordedReview(ctx context.Context, workItem, operation string) (*repository.Entry, error) {
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.Kind == repository.EntryReview && entry.Operation == operation {
+			return &entry, nil
+		}
+	}
+	return nil, nil
 }
 
 // associatedWith names the Work Item whose association with a Change Proposal
@@ -153,12 +201,13 @@ func hasText(entry repository.Entry) bool {
 	return entry.Kind != repository.EntryHumanAction || entry.CommentID != 0 || strings.Contains(entry.Text, withText)
 }
 
-// startAction is the entry of the human event that starts stage, or none for a
-// review or a push, which are no entries of a conversation. The comment of a
-// command becomes the entry of its action, and the entry of an action that a
-// person ran in Omnigrex, which may wait in the queue, holds the text it was
-// given, also when the action takes none. The note of a resume is a message of
-// its own, which the resumed agent reads as any other (UI-Q40).
+// startAction is the entry of the human event that starts stage, or none for
+// a push, which is no entry of a conversation, and for a review on the Code
+// Host, which is recorded already. The comment of a command becomes the entry
+// of its action, and the entry of an action that a person ran in Omnigrex,
+// which may wait in the queue, holds the text it was given, also when the
+// action takes none. The note of a resume is a message of its own, which the
+// resumed agent reads as any other (UI-Q40).
 func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem, stage string) ([]repository.Entry, error) {
 	switch {
 	case event.kind == triggerBinding:
@@ -169,6 +218,8 @@ func (coordinator *Coordinator) startAction(ctx context.Context, event humanEven
 			entries = append(entries, repository.Entry{Kind: repository.EntryMessage, Author: event.actor, At: coordinator.config.Now(), Text: event.text, Operation: event.delivery})
 		}
 		return entries, nil
+	case event.review != nil:
+		return []repository.Entry{*event.review}, nil
 	case definition.TriggerProvidesChangeProposal(event.kind):
 		return nil, nil
 	case event.kind == definition.TriggerAction && event.comment == 0:

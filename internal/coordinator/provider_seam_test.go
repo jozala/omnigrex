@@ -176,7 +176,7 @@ var onStartActions = strings.Replace(walkingSkeleton, "    profile: developer\n"
 // (Q29), and New rejects a Config without a provider.
 func TestTheCoreConfigurationLeavesGitHubToItsProvider(t *testing.T) {
 	config := reflect.TypeFor[coordinator.Config]()
-	for _, owned := range []string{"GitHub", "Credential", "ReviewerCredential", "Apps", "DeveloperLogin", "ReviewerLogin", "Deliveries"} {
+	for _, owned := range []string{"GitHub", "Credential", "Apps", "DeveloperLogin", "Deliveries"} {
 		if _, found := config.FieldByName(owned); found {
 			t.Errorf("coordinator.Config has the field %s, which the GitHub provider owns", owned)
 		}

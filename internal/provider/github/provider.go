@@ -1,7 +1,7 @@
 // Package github is the GitHub integration provider of the configurable
 // coordinator (phase-two plan section 3.14, Q29, Q30, Q33): it registers the
-// GitHub kinds of a Workflow Definition, github_label,
-// github_pull_request_review, and github_push triggers, github_label_add,
+// GitHub kinds of a Workflow Definition, github_label and github_push
+// triggers, github_label_add,
 // github_label_remove, and github_comment actions, the github_checks Stage
 // kind, and the github_label indicator, with the rules of the GitHub labels
 // a Definition names, against the neutral registries of
@@ -15,8 +15,8 @@
 // comment actions the core requests (Act) and reports the triggers the core
 // refuses (Refuse), it presents the Work Items' states as Issue labels
 // (Present), it reads a Work Item's Issue, repository content, Pull
-// Request, and branch for the core (Reads), it evaluates the github_checks
-// Stages (Evaluate), and it observes the review evidence (ObserveReview).
+// Request, and branch for the core (Reads), and it evaluates the
+// github_checks Stages (Evaluate).
 // It prepares the core's Turns: the Issue's collaboration channel
 // (CollaborationChannel), the repository a Turn clones (Repository), the
 // Issue and Pull Request text of the prompt (TurnContent), and the GitHub
@@ -26,8 +26,7 @@
 // Proposal evidence through it. It owns GitHub, the Omnigrex Apps'
 // credentials and bot logins, the Git remote, the webhook deliveries, and
 // its references and states that the core stores opaquely: the Change
-// Proposal reference (PullRequest), the checks state (ChecksState), and the
-// review watermark (ReviewWatermark).
+// Proposal reference (PullRequest) and the checks state (ChecksState).
 //
 // The provider imports the core's neutral packages, never the core's root
 // package, and the core imports no provider package.
@@ -40,7 +39,7 @@ import (
 
 // Provider is the GitHub provider as the Definition loader sees it
 // (definition.NewLoader): it verifies the evidence of every outcome kind
-// through GitHub's reads of the Work Item's Change Proposal, its reviews, and
+// through GitHub's reads of the Work Item's Change Proposal and
 // its Issue's collaboration (Q5, Q33), and the Stage output of a
 // plan_published declaration, which it publishes whole (M6-Q5, Q24). The rules of the labels and
 // indicators a Definition names are its registered rule (validateLabels).

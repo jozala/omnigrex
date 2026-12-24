@@ -366,20 +366,13 @@ const (
 // from the Role Policy before its first Turn request is first submitted, so
 // that every submission of every Turn request of the activation, its
 // continuations included, requests the same grant; nil until then, and
-// never changed once recorded. EvidenceState is the provider's opaque
-// evidence state, frozen with the grant when the first Turn request was first
-// submitted, such as the GitHub provider's review watermark: nil when the
-// provider recorded none, and, once the grant is recorded, never changed or
-// removed. Only evidence that the provider verifies against it counts for the
-// activation's declaration (Q5). The core stores it byte for byte and never
-// interprets it.
+// never changed once recorded.
 //
 // Settling records that the activation's Turn ended without a declared
 // outcome and that its result is being settled, which ends the activation
 // (D8): from then on no human input is queued for it, because its agent will
 // not read it. It is recorded on an ACTIVE activation without a
-// declaration and never cleared. A continuation keeps the evidence state, so
-// evidence its activation produced before it waited stays evidence.
+// declaration and never cleared.
 //
 // Revision is the revision reference the activation's trigger carried, such
 // as the Change Proposal head a review was submitted on, a push updated, or
@@ -435,7 +428,6 @@ type Activation struct {
 	PublishedRevision int
 	OutcomeOperation  string
 	Capabilities      []string
-	EvidenceState     json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -1119,7 +1111,6 @@ func (item WorkItem) Clone() WorkItem {
 		for position := range attempt.Activations {
 			activation := &attempt.Activations[position]
 			activation.Capabilities = slices.Clone(activation.Capabilities)
-			activation.EvidenceState = bytes.Clone(activation.EvidenceState)
 			activation.TriggerInput = bytes.Clone(activation.TriggerInput)
 			if activation.Checks != nil {
 				checks := *activation.Checks
@@ -1362,17 +1353,14 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateChecks(activation); err != nil {
 				return err
 			}
-			if activation.EvidenceState != nil && !json.Valid(activation.EvidenceState) {
-				return invalid("an activation's evidence state is JSON")
-			}
 			if activation.TriggerInput != nil && !json.Valid(activation.TriggerInput) {
 				return invalid("an activation's trigger input is JSON")
 			}
 			if activation.OnChangeProposal && activation.Occurrence == "" {
 				return invalid("only an activation that a trigger occurrence requested was requested on the Change Proposal")
 			}
-			if activation.Capabilities == nil && (activation.EvidenceState != nil || activation.Head != "" || activation.HeadRequest != "") {
-				return invalid("an activation records its evidence state and head with its Turn grant")
+			if activation.Capabilities == nil && (activation.Head != "" || activation.HeadRequest != "") {
+				return invalid("an activation records its head with its Turn grant")
 			}
 			if activation.Settling && (activation.State == ActivationPending || activation.Outcome != "") {
 				return invalid("a settling activation was active and has no declaration")
@@ -1486,9 +1474,8 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if previous.Outcome != "" && declaration(current) != declaration(previous) && (current.Outcome != "" || !began) {
 			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
-		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) ||
-			!sameState(current.EvidenceState, previous.EvidenceState)) {
-			return invalid("a recorded Turn grant and evidence state never change")
+		if previous.Capabilities != nil && !slices.Equal(current.Capabilities, previous.Capabilities) {
+			return invalid("a recorded Turn grant never changes")
 		}
 		if (current.Head != previous.Head || current.HeadRequest != previous.HeadRequest) &&
 			(previous.HeadRequest != "" && (current.HeadRequest == previous.HeadRequest || current.HeadRequest != current.TurnRequestID)) {
@@ -1506,7 +1493,6 @@ func sameActivation(left, right Activation) bool {
 	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
-		sameState(left.EvidenceState, right.EvidenceState) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
 		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped &&
 		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal && left.Ended.Equal(right.Ended)

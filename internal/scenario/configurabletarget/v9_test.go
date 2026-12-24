@@ -36,8 +36,7 @@ package configurabletarget_test
 //     to its author on its line or the line before. A truncated text is cut
 //     from its end, and a line of the prompt says it was truncated and names
 //     the MCP tool that reads the rest: list_conversation for the
-//     comments and a command's text,
-//     list_review_threads or list_pull_request_reviews for a review.
+//     comments and a command's text, list_reviews for a review.
 //   - A literal renders its text; a prefix renders before its input, which
 //     follows it within the next three lines; an optional input that the
 //     trigger did not supply leaves the Turn as it is, without failing it.
@@ -153,7 +152,7 @@ func humanFixStage(inputs string) string {
     instructions: Address the changes a maintainer requested.
     inputs: ` + inputs + `
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -450,7 +449,7 @@ func TestCommandTextReachesTurn(t *testing.T) {
 }
 
 // review-with-inline-comments-reaches-turn (Q17): a
-// github_pull_request_review trigger's review body and its inline comments,
+// review trigger's review body and its inline comments,
 // each with its file, reach the activated Stage's prompt as reported text
 // attributed to the reviewer; over the bound a line names the MCP tool for
 // the rest.
@@ -481,7 +480,7 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 				wantAttributed(t, "the inline comment", prompt, comment, reviewPath)
 			}
 			wantInOrder(t, "the review", prompt, reported(reviewBody), reported(inlineHello), reported(inlineNewline))
-			wantNoTruncation(t, "the review within its bound", prompt, "list_review_threads", "list_pull_request_reviews")
+			wantNoTruncation(t, "the review within its bound", prompt, "list_reviews")
 		})
 	})
 	t.Run("over the bound", func(t *testing.T) {
@@ -508,7 +507,7 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 				t.Errorf("the human_fix prompt holds the whole review of %d characters, want it bounded to %d:\n%s", reviewOverall, maxReview, prompt)
 			}
 			wantAtMost(t, "the review with its inline comments", prompt, reviewFiller, maxReview)
-			wantTruncation(t, "the review", prompt, "list_review_threads", "list_pull_request_reviews")
+			wantTruncation(t, "the review", prompt, "list_reviews")
 		})
 	})
 }
@@ -1045,8 +1044,8 @@ var walkingSkeletonBaseReads = map[string]int{
 // Stage takes none of the inputs read at prompt time costs the reads of the
 // base; the work_item input costs none, since agents see the stored Work Item
 // and never its Issue (M8 slice S2, UI-Q8); a literal and a command's text
-// cost none, since the webhook carries the text; and the review input costs two reads of the Change
-// Proposal, the review and its inline comments.
+// cost none, since the webhook carries the text; and the review input costs
+// none, since the Review is recorded (M8 slice S5, UI-Q25).
 func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 	t.Parallel()
 	t.Run("no input read at prompt time costs the base", func(t *testing.T) {
@@ -1104,19 +1103,8 @@ func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 				}
 				return getReads(run)
 			}
-			delta := readsDelta(reads("[change_proposal, review]"), reads("[change_proposal]"))
-			total, comments := 0, 0
-			for path, count := range delta {
-				total += count
-				if count < 0 || !strings.HasPrefix(path, "/repos/acme/widgets/pulls/2/") {
-					t.Errorf("the review input read %s %d more times, want reads of the Change Proposal's review only", path, count)
-				}
-				if strings.HasSuffix(path, "/comments") {
-					comments += count
-				}
-			}
-			if total != 2 || comments != 1 {
-				t.Errorf("reads of the review input = %v, want two: the review and its inline comments", delta)
+			if delta := readsDelta(reads("[change_proposal, review]"), reads("[change_proposal]")); len(delta) != 0 {
+				t.Errorf("reads of the review input = %v, want none: the Review is recorded", delta)
 			}
 		})
 	})
@@ -1237,7 +1225,6 @@ var (
 		"/repos/acme/widgets/issues/1/labels":                      3,
 		"/repos/acme/widgets/pulls":                                1,
 		"/repos/acme/widgets/pulls/2":                              4,
-		"/repos/acme/widgets/pulls/2/reviews":                      1,
 	}
 	// resumeWithoutProposalBaseReads are the reads of a resume from Human
 	// Handoff whose Work Item has no Change Proposal.
@@ -1271,7 +1258,6 @@ var (
 		"/repos/acme/widgets/issues/1/labels":                      4,
 		"/repos/acme/widgets/pulls":                                1,
 		"/repos/acme/widgets/pulls/2":                              4,
-		"/repos/acme/widgets/pulls/2/reviews":                      1,
 	}
 	// restartBaseReads are the reads of an omnigrex:run on a COMPLETED Work
 	// Item.
@@ -1287,7 +1273,6 @@ var (
 		"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
 		"/repos/acme/widgets/issues/1/labels":                      3,
 		"/repos/acme/widgets/pulls/2":                              5,
-		"/repos/acme/widgets/pulls/2/reviews":                      1,
 	}
 )
 

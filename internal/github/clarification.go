@@ -30,10 +30,38 @@ func clarificationBody(round collaboration.Round) string {
 	}
 	for i, question := range round.Questions {
 		fmt.Fprintf(&body, "%d. %s\n\n", i+1, question.Body)
+		if len(question.Options) != 0 {
+			// The paragraph ends a list at the end of the question's body,
+			// which would take in the options otherwise.
+			body.WriteString("Options:\n\n")
+		}
+		for _, option := range question.Options {
+			fmt.Fprintf(&body, "- %s", CodeSpan(strings.TrimSpace(option.Label)))
+			if option.ID == question.Recommended {
+				body.WriteString(" **(recommended)**")
+			}
+			body.WriteString("\n")
+		}
+		if len(question.Options) != 0 {
+			body.WriteString("\n")
+		}
 	}
 	fmt.Fprintf(&body, "Reply with `/omnigrex answer %s`, followed by your answer. You can agree with the recommendations, answer just part, or tell me what you would change.\n", round.Reference)
 
 	return body.String()
+}
+
+// CodeSpan shows text, one line, exactly as it is: in a code span GitHub
+// renders no markup, reference, or mention.
+func CodeSpan(text string) string {
+	fence := "`"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+		text = " " + text + " "
+	}
+	return fence + text + fence
 }
 
 // RenderClarification is the text of the comment that asks the questions of

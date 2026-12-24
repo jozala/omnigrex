@@ -41,11 +41,14 @@ const MaxSubmissionKey = 200
 // submission act once: for an action that moves the Workflow it is the
 // AvailableAction.Key that the person saw, and a message has one of its own.
 // Text is the input of a declared action, the note of a resume (UI-Q40), or
-// the message, or "" for none.
+// the message, or "" for none. Answers are the answers to single questions of
+// the round that an ActionAnswer answers, in place of Text; the questions that
+// they leave out stay open.
 type Submission struct {
-	By   repository.Person
-	Key  string
-	Text string
+	By      repository.Person
+	Key     string
+	Text    string
+	Answers []collaboration.QuestionAnswer
 }
 
 // ActionResult is what became of a Human Action: whether it was accepted, or
@@ -94,11 +97,12 @@ func (coordinator *Coordinator) StartWorkflow(ctx context.Context, workItem, wor
 
 func startOf(workflow string) string { return ActionStart + ":" + workflow }
 
-// checked is the submission of the action with a text that every store can
+// checked is the submission of the action with texts that every store can
 // hold, and the operation that its entry has. A submission without a key or a
 // person that every store can hold is ErrInvalid, a failure of its caller, and
 // so is a person with a line break or another control character, which would
-// write a line of its own into a prompt.
+// write a line of its own into a prompt, and one with Answers for another
+// action than an answer.
 func (submission Submission) checked(action string) (Submission, string, error) {
 	person := submission.By
 	storable := func(text string) bool {
@@ -110,11 +114,24 @@ func (submission Submission) checked(action string) (Submission, string, error) 
 	if !storable(submission.Key) || len(submission.Key) > MaxSubmissionKey || person.Kind != repository.PersonOmnigrexUser || !oneLine(person.Name) || !oneLine(person.ExternalID) {
 		return Submission{}, "", fmt.Errorf("a Human Action needs an idempotency key of at most %d bytes and the Omnigrex user who acts, in valid text, the person without control characters: %w", MaxSubmissionKey, repository.ErrInvalid)
 	}
-	submission.Text = strings.ReplaceAll(strings.ToValidUTF8(submission.Text, "\uFFFD"), "\x00", "")
-	if strings.TrimSpace(submission.Text) == "" {
-		submission.Text = ""
+	if len(submission.Answers) != 0 && action != ActionAnswer {
+		return Submission{}, "", fmt.Errorf("%s takes no answers to questions: %w", action, repository.ErrInvalid)
+	}
+	submission.Text = storableText(submission.Text)
+	submission.Answers = slices.Clone(submission.Answers)
+	for index := range submission.Answers {
+		submission.Answers[index].Text = storableText(submission.Answers[index].Text)
 	}
 	return submission, action + ":" + submission.Key, nil
+}
+
+// storableText is text as every store can hold it, or "" for a blank one.
+func storableText(text string) string {
+	text = strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\x00", "")
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return text
 }
 
 // acted is the result of the submission whose entry of kind has operation, if
@@ -215,8 +232,11 @@ func (coordinator *Coordinator) Comment(ctx context.Context, workItem string, su
 // GiveInput gives human input to an agent of the Work Item (UI-Q10, decision
 // 0062): command is ActionAnswer to the question round target, such as R1,
 // ActionAmend of the accepted input target, such as A1, or ActionSteer without
-// a target. The accepted input is stored under the submission's key before its
-// entry, so a repeated submission records an entry that a crash left out.
+// a target. An answer has the submission's Text for the whole round or its
+// Answers to single questions, and is refused with both, with neither, and
+// when an answer does not fit the round. The accepted input is stored under
+// the submission's key before its entry, so a repeated submission records an
+// entry that a crash left out.
 func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command, target string, submission Submission) (ActionResult, error) {
 	submission, operation, err := submission.checked(command)
 	if err != nil {
@@ -237,7 +257,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	}
 	if !accepted {
 		refusal, err := coordinator.admitInput(ctx, item, collaboration.HumanInput{
-			WorkItemID: workItem, Command: collaboration.Command{Kind: command, Target: target, Body: submission.Text},
+			WorkItemID: workItem, Command: collaboration.Command{Kind: command, Target: target, Body: submission.Text, Answers: submission.Answers},
 			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: coordinator.config.Now(), Repeatable: true,
 		})
 		if err != nil {

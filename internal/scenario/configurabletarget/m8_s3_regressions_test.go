@@ -6,11 +6,14 @@ package configurabletarget_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,9 +26,9 @@ import (
 )
 
 // closing-waits-for-nothing (UI-Q41): on_cancel acts on the Change Proposal,
-// which only GitHub knows while the Work Item has recorded none. Ann closes the
-// Work Item while GitHub answers nothing about Pull Requests, and that succeeds
-// at once. When GitHub is back, the action looks for the Change Proposal, finds
+// which only GitHub knows while the Work Item has recorded none. Ann answers the
+// agent's question and closes the Work Item while GitHub answers nothing about
+// Pull Requests, and both succeed at once, without a request to GitHub. When GitHub is back, the action looks for the Change Proposal, finds
 // none, and is skipped, and the next one runs.
 func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 	t.Parallel()
@@ -38,7 +41,12 @@ func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 		settle(run.Run)
 		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: strings.TrimSuffix(issuesPath, "issues") + "pulls", Status: http.StatusServiceUnavailable})
 
+		asked := len(run.GitHub().Requests())
+		run.twice(configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, By: ann, Key: "answer-1", Target: "R1", Text: "In Polish."})
 		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		if requests := run.GitHub().Requests()[asked:]; len(requests) != 0 {
+			t.Errorf("Ann's answer and closing asked GitHub %+v, want nothing", requests)
+		}
 		if item := run.item(1); !item.Closed || run.attemptState() != repository.AttemptCancelled {
 			t.Errorf("W-1 is closed: %t with an Attempt that is %s, want Ann's closing to succeed without GitHub", item.Closed, run.attemptState())
 		}
@@ -53,7 +61,7 @@ func TestClosingWaitsForNoAnswerOfGitHub(t *testing.T) {
 		if _, effect := effectOf(t, run.item(1), "github_label_add", cpReadyLabel); effect.State != repository.EffectSkipped {
 			t.Errorf("the action on the Change Proposal is %+v, want it SKIPPED without one", effect)
 		}
-		wantComments(t, run.mirrored(number), holds(baseline.Question), didBy(ann, "closed"), holds(left))
+		wantComments(t, run.mirrored(number), holds(baseline.Question), saidBy(ann, "In Polish.", ""), didBy(ann, "closed"), holds(left))
 	})
 }
 
@@ -189,10 +197,10 @@ func (run *mirrorRun) keyOf(kind configurabletarget.ActionKind, name string) str
 // human-actions-appear-once (UI-Q10, Q12, Q17, Q33): Ann comments, answers the
 // agent's question, amends her answer, and steers, all under one key, and runs
 // a declared action; Carl resumes the Human Handoff with a note; Ann edits the
-// texts and closes W-1, and Carl reopens it. Each submission
-// is repeated by the other of them at once, and again when it is on the Issue,
-// and GitHub loses the response to Ann's first comment. The Issue shows each
-// once, in the order of the conversation, under the name of who acted first.
+// texts and closes W-1, and Carl reopens it. Each submission is repeated by the
+// other of them at once, and again when it is on the Issue, and GitHub loses the
+// response to Ann's first comment. The Issue shows each once, in the order of the
+// conversation, under the name of who acted first.
 func TestHumanActionsAppearOnTheLinkedIssueOnce(t *testing.T) {
 	t.Parallel()
 	const (
@@ -296,6 +304,94 @@ func TestARepeatedLinkingLinksOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+// atOnce submits the operation kind on target eight times at once under one key,
+// half of them by Ann and half by Carl, each with a text of their own. All
+// return the same result: one of the two did it.
+func (run *mirrorRun) atOnce(kind configurabletarget.ActionKind, target string) {
+	run.t.Helper()
+	people := []configurabletarget.Person{ann, carl}
+	results, errs := make([]configurabletarget.ActionResult, 8), make([]error, 8)
+	start := make(chan struct{})
+	var submissions sync.WaitGroup
+	for index := range results {
+		submissions.Go(func() {
+			person := people[index%len(people)]
+			<-start
+			results[index], errs[index] = run.core.Act(run.t.Context(), "W-1", configurabletarget.HumanAction{Kind: kind, Target: target, Text: "By " + person.Name + ".", By: person, Key: "key-1"})
+		})
+	}
+	close(start)
+	submissions.Wait()
+	run.must(errors.Join(errs...))
+	for _, result := range results {
+		if !result.Accepted || result != results[0] || !slices.Contains(people, result.By) {
+			run.t.Fatalf("%s submitted at once under one key = %+v, want all accepted as the action of one person", kind, results)
+		}
+	}
+}
+
+// acted counts the human actions of W-1 whose entry says text.
+func (run *mirrorRun) acted(text string) int {
+	run.t.Helper()
+	return len(slices.DeleteFunc(run.actions(), func(action string) bool { return !strings.Contains(action, text) }))
+}
+
+// operations-at-once (UI-Q12): an edit, a closing, a reopening, and either way
+// to a Linked Issue arrive several times truly at once under one key, from two
+// people. Each acts once, for the one whom every submission is told.
+func TestOperationsSubmittedAtOnceActOnce(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "operations-at-once", conversationFiles(), "", func(t *testing.T, run *mirrorRun) {
+		number := run.openIssueAfter(run.GitHub(), 1, "Add a greeting", "Greet new contributors.")
+		run.look()
+		run.bind(run.GitHub(), number, bindingLabelX)
+		settle(run.Run)
+		run.atOnce(configurabletarget.ActionEdit, "Greet them")
+		run.atOnce(configurabletarget.ActionClose, "")
+		run.atOnce(configurabletarget.ActionReopen, "")
+		run.Step()
+		settle(run.Run)
+		if item := run.item(1); len(item.Texts) != 2 || item.Closed || run.issue(number).State != "open" {
+			t.Errorf("W-1 has %d revisions and is closed: %t, want one edit and it open again on both sides", len(item.Texts), item.Closed)
+		}
+		if closed, reopened := run.acted("Closed the Work Item."), run.acted("Reopened the Work Item."); closed != 1 || reopened != 1 {
+			t.Errorf("the conversation holds %d closings and %d reopenings, want one of each", closed, reopened)
+		}
+	})
+	for _, kind := range []configurabletarget.ActionKind{configurabletarget.ActionCreateIssue, configurabletarget.ActionLinkIssue} {
+		mirrorScenario(t, "operations-at-once/"+strings.ReplaceAll(string(kind), " ", "-"), conversationFiles(), "", func(t *testing.T, run *mirrorRun) {
+			target := ""
+			if kind == configurabletarget.ActionLinkIssue {
+				target = strconv.Itoa(run.openIssueAfter(run.GitHub(), 0, "Greeting?", "We never greet anyone."))
+			}
+			run.storeUnlinked()
+			run.atOnce(kind, target)
+			run.Step()
+			settle(run.Run)
+			if issues := run.GitHub().Projection().Issues; len(issues) != 1 || run.item(1).Issue.Number != int64(issues[0].Number) || run.acted("Linked") != 1 {
+				t.Errorf("Issues = %+v, and W-1 is linked to %+v by %d actions, want one Issue by one", issues, run.item(1).Issue, run.acted("Linked"))
+			}
+		})
+	}
+}
+
+// linking-a-taken-issue-tells-why (UI-Q15, Q27): a person reads why W-2 cannot be
+// linked to the Issue of W-1.
+func TestLinkingATakenIssueTellsWhy(t *testing.T) {
+	t.Parallel()
+	mirrorScenario(t, "linking-a-taken-issue-tells-why", conversationFiles(), "", func(t *testing.T, run *mirrorRun) {
+		taken := run.openIssueAfter(run.GitHub(), 0, "Say hello", "Say it to everyone.")
+		run.look()
+		run.bind(run.GitHub(), taken, bindingLabelX)
+		settle(run.Run)
+		run.storeUnlinked()
+		want := fmt.Sprintf("Issue #%d belongs to another Work Item.", taken)
+		if err := run.core.LinkIssue(t.Context(), ann, "W-2", taken); err == nil || err.Error() != want {
+			t.Errorf("linking W-2 to the Issue of W-1 = %v, want it refused: %s", err, want)
+		}
+	})
 }
 
 // human-actions-before-the-first-turn (UI-Q6, Q33): a comment of bob's opens the

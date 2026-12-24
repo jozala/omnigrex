@@ -106,7 +106,7 @@ func runCollaborationRound3(t *testing.T, binding Binding) {
 		c := collaborateOn(t, binding, unpausableDefinition(), repository.AttemptActive, "development", false)
 		questions := []collaboration.Question{{ID: "question-1", Body: "Should the greeting be in English or in Polish?"}}
 		operation := c.developer.Reserve(t, "request_clarification", map[string]any{"questions": []any{map[string]any{"id": "question-1", "body": questions[0].Body}}})
-		round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, questions, nil)
+		round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, "", questions, nil)
 		var rejection *collaboration.RequestValidationError
 		if !errors.As(err, &rejection) || round.ID != "" {
 			t.Fatalf("Request() in a Stage that cannot pause = %+v, %v, want a request rejection and no round", round, err)

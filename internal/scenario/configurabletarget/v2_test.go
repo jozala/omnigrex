@@ -256,9 +256,9 @@ func reviewAsApp(run *scenario.Run, slug string, event githubapi.ReviewEvent, bo
 // the repository's own names. The build Stage's built outcome emits
 // build.done, which activates inspect with the Issue, the Change Proposal at
 // its head, and the triggering event from build (Q4, Q17). The inspect
-// Stage's accepted outcome needs the Reviewer App's native approval of the
-// head, which this Turn submits through the REST API, not a tool, since its
-// outcome name is no portable verdict.
+// Stage's accepted outcome needs the recorded approval of the head by its
+// activation (UI-Q25), which this Turn submits first, since its outcome name
+// is no portable verdict.
 func TestCustomTwoStageChainViaEvent(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
@@ -267,9 +267,7 @@ func TestCustomTwoStageChainViaEvent(t *testing.T) {
 			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 			scriptedagent.Finish("built", "Added the greeting."))
 		run.Script(baseline.Reviewer,
-			scriptedagent.Hook(func(context.Context) error {
-				return reviewAsApp(run, scenario.ReviewerApp, githubapi.ReviewApprove, "")
-			}),
+			scriptedagent.Review(baseline.OutcomeApproved, "The build matches the Issue."),
 			scriptedagent.Finish("accepted", "The build matches the Issue."))
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
@@ -294,6 +292,7 @@ func TestCustomTwoStageChainViaEvent(t *testing.T) {
 			scriptedagent.Call{Profile: baseline.Developer, Tool: "publish_changes", Status: scriptedagent.Succeeded},
 			scriptedagent.Call{Profile: baseline.Developer, Tool: "open_pr", Status: scriptedagent.Succeeded},
 			scriptedagent.Call{Profile: baseline.Developer, Tool: "complete_stage", Status: scriptedagent.Succeeded},
+			scriptedagent.Call{Profile: baseline.Reviewer, Tool: "submit_review", Status: scriptedagent.Succeeded},
 			scriptedagent.Call{Profile: baseline.Reviewer, Tool: "complete_stage", Status: scriptedagent.Succeeded},
 		)
 		wantOmnigrexMutations(t, run, append(slices.Clone(publication), `POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"`, completion)...)
@@ -311,9 +310,7 @@ func TestChainedActivationRecordsItsTriggerAndParticipant(t *testing.T) {
 		scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 		scriptedagent.Finish("built", "Added the greeting."))
 	run.Script(baseline.Reviewer,
-		scriptedagent.Hook(func(context.Context) error {
-			return reviewAsApp(run, scenario.ReviewerApp, githubapi.ReviewApprove, "")
-		}),
+		scriptedagent.Review(baseline.OutcomeApproved, "The build matches the Issue."),
 		scriptedagent.Finish("accepted", "The build matches the Issue."))
 	run.AddLabel(maintainer, issue, bindingLabelX)
 	run.Step()

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -128,13 +129,12 @@ type Trigger struct {
 	// the Work Item's current one, its association or else the one a
 	// resume would adopt (Q20, decision 0021).
 	OnChangeProposal bool
-	// Input is the provider's opaque record of what the occurrence supplies
-	// to the inputs of the Stage it activates (Q17), such as the identity of
-	// a review, or nil for none; for an action the core makes it from Text
-	// (ActionInput). The core stores it byte for byte with the activation it
-	// requests, keeps it when a resume restarts the activation (Q11), and
-	// hands it back to the provider for the Turn's prompt (TurnWork); it
-	// never interprets it. It carries only what the occurrence itself
+	// Input is the record of what the occurrence supplies to the inputs of
+	// the Stage it activates (Q17), a TriggerInput, or nil for none; for an
+	// action the core makes it from Text. The core stores it byte for byte
+	// with the activation it requests, keeps it when a resume restarts the
+	// activation (Q11), and hands it back to the provider for the Turn's
+	// prompt (TurnWork). It carries only what the occurrence itself
 	// carries, so it costs no read.
 	Input json.RawMessage
 	// Actor is the human who caused the occurrence, for the conversation of
@@ -162,10 +162,25 @@ type ActionInput struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-// TriggerInput is the trigger input (Trigger.Input) of an action, which a
-// provider decodes beside its own.
+// TriggerInput is the trigger input (Trigger.Input): Command of an action, and
+// Review of a review trigger, the operation of the entry that records the
+// Review (repository.Entry.Operation).
 type TriggerInput struct {
 	Command *ActionInput `json:"command,omitempty"`
+	Review  string       `json:"review,omitempty"`
+}
+
+// DecodeTriggerInput decodes a trigger input, or the zero TriggerInput for
+// none.
+func DecodeTriggerInput(raw json.RawMessage) (TriggerInput, error) {
+	var input TriggerInput
+	if len(raw) == 0 {
+		return input, nil
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return TriggerInput{}, fmt.Errorf("decode the trigger input: %w", err)
+	}
+	return input, nil
 }
 
 // Comment is a comment that was written, edited, or deleted (UI-Q6), as the
@@ -494,12 +509,6 @@ type Reads interface {
 	// BranchHead reads the head of the Work Item's branch, or "" when the
 	// branch does not exist (V5 r2 E5).
 	BranchHead(ctx context.Context) (string, error)
-	// EvidenceState captures the provider's evidence state of an
-	// activation whose first Turn request is first submitted on the Change
-	// Proposal of reference (Q5), such as the watermark of its reviews then,
-	// which the core records with the activation's Turn grant
-	// (repository.Activation.EvidenceState).
-	EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error)
 }
 
 // ChangeProposalState is what became of a Change Proposal.
@@ -718,10 +727,6 @@ type Provider interface {
 	// Evaluate evaluates an activation of a Stage the provider evaluates
 	// (plan section 3.14): it decides an outcome or not yet.
 	Evaluate(ctx context.Context, request EvaluationRequest) Evaluation
-	// ObserveReview observes the review evidence of a declaration on the
-	// Work Item's associated Change Proposal (Q5), from the evidence state
-	// its activation recorded (Reads.EvidenceState).
-	ObserveReview(ctx context.Context, workItem WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error)
 	// SameChangeProposal reports whether two of the provider's Change
 	// Proposal references name the same Change Proposal, whatever else
 	// they record, such as a recorded association and the Change Proposal
@@ -747,13 +752,8 @@ type Provider interface {
 	RepositoryCredential(ctx context.Context, workItem WorkItemReference) (string, error)
 	// TurnContent renders the provider's content of a Turn's prompt from
 	// what the Turn works on (plan section 3.14, input sources), when the
-	// prompt is rendered: it reads what the Turn's inputs and resume
-	// context inline, such as the Issue with its comments, and nothing for
-	// a Turn that takes none of them. It reads with reads, the Reads that
-	// the Turn's launch opened, so the prompt costs no credential of its
-	// own, or opens its own when reads is nil, for a prompt rendered
-	// without a launch.
-	TurnContent(ctx context.Context, reads Reads, work TurnWork) (TurnContent, error)
+	// prompt is rendered.
+	TurnContent(work TurnWork) (TurnContent, error)
 	// SuppliedInputs returns the provider's input sources that a trigger
 	// input, the provider's record of what a trigger supplied to a Stage's
 	// inputs (Trigger.Input), supplies, such as the text of a command; none
@@ -806,10 +806,10 @@ type Provider interface {
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
 	// failure and never retries it or hands off for it.
 	NestStartedWorkItem(ctx context.Context, link StartedLink) error
-	// PostEntry posts an entry of a conversation on the Linked Issue, once
-	// under its key (UI-Q17, Q33). A failure that no retry cures, such as an
-	// Issue that refuses comments, is ErrPermanent, as for every method of
-	// mirroring.
+	// PostEntry posts an entry of a conversation on the Linked Issue, or on
+	// its Change Proposal, once under its key (UI-Q17, Q26, Q33). A failure
+	// that no retry cures, such as an Issue that refuses comments, is
+	// ErrPermanent, as for every method of mirroring.
 	PostEntry(ctx context.Context, entry MirroredEntry) error
 	// WriteIssue brings what write names of the Linked Issue to the state of
 	// the Work Item and leaves the rest of the Issue as it is.
@@ -832,7 +832,8 @@ type Provider interface {
 }
 
 // MirroredEntry is an entry of the conversation that the provider posts on
-// the Linked Issue of WorkItem in its own words (Provider.PostEntry).
+// the Linked Issue of WorkItem in its own words (Provider.PostEntry), or on the
+// Change Proposal of the number ChangeProposal, unless that is 0.
 type MirroredEntry struct {
 	// Key is the core's deterministic key, under which the entry is posted
 	// once.
@@ -844,11 +845,16 @@ type MirroredEntry struct {
 	Author          repository.Person
 	RoleDisplayName string
 	// Text is what the entry says, without the deployment's secrets. Round is
-	// the question round of a QUESTIONS entry, and Handoff the context of the
-	// Human Handoff of a HANDOFF entry, both without them too.
-	Text    string
-	Round   collaboration.Round
-	Handoff ActionContext
+	// the question round of a QUESTIONS entry, Answers what an ANSWER entry
+	// says to single questions of its Round, if it does, Handoff the context of
+	// the Human Handoff of a HANDOFF entry, and Review what a REVIEW entry
+	// judged, all without them too.
+	Text           string
+	Round          collaboration.Round
+	Answers        []collaboration.QuestionAnswer
+	Handoff        ActionContext
+	Review         repository.Review
+	ChangeProposal int64
 }
 
 // IssueWrite is what the Linked Issue of WorkItem has to take over
@@ -1069,17 +1075,23 @@ type TurnPorts interface {
 	clarification.AssessmentPorts
 	clarification.RecordPorts
 	// AdmitReview fences a native review of the Turn by the core's rule
-	// (decision 0076).
-	AdmitReview(ctx context.Context) error
+	// (decision 0076), and refuses one that RecordReview could not record,
+	// before it is posted. operation is the one that the agent gave; the
+	// record has the ID of the mutation's reservation instead.
+	AdmitReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error
 }
 
-// ConversationPorts record what the Turn's agent said, once its comment was
-// posted, in the Work Item's conversation.
+// ConversationPorts record what the Turn's agent said, once its comment or its
+// native review was posted, in the Work Item's conversation.
 type ConversationPorts interface {
 	// RecordMessage records the message that the comment of operation
 	// carries, once: on the Change Proposal of the number changeProposal, or
 	// on the Work Item's subject for 0.
 	RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error
+	// RecordReview records the Review of the Change Proposal of the number
+	// changeProposal that the agent submitted by operation, with the text and
+	// the inline comments as the agent wrote them, once (UI-Q25).
+	RecordReview(ctx context.Context, operation, text string, review repository.Review, changeProposal int64) error
 }
 
 // TurnRecovery is what the mutation recovery of a recovered Turn is built
@@ -1126,6 +1138,12 @@ type Core interface {
 	// Work Item or that Omnigrex posted for it (Comment.Origin). The Work
 	// Item's collaboration is open then, so a command in the comment finds it.
 	Ingest(ctx context.Context, comment Comment) (repository.Entry, bool, error)
+	// IngestReview records a Review that was given on the Code Host (UI-Q25),
+	// or the edited text of one that is recorded, like a comment. read adds
+	// what the event does not tell to the entry: the text as it is now, and,
+	// unless the entry is Edited, what the Review judged. The core calls it
+	// only for a Review that it records.
+	IngestReview(ctx context.Context, review Comment, read func(ctx context.Context, entry *repository.Entry) error) error
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.
 	Record(ctx context.Context, workItem string, entry repository.Entry) error
