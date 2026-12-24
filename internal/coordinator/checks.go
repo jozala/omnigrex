@@ -199,7 +199,11 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: verified, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
 		if evaluation.SubjectClosed || evaluation.Merged {
-			if _, err := coordinator.close(ctx, &item, false); err != nil {
+			reason := reasonCancelled
+			if evaluation.Merged {
+				reason = reasonMerged
+			}
+			if _, err := coordinator.close(ctx, &item, false, reason); err != nil {
 				return err
 			}
 		}

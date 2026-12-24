@@ -128,7 +128,7 @@ func (coordinator *Coordinator) Close(ctx context.Context, workItem string, subm
 		if item.Closed {
 			return "", refusal("%s is closed already.", repository.WorkItemName(item.Number))
 		}
-		if _, err := coordinator.close(ctx, item, false); err != nil {
+		if _, err := coordinator.close(ctx, item, false, reasonCancelled); err != nil {
 			return "", err
 		}
 		requestStateWrite(item)

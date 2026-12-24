@@ -1101,9 +1101,9 @@ func (engine *engine) closedBy(id string) bool {
 // Issue, completes now, in the closure's write; its queued completion stays
 // PENDING behind the outcome's other actions, which still run, and changes
 // nothing when it ends, since the Attempt is no longer ACTIVE. Any other
-// Attempt is cancelled (cancel), which still runs the actions of such an
-// outcome (cancelSkips).
-func (engine *engine) closeAttempt() {
+// Attempt is cancelled for reason (cancel), which still runs the actions of
+// such an outcome (cancelSkips).
+func (engine *engine) closeAttempt(reason string) {
 	attempt := engine.current()
 	if slices.ContainsFunc(engine.item.Effects, func(effect repository.Effect) bool {
 		return effect.Attempt == attempt.Number && effect.Kind == effectCompleteAttempt && effect.State == repository.EffectPending && engine.closedBy(effect.Activation)
@@ -1112,7 +1112,7 @@ func (engine *engine) closeAttempt() {
 		engine.project()
 		return
 	}
-	engine.cancel(reasonCancelled)
+	engine.cancel(reason)
 }
 
 // cancelSkips reports whether the closure of its Issue skips a PENDING

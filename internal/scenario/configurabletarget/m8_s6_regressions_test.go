@@ -913,6 +913,49 @@ func TestTheSourceHearsOfTheMergeBeforeWhatFollowsIt(t *testing.T) {
 	}
 }
 
+// A person who merges the Change Proposal of a Started Work Item ends its
+// Attempt, and the Source Work Item hears that the merge did, whether the event
+// of the merge ends the Attempt or the poll of a merge Stage does, which finds
+// a merge at a head that nobody approved.
+func TestTheSourceHearsThatAPersonsMergeEndedTheAttempt(t *testing.T) {
+	t.Parallel()
+	slice := strings.Replace(mergingDefinition("on_cancel:\n  - omnigrex_event: "+sliceCancelled+"\n    to: source\n", mergedEnds), startedByHuman, startedBy(byMilestone), 1)
+	for name, polled := range map[string]bool{"by the event": false, "by the poll of the merge Stage": true} {
+		t.Run(name, func(t *testing.T) {
+			onTargets(t, func(t *testing.T, target newTarget) {
+				run, maintainer, source, _ := eventRun(t, target, s3Files(s3Milestone(10, sliceCancelled), slice, nil))
+				run.GitHub().KeepReferencedIssuesOpen()
+				dispatchOne(run, "dispatched", 1)
+				scriptProposal(run)
+				proposal := func() fakegithub.ProjectedPullRequest { return run.GitHub().Projection().PullRequests[0] }
+				approveWith(run, meanwhile(run, func() {
+					if polled {
+						if err := run.GitHub().SetMergeability(proposal().Number, "unknown"); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+					run.MergePullRequest(maintainer, proposal().Number)
+				}))
+				startMilestone(t, run, maintainer, source)
+				if polled {
+					run.PushBranch(maintainer, proposal().Head, map[string]string{"alice.txt": "Greetings from alice.\n"})
+					run.MergePullRequest(maintainer, proposal().Number)
+				}
+				run.Step()
+				settle(run)
+
+				prompts := profilePrompts(run, dispatcher)
+				const want = "Event " + sliceCancelled + " from Stage "
+				const reason = " of Issue #2, a Started Work Item in Workflow slice, because its Change Proposal was merged, which ended its Attempt."
+				if last := prompts[len(prompts)-1]; len(prompts) != 2 || !strings.Contains(last, want) || !strings.Contains(last, reason) {
+					t.Errorf("the Dispatcher ran %d Turns, and its last prompt ends with\n%s\nwant 2 Turns and: %s...%s", len(prompts), last, want, reason)
+				}
+			})
+		})
+	}
+}
+
 // checkedDefinition waits for the checks of its Change Proposal, and then for
 // those of the default branch.
 const checkedDefinition = `version: 1

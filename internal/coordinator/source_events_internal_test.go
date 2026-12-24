@@ -272,7 +272,7 @@ func TestHooksSendTheirEventsAndNeverSkipTheirDeliveries(t *testing.T) {
 		// A delivery queued before the closure still runs, as on_cancel's own.
 		item.Events = []repository.Event{{ID: activation + ":wait.1:0", Attempt: 1, Name: "slice.asks", SourceActivation: activation, SourceStage: "implement", ToSource: true}}
 		item.Effects = []repository.Effect{{ID: activation + ":wait.1:0", Attempt: 1, Activation: activation, Kind: effectDeliverEvent, Value: activation + ":wait.1:0", State: repository.EffectPending}}
-		newEngine(&item, senderDefinition(t)).closeAttempt()
+		newEngine(&item, senderDefinition(t)).closeAttempt(reasonCancelled)
 		if item.Effects[0].State != repository.EffectPending {
 			t.Errorf("the earlier delivery = %+v, want it pending: the closure never skips a delivery", item.Effects[0])
 		}

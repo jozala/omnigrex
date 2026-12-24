@@ -458,7 +458,7 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			}
 			return true, nil
 		case !open:
-			if deferred, err = coordinator.close(ctx, &next, true); err != nil {
+			if deferred, err = coordinator.close(ctx, &next, true, reasonCancelled); err != nil {
 				return true, err
 			}
 			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
@@ -513,7 +513,7 @@ func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integrat
 		if !restored.ClosesOnMerge() {
 			return errUnchanged
 		}
-		if deferred, err = coordinator.close(ctx, item, true); err != nil {
+		if deferred, err = coordinator.close(ctx, item, true, reasonMerged); err != nil {
 			return err
 		}
 		if closed = !deferred; closed {
@@ -572,7 +572,7 @@ func reopen(item *repository.WorkItem) {
 }
 
 // close ends the Work Item of a closed Issue (Q12): its ACTIVE Attempt, if
-// any, ends (engine.closeAttempt), the built-in work_item.closed of a
+// any, ends for reason (engine.closeAttempt), the built-in work_item.closed of a
 // Started Work Item is sent to its source, whatever the Attempt's state
 // (M7-Q78), a Source Work Item reports its Started Work Items that stay
 // open (queueStartedReport), and the retention of its Participants is
@@ -587,7 +587,7 @@ func reopen(item *repository.WorkItem) {
 // When a Human Handoff ends the activation before that poll, the effect
 // worker applies the Issue's state again (effectApplyIssueState), which
 // ends the Work Item.
-func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool) (bool, error) {
+func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool, reason string) (bool, error) {
 	latest := len(item.Attempts) - 1
 	if latest < 0 {
 		// Nobody started it, so nothing ends with it.
@@ -605,7 +605,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 			activation.Checks.NextPoll, activation.Checks.ClaimedUntil = now, time.Time{}
 			return true, nil
 		}
-		changed.closeAttempt()
+		changed.closeAttempt(reason)
 	}
 	item.Closed, item.Dormant = true, false
 	if _, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, item.ID); err == nil {
