@@ -4,13 +4,17 @@ package configurabletarget_test
 // GitHub collaboration was off, and what waits when it is turned off or on.
 
 import (
+	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -73,8 +77,8 @@ func (run *settingRun) wantStates(when string, number int, workItem, issue bool)
 // endingWorkflow is talkingWorkflow whose Attempt ends with its Stage.
 var endingWorkflow = strings.Replace(talkingWorkflow, "        kind: done\n", "        kind: done\n        ends_attempt: true\n", 1)
 
-// leftApart leaves W-1, whose Attempt completed, and its Linked Issue in
-// different states: closed is closed while the collaboration is off, the other
+// leftApart leaves W-1, whose Stage ended, and its Linked Issue in different
+// states: closed is closed while the collaboration is off, the other
 // is open, and then the collaboration is on again. It returns the number of the
 // Issue.
 func (run *settingRun) leftApart(closed string) int {
@@ -109,6 +113,9 @@ func TestAnActOnAnIssueThatWasLeftApartCounts(t *testing.T) {
 			run.settled()
 			run.wantStates("after bob's "+label, number, false, false)
 			run.inState("x", 2, repository.AttemptCompleted)
+			if run.item(1).Mirror.LeftApart {
+				t.Error("W-1 and its Issue still count as left apart after bob's start, want that ended")
+			}
 			wantComments(t, run.mirrored(number), didBy(ann, "started"), holds(talkedText), holds(talkedText))
 		})
 		settingScenario(t, name+label+" on the closed Issue of the open W-1", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
@@ -145,6 +152,134 @@ func TestAnActOnAnIssueThatWasLeftApartCounts(t *testing.T) {
 		run.ReopenIssue(run.bob, number)
 		run.settled()
 		run.wantStates("after bob's reopening", number, false, false)
+	})
+}
+
+// The binding label of any Workflow starts the closed W-1 that was left apart
+// from its open Issue: that of another one than it ran, and the first one ever.
+func TestAnyWorkflowStartsOnAnIssueThatWasLeftApart(t *testing.T) {
+	t.Parallel()
+	const name = "integration-back-on-syncs-new-activity/left apart/"
+	files := workflowFile(endingWorkflow)
+	files[".omnigrex/workflows/y.yaml"] = endingWorkflow
+	settingScenario(t, name+"another Workflow", files, func(t *testing.T, run *settingRun) {
+		number := run.leftApart("W-1")
+		run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
+		run.bind(run.GitHub(), number, bindingLabelY)
+		run.settled()
+		run.wantStates("after bob's label", number, false, false)
+		run.inState("y", 2, repository.AttemptCompleted)
+	})
+	settingScenario(t, name+"the first start", files, func(t *testing.T, run *settingRun) {
+		number := run.create(true)
+		run.turned(false)
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		run.settled()
+		run.turnedOnQuietly(number)
+		run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked."))
+		run.bind(run.GitHub(), number, bindingLabelX)
+		run.settled()
+		run.wantStates("after bob's label", number, false, false)
+		run.inState("x", 1, repository.AttemptCompleted)
+	})
+}
+
+// Omnigrex stops between the save that reopens W-1 and the one that starts it.
+// The label is handled again and starts the Workflow once. Only the composed
+// memory target can stop and start again.
+func TestACrashBetweenTheReopeningAndTheStartStartsOnce(t *testing.T) {
+	t.Parallel()
+	repositories := repositorymemory.New()
+	stored := repositories
+	crash := &crashes{after: 1}
+	repositories.WorkItems = crashingItems{repositories.WorkItems, crash}
+	composed := &composition{repositories: repositories}
+	files := workflowFile(endingWorkflow)
+	files[".omnigrex/workflows/y.yaml"] = endingWorkflow
+	run, maintainer, number := composedRun(t, composed, files)
+	run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked."))
+	run.AddLabel(maintainer, number, bindingLabelX)
+	run.Step()
+	settle(run)
+
+	read := func() repository.WorkItem {
+		id, err := stored.WorkItems.Numbered(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, err := stored.WorkItems.Get(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	item := read()
+	item.Closed, item.Mirror.LeftApart = true, true
+	if _, err := stored.WorkItems.Save(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	crash.counting = func() bool { return true }
+	run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
+	run.AddLabel(maintainer, number, bindingLabelY)
+	if err := run.StepOthers(t.Context()); !errors.Is(err, errStopped) {
+		t.Fatalf("handling the label = %v, want Omnigrex stopped at its second write", err)
+	}
+	if item := read(); item.Closed || !item.Dormant || item.Workflow != "x" || len(item.Attempts) != 1 {
+		t.Fatalf("after the crash, W-1 is closed: %t, of the Workflow %s, with the Attempts %s, want it reopened and not started", item.Closed, item.Workflow, described(item.Attempts))
+	}
+	if err := composed.restart(composed.configure); err != nil {
+		t.Fatal(err)
+	}
+	settleForADay(run)
+	if item := read(); item.Closed || item.Workflow != "y" || len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
+		t.Errorf("W-1 is closed: %t, of the Workflow %s, with the Attempts %s, want the second one of y completed", item.Closed, item.Workflow, described(item.Attempts))
+	}
+}
+
+// A start on the open Issue that is refused, or that its person may not make,
+// leaves the closed W-1 as it is. For the latter, Omnigrex does not even read
+// the Issue.
+func TestARefusedStartLeavesTheWorkItemClosed(t *testing.T) {
+	t.Parallel()
+	const name = "integration-back-on-syncs-new-activity/left apart/"
+	settingScenario(t, name+"a Workflow that does not exist", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("W-1")
+		run.AddLabel(run.bob, number, bindingLabelY)
+		run.settled()
+		run.wantStates("after the refused label", number, true, false)
+		run.inState("x", 1, repository.AttemptCompleted)
+		wantComments(t, run.mirrored(number), didBy(ann, "started"), holds(talkedText), holds("Workflow"))
+	})
+	settingScenario(t, name+"a person who may only read", workflowFile(endingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("W-1")
+		since := len(run.GitHub().Requests())
+		run.AddLabel(run.User("eve", fakegithub.Read), number, legacyStartLabel)
+		run.settled()
+		reads := slices.DeleteFunc(run.GitHub().Requests()[since:], func(request fakegithub.Request) bool { return request.Path != issuePathOf(number) })
+		if len(reads) != 0 {
+			t.Errorf("Omnigrex called %+v for a person who may not start work, want no read of the Issue", reads)
+		}
+		run.wantStates("after eve's label", number, true, false)
+		run.inState("x", 1, repository.AttemptCompleted)
+	})
+}
+
+// The Issue was closed while the collaboration was off, and the Attempt of the
+// open W-1 is still active. What bob asks of that Attempt on the closed Issue
+// counts, since it starts no Attempt.
+func TestAnActiveAttemptGoesOnWhateverTheIssueShows(t *testing.T) {
+	t.Parallel()
+	settingScenario(t, "integration-back-on-syncs-new-activity/left apart/an active Attempt", workflowFile(talkingWorkflow), func(t *testing.T, run *settingRun) {
+		number := run.leftApart("the Issue")
+		turns := len(run.AgentTurns())
+		run.Script(baseline.Developer, scriptedagent.Finish("talked", "Talked again."))
+		run.Comment(run.bob, number, "/omnigrex talk")
+		run.settled()
+		if started := len(run.AgentTurns()) - turns; started != 1 {
+			t.Errorf("bob's command on the closed Issue started %d Turns, want one in the active Attempt", started)
+		}
+		run.wantStates("after the command", number, false, true)
+		run.inState("x", 1, repository.AttemptActive)
 	})
 }
 

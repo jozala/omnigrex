@@ -174,6 +174,31 @@ func TestOnlyAnActEndsThatTheStatesAreApart(t *testing.T) {
 	}
 }
 
+// Ann's closing still waits to be written when the collaboration is turned off,
+// and before the worker retired it, she reopens the Work Item, or alice closes
+// the Issue too. The two agree then, so nothing is left apart.
+func TestActsBeforeTheRetirementCountWhatWaited(t *testing.T) {
+	for name, act := range map[string]func(run *mirroringRun){
+		"Ann reopens the Work Item": func(run *mirroringRun) {
+			run.did(run.Reopen(t.Context(), run.reference.ID, run.anew()))
+		},
+		"alice closes the Issue": func(run *mirroringRun) {
+			run.provider.closed = true
+			_, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: "closed", Actor: conversationAuthor, Delivery: "delivery-1"})
+			run.must(err)
+		},
+	} {
+		run := mirroringOf(t, true)
+		run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+		run.config.CollaborationOff = true
+		act(run)
+		run.quiet("while it is off")
+		if item := run.item(); item.Closed != run.provider.closed || item.Mirror.LeftApart || item.Mirror.StateWaits {
+			t.Errorf("%s: the Work Item is closed: %t, and the Issue: %t, with %+v, want them alike and nothing left apart", name, item.Closed, run.provider.closed, item.Mirror)
+		}
+	}
+}
+
 // Ann closes the Work Item while GitHub fails, and then the collaboration is
 // turned off, before the closing is written or after it was given up. It is not
 // written later either, and alice's next act on the Issue counts (UI-Q42).

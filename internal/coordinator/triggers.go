@@ -421,6 +421,9 @@ func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, ite
 }
 
 // commit saves what event does to item, with its entries in the conversation.
+// A closed Work Item that event reopens (closedTo) is reopened in a save of its
+// own before, since no closed one changes its Workflow. After a crash between
+// the two, the event is delivered again and starts the open Work Item.
 func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, item repository.WorkItem, admitted admission) error {
 	next, err := admitted.next, error(nil)
 	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, admitted.stage); err != nil {
@@ -430,6 +433,16 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 		if err := coordinator.config.Repositories.Snapshots.Put(ctx, admitted.snapshot); err != nil {
 			return fmt.Errorf("store the Definition snapshot: %w", err)
 		}
+	}
+	if item.Closed {
+		opened := item.Clone()
+		reopen(&opened)
+		opened.Mirror.LeftApart = false
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, opened)
+		if err != nil {
+			return fmt.Errorf("reopen Work Item %s for %s: %w", item.ID, event.trigger(), err)
+		}
+		next.Revision = saved.Revision
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		return fmt.Errorf("save what %s does to Work Item %s: %w", event.trigger(), item.ID, err)
@@ -444,21 +457,6 @@ func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, it
 // it. An occurrence that already requested an activation, delivered again,
 // changes nothing more but its label's consumption.
 func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, on *governing) (admission, error) {
-	if _, active := item.ActiveAttempt(); item.Mirror.LeftApart && event.workItem.Issue.ID != 0 && !active {
-		// What a person does on an Issue that was left apart goes by the state
-		// that the Issue has now (UI-Q42): the start of work on an open one
-		// reopens the Work Item with it, and a closed one starts none.
-		open, err := reads.Open(ctx)
-		if err != nil {
-			return admission{}, err
-		}
-		if open && item.Closed {
-			reopen(&item)
-		} else if !open {
-			item.Closed = true
-		}
-		item.Mirror.LeftApart = false
-	}
 	item.Closed = ended(item)
 	if event.kind == triggerBinding {
 		return coordinator.admitStart(ctx, reads, event, item, on)
@@ -485,8 +483,8 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 		if latest.State == repository.AttemptActive || requested(item, event.delivery) {
 			return admission{outcome: consumed, reason: "the work is active, so there is nothing to resume."}, nil
 		}
-		if item.Closed {
-			return refusing(closedRefusal(event, item)), nil
+		if closed, err := coordinator.closedTo(ctx, reads, event, &item); err != nil || closed {
+			return refusing(closedRefusal(event, item)), err
 		}
 		// A Turn that the handoff or the closure stops may still mutate
 		// the subject until it finishes: no new Attempt starts beside it
@@ -522,8 +520,8 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	}
 	if latest.State != repository.AttemptActive {
 		// A closed subject starts no work (Q12, V7 r2 M6).
-		if item.Closed {
-			return refusing(closedRefusal(event, item)), nil
+		if closed, err := coordinator.closedTo(ctx, reads, event, &item); err != nil || closed {
+			return refusing(closedRefusal(event, item)), err
 		}
 		if subscription.refused != "" {
 			return refusing(integration.Refusal{Reason: subscription.refused}), nil
@@ -594,6 +592,25 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	return admission{outcome: outcome, next: next, stage: stage.Name()}, nil
 }
 
+// closedTo reports whether event, which starts an Attempt unless one is active,
+// finds item closed. An event on an Issue that was left apart goes by the state
+// that the Issue has now (UI-Q42): on an open one it reopens item, which commit
+// stores with the start, and on a closed one it starts no Attempt.
+func (coordinator *Coordinator) closedTo(ctx context.Context, reads integration.Reads, event humanEvent, item *repository.WorkItem) (bool, error) {
+	if _, active := item.ActiveAttempt(); active || !item.Mirror.LeftApart || event.workItem.Issue.ID == 0 || closing(*item) {
+		return item.Closed, nil
+	}
+	open, err := reads.Open(ctx)
+	if err != nil || !open {
+		return true, err
+	}
+	if item.Closed {
+		reopen(item)
+	}
+	item.Mirror.LeftApart = false
+	return false, nil
+}
+
 // admitStart decides a person's start of a Workflow, in Omnigrex or by its
 // binding (UI-Q28, Q29, decision 0110): on a Work Item that is not closed and
 // has no ACTIVE Attempt, before the first Attempt, after a finished one, and on
@@ -604,8 +621,8 @@ func (coordinator *Coordinator) admitStart(ctx context.Context, reads integratio
 	if requested(item, event.delivery) {
 		return admission{outcome: consumed}, nil
 	}
-	if item.Closed {
-		return refusing(closedRefusal(event, item)), nil
+	if closed, err := coordinator.closedTo(ctx, reads, event, &item); err != nil || closed {
+		return refusing(closedRefusal(event, item)), err
 	}
 	if attempt, active := item.ActiveAttempt(); active {
 		return refusing(integration.Refusal{Cause: integration.RefusedActive, Active: item.Workflow, Attempt: attempt.Number}), nil
