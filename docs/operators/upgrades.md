@@ -83,6 +83,23 @@ People keep writing `/omnigrex <name>` as before.
 Merge the changed Definitions when you deploy the new release, not before, because the earlier release rejects `omnigrex_action`.
 The shipped templates `planned-development.yaml` and `milestone.yaml` already declare their actions, so copy them again or change your own copies.
 
+### Starts by a person and closing after a merge
+
+In [`started_by`](../reference/repository-configuration.md#started-work-items), the entry `human` replaces `github_label`, because a person can also start a Workflow in Omnigrex.
+A Definition that still lists `github_label` there is invalid, with the same effect as a removed placeholder.
+Change it in every Definition that has a `started_by`, and leave every `github_label` trigger, action, and indicator as it is:
+
+```yaml
+started_by:
+  - human
+```
+
+The same release closes a Work Item and its Issue [after its pull request was merged](../reference/repository-configuration.md#closing-after-a-merge), also when a person merges it.
+Add the top-level member `close_on_merge: false` to a Definition whose Work Items must stay open then.
+A Definition whose `merged` outcome starts a further Stage needs it: without it, nothing starts after the merge.
+Merge both changes when you deploy the new release, not before, because the earlier release rejects `human` and `close_on_merge`.
+The shipped template `slice.yaml` already lists `human`.
+
 ### Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.

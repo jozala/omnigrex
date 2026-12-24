@@ -497,7 +497,9 @@ func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integrat
 	if err != nil {
 		return fmt.Errorf("find the Work Item of a merged Change Proposal: %w", err)
 	}
-	if _, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+	deferred, closed := false, false
+	saved, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+		deferred, closed = false, false
 		if ended(*item) || len(item.Attempts) == 0 {
 			return errUnchanged
 		}
@@ -508,19 +510,33 @@ func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integrat
 		if !restored.ClosesOnMerge() {
 			return errUnchanged
 		}
-		deferred, err := coordinator.close(ctx, item, true)
-		if err != nil {
+		if deferred, err = coordinator.close(ctx, item, true); err != nil {
 			return err
 		}
-		if !deferred {
+		if closed = !deferred; closed {
 			requestStateWrite(item)
 		}
 		item.Entries = append(item.Entries, coordinator.humanAction(trigger.Actor, trigger.Delivery, "Merged the Change Proposal.")...)
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
+	switch {
+	case deferred:
+		coordinator.config.Logger.InfoContext(ctx, "a Change Proposal was merged while an evaluated Stage that may merge it polls; the end of its Work Item waits for its next poll", "work_item", id)
+	case closed:
+		coordinator.logMergeClosed(ctx, saved)
+	}
 	return coordinator.drain(ctx, id)
+}
+
+// logMergeClosed logs that item was closed because its Change Proposal was
+// merged.
+func (coordinator *Coordinator) logMergeClosed(ctx context.Context, item repository.WorkItem) {
+	latest := item.Attempts[len(item.Attempts)-1]
+	coordinator.config.Logger.InfoContext(ctx, "a Change Proposal was merged; its Work Item was closed",
+		"work_item", item.ID, "attempt", latest.Number, "state", string(latest.State))
 }
 
 // ended reports whether the Work Item is closed, or is closed once the actions

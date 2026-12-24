@@ -26,7 +26,8 @@ The service that holds the repositories, their Issues, and their pull requests, 
 _Avoid_: Forge, tracker, Git provider
 
 **Workflow**:
-The complete coordination process associated with one Work Item, following the Workflow Definition that its binding label `omnigrex:workflow:<name>` names.
+A coordination process that runs on a Work Item, following the Workflow Definition that a person or a Dispatcher started it with.
+A Work Item exists without one until someone starts it, which is shown as "not started", and runs one Workflow after another, never two at a time.
 _Avoid_: Pipeline, job
 
 **Workflow Definition**:
@@ -35,8 +36,8 @@ Each Workflow Attempt runs on an immutable snapshot of it.
 _Avoid_: Code-defined Stage graph, deployment workflow, pipeline
 
 **Workflow Attempt**:
-A bounded period of autonomous work in a Workflow, started by a binding, a resume, or a reactivation, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
-An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled by the closure of its Issue.
+A bounded period of autonomous work in a Workflow, started by the start of the Workflow, a resume, or a reactivation, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
+An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled when its Work Item is closed.
 _Avoid_: Run, execution
 
 **Stage**:
@@ -97,7 +98,7 @@ An action with `to: source` sends it to the Source Work Item instead, where a tr
 _Avoid_: Transition, successor, webhook event
 
 **Human Action**:
-What a person does to a Work Item to move or inform its work, in the same way in Omnigrex and on GitHub: a built-in one, such as commenting, answering, or resuming, or a declared one, which a Stage names with `omnigrex_action` and a description and which starts that Stage.
+What a person does to a Work Item to move or inform its work, in the same way in Omnigrex and on GitHub: a built-in one, such as starting a Workflow, commenting, answering, or resuming, or a declared one, which a Stage names with `omnigrex_action` and a description and which starts that Stage.
 An accepted one stands in the Conversation as its person's; one that is not admissible starts nothing.
 Omnigrex tells the person who acts there why, but ignores a command on GitHub whose action does not start ended work again.
 _Avoid_: Button, command (only the way to run one on GitHub), manual trigger
@@ -112,11 +113,11 @@ The built-in final state of a Workflow Attempt that an outcome with `ends_attemp
 _Avoid_: Merged, done
 
 **Closed Work Item**:
-A Work Item whose Issue is closed: closing ended it, no Attempt is active, and nothing starts one.
+A Work Item that a person closed, in Omnigrex or by its Linked Issue, or that Omnigrex closed after its Change Proposal was merged: no Attempt is active, and nothing starts one.
 _Avoid_: Cancelled Workflow, archived
 
 **Dormant Work Item**:
-A Work Item whose Issue was reopened after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
+A Work Item that was reopened after it was closed: nothing runs until a person starts a Workflow, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
 _Avoid_: Paused, waiting
 
 **Review Cycle**:

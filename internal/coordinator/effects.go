@@ -353,6 +353,9 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 				"error", failed.LastError, "attempt_state", string(stored.Attempts[failed.Attempt-1].State), "ignore_failure", failed.IgnoreFailure)
 		}
 		coordinator.logChange(ctx, stored, item)
+		if item.Closed && !stored.Closed {
+			coordinator.logMergeClosed(ctx, item)
+		}
 		return nil
 	}
 	return fmt.Errorf("record the result of effect %s: %w", claimed.ID, repository.ErrStale)
