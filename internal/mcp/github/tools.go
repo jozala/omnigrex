@@ -39,13 +39,13 @@ type ReviewHistoryPorts interface {
 
 // ReviewAdmissionPorts are the optional Ports through which the composing
 // coordinator fences a new native review by its own rule, and refuses one that
-// ConversationPorts could not record with the same arguments, before the review
-// is reserved, so a refused review reaches neither the ledger nor GitHub,
-// and an exact retry of a reserved or completed review returns what the
-// ledger recorded (mcp.MutationAdmitter). A
-// refusal is a *mcp.CallRejection with the coordinator's agent-visible
-// message; any other error is a dependency failure. Ports without them
-// apply no such rule.
+// ConversationPorts could not record, before the review is reserved, so a
+// refused review reaches neither the ledger nor GitHub, and an exact retry of
+// a reserved or completed review returns what the ledger recorded
+// (mcp.MutationAdmitter). operation is the agent's operation_id; the record has
+// the ID of the reservation instead. A refusal is a *mcp.CallRejection with the
+// coordinator's agent-visible message; any other error is a dependency failure.
+// Ports without them apply no such rule.
 type ReviewAdmissionPorts interface {
 	AdmitReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error
 }
