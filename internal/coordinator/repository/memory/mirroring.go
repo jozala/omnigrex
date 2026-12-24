@@ -56,7 +56,9 @@ func (mirroring mirroring) Due(_ context.Context, now time.Time, limit int) ([]r
 		}
 	}
 	slices.SortFunc(due, func(left, right repository.MirrorJob) int {
-		return cmp.Or(left.NotBefore.Compare(right.NotBefore), cmp.Compare(left.WorkItem, right.WorkItem), cmp.Compare(left.Lane, right.Lane))
+		items := mirroring.store.workItems
+		return cmp.Or(left.NotBefore.Compare(right.NotBefore), cmp.Compare(items[left.WorkItem].Number, items[right.WorkItem].Number),
+			cmp.Compare(left.Lane, right.Lane))
 	})
 	return due[:min(limit, len(due))], nil
 }
