@@ -122,10 +122,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the plan that get_plan returns, which is the requirement together with what humans wrote in the conversation, and open one Change Proposal.
-    inputs: [work_item]
-    triggers:
-      - omnigrex_action: implement
-        description: Start the implementation of the plan.
+    # ...
 ```
 
 In `ci_fix`, `review`, and `review_fix`, replace the last sentence of the instructions, which names the description as the requirement, with this one:

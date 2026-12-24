@@ -64,6 +64,7 @@ See [configuration examples](../repository-owners/configure-agents.md).
 
 ## Workflow Definition files
 
+- Every file directly in `.omnigrex/workflows/` is a Definition, so keep nothing else there: a `README.md` or an `x.yml` is an invalid one.
 - The file `.omnigrex/workflows/<name>.yaml` names the Workflow: `<name>` is lowercase words of letters and digits joined by hyphens, starts with a letter, and has at most 32 characters.
 - A file has at most 64 KiB and holds exactly one YAML document, without anchors, aliases, or duplicate keys.
 - A Stage, an outcome, and a Profile that a Stage names have a name of at most 64 characters; those of Stages and outcomes are lowercase letters, digits, and underscores that start with a letter.
@@ -329,7 +330,7 @@ Every outcome of an agent Stage has one of these kinds, which says who may decla
 | `review_approved`, `review_changes_requested` | Reviewer | The Reviewer's own [Review](#reviews) with that verdict of the current head |
 | `plan_published` | Planner | The plan as the Stage output, which becomes the next [plan revision](#other-definition-rules) |
 | `done` | Developer, Reviewer, Dispatcher | None |
-| `needs_human_input` | Every Role | A question that waits for its answer; the Stage waits too, and goes on with the answer |
+| `needs_human_input` | Every Role | A question that waits for its answer, or human input that arrived during the Turn; the Stage waits too, and goes on with the answer or the input |
 | `blocked` | Every Role | None; the Work Item moves to Human Handoff with the summary as the reason |
 
 An agent Stage's outcome may carry a `description` of 1 to 1000 characters that says when to declare it.
