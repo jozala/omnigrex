@@ -66,8 +66,9 @@ stages:
       List the slices in the order to start them, each with a short key such
       as S1, what it delivers, the clauses and decisions it implements, and
       the keys of the slices it depends on.
-      In a redesign, an unchanged slice keeps its key, and new or changed work
-      gets a key that no revision used.
+      In a redesign, an unchanged slice keeps its key; new or changed work,
+      and a slice that a human closed and that is wanted again, get a key
+      that no revision used.
       End the plan with the approved record: every question by its short
       reference, such as Q3, the human's answer quoted verbatim, and the
       clause it settles.
@@ -224,8 +225,8 @@ stages:
       Name it, such as P2, in one line outside the slices that says what it
       would change, that it is not approved, and that no slice delivers it;
       keep such a line that the plan already has.
-      The clauses of a slice that the milestone's author told the Dispatcher
-      to drop are no gap; say that they were dropped.
+      What the milestone's author dropped or changed in the conversation,
+      other than by asking for a redesign, is no gap; say so.
       The event reports the checks on the default branch's head; after
       failed or timed_out, report each failing or unfinished check as a gap.
       Declare accepted or gaps_found with the whole revised plan as your
@@ -251,12 +252,12 @@ stages:
     outcomes:
       accepted:
         kind: plan_published
-        description: Declare when the default branch delivers every clause that was not dropped and its checks passed; your output is the plan with the delivered and accepted status and its evidence.
+        description: Declare when the default branch delivers every clause, but for what the milestone's author dropped or changed, and its checks passed; your output is the plan with the delivered and accepted status and its evidence.
         actions:
           - omnigrex_event: plan.accepted
       gaps_found:
         kind: plan_published
-        description: Declare when a clause that was not dropped is not delivered, or a check failed or did not finish; your output is the plan with a remaining-work section for the Dispatcher.
+        description: Declare when a clause that the milestone's author neither dropped nor changed is not delivered, or a check failed or did not finish; your output is the plan with a remaining-work section for the Dispatcher.
         actions:
           - omnigrex_event: plan.gaps_found
       needs_input:

@@ -54,7 +54,8 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
 5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-w-<n>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
 6. The Dispatcher starts each slice that can start now as a new Work Item, whose Issue follows a moment later, says "Started from #N", and shows as a sub-issue of the milestone, and reports what it started.
 7. Each slice runs on its own Work Item.
-   When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue; to drop a slice, close its Issue.
+   When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue.
+   To drop a slice, first say so in a comment on the milestone's Issue and then close the slice Issue: the closing wakes the Dispatcher, which reads the comment then, and without the comment the acceptance counts the slice's clauses as gaps.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.
 
 A later `/omnigrex redesign` writes a new plan revision, and your next `/omnigrex dispatch` publishes it and wakes the Dispatcher, unless [an acceptance comes in between](#a-redesign-around-the-acceptance); meanwhile the Dispatcher starts slices from the published plan, and every slice keeps reading the plan it was started under, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
@@ -103,7 +104,7 @@ It declares it once per round, that is once after it last started a slice or rea
 Whatever it decides, `passed`, `failed`, or `timed_out`, it starts `acceptance`, whose prompt names the failing or unfinished checks.
 `acceptance` runs the `planner` Profile, so it continues the design Agent Session that holds your answers.
 It checks the default branch against the approved record of the published plan clause by clause and relies on CI on the default branch for the gates, heavy ones included; no human qualification step follows.
-The clauses of a slice that you told the Dispatcher to drop are no gap.
+What the milestone's author dropped or changed in the milestone's conversation, other than by asking for a redesign, is no gap.
 
 - `accepted` is a plan revision whose status says delivered and accepted, with the evidence for each clause and the decisions of the approved record that no slice implemented; `publish_final` publishes it to the same file and merges it, which completes the milestone.
 - `gaps_found` is a plan revision with a remaining-work section; `publish_plan` publishes it and wakes the Dispatcher, which starts the follow-up slices, and those slices pin the revision with the remaining work.

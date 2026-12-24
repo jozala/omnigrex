@@ -152,8 +152,15 @@ func TestRedesignStartsFromTheLatestPlanRevision(t *testing.T) {
 		"Read that revision with get_plan, by the name that its index lists first:",
 		"When it names a redesign that is not approved, read that revision too, take up what still holds, and drop the line that names it.",
 		"Take over what a human changed in the description.",
-		"In a redesign, an unchanged slice keeps its key, and new or changed work gets a key that no revision used.",
+		"In a redesign, an unchanged slice keeps its key; new or changed work, and a slice that a human closed and that is wanted again, get a key that no revision used.",
 	)
+	designed := s9Stage(t, s9Template(t, milestoneTemplatePath), "design", "agent", "planner").OutcomeActions("designed")
+	const edits = "An edit of the description counts only after a redesign."
+	if !slices.ContainsFunc(designed, func(action definition.Action) bool {
+		return action.Kind == "github_comment" && strings.Contains(action.Value, edits)
+	}) {
+		t.Errorf("designed actions = %+v, want a comment with %q", designed, edits)
+	}
 }
 
 // Feedback for a redesign is a wish until a dispatched plan takes it up
@@ -174,14 +181,23 @@ func TestDispatcherDeliversThePublishedPlan(t *testing.T) {
 // Dispatcher and the slices, which read that plan too, cannot take for work.
 func TestAcceptanceJudgesThePublishedPlan(t *testing.T) {
 	wantMilestoneInstructions(t, "acceptance", "planner",
-		"clause by clause, against the approved record of the published plan, which get_plan returns without arguments,",
+		"clause by clause, against the approved record of the published plan, which get_plan returns without arguments, and rely on its CI for the gates, heavy ones included.",
 		"Base your output on that plan.",
 		"What humans wrote to ask for a redesign, and their answers to you about it, count only once a published plan takes them up.",
 		"A later revision that the index marks as not published is not approved, also when the description or your Session holds it: judge nothing by it.",
 		"Name it, such as P2, in one line outside the slices that says what it would change, that it is not approved, and that no slice delivers it; keep such a line that the plan already has.",
-		"The clauses of a slice that the milestone's author told the Dispatcher to drop are no gap; say that they were dropped.",
+		"What the milestone's author dropped or changed in the conversation, other than by asking for a redesign, is no gap; say so.",
 		"lists each gap as a slice, under a key that no revision used,",
 	)
+	acceptance := s9Stage(t, s9Template(t, milestoneTemplatePath), "acceptance", "agent", "planner")
+	for name, want := range map[string]string{
+		"accepted":   "Declare when the default branch delivers every clause, but for what the milestone's author dropped or changed, and its checks passed;",
+		"gaps_found": "Declare when a clause that the milestone's author neither dropped nor changed is not delivered, or a check failed or did not finish;",
+	} {
+		if outcome := s9Outcome(t, acceptance, name, "plan_published"); !strings.HasPrefix(outcome.Description, want) {
+			t.Errorf("%s description = %q, want it to start with %q", name, outcome.Description, want)
+		}
+	}
 }
 
 // wantMilestoneInstructions checks that a Stage of milestone.yaml has whole
