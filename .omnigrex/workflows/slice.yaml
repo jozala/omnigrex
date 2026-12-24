@@ -34,7 +34,7 @@
 version: 1
 
 started_by:
-  - github_label
+  - human
   - workflow: milestone
     max_per_source: 40
 

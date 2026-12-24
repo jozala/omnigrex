@@ -123,8 +123,11 @@ func (actions HumanActions) Available(ctx context.Context, workItem string) ([]A
 	shown := make([]AvailableAction, 0, len(available))
 	for _, action := range available {
 		kind, name := ActionKind(action.Name), ""
-		if action.Declared {
+		switch {
+		case action.Declared:
 			kind, name = ActionDeclared, action.Name
+		case kind == ActionStart:
+			name = action.Workflow
 		}
 		shown = append(shown, AvailableAction{
 			Kind: kind, Name: name, Description: action.Description, Input: action.Input,

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,15 +243,19 @@ func TestAnActionIsAcceptedThoughItsEffectsWait(t *testing.T) {
 
 // refusal-of-another-workflow: bob adds the label of a Workflow that
 // does not exist to the reopened Issue of a Work Item of another Workflow. The
-// refusal names the Workflow that he asked for.
+// refusal names the Workflow that he asked for, and his label is taken off again,
+// since the Work Item never ran that Workflow (M8 plan section 2.6).
 func TestTheRefusalOfAnotherWorkflowNamesIt(t *testing.T) {
 	t.Parallel()
 	actionScenario(t, "refusal-of-another-workflow", actionFiles(), func(t *testing.T, run *actionRun) {
 		number := run.begin(scriptedagent.Finish("looked", "Looked at the greeting."))
 		dormant(run.Run, run.bob, number, bindingLabelX)
 		answer := run.answered(number, "the label of the Workflow y", func() { run.AddLabel(run.bob, number, "omnigrex:workflow:y") })
-		if want := "Omnigrex did not start a new Attempt of Workflow `y`: the default branch at " + run.GitHub().DefaultBranchHead() + " defines no Workflow `y` under .omnigrex/workflows."; answer != want {
+		if want := "Omnigrex did not bind this Issue to Workflow `y` and removed the label `omnigrex:workflow:y`: the default branch at " + run.GitHub().DefaultBranchHead() + " defines no Workflow `y` under .omnigrex/workflows."; answer != want {
 			t.Errorf("Omnigrex answered %q, want %q", answer, want)
+		}
+		if labels := labelsOn(run.Run, number); slices.Contains(labels, "omnigrex:workflow:y") || !slices.Contains(labels, bindingLabelX) {
+			t.Errorf("Issue labels = %q, want the binding label of the Workflow x without that of y", labels)
 		}
 		run.inState(1, repository.AttemptCancelled)
 	})

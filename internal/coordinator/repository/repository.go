@@ -115,6 +115,9 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // began (decision 0055), Effects its ordered effect queue (Q14), and
 // Projection the job that projects its state on the integration (Q19).
 //
+// Workflow is the Workflow that its latest Attempt runs, or "" before anybody
+// started one (UI-Q29).
+//
 // Closed records that the Work Item's Issue is closed, which ended the Work
 // Item (Q12): no Attempt of it is ACTIVE, and nothing starts one. Dormant
 // records that the Issue was reopened after it was closed: the Work Item
@@ -1128,8 +1131,11 @@ func (item WorkItem) Clone() WorkItem {
 // whether a Definition snapshot hash is stored. Every failure wraps
 // ErrInvalid.
 func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) bool) error {
-	if next.ID == "" || next.Workflow == "" {
-		return invalid("a Work Item needs an ID and a Workflow")
+	if next.ID == "" {
+		return invalid("a Work Item needs an ID")
+	}
+	if next.Workflow == "" && len(next.Attempts) != 0 {
+		return invalid("only a Work Item that nobody started has no Workflow")
 	}
 	if err := validateIdentity(stored, next); err != nil {
 		return err
@@ -1139,11 +1145,12 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 			return err
 		}
 	}
-	// A binding ends with its Workflow when the Issue closes (Q9, Q12): only
-	// a dormant Work Item is bound again, to any Workflow, in the write that
-	// starts its next Attempt.
-	if stored != nil && next.Workflow != stored.Workflow && (!stored.Dormant || next.Dormant || len(next.Attempts) <= len(stored.Attempts)) {
-		return invalid("the Workflow binding of a Work Item changes only when a dormant Work Item starts its next Attempt")
+	// Another Workflow starts on a Work Item without an ACTIVE Attempt
+	// (UI-Q28), in the write that starts its Attempt.
+	if stored != nil && next.Workflow != stored.Workflow {
+		if _, active := stored.ActiveAttempt(); active || stored.Closed || len(next.Attempts) <= len(stored.Attempts) {
+			return invalid("the Workflow of a Work Item changes only when its next Attempt starts, while none is active")
+		}
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")

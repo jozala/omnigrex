@@ -19,6 +19,7 @@ import (
 // names them. ActionAnswer, ActionAmend, and ActionSteer are the commands of
 // GiveInput.
 const (
+	ActionStart   = "start"
 	ActionResume  = "resume"
 	ActionComment = "comment"
 	ActionAnswer  = "answer"
@@ -59,13 +60,14 @@ type ActionResult struct {
 
 // AvailableAction is one Human Action of a Work Item (UI-Q12): a Declared one,
 // of an omnigrex_action trigger with its Description and Input, or a built-in
-// one. Reason is why it is not Admissible now, as acting would be refused. Key
+// one, of which ActionStart exists once for each Workflow. Reason is why it is not Admissible now, as acting would be refused. Key
 // is the idempotency key that everyone who sees the Work Item as it is now has
 // for an action that moves the Workflow, and "" for a message.
 type AvailableAction struct {
 	Name               string
 	Declared           bool
 	Description, Input string
+	Workflow           string
 	Admissible         bool
 	Reason             string
 	Key                string
@@ -82,6 +84,14 @@ func (coordinator *Coordinator) RunAction(ctx context.Context, workItem, name st
 func (coordinator *Coordinator) ResumeWork(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
 	return coordinator.move(ctx, workItem, ActionResume, submission, humanEvent{kind: triggerResume})
 }
+
+// StartWorkflow starts workflow on the Work Item, as its binding label on the
+// Linked Issue does (UI-Q28, Q29).
+func (coordinator *Coordinator) StartWorkflow(ctx context.Context, workItem, workflow string, submission Submission) (ActionResult, error) {
+	return coordinator.move(ctx, workItem, startOf(workflow), submission, humanEvent{kind: triggerBinding, value: workflow})
+}
+
+func startOf(workflow string) string { return ActionStart + ":" + workflow }
 
 // checked is the submission of the action with a text that every store can
 // hold, and the operation that its entry has. A submission without a key or a
@@ -141,7 +151,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation); err != nil || repeated {
 			return first, err
 		}
-		if len(item.Attempts) == 0 {
+		if len(item.Attempts) == 0 && event.kind != triggerBinding {
 			return ActionResult{Reason: notStarted}, nil
 		}
 		reads, err := coordinator.reads(ctx, "", referenceOf(item))
@@ -315,28 +325,21 @@ func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repo
 // AvailableActions returns the Human Actions of the Work Item as it is now, by
 // the rules that admit them (admit, collaboration.State.Accept): the declared
 // ones of the Definition that they are matched on, in Stage name order, and
-// then the built-in ones. An action that requires a text is admissible when
-// only the text is missing.
+// then the built-in ones, with a start of each Workflow that the default branch
+// defines. An action that requires a text is admissible when only the text is
+// missing.
 func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem string) ([]AvailableAction, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
 		return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	if len(item.Attempts) == 0 {
-		actions := []AvailableAction{{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)}, {Name: ActionComment, Admissible: true}}
-		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
-	}
 	reads, err := coordinator.reads(ctx, "", referenceOf(item))
 	if err != nil {
 		return nil, err
 	}
-	on, err := coordinator.governing(ctx, reads, item)
-	if err != nil {
-		return nil, err
-	}
 	var actions []AvailableAction
-	add := func(action AvailableAction, event humanEvent) error {
-		action.Key = actionKey(item, action.Name)
+	add := func(action AvailableAction, name string, event humanEvent, on governing) error {
+		action.Key = actionKey(item, name)
 		event.delivery, event.asked = action.Key, true
 		admitted, err := coordinator.admit(ctx, reads, event, item, &on)
 		if err != nil {
@@ -349,6 +352,31 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 		actions = append(actions, action)
 		return nil
 	}
+	set, err := coordinator.definitions.Load(ctx, reads)
+	_, active := item.ActiveAttempt()
+	switch {
+	case err == nil:
+		for _, name := range set.Names() {
+			loaded, _ := set.Definition(name)
+			start := AvailableAction{Name: ActionStart, Workflow: name}
+			if err := add(start, startOf(name), humanEvent{kind: triggerBinding, value: name}, governing{definition: loaded, set: set}); err != nil {
+				return nil, err
+			}
+		}
+	case active || errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
+		// Nothing starts now, and the actions of a running Attempt do not
+		// need the default branch.
+	default:
+		return nil, fmt.Errorf("load the Workflow Definitions: %w", err)
+	}
+	if len(item.Attempts) == 0 {
+		actions = append(actions, AvailableAction{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)}, AvailableAction{Name: ActionComment, Admissible: true})
+		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
+	}
+	on, err := coordinator.governing(ctx, reads, item)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range on.definition.StageNames() {
 		stage, _ := on.definition.Stage(name)
 		for _, trigger := range stage.Triggers() {
@@ -356,12 +384,12 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 				continue
 			}
 			action := AvailableAction{Name: trigger.Value, Declared: true, Description: trigger.Description, Input: trigger.Input}
-			if err := add(action, humanEvent{kind: trigger.Kind, value: trigger.Value}); err != nil {
+			if err := add(action, action.Name, humanEvent{kind: trigger.Kind, value: trigger.Value}, on); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if err := add(AvailableAction{Name: ActionResume}, humanEvent{kind: triggerResume}); err != nil {
+	if err := add(AvailableAction{Name: ActionResume}, ActionResume, humanEvent{kind: triggerResume}, on); err != nil {
 		return nil, err
 	}
 	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)

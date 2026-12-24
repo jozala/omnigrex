@@ -409,10 +409,9 @@ const (
 	// RefusedSubjectClosed is a trigger of a Work Item whose subject is
 	// closed: a closed subject starts no work (Q12).
 	RefusedSubjectClosed RefusalCause = "subject_closed"
-	// RefusedBound is a binding of a subject that is bound to another
-	// Workflow, Bound: a binding lasts until the closure of the subject
-	// ends its Workflow, so only a reopened subject binds again (Q9, Q12).
-	RefusedBound RefusalCause = "bound"
+	// RefusedActive is a start of a Workflow while Attempt of the Workflow
+	// Active is active: one Workflow runs on a Work Item at a time (UI-Q28).
+	RefusedActive RefusalCause = "active"
 	// RefusedFinishing is a new Attempt that would start beside the Turn
 	// that the end of Attempt is still stopping (V5 r1 D5): its Human
 	// Handoff, or, with Closure, the closure of the subject.
@@ -446,10 +445,11 @@ type Refusal struct {
 	Cause   RefusalCause
 	// Reason is the core's reason for RefusedWithReason.
 	Reason string
-	// Bound is the Workflow the subject is bound to, for RefusedBound.
-	Bound string
-	// Attempt and Closure name the end of the Attempt whose stopped Turn
-	// is still finishing, for RefusedFinishing.
+	// Active is the Workflow whose Attempt is active, for RefusedActive.
+	Active string
+	// Attempt is the active Attempt, for RefusedActive, and for
+	// RefusedFinishing the one whose stopped Turn is still finishing, with
+	// Closure when a closure ended it.
 	Attempt int
 	Closure bool
 	// ChangeProposal is the number of the Change Proposal, for

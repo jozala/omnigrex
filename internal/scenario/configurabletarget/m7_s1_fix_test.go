@@ -395,7 +395,7 @@ func TestCreateWorkItemOfAReservedKeyRechecksStartedBy(t *testing.T) {
 		}),
 		createSlice(),
 		scriptedagent.Hook(func(context.Context) error {
-			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/slice.yaml": sliceDefinition(startedBy("github_label"))})
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/slice.yaml": sliceDefinition(startedBy(byLabel))})
 			return nil
 		}),
 		createSlice(),

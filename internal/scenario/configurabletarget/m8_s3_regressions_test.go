@@ -105,8 +105,9 @@ func TestAMirroredQuestionIsRedactedAndSigned(t *testing.T) {
 // a-work-item-that-nobody-started (UI-Q15): Ann linked her Work Item, which
 // runs no Workflow, to an Issue. A label, a command, an unknown command, an
 // answer, and omnigrex:run on it start nothing, and Omnigrex goes on. The
-// comments are entries like any other. In Omnigrex a comment is the one Human
-// Action, and resuming and steering are refused with the reason of the query.
+// comments are entries like any other. In Omnigrex a comment and the start of the
+// Workflow are the Human Actions (UI-Q29), and resuming and steering are refused
+// with the reason of the query.
 func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 	t.Parallel()
 	commands := []string{"/omnigrex polish\nMake it shine.", "/omnigrex nonsense", "/omnigrex answer R1\nIn Polish.", "/omnigrex amend\nIn Polish.", "/omnigrex steer\nIn Polish."}
@@ -137,17 +138,17 @@ func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 
 		actions, err := run.core.Available(t.Context(), "W-1")
 		run.must(err)
-		for _, action := range actions {
+		if len(actions) != 6 || actions[0].Kind != configurabletarget.ActionStart || !actions[0].Admissible {
+			t.Fatalf("the query returns %+v, want the start of the Workflow and the five other built-in actions", actions)
+		}
+		for _, action := range actions[1:] {
 			if action.Admissible != (action.Kind == configurabletarget.ActionComment) {
-				t.Errorf("the query returns %+v, want a comment alone admissible", action)
+				t.Errorf("the query returns %+v, want of these a comment alone admissible", action)
 			}
 			result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: action.Kind, Text: "Greet in Polish.", By: ann, Key: "key-1"})
 			if run.must(err); result.Accepted != action.Admissible || result.Reason != action.Reason {
 				t.Errorf("%s = %+v, want what the query says: %+v", action.Kind, result, action)
 			}
-		}
-		if len(actions) != 5 {
-			t.Errorf("the query returns %+v, want the five built-in actions", actions)
 		}
 		settle(run.Run)
 		wantComments(t, run.mirrored(number), saidBy(ann, "Greet in Polish.", ""))

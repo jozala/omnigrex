@@ -42,10 +42,10 @@ func bindingReason(refusal integration.Refusal) string {
 	switch refusal.Cause {
 	case integration.RefusedSubjectClosed:
 		return "the Issue is closed, and a closed Issue starts no work. Reopen it, then add the label again."
-	case integration.RefusedBound:
-		return fmt.Sprintf("this Issue is already bound to Workflow `%s` until the Issue is closed. Close and reopen the Issue to end that Workflow, then add the label again.", refusal.Bound)
+	case integration.RefusedActive:
+		return fmt.Sprintf("Attempt %d of Workflow `%s` is active on this Issue. Add the label again once it has ended, or close and reopen the Issue to end it.", refusal.Attempt, refusal.Active)
 	}
-	return refusal.Reason
+	return attemptReason(refusal, "")
 }
 
 // attemptReason is why a new Attempt did not start, with what starts it
@@ -64,6 +64,9 @@ func attemptReason(refusal integration.Refusal, label string) string {
 		switch refusal.Trigger {
 		case integration.TriggerBinding:
 			again = fmt.Sprintf("Remove the label `%s` and add it again once it has finished.", label)
+			if refusal.Binding {
+				again = "Add the label again once it has finished."
+			}
 		case integration.TriggerResume:
 			again = fmt.Sprintf("Add `%s` again once it has finished.", resumeLabel)
 		}

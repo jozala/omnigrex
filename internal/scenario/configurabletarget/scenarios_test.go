@@ -182,10 +182,9 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 }
 
 // conflicting-binding-labels-rejected: a Work Item bound to Workflow x that
-// gets the binding label of Workflow y, while its Attempt is active and
-// again after it completed, keeps its binding (Q9): each conflicting label
-// is rejected and reported, never used to switch Workflows silently, and no
-// Turn of Workflow y starts.
+// gets the binding label of Workflow y while its Attempt is active keeps its
+// binding (Q9, UI-Q28): the conflicting label is rejected and reported, never
+// used to switch Workflows silently, and no Turn of Workflow y starts.
 func TestConflictingBindingLabelsRejected(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
@@ -201,12 +200,6 @@ func TestConflictingBindingLabelsRejected(t *testing.T) {
 		wantCompletedWalkingSkeleton(t, run)
 		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 1)
 		wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion)...)
-
-		run.AddLabel(maintainer, issue, bindingLabelY)
-		run.Step()
-		wantCompletedWalkingSkeleton(t, run)
-		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 2)
-		wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion, removal(bindingLabelY), report)...)
 	})
 }
 
