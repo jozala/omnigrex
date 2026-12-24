@@ -947,6 +947,29 @@ func TestEditsOfBothSidesMeet(t *testing.T) {
 			run.deliver(event)
 			run.drain()
 		}, []string{first, "Ann: Greet all/Hello", "Ann: Greet all/Hello all", "alice: Welcome/Hello all"}},
+		// Ann's text replaced one of alice's that Omnigrex learned of only then. She
+		// puts that back while Ann's next one waits, which is an edit, since
+		// Omnigrex never wrote it there.
+		"an edit that a write replaced unseen, put back while the next one waits": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.now = run.now.Add(5 * time.Second)
+			var event integration.IssueTexts
+			run.provider.between = func() { event = run.onIssue("", "Hello in Polish", 3604) }
+			run.drain()
+			run.deliver(event)
+			run.replace("Greet", "Hello again", 3610)
+			run.deliver(run.onIssue("", "Hello in Polish", 3620))
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish", "Ann: Greet/Hello all", "Ann: Greet/Hello again", "alice: Greet/Hello in Polish"}},
+		"a late edit, put back while a text from here waits": {func(run *mirroringRun) {
+			run.deliver(run.onIssue("", "X", 3))
+			late := run.onIssue("", "Y", 4)
+			run.deliver(run.onIssue("", "Z", 6))
+			run.deliver(late)
+			run.replace("Greet", "Hello all", 10)
+			run.deliver(run.onIssue("", "Y", 20))
+			run.drain()
+		}, []string{first, "alice: Greet/X", "alice: Greet/Z", "alice: Greet/Y", "alice: Greet/Z", "Ann: Greet/Hello all", "alice: Greet/Y"}},
 		"an edit there in the second of one here": {func(run *mirroringRun) {
 			run.now = conversationStart.Add(3600*time.Second + 700*time.Millisecond)
 			run.did(run.ReplaceTexts(run.t.Context(), run.reference.ID, "Greet", "Hello all", run.anew()))
@@ -1700,6 +1723,17 @@ func TestSavingAnAgentsTextIsNoEditOfIt(t *testing.T) {
 	run.wantRevisions(revisions...)
 	if shown := run.provider.issue.description; shown != "The second plan of (at)alice." || len(run.failures()) != 0 {
 		t.Errorf("the Issue shows %q with the failures %+v, want the second plan", shown, run.failures())
+	}
+}
+
+// Only the Turn request that runs an activation may still create a Work Item: a
+// resume of the same activation runs a later one (V5 r2 E2).
+func TestAnEarlierTurnRequestOfAnActivationIsNotAdmitted(t *testing.T) {
+	item := repository.WorkItem{Attempts: []repository.Attempt{{Activations: []repository.Activation{{ID: "activation-1", State: repository.ActivationActive, TurnRequestID: "turn-2"}}}}}
+	for request, admitted := range map[string]bool{"turn-1": false, "turn-2": true} {
+		if err := (turnPorts{turn: Turn{Activation: "activation-1"}, requestID: request}).admits(item); (err == nil) != admitted {
+			t.Errorf("admits() of the Turn request %s = %v, want it admitted: %t", request, err, admitted)
+		}
 	}
 }
 

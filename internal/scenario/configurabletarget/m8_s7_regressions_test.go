@@ -17,6 +17,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -81,27 +82,34 @@ func TestAnEndedTurnCreatesNoWorkItem(t *testing.T) {
 // by the Definition that W-1 runs (M7 plan section 3.2; M7-Q22, Q23, Q49). A
 // slice that no longer admits milestone, or is no Definition, starts nothing.
 // Once it admits milestone again, the same key starts the Work Item, at that
-// commit, and the description is the agent's.
+// commit, and the description is the agent's. After that the key names it,
+// whatever the default branch says (M7-Q6).
 func TestCreateWorkItemGoesByTheDefaultBranchAtTheCall(t *testing.T) {
 	t.Parallel()
 	const path = ".omnigrex/workflows/slice.yaml"
 	creatingScenario(t, "default-branch-at-the-call", func(t *testing.T, run *creatingRun) {
 		restored := ""
+		revoke := func() {
+			run.CommitDefaultBranch(run.alice, map[string]string{path: strings.Replace(startedSliceDefinition, "workflow: milestone", "workflow: planning", 1)})
+		}
 		run.Script(dispatcher,
-			hooked(func() {
-				run.CommitDefaultBranch(run.alice, map[string]string{path: strings.Replace(startedSliceDefinition, "workflow: milestone", "workflow: planning", 1)})
-			}),
+			hooked(revoke),
 			createNative(),
 			hooked(func() { run.CommitDefaultBranch(run.alice, map[string]string{path: "version: 1\nstages: none\n"}) }),
 			createNative(),
 			hooked(func() { restored = run.CommitDefaultBranch(run.alice, map[string]string{path: startedSliceDefinition}) }),
+			createNative(),
+			hooked(revoke),
 			createNative(),
 			scriptedagent.Finish("dispatched", dispatchedSum),
 		)
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", implementedSum))
 		run.begin(milestoneFlow, false)
 
-		wantToolAnswers(t, run.Run, dispatcher, toolCreateWorkItem, notAdmitted, regexp.MustCompile(`(?is)created no Work Item.*slice`), nil)
+		answers := wantToolAnswers(t, run.Run, dispatcher, toolCreateWorkItem, notAdmitted, regexp.MustCompile(`(?is)created no Work Item.*slice`), nil, nil)
+		if answers[2].Text != answers[3].Text {
+			t.Errorf("the call again = %q, want the Work Item of the first, %q", answers[3].Text, answers[2].Text)
+		}
 		created := run.itemOf(run.created(1)[0].Reference)
 		if len(created.Attempts) != 1 || created.Attempts[0].SourceCommit != restored {
 			t.Errorf("Attempts of the Work Item = %+v, want one at the commit %s", created.Attempts, restored)
@@ -170,18 +178,32 @@ func TestTheLoserOfTwoCallsOfAKeyIsRefusedForOtherContent(t *testing.T) {
 }
 
 // stoppingCreations stops Omnigrex right before or right after the first
-// creation of a Work Item.
+// creation of a Work Item: until it starts again, it stores nothing more.
 type stoppingCreations struct {
 	repository.WorkItems
-	stored  bool
-	stopped bool
+	stored        bool
+	stopped, down bool
+}
+
+func (items *stoppingCreations) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	if items.down {
+		return repository.WorkItem{}, errStopped
+	}
+	return items.WorkItems.Save(ctx, item)
+}
+
+func (items *stoppingCreations) SaveFenced(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
+	if items.down {
+		return repository.WorkItem{}, errStopped
+	}
+	return items.WorkItems.SaveFenced(ctx, item, fence)
 }
 
 func (items *stoppingCreations) CreateFrom(ctx context.Context, creation repository.Creation) (repository.WorkItem, bool, error) {
 	if items.stopped {
 		return items.WorkItems.CreateFrom(ctx, creation)
 	}
-	items.stopped = true
+	items.stopped, items.down = true, true
 	if items.stored {
 		if _, _, err := items.WorkItems.CreateFrom(ctx, creation); err != nil {
 			return repository.WorkItem{}, false, err
@@ -207,8 +229,10 @@ func TestACrashAtTheCreationCreatesOneWorkItem(t *testing.T) {
 			run, maintainer, source := composedRun(t, composed, files)
 			creationWays[0].script(run)
 			run.AddLabel(maintainer, source, bindingLabelOf(planningFlow))
+			restarts := 0
 			for range 3 {
 				if err := run.StepOthers(t.Context()); errors.Is(err, errStopped) {
+					restarts, stopping.down = restarts+1, false
 					if err := composed.restart(composed.configure); err != nil {
 						t.Fatal(err)
 					}
@@ -224,8 +248,8 @@ func TestACrashAtTheCreationCreatesOneWorkItem(t *testing.T) {
 				t.Fatal(err)
 			}
 			issues := createdOnGitHub(t, run)
-			if !stopping.stopped || len(items) != 2 || len(issues) != 1 || items[1].LinkedIssue != issues[0] {
-				t.Errorf("Work Items = %q and Issues that Omnigrex created = %v after a stop: %t, want one from W-1 with its Issue", describedItems(items), issues, stopping.stopped)
+			if restarts != 1 || len(items) != 2 || len(issues) != 1 || items[1].LinkedIssue != issues[0] {
+				t.Errorf("Work Items = %q and Issues that Omnigrex created = %v after %d restarts, want one from W-1 with its Issue after one", describedItems(items), issues, restarts)
 			}
 		})
 	}
