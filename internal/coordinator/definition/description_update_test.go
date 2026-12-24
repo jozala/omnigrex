@@ -86,24 +86,24 @@ func TestPlannedTemplateWordsTheContinueCommentAndTheRequirement(t *testing.T) {
 		}
 	}
 	instructions, _ := member(t, document, "stages.development")["instructions"].(string)
-	for _, want := range []string{"plan that Omnigrex published in the Issue description", "requirement", "if no plan was published", "opener"} {
+	for _, want := range []string{"plan that Omnigrex published in the description of the Work Item", "requirement", "if no plan was published", "opener"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("development instructions %q do not say %q", instructions, want)
 		}
 	}
 }
 
-// Every agent Stage of development.yaml names the Issue description as the
-// requirement also when Omnigrex wrote it (M6-Q13, Q14, plan section 3.6),
-// so its agents follow a plan that a planning Workflow published, on the
-// same Issue or on one it created. planned-development.yaml runs the same
+// Every agent Stage of development.yaml names the description of the Work Item
+// as the requirement also when Omnigrex wrote it (M6-Q13, Q14, plan section
+// 3.6), so its agents follow a plan that a planning Workflow published, on the
+// same Work Item or on one it created. planned-development.yaml runs the same
 // ci_fix, review, and review_fix (TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate).
 func TestDevelopmentTemplateNamesTheDescriptionAsTheRequirement(t *testing.T) {
 	document := templateDocument(t, templatePath)
 	for _, stage := range []string{"development", "ci_fix", "review", "review_fix"} {
 		instructions, _ := member(t, document, "stages."+stage)["instructions"].(string)
-		if !strings.Contains(instructions, "The requirement is the Issue description - also when Omnigrex wrote it") {
-			t.Errorf("Stage %s instructions %q do not name the Issue description as the requirement also when Omnigrex wrote it", stage, instructions)
+		if !strings.Contains(instructions, "The requirement is the description of the Work Item - also when Omnigrex wrote it") {
+			t.Errorf("Stage %s instructions %q do not name the description of the Work Item as the requirement also when Omnigrex wrote it", stage, instructions)
 		}
 	}
 }

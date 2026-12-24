@@ -89,15 +89,15 @@ func TestSliceReviewBudgetsCoverEveryFix(t *testing.T) {
 	}
 }
 
-// A merge closes the slice's Issue, so the last slice of a round wakes the
+// A merge closes the slice, so the last slice of a round wakes the
 // Dispatcher with slice.finished and again with work_item.closed (M7-Q78).
 // The dispatcher Profile declares all_resolved once per round and waiting on
 // the extra wake, so main_checks and acceptance run once per round and the
 // extra wake spends no acceptance budget (M7-Q1, Q60); the rule keys on the
 // plan revision it reads, since plan.published can be superseded too. Events
 // replace each other while it is busy, so it relays from list_work_items on
-// every wake, in the one status comment of the wake or in its own question
-// to its author (M7-Q58, Q63). It cannot read a slice's Issue, so a relay
+// every wake, in the one status update of the wake or in its own question
+// to its author (M7-Q58, Q63). It cannot read a slice's Work Item, so a relay
 // names what list_work_items shows, and it relays a slice again when its
 // state_since changed (M7-Q28).
 func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
@@ -112,9 +112,9 @@ func TestDispatcherDeclaresAllResolvedOncePerRound(t *testing.T) {
 		"Events replace each other while you are busy",
 		"On every wake, whatever event woke you, relay each slice that `list_work_items` shows",
 		"`waiting_for_input`", "`human_handoff`", "`idle`",
-		"Skip a slice only when an earlier relay of yours, in a status comment or in a question to the author, already covered it with the same state and the same `state_since`: read your earlier Stage outputs and questions with `list_conversation`",
+		"Skip a slice only when an earlier relay of yours, in a status update or in a question to the author, already covered it with the same state and the same `state_since`: read your earlier Stage outputs and questions with `list_conversation`",
 		"A slice that waits or stops a second time has a new `state_since`, so relay it again",
-		"You cannot read a slice's Issue: `get_work_item` and `list_conversation` read only the milestone Issue",
+		"You cannot read a slice's description or conversation: `get_work_item` and `list_conversation` read only the milestone's own Work Item",
 		"The text of a slice's question or stop reaches you only in the event of a wake that this slice's own event caused",
 		"give its state with its `state_since`, its `active_stage`, and its `handoff_cause`",
 		"When this wake also asks the author with `request_clarification`, put the relays into that question",

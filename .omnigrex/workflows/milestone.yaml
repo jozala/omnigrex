@@ -1,36 +1,44 @@
 # The milestone Workflow: a milestone delivered autonomously in slices.
 #
-# A Planner grills the humans of the Issue with its built-in discovery
-# procedure and writes the milestone plan, which ends with the approved
-# record and replaces the Issue description. Then the Attempt is idle until a
-# human approves the design with /omnigrex dispatch, or asks for a new design
-# with /omnigrex redesign. /omnigrex dispatch publishes the plan to the
-# default branch through a Side Pull Request and starts the Dispatcher, which
-# starts each slice of the plan as a Started Work Item of the slice Workflow
-# once the slices it depends on merged, and relays their questions and
-# stops here. When every slice is resolved, the milestone waits for every
+# A Planner grills the humans with its built-in discovery procedure and
+# writes the milestone plan, which ends with the approved record and replaces
+# the description of the Work Item. Then the Attempt is idle until a person
+# approves the design with the action dispatch, or asks for a new design with
+# redesign. dispatch publishes the plan to the default branch through a Side
+# Pull Request and starts the Dispatcher, which starts each slice of the plan
+# as a Started Work Item of the slice Workflow once the slices it depends on
+# merged, and relays their questions and stops here, in its output. When
+# every slice is resolved, the milestone waits for every
 # check on the default branch's head, and the same Planner, in its design
 # Agent Session, accepts the delivery against the approved record: accepted
 # publishes the plan with a delivered status and ends the Attempt, and
 # gaps_found publishes a revision with the remaining work, from which the
 # Dispatcher starts follow-up slices.
 #
-# Adding the label omnigrex:workflow:milestone to an Issue starts it. The
-# Stages run the Agent Profiles named planner and dispatcher of
-# .omnigrex/team/; slice.yaml is the Workflow of the slices.
+# A person starts it on a Work Item in Omnigrex, or by adding the label
+# omnigrex:workflow:milestone to an Issue, and runs an action in Omnigrex, or
+# with the command /omnigrex <action> on the Linked Issue. The Stages run the
+# Agent Profiles named planner and dispatcher of .omnigrex/team/; slice.yaml
+# is the Workflow of the slices.
 # docs/repository-owners/deliver-a-milestone.md explains how to adopt and
 # change it, and docs/users/commands.md lists its commands.
 #
+# On the Linked Issue, labels show the active Stage, and comments say how to
+# continue after the design and show the Dispatcher's updates; the slices get
+# sub-issues. A Work Item without a Linked Issue skips all of that and runs
+# all the same: its description holds the plan, its conversation the
+# Dispatcher's updates, and Omnigrex offers the actions.
+#
 #   design (planner) --designed--> idle
-#     /omnigrex redesign --> design
-#     /omnigrex dispatch --> publish_plan --plan.published--> dispatch (dispatcher)
+#     redesign --> design
+#     dispatch --> publish_plan --plan.published--> dispatch (dispatcher)
 #   dispatch <-- slice.finished | slice.asks | slice.stopped | work_item.closed (from: started)
 #   dispatch --all_resolved--> main_checks --passed | failed | timed_out--> acceptance (planner)
 #     accepted   --> publish_final --> COMPLETED
 #     gaps_found --> publish_plan --plan.published--> dispatch
 #
-# Closing the milestone's Issue closes none of its slices; Omnigrex comments
-# with the slices that stay open.
+# Closing the milestone closes none of its slices; Omnigrex names the slices
+# that stay open in its conversation.
 version: 1
 
 states:
@@ -43,18 +51,18 @@ stages:
     instructions: >-
       Run your discovery procedure on the milestone and write its plan for
       delivery in vertical slices.
-      The requirement is the Issue description as its opener wrote it, or,
-      after an earlier design, your plan there, together with the human
-      comments since; your plan replaces the whole description, so carry over
-      what still holds.
+      The requirement is the description of the Work Item as its opener wrote
+      it, or, after an earlier design, your plan there, together with what
+      humans wrote in its conversation since; your plan replaces the whole
+      description, so carry over what still holds.
       List the slices in the order to start them, each with a short key such
       as S1, what it delivers, the clauses and decisions it implements, and
       the keys of the slices it depends on.
       End the plan with the approved record: every question by its short
       reference, such as Q3, the human's answer quoted verbatim, and the
       clause it settles.
-      The plan appears in this Issue's description and, verbatim, in
-      docs/plans/milestone-w-<n>.md, so write no relative links: name a
+      The plan becomes the description of the Work Item and, verbatim, the
+      file docs/plans/milestone-w-<n>.md, so write no relative links: name a
       repository path in a code span, or link a file that exists on the
       default branch with its full
       https://github.com/<owner>/<repo>/blob/<default branch>/<path> URL.
@@ -70,26 +78,26 @@ stages:
       designed:
         kind: plan_published
         description: Declare when your output is the complete milestone plan, ending with the approved record.
-        # No event: the Attempt is idle until a human comments.
+        # No event: the Attempt is idle until a person runs an action.
         actions:
           - work_item_description_update: {include_agent_output: true}
           - github_comment:
               text: >-
-                The milestone plan is in the Issue description.
+                The milestone plan is in the description.
                 To approve it and start the delivery, comment /omnigrex
                 dispatch, with any guidance for the Dispatcher on the lines
                 after it.
                 For a new design, write your feedback and comment /omnigrex redesign.
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
         description: Declare when you cannot write the plan without a human decision or intervention; your summary explains what you need.
 
   # Publishes the current plan revision verbatim through a Side Pull Request
   # and merges it once the default branch's required checks pass. The
-  # dispatch command also wakes a completed milestone.
+  # dispatch action also wakes a completed milestone.
   publish_plan:
     kind: repository_publish
     document: plan
@@ -111,16 +119,16 @@ stages:
     profile: dispatcher
     instructions: >-
       Deliver the milestone plan that get_plan returns, which is the
-      requirement, together with the human comments on this Issue, such as
-      the guidance under the latest /omnigrex dispatch.
+      requirement, together with what humans wrote in the conversation of
+      this Work Item, such as the guidance given with the latest dispatch.
       Read the state of your slices with list_work_items each time you wake,
       and start each slice with create_work_item in the Workflow slice, under
       its key in the plan, with the slice's part of the plan as its body and
       the keys of the slices it depends on as depends_on.
       The event names what woke you: the published plan, or a slice that
-      finished, asks a question, stopped, or whose Issue closed. Events
-      replace each other while you are busy, so it may name another slice or
-      none; list_work_items and get_plan are the state you act on.
+      finished, asks a question, stopped, or was closed. Events replace each
+      other while you are busy, so it may name another slice or none;
+      list_work_items and get_plan are the state you act on.
     inputs: [work_item, event]
     status: {github_label: omnigrex:dispatching}
     # A slice wakes the Dispatcher a few times at most, and slice.yaml admits
@@ -139,14 +147,14 @@ stages:
     outcomes:
       dispatched:
         kind: done
-        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is the status comment, which names each slice by its key, its Work Item, and its title.
+        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is your status update for the humans, which names each slice by its key, its Work Item, and its title.
         actions:
           - github_comment:
               text: The Dispatcher's update on the slices of this milestone.
               include_agent_output: true
       waiting:
         kind: done
-        description: Declare when nothing changed that the humans need to see, so no comment is posted.
+        description: Declare when nothing changed that the humans need to see, so there is no status update.
       all_resolved:
         kind: done
         description: Declare when every slice you started is resolved, merged or closed by a human, the plan has no slice left to start, and you have not declared all_resolved since you last started a slice or read a new plan revision with get_plan.
@@ -227,7 +235,7 @@ stages:
           - omnigrex_event: plan.gaps_found
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
         description: Declare when you cannot judge the delivery without a human decision or intervention; your summary explains what you need.

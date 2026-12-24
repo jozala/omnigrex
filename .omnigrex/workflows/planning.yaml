@@ -1,24 +1,27 @@
 # The planning Workflow: planning that creates a new Work Item (M6-Q16).
 #
-# A Planner investigates the Issue and writes an implementation plan. The
-# plan becomes a new Work Item with an Issue of its own, a sub-issue of this
-# one, with this Issue's title, the plan as its description, and a "Planned
-# in #N" line, so the two Issues link both ways. Then the Attempt ends; this
-# Issue stays open.
+# A Planner investigates the Work Item and writes an implementation plan. The
+# plan becomes the description of a new Work Item with the same title, which
+# the conversation of this one names. Then the Attempt ends; this Work Item
+# stays open.
 #
-# Adding the label omnigrex:workflow:planning to an Issue starts it. The
-# Stage runs the Agent Profile named planner of .omnigrex/team/. Nothing
-# runs on the new Issue until a human adds omnigrex:workflow:development to
-# it, which starts the development Workflow with the plan as the Issue it
-# implements; its agent Stages name the Issue description as the
-# requirement, also when Omnigrex wrote it.
+# A person starts it on a Work Item in Omnigrex, or by adding the label
+# omnigrex:workflow:planning to an Issue. The Stage runs the Agent Profile
+# named planner of .omnigrex/team/. Nothing runs on the new Work Item until a
+# person starts a Workflow on it, such as development, whose agent Stages
+# name the description as the requirement, also when Omnigrex wrote it.
 # docs/repository-owners/new-issue-planning.md explains how to adopt and
 # change it.
 #
+# When this Work Item has a Linked Issue, the new one gets an Issue too, a
+# sub-issue of it with a "Planned in #N" line, so the two Issues link both
+# ways, and a comment here says how to continue. Without one, the new Work
+# Item has no Issue either, and the labels and the comment are skipped.
+#
 #   planning --planned--> new Work Item, COMPLETED
 #
-# The planning Stage can ask the humans of the Issue a question or declare
-# itself blocked, and a stuck Work Item moves to Human Handoff.
+# The planning Stage can ask the humans a question or declare itself blocked,
+# and a stuck Work Item moves to Human Handoff.
 version: 1
 
 states:
@@ -29,9 +32,9 @@ stages:
   planning:
     profile: planner
     instructions: >-
-      Investigate the Issue and write an implementation plan for it.
-      The plan becomes the description of a new Issue, which a Developer
-      implements later without this Issue, so state every requirement it needs.
+      Investigate the Work Item and write an implementation plan for it.
+      The plan becomes the description of a new Work Item, which a Developer
+      implements later without this one, so state every requirement it needs.
     inputs: [work_item]
     status: {github_label: omnigrex:planning}
     triggers:
@@ -42,16 +45,17 @@ stages:
         description: Declare when your output is the complete plan.
         ends_attempt: true
         actions:
-          # Add title_prefix: and labels: to mark the new Issue; a binding
-          # label omnigrex:workflow:<name> is refused, since only a human
-          # starts its Workflow.
+          # Add title_prefix: to mark the new Work Item, and labels: to mark
+          # its Issue, if it gets one; a binding label
+          # omnigrex:workflow:<name> is refused, since only a human starts
+          # its Workflow.
           - work_item_create: {include_agent_output: true}
           - github_comment: >-
               To implement the plan, add the label omnigrex:workflow:development
               to the new Issue, a sub-issue of this one.
       needs_input:
         kind: needs_human_input
-        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+        description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
         description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.

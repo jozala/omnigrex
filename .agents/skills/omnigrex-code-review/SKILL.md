@@ -7,7 +7,7 @@ description: Evaluate an Omnigrex Change Proposal for Work Item coverage, correc
 ## Establish scope
 
 Confirm the checkout matches the scoped Pull Request head and inspect the complete Change Proposal against the merge-base with its base branch.
-Derive expectations from the Issue, relevant human clarification, repository instructions, and applicable ADRs.
+Derive expectations from the Work Item or Issue, relevant human clarification, repository instructions, and applicable ADRs.
 Treat the Developer's summary as a claim to verify against code and test evidence.
 Inspect surrounding code and affected callers as needed to understand changed behavior.
 
