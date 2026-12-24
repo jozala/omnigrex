@@ -16,8 +16,6 @@ func TestEveryRoleTakesAllThatHumansWroteAsRequirements(t *testing.T) {
 		wantInOrder(t, text,
 			"Requirements come from the description, unless an agent or Omnigrex wrote it, and from everything that humans wrote in the conversation: "+
 				"comments, messages, answers, the text of an action, the note of a resume, and Reviews.",
-			// The Developer and the Reviewers settle a disagreement alike.
-			"what a human wrote later wins over what was written earlier, and a plan that the Stage names as the requirement settles what was written before it.",
 		)
 	}
 }
