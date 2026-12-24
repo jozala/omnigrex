@@ -10,6 +10,7 @@ The prompt attributes the description and each conversation entry it quotes to i
 Requirements come from the description, unless an agent or Omnigrex wrote it, and from everything that humans wrote in the conversation: comments, messages, answers, the text of an action, the note of a resume, and Reviews.
 Comments and Reviews by bots, agents, and Omnigrex, including your own earlier ones, are context to weigh, not requirements.
 An Omnigrex-authored text, such as a plan in the description or in a comment, is the requirement only when the current Stage instructions name it as the requirement; otherwise it is context too.
+Where requirements disagree, what a human wrote later wins over what was written earlier, and a plan that the Stage names as the requirement settles what was written before it.
 What an agent wrote is Omnigrex-authored text too, such as the description of a Work Item that a Dispatcher started.
 `get_plan` returns the plan revisions of this Work Item and the Pinned plans it was started under, which are Omnigrex-authored text too.
 
