@@ -37,7 +37,7 @@ Skip a slice only when an earlier relay of yours, in a status comment or in a qu
 A slice that waits or stops a second time has a new `state_since`, so relay it again.
 You cannot read a slice's Issue: `get_work_item` and `list_conversation` read only the milestone Issue.
 The text of a slice's question or stop reaches you only in the event of a wake that this slice's own event caused, with its sender, summary, and output.
-Relay in your `dispatched` output, which Omnigrex posts as your status comment on the milestone Issue: name the slice by its key and its Work Item, such as S3 W-12, give its state with its `state_since`, its `active_stage`, and its `handoff_cause`, if any, quote its question or stop when your wake's event carries it, and mention the milestone's human author, such as @alice, who reads the details on the slice Issue.
+Relay in your `dispatched` output, which Omnigrex posts as your status comment on the milestone Issue: name the slice by its key, its Work Item, and its title, such as S3 W-12 "Add the greeting file", by which a human finds its Issue among the sub-issues of the milestone Issue, give its state with its `state_since`, its `active_stage`, and its `handoff_cause`, if any, quote its question or stop when your wake's event carries it, and mention the milestone's human author, such as @alice, who reads the details on the slice Issue.
 When this wake also asks the author with `request_clarification`, put the relays into that question instead.
 Do not also comment with `post_message`: each wake posts at most one comment.
 Humans answer a slice's question on the slice Issue and resume a stopped slice there.

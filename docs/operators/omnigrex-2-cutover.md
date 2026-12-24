@@ -18,6 +18,7 @@ An installation that already runs the configurable coordinator, but on an earlie
   Change them for the [review trigger and review tool](upgrades.md#review-trigger-and-review-tool) too: the trigger `github_pull_request_review` is now `review`, and the tool `list_pull_request_reviews` is now `list_reviews`.
   In the Definitions, also replace the [removed placeholders](upgrades.md#placeholders-of-publish-stages) of publish Stages, and every `github_command` trigger with a [declared action](upgrades.md#declared-actions-instead-of-commands).
   Rename the [actions that create and describe Work Items](upgrades.md#actions-that-create-and-describe-work-items): `github_issue_create` is now `work_item_create`, and `github_issue_description_update` is now `work_item_description_update`.
+  The description of a Started Work Item now has an agent as its author, so a Stage that names it as the requirement does so also when an agent or Omnigrex wrote it.
   In `started_by`, replace `github_label` with `human`, and add `close_on_merge: false` where a Work Item must stay open [after its pull request was merged](upgrades.md#starts-by-a-person-and-closing-after-a-merge).
   Merge these changes when you deploy the new release, not before, also in a repository without a publish Stage, because the earlier release rejects `work_item`, `omnigrex_action`, `review`, `work_item_create`, `work_item_description_update`, `human`, and `close_on_merge`.
   Then also remove the comment that repeats the [Human Handoff notice](upgrades.md#human-handoff-notices).

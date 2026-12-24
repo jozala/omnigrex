@@ -17,7 +17,7 @@ You may perform both responsibilities yourself.
 - [Development environments](development-environments.md): prebuilt images, required capabilities, and tool installation.
 - [Tool paths and caches](tool-paths-and-caches.md): disk-backed scratch and reusable caches.
 - [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages): a `github_checks` Stage that waits for the Change Proposal's checks before review.
-- [Started Work Items](../reference/repository-configuration.md#started-work-items): a `DISPATCHER` Stage that creates Issues and starts a Workflow on each, admitted by the started Workflow's `started_by`.
+- [Started Work Items](../reference/repository-configuration.md#started-work-items): a `DISPATCHER` Stage that creates Work Items and starts a Workflow on each, admitted by the started Workflow's `started_by`.
 - [Events to the Source Work Item](../reference/repository-configuration.md#events-to-the-source-work-item): `to: source` events and `work_item.closed`, which wake a Dispatcher Stage that subscribes with `from: started`.
 - [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews, which [Deliver a milestone](deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) sets up step by step.
 - [Publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages): a `repository_publish` Stage that writes an Omnigrex-held plan into the repository through a Side Pull Request.

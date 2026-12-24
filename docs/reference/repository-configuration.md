@@ -193,7 +193,7 @@ An Issue that the other Work Item gets later changes nothing.
 The Issue has the title, the description, and the labels that the call or the action names; no binding label shows that a Workflow runs on it.
 After the description, the [marked block](#mirroring-to-the-linked-issue) of what Omnigrex adds says "Started from #N", or "Planned in #N" for `work_item_create`, with the Issue of the other Work Item, and has a "Depends on" line for each Work Item of `depends_on`, in the call's order.
 These lines are no part of the Work Item's description.
-A mention in a description that an agent wrote stays live only for the human participants of the other Work Item's Issue.
+A mention in a description that an agent wrote stays live only for the human participants of the other Work Item's Issue, and none does in a quoted summary.
 
 Omnigrex then adds the Issue as a GitHub sub-issue of the other Work Item's Issue.
 The sub-issue is presentation only: the link that Omnigrex recorded stays the authority, which `list_work_items` reads, and a human who removes the sub-issue, or moves it under another parent, changes no link.
@@ -326,7 +326,7 @@ Omnigrex also computes, when it accepts the summary, a copy without the deployme
 Omnigrex stores the summary as written only in PostgreSQL and its backups; logs show only the redacted copy.
 
 `complete_stage` also takes an optional `output`, the Stage output: a long text such as a plan or a report, which any outcome may carry and an outcome of kind `plan_published` needs.
-An output over 60,000 bytes of UTF-8 is rejected with the reason, and so is one that would not fit in a comment or a new Issue's body that an action of the declared outcome posts, so the agent shortens it and declares again in the same Turn; Omnigrex never cuts an output.
+An output over 60,000 bytes of UTF-8 is rejected with the reason, and so is one that would not fit in a comment that an action of the declared outcome posts, or in the body of an Issue whose description such an action writes or replaces, also while the Work Item has no Linked Issue, so the agent shortens it and declares again in the same Turn; Omnigrex never cuts an output.
 Omnigrex removes the output's control characters except line feeds and tabs, records it with the declaration, which never changes, and computes its redacted copy as it does the summary's.
 An output of only whitespace counts as no output.
 Declaring the recorded outcome again returns the recorded declaration, but a new declaration of it with another summary or output is refused, since nothing would record or publish the new text.
@@ -373,12 +373,13 @@ Omnigrex keeps every description as a revision with its author, so what the acti
 An edit after it wins, as after any other revision, also when a retry of the action follows.
 The Work Item needs no Linked Issue.
 One that it has follows through [mirroring](#mirroring-to-the-linked-issue), which renders the description like a Stage output in a comment, so nothing waits for GitHub, and a write that GitHub refuses shows as a failure on the Work Item instead of a Human Handoff.
-`complete_stage` sizes a Stage output under it as under a comment, less 4,096 bytes that are kept free for the marked block, and rejects one that would not fit.
+`complete_stage` sizes a Stage output under it as under a comment, less 4,096 bytes that are kept free for the marked block, and rejects one that would not fit, also without a Linked Issue.
+With `redact: false` the Work Item holds the agent's text as written, while its Issue never gets the deployment's credentials.
 
 `work_item_create` creates a Work Item in the same repository, on which no Workflow runs until a person starts one.
 It takes the members of `github_comment` except `on`, may stand wherever `github_comment` may, and, like `work_item_description_update`, its `text` is optional but it must write something.
 It also takes `title_prefix`, literal text of 1 to 64 characters before the title of the Work Item it comes from, and `labels`, the labels of the new Work Item's Linked Issue.
-The description is the action's text and the appended agent output, and the title is cut at 256 characters.
+The description is the action's text and the appended agent output, sized and redacted as under `work_item_description_update`, and the title is cut at 256 characters.
 A retry of the action finds the Work Item that it created.
 It gets [an Issue of its own](#the-issue-of-a-created-work-item) when the Work Item it comes from has one.
 See [Adopt new-Issue planning](../repository-owners/new-issue-planning.md).
@@ -418,7 +419,7 @@ A description that a human edited after Omnigrex wrote it is that human's descri
 The older entries that do not fit their bound are left out whole, and a line says how many and names `list_conversation`.
 Every entry is inlined whatever its author, and attributed as human for a GitHub User, agent for the agent of a Turn, by its Agent Profile, Omnigrex for what Omnigrex itself says, and bot for any other App or bot.
 The opener is named with the same kind, so a Planned Work Item reads as opened by Omnigrex, and a [Started Work Item](#started-work-items) as opened by the agent that started it.
-The built-in Role guidance tells the agent that requirements come from the description, unless an agent or Omnigrex wrote it, and from what humans say in the conversation, that what bots, agents, and Omnigrex say is context, and that an Omnigrex-authored text, such as a plan, is the requirement only when the Stage instructions name it as one.
+The built-in Role guidance tells the agent that requirements come from the description, unless an agent or Omnigrex wrote it, and from what humans say in the conversation, that what bots, agents, and Omnigrex say is context, and that an Omnigrex-authored text, which includes one that an agent wrote, such as a plan or the description of a Started Work Item, is the requirement only when the Stage instructions name it as one.
 A comment that starts with `/omnigrex` is inlined like any other comment, as reported text that is never parsed, and the comments of Apps and bots never trigger anything; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
 Omnigrex reads the Work Item, its conversation, and the Review from its own records when the Turn's prompt is rendered, so the prompt shows them as they are recorded when the Turn starts.
