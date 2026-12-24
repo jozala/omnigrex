@@ -56,6 +56,14 @@ A losing text that Omnigrex read on the Issue before the webhook that names its 
 GitHub tells when an Issue last changed and not when its text did, so when both sides change the same text within the delay of a webhook and something else touches the Issue meanwhile, the older of the two texts may win; both are revisions.
 When the response to Omnigrex's write of a text is lost, somebody puts the earlier text back on GitHub before the retry, and the webhook of that comes after the retry, Omnigrex's text wins; GitHub keeps the edit in its history.
 
+## Amendment (2026-12-24)
+A Workflow creates Work Items in Omnigrex too, with `work_item_create` or a Dispatcher's `create_work_item`, and an Issue follows by mirroring when the Work Item they come from has one at that moment (UI-Q29, Q31, Q51).
+The new Issue names the other one in the block that Omnigrex adds, becomes its sub-issue, and gets the labels that the action or the call names.
+A sub-issue that GitHub refuses for good is given up without giving up the link of the Issue, and the next change of the created Work Item tries it again.
+Issues that wait at once are created in the order of their Work Items, so that a "Depends on" line can name an Issue; it names `W-<n>` when that Work Item has none.
+One rare case takes the simple option (accepted, UI-Q42).
+A binding label that a person adds to a created Issue before Omnigrex recorded its number binds the Issue to a new Work Item; the created one goes on without an Issue and shows the failure.
+
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.
 A second provider beside GitHub would keep a Work Item in one place and rule out continuing it in the other.

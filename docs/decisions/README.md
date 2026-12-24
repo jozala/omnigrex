@@ -159,21 +159,21 @@ Do not copy an existing ADR into a second record.
 
 - [0092: Build the Planner from generic Stage primitives](0092-build-the-planner-from-generic-stage-primitives.md) - Accepted, 2026-12-15; amends 0080 and 0086.
 
-- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083.
+- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083; amended 2026-12-24 to publish a plan on the Work Item, which its Issue follows.
 
 - [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091; amended by [0107](0107-store-the-work-item-conversation.md).
 
 - [0095: Show an idle Attempt through its own indicator](0095-show-an-idle-attempt-through-its-own-indicator.md) - Accepted, 2026-12-15; amends 0083 and 0089.
 
-- [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083.
+- [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083; amended 2026-12-24, as the actions that create and describe Work Items became kinds of the core.
 
-- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093; amended 2026-12-21 to show `state_since` and a Human Handoff's `active_stage` in `list_work_items`.
+- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093; amended 2026-12-21 to show `state_since` and a Human Handoff's `active_stage` in `list_work_items`; amended 2026-12-24 to create a Started Work Item in one write, with an Issue that follows.
 
 - [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
 
 - [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, to settle a closure of the Issue during a merge, and to read the Issue again after a Human Handoff that ends the Stage before its deferred poll; amends 0077; amended by [0110](0110-run-workflows-one-after-another.md).
 
-- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
+- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded; amended 2026-12-24, as the pins are stored with the Started Work Item.
 
 - [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20; amended 2026-12-21 to build on and merge only heads the Stage recorded, which it records before the branch points at them, replacing an earlier rule that also accepted a commit of its lost write's exact shape and message, for the side branch `omnigrex/publish/issue-<number>/<stage>`, and to refuse a `message` with a closing reference; branch renamed to `omnigrex/publish/w-<n>/<stage>` by [0106](0106-own-work-items-in-omnigrex.md).
 
@@ -185,7 +185,7 @@ Do not copy an existing ADR into a second record.
 
 - [0105: Skip code qualification for documentation and website Pull Requests](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) - Accepted, 2026-12-22; amends 0036.
 
-- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0083 and 0087 and supersedes ADR 0001 in part; amended the same day with how mirroring works.
+- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0083 and 0087 and supersedes ADR 0001 in part; amended the same day with how mirroring works; amended 2026-12-24 with the Issues of Work Items that Workflows create.
 
 - [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094.
 
