@@ -119,11 +119,11 @@ The built-in final state of a Workflow Attempt that an outcome with `ends_attemp
 _Avoid_: Merged, done
 
 **Closed Work Item**:
-A Work Item whose Issue is closed: closing ended it, no Attempt is active, and nothing starts one.
+A Work Item that was closed in Omnigrex or on its Linked Issue: closing ended it, no Attempt is active, and nothing starts one.
 _Avoid_: Cancelled Workflow, archived
 
 **Dormant Work Item**:
-A Work Item whose Issue was reopened after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
+A Work Item that was reopened, in Omnigrex or on its Linked Issue, after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
 _Avoid_: Paused, waiting
 
 **Review Cycle**:

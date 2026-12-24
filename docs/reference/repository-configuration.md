@@ -490,7 +490,7 @@ It does not repeat on the Issue what GitHub already shows: comments and actions 
 A comment shows a person's display name only.
 When the deployment sets [`OMNIGREX_UI_URL`](deployment-configuration.md), a comment for a person and an Issue that a person asks Omnigrex to create link to the Work Item; the comments for agents, the notices, and the Issue of a Started Work Item do not.
 Omnigrex leaves the deployment's credentials out of everything it mirrors, and it refuses a question round that shows a credential of its own Turn.
-A credential that a person wrote on the Issue stays there until somebody edits that text.
+A credential that a person wrote on the Issue stays there until somebody removes it there or edits that text in Omnigrex.
 
 The title and the description follow each other in both directions, each on its own.
 When one of them was changed on both sides before Omnigrex could mirror it, the last write wins, and the other text stays in the Work Item's history.
