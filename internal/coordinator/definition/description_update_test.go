@@ -1,7 +1,7 @@
 package definition_test
 
 // M6 slice P4, added by the implementation step (M6 plan section 3.4,
-// M6-Q26): the github_issue_description_update action takes the context
+// M6-Q26): the work_item_description_update action takes the context
 // form of github_comment, whose text it may leave out, so that the
 // description is the agent's output alone; it must still write something.
 // The schema and the strict validator agree, and the canonical form of an
@@ -23,18 +23,18 @@ func TestDescriptionUpdateTakesTheContextFormWithOptionalText(t *testing.T) {
 		content         string
 		valid, semantic bool
 	}{
-		"text alone":                        {content: outcome("github_issue_description_update: The plan."), valid: true},
-		"agent output alone":                {content: outcome("github_issue_description_update: { include_agent_output: true }"), valid: true},
-		"text and agent output":             {content: outcome("github_issue_description_update: { text: The plan., include_agent_output: true, redact: false }"), valid: true},
-		"ignoring its failure":              {content: outcome("github_issue_description_update: { include_agent_output: true }, ignore_failure: true"), valid: true},
-		"an empty object":                   {content: outcome("github_issue_description_update: {}")},
-		"no text and no agent output":       {content: outcome("github_issue_description_update: { include_agent_output: false }"), semantic: true},
-		"redact alone":                      {content: outcome("github_issue_description_update: { redact: false }"), semantic: true},
-		"empty text":                        {content: outcome("github_issue_description_update: { text: \"\", include_agent_output: true }")},
-		"text over the bound":               {content: outcome("github_issue_description_update: " + strings.Repeat("a", 4097))},
-		"a Change Proposal target":          {content: outcome("github_issue_description_update: The plan., on: change_proposal")},
-		"agent output in on_start":          {content: strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    on_start: [{ github_issue_description_update: { include_agent_output: true } }]\n", 1), semantic: true},
-		"Handoff cause alone in on_handoff": {content: strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff: [{ github_issue_description_update: { include_handoff_cause: true } }]\n", 1), valid: true},
+		"text alone":                        {content: outcome("work_item_description_update: The plan."), valid: true},
+		"agent output alone":                {content: outcome("work_item_description_update: { include_agent_output: true }"), valid: true},
+		"text and agent output":             {content: outcome("work_item_description_update: { text: The plan., include_agent_output: true, redact: false }"), valid: true},
+		"ignoring its failure":              {content: outcome("work_item_description_update: { include_agent_output: true }, ignore_failure: true"), valid: true},
+		"an empty object":                   {content: outcome("work_item_description_update: {}")},
+		"no text and no agent output":       {content: outcome("work_item_description_update: { include_agent_output: false }"), semantic: true},
+		"redact alone":                      {content: outcome("work_item_description_update: { redact: false }"), semantic: true},
+		"empty text":                        {content: outcome("work_item_description_update: { text: \"\", include_agent_output: true }")},
+		"text over the bound":               {content: outcome("work_item_description_update: " + strings.Repeat("a", 4097))},
+		"a Change Proposal target":          {content: outcome("work_item_description_update: The plan., on: change_proposal")},
+		"agent output in on_start":          {content: strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    on_start: [{ work_item_description_update: { include_agent_output: true } }]\n", 1), semantic: true},
+		"Handoff cause alone in on_handoff": {content: strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff: [{ work_item_description_update: { include_handoff_cause: true } }]\n", 1), valid: true},
 		"github_comment still needs text":   {content: outcome("github_comment: { include_agent_output: true }")},
 	} {
 		schemaErr := validateDocument(t, schema, tc.content)
@@ -49,7 +49,7 @@ func TestDescriptionUpdateTakesTheContextFormWithOptionalText(t *testing.T) {
 }
 
 func TestDescriptionUpdateWithoutTextRestoresFromItsSnapshot(t *testing.T) {
-	parsed := mustParse(t, definitionX, walkingSkeleton+"        actions: [{ github_issue_description_update: { include_agent_output: true } }]\n")
+	parsed := mustParse(t, definitionX, walkingSkeleton+"        actions: [{ work_item_description_update: { include_agent_output: true } }]\n")
 	snapshot, err := parsed.Snapshot(strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestDescriptionUpdateWithoutTextRestoresFromItsSnapshot(t *testing.T) {
 	}
 	stage, _ := restored.Stage("development")
 	actions := stage.OutcomeActions("published")
-	if len(actions) != 1 || actions[0].Kind != "github_issue_description_update" || actions[0].Value != "" || !actions[0].IncludeAgentOutput {
+	if len(actions) != 1 || actions[0].Kind != "work_item_description_update" || actions[0].Value != "" || !actions[0].IncludeAgentOutput {
 		t.Errorf("restored actions = %+v, want the description update of the agent output alone", actions)
 	}
 }

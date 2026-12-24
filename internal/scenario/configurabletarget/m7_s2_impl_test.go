@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -42,53 +40,17 @@ func listedObject(t *testing.T, text, key string) string {
 	return listed[0].Object
 }
 
-// A depends_on key whose create_work_item call reserved it but created no
-// Issue yet names no Work Item to show as "Depends on #N", so it is
-// refused with the key, and nothing is created; once the call again
-// created it, the dependent Work Item starts and shows it (M7-Q40).
-func TestDependsOnAKeyNotCreatedYetIsRefused(t *testing.T) {
-	t.Parallel()
-	onTargets(t, func(t *testing.T, target newTarget) {
-		run, maintainer, source := m7Run(t, target, s2Files())
-		notCreated := regexp.MustCompile("(?s)`S1`.*not created yet")
-		run.Script(dispatcher,
-			injecting(run, fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusBadGateway, Times: 1}),
-			createWorkItem("S1", "slice", "S1: Add the greeting file", "Write the greeting file."),
-			createDependent("S2", "S2: Link the greeting", "Link the greeting.", "S1"),
-			createWorkItem("S1", "slice", "S1: Add the greeting file", "Write the greeting file."),
-			createDependent("S2", "S2: Link the greeting", "Link the greeting.", "S1"),
-			scriptedagent.Finish("dispatched", dispatchedSum))
-		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
-		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
-		startMilestone(t, run, maintainer, source)
-
-		wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, unavailableCall, notCreated, nil, nil)
-		first, second := createdNumber(t, run, "S1: Add the greeting file"), createdNumber(t, run, "S2: Link the greeting")
-		if creations := issueCreations(run); len(creations) != 2 {
-			t.Errorf("the Developer App's Issue creations = %+v, want two", creations)
-		}
-		if body := createdBody(t, run, second); !dependsOnLine(first).MatchString(body) {
-			t.Errorf("the body of S2 has no line \"Depends on #%d\":\n%s", first, body)
-		}
-	})
-}
-
-// A create_work_item call with depends_on cut off after GitHub created its
-// Issue and before the binding leaves the Issue, which list_work_items
-// already shows, open and without an Attempt; the call again with the same
-// depends_on returns the same Work Item without a second Issue, and with
-// another depends_on it is refused as changed content (M7-Q6, Q28, Q40).
-func TestCreateWorkItemAgainAfterACutOffKeepsItsDependsOn(t *testing.T) {
+// A create_work_item call again with the same depends_on returns the same Work
+// Item, and with another depends_on it is refused as changed content (M7-Q6,
+// Q40).
+func TestCreateWorkItemAgainKeepsItsDependsOn(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, source := m7Run(t, target, s2Files())
 		const s2Title = "S2: Link the greeting"
 		run.Script(dispatcher,
 			createWorkItem("S1", "slice", "S1: Add the greeting file", "Write the greeting file."),
-			// S2's Issue is #3: the binding's read of it fails once.
-			injecting(run, fakegithub.Fault{Method: http.MethodGet, Path: fmt.Sprintf("%s/%d", issuesPath, source+2), Status: http.StatusBadGateway, Times: 1}),
 			createDependent("S2", s2Title, "Link the greeting.", "S1"),
-			listWorkItems(),
 			createDependent("S2", s2Title, "Link the greeting.", "S1"),
 			createDependent("S2", s2Title, "Link the greeting."),
 			scriptedagent.Finish("dispatched", dispatchedSum))
@@ -96,19 +58,13 @@ func TestCreateWorkItemAgainAfterACutOffKeepsItsDependsOn(t *testing.T) {
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
 		startMilestone(t, run, maintainer, source)
 
-		changed := regexp.MustCompile("(?s)`S2`.*depends_on")
-		calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, unavailableCall, nil, changed)
-		second := createdNumber(t, run, s2Title)
-		if second != source+2 || !mentionsIssue(second).MatchString(calls[2].Text) {
-			t.Errorf("S2 is #%d and the call again answered %q, want the Started Work Item #%d", second, calls[2].Text, source+2)
+		changed := regexp.MustCompile("(?s)`S2` already names W-3.*depends_on")
+		calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, nil, nil, changed)
+		if calls[1].Text != calls[2].Text || !names("W-3").MatchString(calls[2].Text) {
+			t.Errorf("S2 answered %q and again %q, want W-3 twice", calls[1].Text, calls[2].Text)
 		}
 		if creations := issueCreations(run); len(creations) != 2 {
 			t.Errorf("the Developer App's Issue creations = %+v, want two", creations)
-		}
-		lists := wantToolAnswers(t, run, dispatcher, toolListWorkItems, nil)
-		object := listedObject(t, lists[0].Text, "S2")
-		if !openValue.MatchString(object) || strings.Contains(object, `"attempt"`) || !strings.Contains(object, `"S1"`) || !mentionsIssue(second).MatchString(object) {
-			t.Errorf("list_work_items's S2 before its binding = %s, want Issue #%d open, depending on S1, without an Attempt", object, second)
 		}
 	})
 }
@@ -147,8 +103,7 @@ func TestListWorkItemsAsksAgainWhenAChangeProposalIsUnreadable(t *testing.T) {
 	}
 }
 
-// A call again with the same key adds no second sub-issue: the sub-issue is
-// added once, after the link is recorded (M7-Q64).
+// A call again with the same key adds no second sub-issue (M7-Q64).
 func TestCreateWorkItemAgainAddsNoSecondSubIssue(t *testing.T) {
 	t.Parallel()
 	run, maintainer, source := m7Run(t, targets["memory"], s2Files())
@@ -182,7 +137,7 @@ func TestEveryClosureOfTheSourceReportsTheOpenStartedWorkItems(t *testing.T) {
 	reports := func() int {
 		count := 0
 		for _, body := range commentsSince(t, run, source, 0) {
-			if linksTo(numbers[0]).MatchString(body) && stayOpen.MatchString(body) {
+			if namesWorkItemOf(run, numbers[0]).MatchString(body) && stayOpen.MatchString(body) {
 				count++
 			}
 		}
@@ -242,7 +197,7 @@ func TestListWorkItemsShowsTheWorkflowOfARebinding(t *testing.T) {
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
 		startMilestone(t, run, maintainer, source)
 		started := wantOneIssueCreatedAndLinked(t, run).Number
-		dormant(run, maintainer, started, sliceLabel)
+		dormant(run, maintainer, started)
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Built the feature."))
 		run.AddLabel(maintainer, started, featureLabel)
 		run.Step()
@@ -257,38 +212,4 @@ func TestListWorkItemsShowsTheWorkflowOfARebinding(t *testing.T) {
 			t.Errorf("list_work_items's S1 after the rebinding = %s, want the Workflow feature", object)
 		}
 	})
-}
-
-// racedLinks records every linking state as given, as the other of two
-// concurrent callers that linked the same Started Work Item did first, and
-// reports that this caller recorded none.
-type racedLinks struct{ repository.StartedWorkItems }
-
-func (links racedLinks) Link(ctx context.Context, source, key string, linked repository.StartLink) (repository.StartedWorkItem, bool, error) {
-	recorded, _, err := links.StartedWorkItems.Link(ctx, source, key, linked)
-	return recorded, false, err
-}
-
-// Only the caller whose write recorded the linking comment's state adds the
-// sub-issue: a caller that finds the state already recorded by another,
-// such as a call again racing the effect worker, adds none and warns of
-// nothing (M7-Q64).
-func TestALinkThatAnotherCallerRecordedAddsNoSubIssue(t *testing.T) {
-	t.Parallel()
-	repositories := repositorymemory.New()
-	repositories.StartedWorkItems = racedLinks{repositories.StartedWorkItems}
-	var intake *configurabletarget.Intake
-	run, maintainer, source := m7Run(t, observingMemory(repositories, &intake), s2Files())
-	run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
-	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
-	startMilestone(t, run, maintainer, source)
-
-	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
-	wantOneIssueCreatedAndLinked(t, run)
-	if subIssues := run.GitHub().SubIssues(source); len(subIssues) != 0 {
-		t.Errorf("the sub-issues of the Source Issue = %v, want none from a caller that recorded no linking state", subIssues)
-	}
-	if subIssueLogged(intake) {
-		t.Error("the coordinator warned about a sub-issue it never tried to add")
-	}
 }

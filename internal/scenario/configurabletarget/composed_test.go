@@ -190,8 +190,8 @@ func (seam *composedCoordinator) Workers() []scenario.Worker {
 	return []scenario.Worker{
 		seam.processor,
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().ConsumeResult(ctx) }),
+		configurabletarget.Mirrored(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().Mirror(ctx) }),
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().ProcessEffects(ctx) }),
-		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().Mirror(ctx) }),
 	}
 }
 

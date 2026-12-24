@@ -105,18 +105,17 @@ func (model *mirroringModel) onIssue(field int, text string) integration.IssueTe
 	return model.mirroringRun.onIssue(texts[0], texts[1], model.second)
 }
 
-// describe replaces the description of the Issue as an action of a Workflow
-// does, whatever it was.
+// describe replaces the description as an action of a Workflow does, whatever it
+// was, and sometimes tries it again later.
 func (model *mirroringModel) describe() {
 	_, text := model.text("Workflow")
-	model.note("a Workflow describes the Issue: %q", text)
-	event := model.onIssue(1, text)
-	event.Author = repository.OmnigrexPerson
-	model.waiting = append(model.waiting, modelEvent{texts: event})
+	model.note("a Workflow describes the Work Item: %q", text)
+	model.here[1] = append(model.here[1], text)
+	model.must(model.Coordinator.describe(model.t.Context(), model.reference.ID, text, text))
 	if model.random.Intn(2) == 0 {
 		model.happens()
+		model.must(model.Coordinator.describe(model.t.Context(), model.reference.ID, text, text))
 	}
-	model.must(model.takeOverTexts(model.t.Context(), model.reference.ID, event))
 }
 
 func (model *mirroringModel) editHere() {

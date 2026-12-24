@@ -144,11 +144,10 @@ var issuesTargets = map[string]issuesTarget{
 	},
 }
 
-// readIssue reads the Work Item that the coordinator created for the Issue
-// number.
+// readIssue reads the Work Item whose Linked Issue is number.
 func (items *recordedWorkItems) readIssue(ctx context.Context, number int) (repository.WorkItem, error) {
 	items.mutex.Lock()
-	created := slices.Clone(items.created)
+	created := slices.Concat(items.created, items.derived)
 	items.mutex.Unlock()
 	for _, id := range created {
 		item, err := items.Get(ctx, id)
@@ -552,7 +551,8 @@ func (run *s9Run) wantPlanReads(want ...string) {
 
 // wantDispatcherWokenBy checks that the admission, by index, is the
 // milestone's dispatch Stage on the Dispatcher, activated by event, whose
-// prompt names the sender, the Issue #sender, in the rendered event.
+// prompt names the sender, the Work Item of the Issue #sender, in the rendered
+// event.
 func (run *s9Run) wantDispatcherWokenBy(admission int, event string, sender int) {
 	run.t.Helper()
 	admissions := run.Effects().Admissions
@@ -576,7 +576,7 @@ func (run *s9Run) wantDispatcherWokenBy(admission int, event string, sender int)
 	if turns >= len(prompts) {
 		run.t.Fatalf("the Dispatcher prompts = %d, want the prompt of its Turn %d", len(prompts), turns)
 	}
-	if section := eventSection(prompts[turns], event); !mentionsIssue(sender).MatchString(section) {
+	if section := eventSection(prompts[turns], event); !namesWorkItemOf(run.Run, sender).MatchString(section) {
 		run.t.Errorf("the Dispatcher's prompt woken by %s names no sender #%d:\n%s", event, sender, prompts[turns])
 	}
 }

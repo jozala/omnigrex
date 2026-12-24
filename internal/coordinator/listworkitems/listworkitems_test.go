@@ -92,18 +92,18 @@ func TestExecuteReturnsTheCoordinatorsList(t *testing.T) {
 		t.Errorf("Execute() of no Started Work Items = (%s, %v), want an empty list", result, err)
 	}
 	listed := []listworkitems.WorkItem{{
-		Key: "S2", WorkItem: "Issue #3", Title: "S2: Link", Workflow: "slice", DependsOn: []string{"S1"}, IssueState: listworkitems.IssueOpen,
+		Key: "S2", WorkItem: "W-3", Title: "S2: Link", Workflow: "slice", DependsOn: []string{"S1"}, State: listworkitems.StateOpen,
 		Attempt:        &listworkitems.Attempt{State: listworkitems.AttemptIdle},
 		ChangeProposal: &listworkitems.ChangeProposal{Number: 4, Head: "abc", HeadBranch: "omnigrex/w-3", State: "open"},
 	}, {
-		Key: "S1", WorkItem: "Issue #2", Title: "S1: Add", Workflow: "slice", DependsOn: []string{}, IssueState: listworkitems.IssueClosed,
+		Key: "S1", WorkItem: "W-2", Title: "S1: Add", Workflow: "slice", DependsOn: []string{}, State: listworkitems.StateClosed,
 		Attempt: &listworkitems.Attempt{State: listworkitems.AttemptHumanHandoff, HandoffCause: "BLOCKED"},
 	}}
 	result, err = tool.Execute(t.Context(), invocation(fakePorts{listed: listed}))
 	want := `{"work_items":[` +
-		`{"key":"S2","work_item":"Issue #3","title":"S2: Link","workflow":"slice","depends_on":["S1"],"issue_state":"open","attempt":{"state":"idle"},` +
+		`{"key":"S2","work_item":"W-3","title":"S2: Link","workflow":"slice","depends_on":["S1"],"state":"open","attempt":{"state":"idle"},` +
 		`"change_proposal":{"number":4,"head":"abc","head_branch":"omnigrex/w-3","state":"open"}},` +
-		`{"key":"S1","work_item":"Issue #2","title":"S1: Add","workflow":"slice","depends_on":[],"issue_state":"closed","attempt":{"state":"human_handoff","handoff_cause":"BLOCKED"}}]}`
+		`{"key":"S1","work_item":"W-2","title":"S1: Add","workflow":"slice","depends_on":[],"state":"closed","attempt":{"state":"human_handoff","handoff_cause":"BLOCKED"}}]}`
 	if err != nil || string(result) != want {
 		t.Errorf("Execute() = (%s, %v), want %s", result, err, want)
 	}

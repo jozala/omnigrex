@@ -488,7 +488,7 @@ const publishingDefinition = `version: 1
 `
 
 // Ann's Work Item without a Linked Issue publishes its plan and starts another
-// one. The texts on GitHub name it W-1, and what Omnigrex would comment on its
+// one, which gets no Issue either. The texts on GitHub name it W-1, and what Omnigrex would comment on its
 // Issue, also when Ann closes it, stands in its conversation alone.
 func TestAWorkItemWithoutAnIssuePublishesAndStarts(t *testing.T) {
 	t.Parallel()
@@ -505,20 +505,17 @@ func TestAWorkItemWithoutAnIssuePublishesAndStarts(t *testing.T) {
 		run.settled()
 
 		projection := run.GitHub().Projection()
-		if len(projection.PullRequests) != 1 || len(projection.Issues) != 1 {
-			t.Fatalf("Pull Requests = %+v and Issues = %+v, want the Side Pull Request and the slice", projection.PullRequests, projection.Issues)
+		if len(projection.PullRequests) != 1 || len(projection.Issues) != 0 {
+			t.Fatalf("Pull Requests = %+v and Issues = %+v, want the Side Pull Request alone", projection.PullRequests, projection.Issues)
 		}
-		side, slice := projection.PullRequests[0].Number, projection.Issues[0].Number
+		side := projection.PullRequests[0].Number
 		if body := visible(run.pullRequestsOf(run.GitHub(), scenario.Repository)[0].Body); body != "Omnigrex publishes revision P1 of the plan of W-1 to `docs/plans/w-1.md` from the Stage `publish`.\n\n"+
 			"This Side Pull Request is not the Change Proposal of W-1: merging it publishes the plan and does not close W-1." {
 			t.Errorf("body of the Side Pull Request = %q", body)
 		}
-		if body := run.issue(slice).Body; !strings.Contains(body, "\nStarted from W-1.\n") {
-			t.Errorf("body of the slice = %q, want the line Started from W-1.", body)
-		}
 		for _, text := range []string{
 			fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this Work Item to `docs/plans/w-1.md` from the Stage `publish`. It is not this Work Item's Change Proposal.", side),
-			fmt.Sprintf("Omnigrex started #%d from this Work Item in the Workflow `slice`.", slice),
+			"Started W-2 in the Workflow slice.",
 		} {
 			if entries := run.conversation(); !slices.ContainsFunc(entries, func(entry configurabletarget.ConversationEntry) bool {
 				return entry.Text == text && entry.Author.Kind == configurabletarget.PersonOmnigrex && entry.CommentID == 0
@@ -528,7 +525,7 @@ func TestAWorkItemWithoutAnIssuePublishesAndStarts(t *testing.T) {
 		}
 		reported := func(entry configurabletarget.ConversationEntry) bool {
 			return strings.HasPrefix(entry.Text, "This Work Item was closed, but closing it closes none of the Work Items that Omnigrex started from it.") &&
-				strings.Contains(entry.Text, fmt.Sprintf("#%d", slice))
+				strings.Contains(entry.Text, "W-2")
 		}
 		if entries := run.conversation(); !slices.ContainsFunc(entries, reported) {
 			t.Errorf("conversation = %+v, want the report of the slice that stays open", entries)
@@ -986,8 +983,8 @@ func TestTheSourceHearsOfTheMergeBeforeWhatFollowsIt(t *testing.T) {
 		events []string
 		last   string
 	}{
-		"the end of the Attempt": {[]string{merged, sliceCancelled}, sliceCancelled + " from Stage merge of Issue #2, a Started Work Item in Workflow slice, because its Change Proposal was merged, which ended its Attempt."},
-		"the closing":            {[]string{merged, sliceCancelled, definition.EventWorkItemClosed}, definition.EventWorkItemClosed + " from Issue #2, a Started Work Item in Workflow slice, because it was closed."},
+		"the end of the Attempt": {[]string{merged, sliceCancelled}, sliceCancelled + " from Stage merge of W-2, a Started Work Item in Workflow slice, because its Change Proposal was merged, which ended its Attempt."},
+		"the closing":            {[]string{merged, sliceCancelled, definition.EventWorkItemClosed}, definition.EventWorkItemClosed + " from W-2, a Started Work Item in Workflow slice, because it was closed."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
@@ -1050,7 +1047,7 @@ func TestTheSourceHearsThatAPersonsMergeEndedTheAttempt(t *testing.T) {
 
 				prompts := profilePrompts(run, dispatcher)
 				const want = "Event " + sliceCancelled + " from Stage "
-				const reason = " of Issue #2, a Started Work Item in Workflow slice, because its Change Proposal was merged, which ended its Attempt."
+				const reason = " of W-2, a Started Work Item in Workflow slice, because its Change Proposal was merged, which ended its Attempt."
 				if last := prompts[len(prompts)-1]; len(prompts) != 2 || !strings.Contains(last, want) || !strings.Contains(last, reason) {
 					t.Errorf("the Dispatcher ran %d Turns, and its last prompt ends with\n%s\nwant 2 Turns and: %s...%s", len(prompts), last, want, reason)
 				}

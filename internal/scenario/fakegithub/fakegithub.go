@@ -1124,10 +1124,9 @@ func (server *Server) commentTime() time.Time {
 // scenario clock. A target whose platform records times with a clock of
 // its own, such as the PostgreSQL target's real-time coordinator, uses it so a
 // comment's time compares with the times the platform recorded (the V9
-// resume context compares them with handoff_at, and a github_issue_create
-// retry compares an Issue's creation with its effect's first try), and
-// keeps both consistent with ShiftCommentTimes when the scenario clock
-// advances.
+// resume context compares them with handoff_at, and mirroring compares an
+// Issue's creation with when it was asked for), and keeps both consistent
+// with ShiftCommentTimes when the scenario clock advances.
 func (server *Server) UseCommentClock(now func() time.Time) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()

@@ -245,12 +245,10 @@ func (intake *Intake) claimedBy(ctx context.Context, pullRequest githubapi.Issue
 
 // IngestEdit implements webhook.Conversation: the author of the revision is
 // who edited the Issue, and only what the edit changed is told. An edit by
-// Omnigrex is one only when an action of a Workflow described the Issue
-// (replaceBody): what it writes there otherwise is what the Work Item says
-// already.
+// Omnigrex is none: what it writes there is what the Work Item says already.
 func (intake *Intake) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
 	editor, err := intake.provider.person(ctx, event.Editor)
-	if err != nil || editor.Kind == repository.PersonOmnigrex && !describes(event) {
+	if err != nil || editor.Kind == repository.PersonOmnigrex {
 		return err
 	}
 	texts := integration.IssueTexts{Author: editor, Updated: event.Issue.UpdatedAt}

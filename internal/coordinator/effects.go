@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -94,8 +95,7 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 		}
 		failures = append(failures, coordinator.drain(ctx, workItem))
 	}
-	completed, err := coordinator.completeStarted(ctx)
-	return found || completed, errors.Join(append(failures, err)...)
+	return found, errors.Join(failures...)
 }
 
 // resumptionBackoff backs off, in the effect worker's memory, each Work
@@ -259,9 +259,6 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 		}
 		if due {
 			effect := &item.Effects[index]
-			if effect.Tries == 0 {
-				effect.FirstTry = now
-			}
 			effect.Tries++
 			effect.ClaimedUntil = now.Add(effectLease)
 		}
@@ -373,8 +370,8 @@ func recordedError(err error) string {
 // execution platform. Every effect is idempotent, so a try whose result was
 // lost is run again safely: the provider runs an action idempotently under
 // the effect's ID, its key (Q14), and a Turn request is submitted under its
-// fixed ID. An action does nothing for a Work Item without a Linked Issue, also
-// one on its Change Proposal (UI-Q14).
+// fixed ID. An action of the provider does nothing for a Work Item without a
+// Linked Issue, also one on its Change Proposal (UI-Q14).
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
 	switch effect.Kind {
 	case effectCompleteAttempt, effectCloseWorkItem:
@@ -400,7 +397,8 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.reportOpenStarted(ctx, item, effect)
 	}
 	if effect.Kind != effectSubmitTurn {
-		if item.Issue.ID == 0 {
+		own := effect.Kind == definition.ActionWorkItemCreate || effect.Kind == definition.ActionWorkItemDescriptionUpdate
+		if !own && item.Issue.ID == 0 {
 			coordinator.logSkipped(ctx, item, []repository.Effect{effect})
 			return nil
 		}
@@ -408,12 +406,15 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		if err != nil {
 			return err
 		}
-		return coordinator.perform(ctx, integration.ActionRequest{
+		request := integration.ActionRequest{
 			Key: effect.ID, WorkItem: referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
-			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
-			Try: effect.Tries, FirstTry: effect.FirstTry,
-		})
+			Context: actionContext, ChangeProposal: effect.ChangeProposal,
+		}
+		if own {
+			return coordinator.runWorkItemAction(ctx, item, effect.Options, request)
+		}
+		return coordinator.perform(ctx, request)
 	}
 	// The submission is one coordinator.submit_turn operation.
 	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)

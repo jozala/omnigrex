@@ -282,23 +282,17 @@ func wantPlanCalls(t *testing.T, run *scenario.Run, profile string, count int) [
 	return texts
 }
 
-// planEntry is one plan of a get_plan index: its Issue, its revision
-// number, and the commit its Planner Turn investigated.
+// planEntry is one plan of a get_plan index: the number of its Work Item, its
+// revision number, and the commit its Planner Turn investigated.
 type planEntry struct {
-	issue, revision int
-	commit          string
-}
-
-// namesIssue matches a reference to Issue number in a tool result: #N,
-// its URL, or a JSON member that names an Issue or its number.
-func namesIssue(number int) *regexp.Regexp {
-	return regexp.MustCompile(fmt.Sprintf(`#%d\b|/issues/%d\b|"[a-z_]*(number|issue)"\s*:\s*%d\b|(?i)issue\W{0,3}%d\b`, number, number, number, number))
+	item, revision int
+	commit         string
 }
 
 // wantPlanIndex checks the get_plan index in text: each own revision and
-// each pinned plan is listed with its Issue, revision, and commit, the own
+// each pinned plan is listed with its Work Item, revision, and commit, the own
 // revisions first, and the pinned chain after them, nearest first (M7-Q42).
-// The entries are told apart by their commits: an entry's Issue and
+// The entries are told apart by their commits: an entry's Work Item and
 // revision are looked for between the commits of the entries around it.
 func wantPlanIndex(t *testing.T, label, text string, own, pinned []planEntry) {
 	t.Helper()
@@ -311,7 +305,7 @@ func wantPlanIndex(t *testing.T, label, text string, own, pinned []planEntry) {
 	for index, entry := range append(slices.Clone(own), pinned...) {
 		at := strings.Index(text, entry.commit)
 		if at < 0 {
-			t.Errorf("%s: the get_plan index names no commit %s of #%d P%d:\n%s", label, entry.commit, entry.issue, entry.revision, text)
+			t.Errorf("%s: the get_plan index names no commit %s of #%d P%d:\n%s", label, entry.commit, entry.item, entry.revision, text)
 			continue
 		}
 		all = append(all, located{entry, at})
@@ -320,10 +314,10 @@ func wantPlanIndex(t *testing.T, label, text string, own, pinned []planEntry) {
 			continue
 		}
 		if at <= pinnedAt {
-			t.Errorf("%s: the pinned plan #%d P%d is listed before a nearer one, want the pinned chain nearest first:\n%s", label, entry.issue, entry.revision, text)
+			t.Errorf("%s: the pinned plan of W-%d P%d is listed before a nearer one, want the pinned chain nearest first:\n%s", label, entry.item, entry.revision, text)
 		}
 		if at < ownEnd {
-			t.Errorf("%s: the pinned plan #%d P%d is listed before an own revision, want the own revisions first:\n%s", label, entry.issue, entry.revision, text)
+			t.Errorf("%s: the pinned plan of W-%d P%d is listed before an own revision, want the own revisions first:\n%s", label, entry.item, entry.revision, text)
 		}
 		pinnedAt = at
 	}
@@ -337,11 +331,11 @@ func wantPlanIndex(t *testing.T, label, text string, own, pinned []planEntry) {
 			to = all[index+1].at
 		}
 		segment := text[from:to]
-		if !namesIssue(current.entry.issue).MatchString(segment) {
-			t.Errorf("%s: the get_plan index lists the commit %s without its Issue #%d:\n%s", label, current.entry.commit, current.entry.issue, text)
+		if !names(fmt.Sprintf("W-%d", current.entry.item)).MatchString(segment) {
+			t.Errorf("%s: the get_plan index lists the commit %s without its Work Item W-%d:\n%s", label, current.entry.commit, current.entry.item, text)
 		}
 		if !recordedRevision(current.entry.revision).MatchString(segment) {
-			t.Errorf("%s: the get_plan index lists the commit %s of #%d without its revision P%d:\n%s", label, current.entry.commit, current.entry.issue, current.entry.revision, text)
+			t.Errorf("%s: the get_plan index lists the commit %s of #%d without its revision P%d:\n%s", label, current.entry.commit, current.entry.item, current.entry.revision, text)
 		}
 	}
 }

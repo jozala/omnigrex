@@ -40,7 +40,8 @@ type store struct {
 	shown         map[string]repository.ShownTexts
 	// lanes are the mirroring lanes of the mirrored Work Items, by Work Item.
 	lanes map[string][]repository.MirrorJob
-	// started are the links of Started Work Items, in reservation order.
+	// started are the links of Started Work Items, in the order of their
+	// creation.
 	started []repository.StartedWorkItem
 	// recorded orders every effect ever stored across the Work Items:
 	// effects[id][position] is the order in which the store first recorded
@@ -124,16 +125,17 @@ func (items workItems) Create(_ context.Context, item repository.WorkItem) (repo
 	if stored, found := items.store.workItems[item.ID]; found {
 		return stored.Clone(), fmt.Errorf("Work Item %s: %w", item.ID, repository.ErrExists)
 	}
+	return items.create(item)
+}
+
+// create stores item, whose ID is new. Callers hold the mutex.
+func (items workItems) create(item repository.WorkItem) (repository.WorkItem, error) {
 	if err := repository.Validate(nil, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
 	if item.Issue.ID != 0 {
-		owner, linked := items.store.linked[item.Issue.ID]
-		if stored, found := items.store.workItems[owner]; found {
-			return stored.Clone(), fmt.Errorf("Work Item %s with the Linked Issue %d: %w", owner, item.Issue.ID, repository.ErrExists)
-		}
-		if linked && owner != item.ID {
-			return repository.WorkItem{}, fmt.Errorf("Work Item %s, whose Issue belongs to the Started Work Item %s: %w", item.ID, owner, repository.ErrStale)
+		if owner, linked := items.store.linked[item.Issue.ID]; linked {
+			return items.store.workItems[owner].Clone(), fmt.Errorf("Work Item %s with the Linked Issue %d: %w", owner, item.Issue.ID, repository.ErrExists)
 		}
 		items.store.linked[item.Issue.ID] = item.ID
 	}

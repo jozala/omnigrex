@@ -103,9 +103,7 @@ func namesIssue(trigger integration.Trigger) error {
 // find resolves the Work Item that a trigger names (integration.Trigger)
 // and returns its whole reference, with the repository as the trigger names
 // it now, if it names one: the Work Item linked to the trigger's Issue, the
-// one of its number in the trigger's repository, or the one of its ID. The
-// Issue of a Started Work Item that is not bound yet finds none, but its
-// reference has the ID that its binding creates the Work Item with. A Work
+// one of its number in the trigger's repository, or the one of its ID. A Work
 // Item of another repository than the trigger's is none that the trigger
 // names (UI-Q3): the reference is the zero value, on which nothing acts.
 func (coordinator *Coordinator) find(ctx context.Context, named integration.WorkItemReference) (integration.WorkItemReference, repository.WorkItem, bool, error) {
@@ -141,12 +139,12 @@ func (coordinator *Coordinator) find(ctx context.Context, named integration.Work
 	return found, item, true, nil
 }
 
-// newWorkItem is a Work Item before its first Attempt: what workItem names,
-// with its title and description as intake read them from its open Linked
-// Issue, bound to workflow.
-func newWorkItem(workItem integration.WorkItemReference, texts repository.TextRevision, workflow string) repository.WorkItem {
+// newWorkItem is a new Work Item before its first Attempt for the Issue that
+// workItem names, with its title and description as intake read them from that
+// open Issue.
+func newWorkItem(workItem integration.WorkItemReference, texts repository.TextRevision) repository.WorkItem {
 	return repository.WorkItem{
-		ID: workItem.ID, Repository: workItem.Repository, Issue: workItem.Issue, Texts: []repository.TextRevision{texts}, Workflow: workflow,
+		ID: uuid.NewString(), Repository: workItem.Repository, Issue: workItem.Issue, Texts: []repository.TextRevision{texts},
 		Mirror: repository.Mirror{
 			Title: repository.MirroredText{Revision: 1, At: texts.Updated}, Description: repository.MirroredText{Revision: 1, At: texts.Updated},
 		},
@@ -202,12 +200,8 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 		// does not bind.
 		return coordinator.reject(ctx, event, integration.Refusal{Cause: integration.RefusedSubjectClosed})
 	}
-	reference := event.workItem
-	if reference.ID == "" {
-		reference.ID = uuid.NewString()
-	}
 	start := event.start()
-	item = newWorkItem(reference, texts, "")
+	item = newWorkItem(event.workItem, texts)
 	admitted, err := coordinator.admit(ctx, reads, start, item, nil)
 	if err != nil {
 		return err
@@ -215,7 +209,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if admitted.refusal != nil {
 		return coordinator.reject(ctx, event, *admitted.refusal)
 	}
-	started, err := coordinator.startAction(ctx, start, reference.ID, admitted.stage)
+	started, err := coordinator.startAction(ctx, start, item.ID, admitted.stage)
 	if err != nil {
 		return err
 	}
@@ -233,9 +227,9 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	item = admitted.next
 	item.Entries = append(backfilled(comments), started...)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
-	if errors.Is(err, repository.ErrExists) || errors.Is(err, repository.ErrStale) {
-		// The subject got its Work Item since, or belongs to a Started Work
-		// Item since, so the binding applies to that one.
+	if errors.Is(err, repository.ErrExists) {
+		// The subject got its Work Item since, so the binding applies to that
+		// one.
 		return coordinator.applyBinding(ctx, event)
 	}
 	if err != nil {

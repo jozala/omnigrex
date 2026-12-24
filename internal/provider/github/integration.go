@@ -40,8 +40,10 @@ type GitHub interface {
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
 	// AddSubIssue adds the Issue of ID subIssue as a sub-issue of the Issue
-	// number, which shows a Started Work Item under its source (M7-Q64).
+	// number, which shows a Work Item under the one it was created from
+	// (M7-Q64), and HasSubIssue reports whether it is one.
 	AddSubIssue(ctx context.Context, credential, owner, repository string, number int, subIssue int64) error
+	HasSubIssue(ctx context.Context, credential, owner, repository string, number int, subIssue int64) (bool, error)
 	// MergePullRequest and DeleteBranch merge a Change Proposal at its
 	// approved head and delete its head branch (M7-Q26).
 	MergePullRequest(ctx context.Context, credential, owner, repository string, pullRequest int, head, method string) (string, error)

@@ -16,7 +16,7 @@ package configurabletarget_test
 //     max_activations_per_attempt: 5, its status omnigrex:planning, and
 //     its plan outcome planned of kind plan_published, whose actions
 //     replace the Issue description with the plan
-//     (github_issue_description_update with include_agent_output) and then
+//     (work_item_description_update with include_agent_output) and then
 //     comment how to continue: /omnigrex implement, or feedback and
 //     /omnigrex replan. The outcome neither emits an event nor ends the
 //     Attempt, so the Attempt is then idle, shown by
@@ -26,13 +26,12 @@ package configurabletarget_test
 //     actor policy, starts development, which with ci, ci_fix, review, and
 //     review_fix runs as in development.yaml, with its legacy labels.
 //
-// Expected behaviour of github_issue_description_update (M6-Q4, Q19, Q20,
+// Expected behaviour of work_item_description_update (M6-Q4, Q19, Q20,
 // Q24, Q26, section 3.4):
 //
-//   - It replaces the Issue body with the rendered output and a hidden
-//     Omnigrex marker, with no header, through an Omnigrex App, without
-//     comparing the body with an earlier read: a human edit made meanwhile
-//     is overwritten.
+//   - It replaces the description of the Work Item with the output, with no
+//     header, whatever it was: a human edit made meanwhile is overwritten.
+//     The Issue follows through mirroring by an Omnigrex App (UI-Q37).
 //   - The output renders as Markdown with the mentions of the Issue's human
 //     participants live and every other mention broken, /omnigrex lines
 //     escaped, and HTML comments stripped. It is published whole, never
@@ -40,8 +39,8 @@ package configurabletarget_test
 //     body once rendered under the action, so the agent shortens it.
 //   - Without an output it publishes the summary, quoted as summaries are;
 //     it may stand wherever github_comment may.
-//   - It runs as an ordered durable effect job with bounded retries; a
-//     retry writes the same body, and exhaustion hands off.
+//   - It runs as an ordered durable effect job once. The Issue is written with
+//     bounded retries, for which no Workflow waits (UI-Q31, Q41).
 //
 // What the work_item input says about a description that Omnigrex rewrote:
 // the plan settles only that the plan reaches the Developer through the
@@ -97,8 +96,8 @@ const (
 	feedback      = "Please keep the greeting to one line."
 
 	// descriptionUpdate is how omnigrexMutations renders an Omnigrex App's
-	// update of the Work Item Issue's body with a valid Omnigrex marker.
-	descriptionUpdate = `PATCH /repos/acme/widgets/issues/1 class="omnigrex"`
+	// update of the Work Item Issue's body.
+	descriptionUpdate = `PATCH /repos/acme/widgets/issues/1 class="unmarked"`
 	// continueText is a fragment of the template's continue comment.
 	continueText = "/omnigrex implement"
 )
@@ -157,15 +156,14 @@ func issueBody(t *testing.T, run *scenario.Run) string {
 }
 
 // wantDescription checks that the Issue description is the rendered output
-// markdown and a hidden Omnigrex marker, with no header: its published part
-// starts with the output's first line and ends with its last, every line of
-// the output is a whole line of it, unquoted, and the original request is
-// gone. It returns the raw description.
+// markdown, with no header: it starts with the output's first line and ends
+// with its last, every line of the output is a whole line of it, unquoted, and
+// the original request is gone. It returns the description.
 func wantDescription(t *testing.T, what string, run *scenario.Run, markdown string) string {
 	t.Helper()
 	raw := issueBody(t, run)
-	if strings.Count(raw, "<!--") != 1 || !strings.Contains(raw, "<!-- omnigrex") {
-		t.Errorf("%s holds %d HTML comment openers, want only its hidden Omnigrex marker:\n%s", what, strings.Count(raw, "<!--"), raw)
+	if strings.Contains(raw, "<!--") {
+		t.Errorf("%s holds a hidden HTML comment, want only the output:\n%s", what, raw)
 	}
 	body := published(raw)
 	lines := strings.Split(strings.TrimSpace(markdown), "\n")
@@ -203,9 +201,8 @@ func scriptDevelopment(run *scenario.Run, hooks ...scriptedagent.Intent) {
 
 // plan-replaces-description (M6-Q4 description variant, Q16, Q19, Q24,
 // section 3.4): on the shipped template, the plan outcome replaces the
-// Issue description with the plan, rendered as Markdown with a hidden
-// Omnigrex marker and no header, through an Omnigrex App; the summary is
-// not shown, the original request is gone, and the Attempt stays ACTIVE.
+// Issue description with the plan, rendered as Markdown with no header,
+// through an Omnigrex App; the summary is not shown, the original request is gone, and the Attempt stays ACTIVE.
 // A plan at the output limit is published whole. Only the Issue's human
 // participants' mentions stay live, a /omnigrex line and an HTML comment
 // cannot act, and an output that would not fit the description once
@@ -277,8 +274,8 @@ func TestPlanReplacesDescription(t *testing.T) {
 					t.Errorf("the Issue description has the command line %q, want it escaped:\n%s", line, body)
 				}
 			}
-			if strings.Count(raw, "<!--") != 1 || strings.Contains(raw, "forged-marker") {
-				t.Errorf("the Issue description holds the output's HTML comment, want only Omnigrex's own marker:\n%s", raw)
+			if strings.Contains(raw, "<!--") || strings.Contains(raw, "forged-marker") {
+				t.Errorf("the Issue description holds the output's HTML comment:\n%s", raw)
 			}
 			if !strings.Contains(body, "The end.") {
 				t.Errorf("the Issue description lacks the output's text:\n%s", body)
@@ -641,8 +638,8 @@ func TestUnauthorizedImplementIgnored(t *testing.T) {
 // plan-ready-indicator-and-continue-comment-after-plan (M6-Q16, Q17,
 // section 3.7): while planning runs, the Issue shows omnigrex:planning;
 // once the plan replaced the description, the Attempt is idle and the Issue
-// shows omnigrex:plan-ready, and one short comment after the description
-// update says that the plan is in the description and how to continue:
+// shows omnigrex:plan-ready, and one short comment, for which the
+// description update does not wait (UI-Q31), says that the plan is in the description and how to continue:
 // /omnigrex implement, or feedback and /omnigrex replan. It does not repeat
 // the plan. /omnigrex implement then clears the idle indicator.
 func TestPlanReadyIndicatorAndContinueCommentAfterPlan(t *testing.T) {
@@ -675,8 +672,8 @@ func TestPlanReadyIndicatorAndContinueCommentAfterPlan(t *testing.T) {
 		written := omnigrexMutations(run.Effects())
 		update := slices.Index(written, descriptionUpdate)
 		comment := slices.Index(written, `POST /repos/acme/widgets/issues/1/comments class="omnigrex"`)
-		if update < 0 || comment < update {
-			t.Errorf("Omnigrex mutations:\n  %s\nwant the description update and then the continue comment", strings.Join(written, "\n  "))
+		if update < 0 || comment < 0 {
+			t.Errorf("Omnigrex mutations:\n  %s\nwant the description update and the continue comment", strings.Join(written, "\n  "))
 		}
 
 		var developing []string
@@ -695,7 +692,7 @@ func TestPlanReadyIndicatorAndContinueCommentAfterPlan(t *testing.T) {
 // not have, and ends the Attempt; its blocked outcome hands off, and the
 // on_handoff hook also replaces the description with the agent's output.
 var summaryDescription = "version: 1\n" + formerDefaultStates + `on_handoff:
-  - github_issue_description_update: {include_agent_output: true}
+  - work_item_description_update: {include_agent_output: true}
 stages:
   report:
     profile: developer
@@ -708,13 +705,13 @@ stages:
         kind: done
         ends_attempt: true
         actions:
-          - github_issue_description_update: {include_agent_output: true}
+          - work_item_description_update: {include_agent_output: true}
       blocked:
         kind: blocked
 `
 
 // description-update-publishes-summary-without-output (M6-Q20, Q26,
-// section 3.4): github_issue_description_update is not limited to outcomes
+// section 3.4): work_item_description_update is not limited to outcomes
 // whose kind requires an output. With include_agent_output on a declaration
 // without one it publishes the summary, quoted as summaries are, in an
 // outcome's actions and in on_handoff alike; where no agent output exists,
@@ -731,9 +728,9 @@ func TestDescriptionUpdatePublishesSummaryWithoutOutput(t *testing.T) {
 			wantBound(t, run)
 
 			raw := issueBody(t, run)
-			wantQuoted(t, "the Issue description", published(raw), "a &lt; b &amp; c.", "Nothing else.")
-			if strings.Contains(raw, originalRequest) || !strings.Contains(raw, "<!-- omnigrex") {
-				t.Errorf("the Issue description = %q, want the quoted summary with the hidden Omnigrex marker in place of the request", raw)
+			wantQuoted(t, "the Issue description", published(raw), "a < b & c.", "Nothing else.")
+			if strings.Contains(raw, originalRequest) {
+				t.Errorf("the Issue description = %q, want the quoted summary in place of the request", raw)
 			}
 			wantAttemptCompleted(t, mustRead(t, read))
 		})
@@ -752,7 +749,7 @@ func TestDescriptionUpdatePublishesSummaryWithoutOutput(t *testing.T) {
 	t.Run("include_agent_output where no agent output exists", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			onStart := strings.Replace(summaryDescription, "    inputs: [work_item]\n",
-				"    inputs: [work_item]\n    on_start:\n      - github_issue_description_update: {include_agent_output: true}\n", 1)
+				"    inputs: [work_item]\n    on_start:\n      - work_item_description_update: {include_agent_output: true}\n", 1)
 			reportedInvalid(t, target, onStart, regexp.MustCompile(`include_agent_output`), regexp.MustCompile(`on_start`))
 			// The same action in the outcome's actions loads.
 			run, maintainer, issue, _ := m6Run(t, target, summaryDescription)
@@ -783,7 +780,7 @@ stages:
       planned:
         kind: plan_published
         actions:
-          - github_issue_description_update: {include_agent_output: true}
+          - work_item_description_update: {include_agent_output: true}
           - omnigrex_event: plan.published
   development:
     profile: developer
@@ -832,11 +829,11 @@ func TestPlanOutcomeEventStartsDevelopment(t *testing.T) {
 }
 
 // description-update-retried-idempotently (section 3.4, added by the P4
-// ATDD step): the description update runs as an ordered durable effect job
-// with bounded retries. A response lost after GitHub applied it is retried
-// and writes the same body, and the continue comment follows once; an
-// update that fails for good moves the Work Item to Human Handoff with cause
-// EFFECT_FAILED, and the continue comment queued after it never runs.
+// ATDD step): the write of the Issue is retried with bounded retries. A
+// response lost after GitHub applied it is retried and writes the same body,
+// and the continue comment follows once. A write that fails for good holds
+// nothing up: the Work Item has the plan, says why its Issue lacks it, and
+// waits for the command as ever (UI-Q31, Q37, Q41).
 func TestDescriptionUpdateRetriedIdempotently(t *testing.T) {
 	t.Parallel()
 	t.Run("a lost response", func(t *testing.T) {
@@ -873,12 +870,16 @@ func TestDescriptionUpdateRetriedIdempotently(t *testing.T) {
 			if hits() < 2 {
 				t.Errorf("update attempts = %d, want the update retried", hits())
 			}
-			wantHandoff(t, mustRead(t, read), repository.HandoffEffectFailed)
+			item := mustRead(t, read)
+			wantAttemptActive(t, item)
+			if current := item.Texts[len(item.Texts)-1]; current.Description != plan || current.Author.Kind != repository.PersonOmnigrex {
+				t.Errorf("the description = %+v, want the plan by Omnigrex", current)
+			}
 			if raw := issueBody(t, run); raw != originalRequest {
 				t.Errorf("the Issue description = %q, want the original request", raw)
 			}
-			if comments := developerComments(t, run, continueText); len(comments) != 0 {
-				t.Errorf("continue comments = %q, want none after the failed update", comments)
+			if comments := developerComments(t, run, continueText); len(comments) != 1 {
+				t.Errorf("continue comments = %q, want one although the Issue lacks the plan", comments)
 			}
 		})
 	})

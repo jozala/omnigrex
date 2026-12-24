@@ -24,15 +24,35 @@ const (
 	mirrorUI    = "https://ui.example"
 )
 
-// linkedGitHub holds the Linked Issue #3 and records every write.
+// linkedGitHub holds the Linked Issue #3 and the repository's newest Issues,
+// newest first, counts those of them that were read, and records every write.
 type linkedGitHub struct {
-	*issuesGitHub
+	*participantsGitHub
+	newest  []githubapi.Issue
+	visited int
 	updates []githubapi.IssueUpdate
 	created []githubapi.CreateIssueRequest
 	posted  []githubapi.CommentRequest
 	err     error
 	// between, if set, is what somebody edits before an update is applied.
 	between func(issue *githubapi.Issue)
+}
+
+// withGitHub is the provider reading and writing through github.
+func (provider *Integration) withGitHub(github GitHub) *Integration {
+	config := provider.config
+	config.GitHub = github
+	return &Integration{config: config}
+}
+
+func (fake *linkedGitHub) VisitNewestIssues(_ context.Context, _, _, _ string, visit func(githubapi.Issue) bool) error {
+	for _, issue := range fake.newest {
+		fake.visited++
+		if !visit(issue) {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (fake *linkedGitHub) UpdateIssue(_ context.Context, _, _, _ string, number int, update githubapi.IssueUpdate) (githubapi.Issue, error) {
@@ -79,10 +99,10 @@ func (fake *linkedGitHub) CreateIssueComment(_ context.Context, _, _, _ string, 
 // linkedIssue is a provider with the open Linked Issue #3 of body, and with an
 // address of the UI unless address is "".
 func linkedIssue(body, address string) (*Integration, *linkedGitHub) {
-	fake := &linkedGitHub{issuesGitHub: &issuesGitHub{participantsGitHub: &participantsGitHub{
+	fake := &linkedGitHub{participantsGitHub: &participantsGitHub{
 		issues:   map[int]githubapi.Issue{3: {ID: 30, Number: 3, State: "open", Title: "Greet", Body: body, User: human("alice"), UpdatedAt: commentTime}},
 		comments: map[int][]githubapi.IssueComment{},
-	}}}
+	}}
 	provider := participantsProvider(fake.participantsGitHub).withGitHub(fake)
 	provider.config.UIAddress = address
 	provider.config.Apps = func(context.Context) ([]string, error) { return []string{"developer[bot]", "reviewer[bot]"}, nil }
@@ -657,36 +677,108 @@ func TestWhichIssuesCanBeLinked(t *testing.T) {
 	}
 }
 
-// A description that an action publishes replaces the description alone, and
-// leaves what Omnigrex added to the body after it (M8 plan section 2.3).
-func TestAPublishedDescriptionKeepsWhatOmnigrexAdded(t *testing.T) {
-	const added = blockOpens + "\n\nStarted from #1.\n\n" + blockCloses
-	fake := &descriptionGitHub{participantsGitHub: participantsGitHub{
-		issues: map[int]githubapi.Issue{3: {Number: 3, Body: "Hello\n\n" + added + "\n\n" + operationMarker, User: human("alice")}},
-	}}
-	provider := participantsProvider(&fake.participantsGitHub)
-	provider.config.GitHub = fake
-	for _, key := range []string{"plan-1", "plan-2"} {
-		published, err := provider.Act(t.Context(), descriptionUpdate(t, key, "The plan."))
-		if err != nil || published.Texts == nil || *published.Texts.Description != "The plan." || published.Texts.Title != nil {
-			t.Fatalf("Act() = %+v, %v, want the plan as the description", published, err)
+// The lookup of an earlier try's Issue reads only the Issues created since the
+// Issue was asked for, less the clock skew, and takes no Issue that a person
+// marked.
+func TestTheLookupOfACreatedIssueReadsOnlyTheIssuesSinceItWasAskedFor(t *testing.T) {
+	workItem := linkedWorkItem()
+	workItem.Issue = Issue{}
+	creation := integration.IssueCreation{WorkItem: workItem, Titles: textsOf("Greet"), Descriptions: textsOf("Hello"), Asked: commentTime}
+	const marker = "<!-- omnigrex:v1 workflow=work-item-1 operation=issue -->"
+	recent := []githubapi.Issue{
+		{ID: 2020, Number: 202, User: human("bob"), Title: "Greet", Body: "Hello\n\n" + marker, CreatedAt: commentTime.Add(5 * time.Minute)},
+		{ID: 2010, Number: 201, User: developer, Title: "Greet", Body: "Hello\n\n" + marker, CreatedAt: commentTime.Add(-30 * time.Minute)},
+	}
+	var older []githubapi.Issue
+	for number := 200; number > 50; number-- {
+		older = append(older, githubapi.Issue{Number: number, User: human("alice"), Body: "An older Issue.", CreatedAt: commentTime.Add(-24 * time.Hour)})
+	}
+	for name, test := range map[string]struct {
+		newest             []githubapi.Issue
+		visited, creations int
+	}{
+		"an earlier try created one": {append(recent, older...), 2, 0},
+		"no earlier try created one": {older, 1, 1},
+	} {
+		provider, fake := linkedIssue("", "")
+		fake.newest = test.newest
+		if _, err := provider.CreateIssue(t.Context(), creation); err != nil {
+			t.Fatal(err)
 		}
-		marker, _ := githubapi.RenderMarker(descriptionMarker("work-item-1", key))
-		if want := "The plan.\n\n" + added + "\n\n" + operationMarker + "\n\n" + marker; fake.issues[3].Body != want {
-			t.Errorf("body = %q, want %q", fake.issues[3].Body, want)
+		if fake.visited != test.visited || len(fake.created) != test.creations {
+			t.Errorf("%s: %d Issues read and %d created, want %d and %d", name, fake.visited, len(fake.created), test.visited, test.creations)
 		}
 	}
 }
 
-// A published description leaves the room that what Omnigrex adds may take, now
-// or later, so an output that fills the body alone is refused.
-func TestAPublishedDescriptionLeavesRoomForWhatOmnigrexAdds(t *testing.T) {
-	for length, fits := range map[int]bool{githubapi.MaxPostedBodyLength - maxAdded - 1000: true, githubapi.MaxPostedBodyLength - maxAdded: false} {
-		fake := &descriptionGitHub{participantsGitHub: participantsGitHub{issues: map[int]githubapi.Issue{3: {Number: 3, Body: "Hello", User: human("alice")}}}}
-		provider := participantsProvider(&fake.participantsGitHub)
-		provider.config.GitHub = fake
-		if _, err := provider.Act(t.Context(), descriptionUpdate(t, "plan-1", strings.Repeat("x", length))); (err == nil) != fits {
-			t.Errorf("Act() with an output of %d bytes = %v, want it to fit: %t", length, err, fits)
+// agentText is a description that an agent wrote.
+func agentText(text string) integration.IssueText {
+	return integration.IssueText{Text: text, Public: text, Agent: true}
+}
+
+// What an agent wrote mentions only the people of the Issue that it is shown on
+// or comes from, and nothing in it reads as a command or a marker. The
+// Issue then shows that text, and nobody's edit (decision 0093).
+func TestADescriptionThatAnAgentWroteMentionsOnlyTheIssuesPeople(t *testing.T) {
+	const text = "Ask @alice and @mallory.\n\n/omnigrex cancel\n\n<!-- omnigrex:v1 workflow=x operation=y -->"
+	wanted := func(t *testing.T, body string, shown integration.ShownText, known int) {
+		t.Helper()
+		if !strings.Contains(body, "Ask @alice and @"+zeroWidthSpace+"mallory.") || strings.Contains(body, "\n/omnigrex cancel") || strings.Contains(body, "workflow=x") {
+			t.Errorf("body = %q, want only @alice mentioned, no command, and no marker of the agent's", body)
+		}
+		if shown.Known != known {
+			t.Errorf("shown description = %+v, want text %d", shown, known)
+		}
+	}
+	workItem := linkedWorkItem()
+
+	provider, fake := linkedIssue("Hello", "")
+	written, err := provider.WriteIssue(t.Context(), writeOf(textsOf("Greet"), append(textsOf("Hello"), agentText(text))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted(t, fake.issues[3].Body, written.Description, 2)
+
+	provider, fake = linkedIssue("Hello", "")
+	source := workItem.Issue
+	workItem.Issue = Issue{}
+	creation := integration.IssueCreation{
+		WorkItem: workItem, Titles: textsOf("Greet"), Descriptions: []integration.IssueText{agentText(text)}, Asked: commentTime,
+		Parent: source, Labels: []string{"slice"}, Started: true,
+		DependsOn: []integration.WorkItemReference{{Number: 7, Issue: Issue{ID: 90, Number: 9}}, {Number: 8}},
+	}
+	written, err = provider.CreateIssue(t.Context(), creation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted(t, fake.created[0].Body, written.Description, 1)
+	if want := blockOpens + "\n\nStarted from #3.\nDepends on #9.\nDepends on W-8.\n\n" + blockCloses; !strings.HasSuffix(fake.created[0].Body, want) || !slices.Equal(fake.created[0].Labels, creation.Labels) {
+		t.Errorf("creation = %+v, want the labels and the end %q", fake.created[0], want)
+	}
+
+	// The source's Issue is gone, so there is nobody to mention.
+	provider, fake = linkedIssue("Hello", "")
+	delete(fake.issues, 3)
+	creation.Started, creation.DependsOn = false, nil
+	if _, err := provider.CreateIssue(t.Context(), creation); err != nil {
+		t.Fatal(err)
+	}
+	if body := fake.created[0].Body; strings.Contains(body, "@alice") || !strings.Contains(body, "\n\nPlanned in #3.\n\n") {
+		t.Errorf("body = %q, want nobody mentioned and the Issue it was planned in", body)
+	}
+}
+
+// A Stage output that becomes a description leaves the room that what Omnigrex
+// adds to the body may take, so an output that fills the body alone is refused.
+func TestAnOutputAsADescriptionLeavesRoomForWhatOmnigrexAdds(t *testing.T) {
+	for _, kind := range []string{definition.ActionWorkItemCreate, definition.ActionWorkItemDescriptionUpdate} {
+		for length, fits := range map[int]bool{githubapi.MaxPostedBodyLength - maxAdded - 1000: true, githubapi.MaxPostedBodyLength - maxAdded: false} {
+			request := outputComment(t, strings.Repeat("x", length), 0)
+			request.Kind, request.Value = kind, ""
+			var tooLarge definition.OutputTooLargeError
+			if err := (&Integration{}).FitOutput([]integration.ActionRequest{request}); (err == nil) != fits || !fits && (!errors.As(err, &tooLarge) || tooLarge.Action != kind) {
+				t.Errorf("FitOutput() of %s with an output of %d bytes = %v, want it to fit: %t", kind, length, err, fits)
+			}
 		}
 	}
 }

@@ -4,20 +4,18 @@ package configurabletarget_test
 //
 // The work_item input (M6-Q13, plan section 3.6) never attributes a
 // description that Omnigrex wrote to the Work Item's opener. While
-// github_issue_description_update wrote the current description, the input
+// work_item_description_update wrote the current description, the input
 // still names the opener and says that Omnigrex last wrote the description.
 // The Role guidance on Omnigrex-authored text then applies, and the
 // template's development instructions name the plan in the description as the
 // requirement. A human who edits the description makes it a human
-// description again, whether or not the edit keeps Omnigrex's marker: every
-// revision has its author (M8 slice S2, UI-Q5).
+// description again: every revision has its author (M8 slice S2, UI-Q5).
 
 import (
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -50,7 +48,7 @@ func TestIssueInputSaysOmnigrexWroteTheDescription(t *testing.T) {
 			}
 		})
 	})
-	t.Run("a human edit that keeps the marker", func(t *testing.T) {
+	t.Run("a human edit of the plan", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, _ := plannedRun(t, target)
 			planFirst(t, run, maintainer, issue)
@@ -66,7 +64,7 @@ func TestIssueInputSaysOmnigrexWroteTheDescription(t *testing.T) {
 			}
 		})
 	})
-	t.Run("a human description without the marker", func(t *testing.T) {
+	t.Run("a human description", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, _ := plannedRun(t, target)
 			planFirst(t, run, maintainer, issue)
@@ -83,7 +81,7 @@ func TestIssueInputSaysOmnigrexWroteTheDescription(t *testing.T) {
 	})
 }
 
-// A github_issue_description_update in on_handoff that appends only the
+// A work_item_description_update in on_handoff that appends only the
 // agent output writes nothing after a Human Handoff that no declaration
 // caused, such as a Turn that ended without an outcome: the description
 // stays as it is, and the action neither fails nor hands off again (plan
@@ -102,7 +100,7 @@ func TestDescriptionUpdateWithNothingToWriteLeavesTheDescription(t *testing.T) {
 		wantHandoff(t, item, repository.HandoffNoOutcome)
 		updates := 0
 		for _, effect := range item.Effects {
-			if effect.Kind != "github_issue_description_update" {
+			if effect.Kind != "work_item_description_update" {
 				continue
 			}
 			updates++
@@ -157,40 +155,31 @@ func TestSecondImplementAfterLateReplanHandsOff(t *testing.T) {
 	})
 }
 
-// A description update that fails for good while /omnigrex implement waits
-// in the queue: omnigrex:run resumes the queued development, which reads
-// the description as it stands, without the plan, as
-// docs/repository-owners/planning-workflow.md says; planning does not run
-// again.
-func TestFailedDescriptionUpdateWithQueuedImplementResumesDevelopment(t *testing.T) {
+// While GitHub refuses every write of the description, the development that
+// /omnigrex implement queued behind the planning starts and reads the plan,
+// which the Work Item holds (UI-Q31, Q37).
+func TestAnIssueThatCannotBeWrittenHoldsNoDevelopmentBack(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := plannedRun(t, target)
+		run, maintainer, issue, _ := plannedRun(t, target)
 		run.GitHub().InjectFault(fakegithub.Fault{
 			Method: http.MethodPatch, Path: "/repos/acme/widgets/issues/1", Body: `"body"`, Status: http.StatusBadGateway, Times: -1,
 		})
 		run.Script(planner,
 			meanwhile(run, func() { run.Comment(maintainer, issue, implementCommand) }),
 			scriptedagent.FinishWithOutput(planOutcome, planSummary, plan))
-		bindPlanned(t, run, maintainer, issue)
-		for range 30 {
-			run.AdvanceClock(10 * time.Minute)
-			run.Step()
-		}
-		settle(run)
-		wantHandoff(t, mustRead(t, read), repository.HandoffEffectFailed)
-
 		scriptDevelopment(run)
 		scriptApproval(run)
-		run.AddLabel(maintainer, issue, "omnigrex:run")
-		run.Step()
-		settle(run)
+		bindPlanned(t, run, maintainer, issue)
+		if raw := issueBody(t, run); raw != originalRequest {
+			t.Errorf("the Issue description = %q, want the original request", raw)
+		}
 		if stages := admittedStages(run); len(stages) < 2 || !slices.Equal(stages[:2], []string{"planning", "development"}) {
-			t.Fatalf("admitted Stages = %q, want the resume to start the queued development", stages)
+			t.Fatalf("admitted Stages = %q, want the queued development", stages)
 		}
 		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
-		if !strings.Contains(prompt, reported(originalRequest)) || strings.Contains(prompt, omnigrexDescription) {
-			t.Errorf("the Developer's prompt does not report the original request as the opener's description:\n%s", prompt)
+		if !strings.Contains(prompt, reported(plan)) || !strings.Contains(prompt, omnigrexDescription) {
+			t.Errorf("the Developer's prompt does not report the plan as Omnigrex's description:\n%s", prompt)
 		}
 	})
 }

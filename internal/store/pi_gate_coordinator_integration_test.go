@@ -620,6 +620,10 @@ func (g *workflowQualificationGitHub) AddSubIssue(context.Context, string, strin
 	return errors.New("the Pi gate fake does not model sub-issues")
 }
 
+func (g *workflowQualificationGitHub) HasSubIssue(context.Context, string, string, string, int, int64) (bool, error) {
+	return false, errors.New("the Pi gate fake does not model sub-issues")
+}
+
 func (g *workflowQualificationGitHub) CommitsBehind(context.Context, string, string, string, string, string) (int, error) {
 	return 0, errors.New("the Pi gate fake does not model comparisons")
 }

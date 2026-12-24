@@ -64,7 +64,7 @@ stages:
         kind: plan_published
         description: Declare when your output is the complete plan.
         actions:
-          - github_issue_description_update: {include_agent_output: true}
+          - work_item_description_update: {include_agent_output: true}
           - github_comment:
               text: >-
                 The plan is in the Issue description.

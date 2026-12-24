@@ -35,7 +35,7 @@ func TestMilestoneDeliveryOutcomesPublishOnTheIssue(t *testing.T) {
 	design := s9Stage(t, milestone, "design", "agent", "planner")
 	designed := design.OutcomeActions("designed")
 	if !slices.ContainsFunc(designed, func(action definition.Action) bool {
-		return action.Kind == "github_issue_description_update" && action.IncludeAgentOutput
+		return action.Kind == "work_item_description_update" && action.IncludeAgentOutput
 	}) {
 		t.Errorf("designed actions = %+v, want the plan in the Issue description", designed)
 	}

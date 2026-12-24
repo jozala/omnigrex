@@ -20,6 +20,12 @@ type Mirror struct {
 	StateWaits bool
 	// Asked is when somebody asked for a new Issue for the Work Item, or zero.
 	Asked time.Time
+	// Parent is the Linked Issue that the Source Work Item had when a Workflow
+	// created the Work Item, or none. The Issue of the Work Item names it and
+	// becomes a sub-issue of it, which NestWaits tells is still to do (UI-Q31,
+	// Q51).
+	Parent    LinkedIssue
+	NestWaits bool
 }
 
 // MirroredText is the title or the description that the Linked Issue holds:
@@ -48,8 +54,8 @@ const (
 	// Issue in their order; MirrorJob.Handled is the position of the last one
 	// handled.
 	MirrorConversation MirrorLane = "CONVERSATION"
-	// MirrorIssue creates the Issue and writes its title, description, and
-	// state; MirrorJob.Handled is the number of the last change handled
+	// MirrorIssue creates the Issue, writes its title, description, and state,
+	// and nests it; MirrorJob.Handled is the number of the last change handled
 	// (Mirror.Changes).
 	MirrorIssue MirrorLane = "ISSUE"
 	// MirrorReviews posts the Reviews that people give in Omnigrex on the
@@ -82,8 +88,10 @@ type MirrorJob struct {
 type Mirroring interface {
 	// Due returns at most limit lanes that have something to handle and that
 	// neither a retry nor a claim holds back at now, the ones without a retry
-	// first and then by when it is due. The conversation has something to
-	// handle once the Work Item has its Linked Issue.
+	// first and then by when it is due, and otherwise in the order in which the
+	// Work Items were created, so that their Issues are numbered alike. The
+	// conversation has something to handle once the Work Item has its Linked
+	// Issue.
 	Due(ctx context.Context, now time.Time, limit int) ([]MirrorJob, error)
 	// Lanes returns the lanes of workItem in the order of their names.
 	Lanes(ctx context.Context, workItem string) ([]MirrorJob, error)

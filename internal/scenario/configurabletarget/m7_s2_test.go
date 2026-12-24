@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -288,7 +289,6 @@ var attemptStates = map[string]*regexp.Regexp{
 // s2Expected is what list_work_items must say about one Started Work Item.
 type s2Expected struct {
 	key, title string
-	number     int
 	dependsOn  []string
 	issueOpen  bool
 	// state names an attemptStates entry; cause, when not "", must also
@@ -300,10 +300,10 @@ type s2Expected struct {
 	proposalState string
 }
 
-// wantListed checks one listed Work Item against want; keys are every
-// listed key, so a key other than its own and its depends_on must not
-// appear in it.
-func wantListed(t *testing.T, listed listedWorkItem, want s2Expected, keys []string) {
+// wantListed checks one listed Work Item of run against want; numbers are the
+// Issues of every listed key, so the name of a Work Item other than its own and
+// its depends_on must not appear in it.
+func wantListed(t *testing.T, run *scenario.Run, listed listedWorkItem, want s2Expected, numbers map[string]int) {
 	t.Helper()
 	quoted := func(text string) string {
 		encoded, _ := json.Marshal(text)
@@ -316,13 +316,13 @@ func wantListed(t *testing.T, listed listedWorkItem, want s2Expected, keys []str
 	if !strings.Contains(listed.Rest, `"slice"`) {
 		t.Errorf("%s: want its Workflow slice", what)
 	}
-	if !mentionsIssue(want.number).MatchString(listed.Rest) && !regexp.MustCompile(fmt.Sprintf(`:%d[,}\]]`, want.number)).MatchString(listed.Rest) {
-		t.Errorf("%s: want its Issue number %d", what, want.number)
-	}
-	for _, other := range keys {
-		named := strings.Contains(listed.Rest, quoted(other))
+	for other, number := range numbers {
+		named := namesWorkItemOf(run, number).MatchString(listed.Rest)
 		switch {
 		case other == want.key:
+			if !named {
+				t.Errorf("%s: want the name of its Work Item", what)
+			}
 		case slices.Contains(want.dependsOn, other) && !named:
 			t.Errorf("%s: want its depends_on %q, naming %s", what, want.dependsOn, other)
 		case !slices.Contains(want.dependsOn, other) && named:
@@ -461,13 +461,16 @@ func TestListWorkItemsShowsState(t *testing.T) {
 			"S5": {state: "cancelled", proposal: &closed, proposalState: "closed"},
 			"S6": {state: "active", activeStage: "implement"},
 		}
+		numbers := map[string]int{}
+		for _, slice := range slices6 {
+			numbers[slice.key] = createdNumber(t, run, slice.title)
+		}
 		for _, item := range listed {
 			want := expected[item.Key]
 			slice := slices6[slices.IndexFunc(slices6, func(candidate struct{ key, title, body string }) bool { return candidate.key == item.Key })]
 			want.key, want.title = slice.key, slice.title
-			want.number = createdNumber(t, run, slice.title)
-			want.issueOpen = issueStateOf(run, want.number) == "open"
-			wantListed(t, item, want, keys)
+			want.issueOpen = issueStateOf(run, numbers[item.Key]) == "open"
+			wantListed(t, run, item, want, numbers)
 		}
 		if issueStateOf(run, fifthIssue) != "closed" {
 			t.Errorf("the Issue of S5 is %s, want it closed", issueStateOf(run, fifthIssue))
@@ -594,12 +597,12 @@ func TestClosingSourceListsOpenStartedItems(t *testing.T) {
 				}
 				comments := commentsSince(t, run, source, before)
 				found := slices.IndexFunc(comments, func(body string) bool {
-					return linksTo(numbers[0]).MatchString(body) && linksTo(numbers[2]).MatchString(body) && stayOpen.MatchString(body)
+					return namesWorkItemOf(run, numbers[0]).MatchString(body) && namesWorkItemOf(run, numbers[2]).MatchString(body) && stayOpen.MatchString(body)
 				})
 				if found < 0 {
-					t.Errorf("Omnigrex comments on the Source Issue since it closed = %q, want one that links #%d and #%d and says they stay open", comments, numbers[0], numbers[2])
-				} else if linksTo(numbers[1]).MatchString(comments[found]) {
-					t.Errorf("the comment %q links #%d, whose Issue is closed, want only the open Started Work Items", comments[found], numbers[1])
+					t.Errorf("Omnigrex comments on the Source Issue since it closed = %q, want one that names the Work Items of #%d and #%d and says they stay open", comments, numbers[0], numbers[2])
+				} else if namesWorkItemOf(run, numbers[1]).MatchString(comments[found]) {
+					t.Errorf("the comment %q names the Work Item of #%d, which is closed, want only the open Started Work Items", comments[found], numbers[1])
 				}
 				wantOpenUntouched(t, run, numbers[0])
 				wantOpenUntouched(t, run, numbers[2])
@@ -629,7 +632,7 @@ func TestClosingSourceListsOpenStartedItems(t *testing.T) {
 			run.Step()
 			settle(run)
 			for _, body := range commentsSince(t, run, source, before) {
-				if stayOpen.MatchString(body) || linksTo(numbers[0]).MatchString(body) {
+				if stayOpen.MatchString(body) || namesWorkItemOf(run, numbers[0]).MatchString(body) {
 					t.Errorf("Omnigrex commented %q on the closed Source Issue, want no comment about Started Work Items when none is open", body)
 				}
 			}
@@ -723,8 +726,8 @@ func TestDependsOnShownInIssue(t *testing.T) {
 		namesKey := regexp.MustCompile(`\bS2\b`)
 		calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, nil, nil, nil, namesKey, namesKey)
 		first, second, third := createdNumber(t, run, s1Title), createdNumber(t, run, s2Title), createdNumber(t, run, s3Title)
-		if calls[3].Status == scriptedagent.Succeeded && !mentionsIssue(second).MatchString(calls[3].Text) {
-			t.Errorf("create_work_item for S2 again answered %q, want the Started Work Item #%d", calls[3].Text, second)
+		if calls[3].Status == scriptedagent.Succeeded && !namesWorkItemOf(run, second).MatchString(calls[3].Text) {
+			t.Errorf("create_work_item for S2 again answered %q, want the Started Work Item of #%d", calls[3].Text, second)
 		}
 		if creations := issueCreations(run); len(creations) != 3 {
 			t.Errorf("the Developer App's Issue creations = %+v, want three", creations)
@@ -785,9 +788,10 @@ func subIssueLogged(intake *configurabletarget.Intake) bool {
 // sub-issue-failure-does-not-hand-off (M7-Q64; section 3.2): create_work_item
 // adds the new Issue as a sub-issue of the Source Issue. When GitHub fails
 // every sub-issue addition, as a transient error or as a refusal, the call
-// still succeeds, the Started Work Item is bound and its first Stage runs,
-// the Dispatcher's outcome is accepted, nothing hands off, and the failure
-// is logged.
+// still succeeds, the Work Item is started and its first Stage runs, the
+// Dispatcher's outcome is accepted, and nothing hands off. Mirroring tries the
+// addition again until it gives it up, which it logs, and the Issue stays
+// linked (UI-Q41).
 func TestSubIssueFailureDoesNotHandOff(t *testing.T) {
 	t.Parallel()
 	t.Run("the Started Work Item is a sub-issue", func(t *testing.T) {
@@ -825,10 +829,15 @@ func TestSubIssueFailureDoesNotHandOff(t *testing.T) {
 					t.Errorf("no sub-issue addition reached GitHub, want create_work_item to add the Started Work Item as a sub-issue")
 				}
 
-				created := wantOneIssueCreatedAndLinked(t, run)
+				for range 30 {
+					run.AdvanceClock(10 * time.Minute)
+					run.Step()
+				}
+
+				created := onlyCreatedIssue(t, run)
 				calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil)
-				if calls[0].Status == scriptedagent.Succeeded && !mentionsIssue(created.Number).MatchString(calls[0].Text) {
-					t.Errorf("create_work_item answered %q, want the Started Work Item #%d", calls[0].Text, created.Number)
+				if calls[0].Status == scriptedagent.Succeeded && !namesWorkItemOf(run, created.Number).MatchString(calls[0].Text) {
+					t.Errorf("create_work_item answered %q, want the Started Work Item of #%d", calls[0].Text, created.Number)
 				}
 				wantDeclarations(t, run, dispatcher)
 				wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))

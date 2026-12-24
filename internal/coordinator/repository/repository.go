@@ -49,8 +49,8 @@ var (
 // store: an Attempt may only name a Definition snapshot that Snapshots holds,
 // WorkItems finds the waits that an answer in Collaboration ended and appends
 // to Conversation what a change of a Work Item records there, and
-// StartedWorkItems links the Work Items that a Dispatcher started to their
-// Source Work Items (M7-Q22).
+// StartedWorkItems reads the links of the Work Items that a Dispatcher started
+// to their Source Work Items (M7-Q22).
 type Repositories struct {
 	Snapshots        DefinitionSnapshots
 	WorkItems        WorkItems
@@ -93,8 +93,8 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 
 // WorkItem is the coordinator's aggregate of one Work Item and its Workflow:
 // the Workflow it is bound to (Q9), its Attempts with their Definition
-// snapshots (Q8) and activations (Q15), and its Participants (Q22). ID is a
-// random identity; Number is the n of its reference W-<n> (WorkItemName),
+// snapshots (Q8) and activations (Q15), and its Participants (Q22). ID is its
+// identity, which is random unless a Workflow created it (Creation); Number is the n of its reference W-<n> (WorkItemName),
 // from one sequence of the installation, which the repository assigns when
 // it creates the Work Item (UI-Q2). Repository is the one repository it
 // belongs to (UI-Q3), and Issue its Linked Issue there, which belongs to no
@@ -125,12 +125,15 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // starts its next Attempt (plan section 3.10). A Work Item is never both; one that is
 // neither is open.
 type WorkItem struct {
-	ID             string
-	Number         int64
-	Repository     CodeRepository
-	Issue          LinkedIssue
-	Texts          []TextRevision
-	Mirror         Mirror
+	ID         string
+	Number     int64
+	Repository CodeRepository
+	Issue      LinkedIssue
+	Texts      []TextRevision
+	Mirror     Mirror
+	// IssueLabels are the labels that the Issue created for the Work Item gets
+	// (UI-Q51), or nil. They never change.
+	IssueLabels    []string
 	Workflow       string
 	Revision       int64
 	Closed         bool
@@ -673,10 +676,7 @@ const (
 // and its record stays (Q14). IncludeAgentOutput, IncludeHandoffCause, and
 // Unredacted are the options of the action (definition.Action), which the
 // effect passes to its provider with the action context, and Options the
-// members of the action's kind (definition.Action.Options). FirstTry is
-// when the effect's first try was claimed, zero before it, and never
-// changes once set, so a provider can tell what an earlier try may have
-// done and since when.
+// members of the action's kind (definition.Action.Options).
 //
 // A stop of a Turn (EffectKindStopTurn) is the one exception to the queue
 // order: stops run in a lane of their own, ahead of the queue, so a Human
@@ -695,7 +695,6 @@ type Effect struct {
 	ClaimedUntil  time.Time
 	LastError     string
 	FinishedAt    time.Time
-	FirstTry      time.Time
 	// The options of the action, never changed once queued.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
 	Options                                             string
@@ -749,15 +748,20 @@ type WorkItems interface {
 	// the installation, linked to its Issue, and returns it. A Work Item
 	// with the same ID, or one with the same Linked Issue, is ErrExists,
 	// returned unchanged, so a second binding never replaces the first (Q9)
-	// and an Issue belongs to one Work Item (UI-Q27). An Issue that belongs
-	// to a Started Work Item which is not stored yet
-	// (StartedWorkItems.Start) is ErrStale: Linked returns its ID.
+	// and an Issue belongs to one Work Item (UI-Q27).
 	Create(ctx context.Context, item WorkItem) (WorkItem, error)
+	// CreateFrom stores the Work Item of creation, its link, and the entry of
+	// its source, all in one write or nothing (UI-Q31), and returns it with
+	// true. A source that holds a link of the same key already, or a Work Item
+	// of the same ID, is a repeated creation, also when both came at once: it
+	// stores nothing and returns the first Work Item with false. A new link
+	// over the creation's limit is ErrStartLimit, and an unknown source
+	// ErrNotFound.
+	CreateFrom(ctx context.Context, creation Creation) (item WorkItem, created bool, err error)
 	// Get returns the Work Item, or ErrNotFound.
 	Get(ctx context.Context, id string) (WorkItem, error)
 	// Linked returns the ID of the Work Item that the Issue of the identity
-	// issue (LinkedIssue.ID) belongs to, or ErrNotFound. It may be a
-	// Started Work Item that is not stored yet (StartedWorkItems.Start).
+	// issue (LinkedIssue.ID) belongs to, or ErrNotFound.
 	Linked(ctx context.Context, issue int64) (string, error)
 	// Numbered returns the ID of the Work Item of number, or ErrNotFound.
 	Numbered(ctx context.Context, number int64) (string, error)
@@ -768,8 +772,7 @@ type WorkItems interface {
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
 	// that breaks an invariant of the aggregate is ErrInvalid. Linking an
-	// Issue that belongs to another Work Item, or to a Started Work Item, is
-	// ErrExists.
+	// Issue that belongs to another Work Item is ErrExists.
 	Save(ctx context.Context, item WorkItem) (WorkItem, error)
 	// SaveFenced is Save while fence, a live Turn execution's authority,
 	// still holds, so an execution that lost its authority records nothing.
@@ -1090,6 +1093,7 @@ func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 // Clone returns a deep copy of item.
 func (item WorkItem) Clone() WorkItem {
 	item.Texts = slices.Clone(item.Texts)
+	item.IssueLabels = slices.Clone(item.IssueLabels)
 	item.Entries = slices.Clone(item.Entries)
 	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
 	item.Events = slices.Clone(item.Events)
@@ -1209,6 +1213,9 @@ func validateIdentity(stored *WorkItem, next WorkItem) error {
 	if min(next.Mirror.Title.Revision, next.Mirror.Description.Revision) < 0 || max(next.Mirror.Title.Revision, next.Mirror.Description.Revision) > len(next.Texts) || next.Mirror.Changes < 0 {
 		return invalid("the Linked Issue holds a recorded revision of the title and description, or none")
 	}
+	if (next.Mirror.NestWaits || len(next.IssueLabels) != 0) && !next.Mirror.Parent.valid() {
+		return invalid("an Issue is nested, and has labels, only when the source has a Linked Issue")
+	}
 	if stored == nil {
 		if next.Number != 0 {
 			return invalid("the repository numbers a new Work Item")
@@ -1217,6 +1224,9 @@ func validateIdentity(stored *WorkItem, next WorkItem) error {
 	}
 	if next.Mirror.Changes < stored.Mirror.Changes || !stored.Mirror.Asked.IsZero() && !next.Mirror.Asked.Equal(stored.Mirror.Asked) {
 		return invalid("the changes to mirror only grow, and the time a new Issue was asked for never changes")
+	}
+	if next.Mirror.Parent != stored.Mirror.Parent || next.Mirror.NestWaits && !stored.Mirror.NestWaits || !slices.Equal(next.IssueLabels, stored.IssueLabels) {
+		return invalid("the parent and the labels of the Issue of a Work Item never change, and it is nested once")
 	}
 	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || stored.Issue != (LinkedIssue{}) && next.Issue != stored.Issue ||
 		len(next.Texts) < len(stored.Texts) || !slices.EqualFunc(next.Texts[:len(stored.Texts)], stored.Texts, sameText) {
@@ -1800,9 +1810,6 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 			!sameTarget(after, before) && (!after.OnChangeProposal || !before.OnChangeProposal || len(before.ChangeProposal) != 0) {
 			return invalid("an effect's identity and order never change")
 		}
-		if !before.FirstTry.IsZero() && !after.FirstTry.Equal(before.FirstTry) {
-			return invalid("an effect's first try never changes once recorded")
-		}
 		if before.State != EffectPending && !sameEffect(after, before) {
 			return invalid("an ended effect never changes")
 		}
@@ -1831,8 +1838,7 @@ func sameEffect(left, right Effect) bool {
 	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
 		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) && left.Options == right.Options && sameTarget(left, right) &&
 		left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
-		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt) &&
-		left.FirstTry.Equal(right.FirstTry)
+		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
 }
 
 // sameTarget reports whether two effects act on the same target.

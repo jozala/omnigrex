@@ -279,77 +279,46 @@ func (items *overtakenCreations) Create(ctx context.Context, item repository.Wor
 // gave one, applies to that one (UI-Q27): the Issue has one Work Item, whose
 // Developer Turn is submitted once.
 func TestAnOvertakenBindingAppliesToTheWinningWorkItem(t *testing.T) {
-	const startedID = "5f0c2c1e-6d0a-4a53-9a39-0f6d2f6f7a11"
-	for name, tc := range map[string]struct {
-		// overtake gives the Issue its Work Item, and returns the ID.
-		overtake func(h *harness, winner fakegithub.Delivery, issue repository.LinkedIssue) string
-		want     error
-	}{
-		"by another binding": {
-			overtake: func(h *harness, winner fakegithub.Delivery, issue repository.LinkedIssue) string {
-				if err := h.complete(h.claim(winner), h.normalized(winner), 1); err != nil {
-					h.t.Fatalf("Complete() of the winning binding error = %v", err)
-				}
-				return h.linkedWorkItem(int(issue.Number))
-			},
-			want: repository.ErrExists,
-		},
-		"by the record of a Started Work Item": {
-			overtake: func(h *harness, _ fakegithub.Delivery, issue repository.LinkedIssue) string {
-				links := h.config.Core.Repositories.StartedWorkItems
-				if _, _, err := links.Reserve(h.t.Context(), repository.StartedWorkItem{
-					Source: "source", Key: "S1", Workflow: "x", Title: "Add a greeting", Content: strings.Repeat("a", 64), Reserved: time.Now(),
-				}, 1); err != nil {
-					h.t.Fatal(err)
-				}
-				if _, err := links.Start(h.t.Context(), "source", "S1", startedID, issue); err != nil {
-					h.t.Fatal(err)
-				}
-				return startedID
-			},
-			want: repository.ErrStale,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t)
-			number := h.openIssue()
-			winner := h.labelAsUser(h.maintainer, number, "omnigrex:workflow:x")
-			loser := h.labelAsUser(h.maintainer, number, "omnigrex:workflow:x")
-			event := h.normalized(loser)
-			items := &overtakenCreations{WorkItems: h.config.Core.Repositories.WorkItems}
-			var won string
-			items.overtake = func() {
-				won = tc.overtake(h, winner, repository.LinkedIssue{ID: event.Issue.ID, Number: int64(number)})
-			}
-			h.config.Core.Repositories.WorkItems = items
-			if err := h.recompose(h.config); err != nil {
-				t.Fatal(err)
-			}
+	h := newHarness(t)
+	number := h.openIssue()
+	winner := h.labelAsUser(h.maintainer, number, "omnigrex:workflow:x")
+	loser := h.labelAsUser(h.maintainer, number, "omnigrex:workflow:x")
+	event := h.normalized(loser)
+	items := &overtakenCreations{WorkItems: h.config.Core.Repositories.WorkItems}
+	var won string
+	items.overtake = func() {
+		if err := h.complete(h.claim(winner), h.normalized(winner), 1); err != nil {
+			t.Fatalf("Complete() of the winning binding error = %v", err)
+		}
+		won = h.linkedWorkItem(number)
+	}
+	h.config.Core.Repositories.WorkItems = items
+	if err := h.recompose(h.config); err != nil {
+		t.Fatal(err)
+	}
 
-			if err := h.complete(h.claim(loser), event, 1); err != nil {
-				t.Fatalf("Complete() of the overtaken binding error = %v", err)
-			}
+	if err := h.complete(h.claim(loser), event, 1); err != nil {
+		t.Fatalf("Complete() of the overtaken binding error = %v", err)
+	}
 
-			if len(items.refused) != 1 || !errors.Is(items.refused[0], tc.want) {
-				t.Fatalf("refused creations = %v, want one with %v", items.refused, tc.want)
-			}
-			if got := h.linkedWorkItem(number); got != won {
-				t.Errorf("Work Item of the Issue = %s, want the winner's %s", got, won)
-			}
-			item, err := items.Get(t.Context(), won)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if item.Number != 1 || len(item.Attempts) != 1 {
-				t.Errorf("Work Item = number %d with %d Attempts, want number 1 with one", item.Number, len(item.Attempts))
-			}
-			if id, err := items.Numbered(t.Context(), 2); !errors.Is(err, repository.ErrNotFound) {
-				t.Errorf("Numbered(2) = (%s, %v), want no second Work Item", id, err)
-			}
-			if submitted := h.turns.submitted(); len(submitted) != 1 {
-				t.Errorf("submitted Turn requests = %d, want one", len(submitted))
-			}
-		})
+	if len(items.refused) != 1 || !errors.Is(items.refused[0], repository.ErrExists) {
+		t.Fatalf("refused creations = %v, want one with %v", items.refused, repository.ErrExists)
+	}
+	if got := h.linkedWorkItem(number); got != won {
+		t.Errorf("Work Item of the Issue = %s, want the winner's %s", got, won)
+	}
+	item, err := items.Get(t.Context(), won)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Number != 1 || len(item.Attempts) != 1 {
+		t.Errorf("Work Item = number %d with %d Attempts, want number 1 with one", item.Number, len(item.Attempts))
+	}
+	if id, err := items.Numbered(t.Context(), 2); !errors.Is(err, repository.ErrNotFound) {
+		t.Errorf("Numbered(2) = (%s, %v), want no second Work Item", id, err)
+	}
+	if submitted := h.turns.submitted(); len(submitted) != 1 {
+		t.Errorf("submitted Turn requests = %d, want one", len(submitted))
 	}
 }
 

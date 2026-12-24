@@ -249,7 +249,9 @@ func TestTheRefusalOfAnotherWorkflowNamesIt(t *testing.T) {
 	t.Parallel()
 	actionScenario(t, "refusal-of-another-workflow", actionFiles(), func(t *testing.T, run *actionRun) {
 		number := run.begin(scriptedagent.Finish("looked", "Looked at the greeting."))
-		dormant(run.Run, run.bob, number, bindingLabelX)
+		dormant(run.Run, run.bob, number)
+		run.RemoveLabel(run.bob, number, bindingLabelX)
+		run.Step()
 		answer := run.answered(number, "the label of the Workflow y", func() { run.AddLabel(run.bob, number, "omnigrex:workflow:y") })
 		if want := "Omnigrex did not bind this Issue to Workflow `y` and removed the label `omnigrex:workflow:y`: the default branch at " + run.GitHub().DefaultBranchHead() + " defines no Workflow `y` under .omnigrex/workflows."; answer != want {
 			t.Errorf("Omnigrex answered %q, want %q", answer, want)

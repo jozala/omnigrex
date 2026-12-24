@@ -51,9 +51,9 @@ stages:
     profile: planner
     instructions: >-
       Plan this slice of the milestone.
-      The requirement is this Issue's description, also when Omnigrex wrote
-      it, the milestone plan that get_plan returns at level 1, and the human
-      comments.
+      The requirement is this Issue's description, also when an agent or
+      Omnigrex wrote it, the milestone plan that get_plan returns at level 1,
+      and the human comments.
       Name the decisions of the milestone's approved record that this slice
       implements, so the Developer records them with the code, and the
       acceptance scenarios that show the slice works.

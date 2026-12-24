@@ -111,9 +111,9 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 	t.Run("SaveStoresTheOptionsOfAnEffect", func(t *testing.T) {
 		repositories := open(t)
 		item := withEventsAndEffects(repositories, t, create(t, repositories, "work-item-1"))
-		created := effect("effect-3", "github_issue_create", "", repository.EffectPending)
+		created := effect("effect-3", "work_item_create", "", repository.EffectPending)
 		created.IncludeAgentOutput, created.Options = true, `{"labels":["planned"],"title_prefix":"Plan: "}`
-		created.Tries, created.FirstTry = 1, effectsEpoch
+		created.Tries = 1
 		item.Effects = append(item.Effects, created)
 		item = saved(t, repositories, item)
 		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
@@ -301,9 +301,8 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 		// M6-Q10: the options of an action's kind, such as a new Issue's
 		// labels, are a JSON object and never change once queued.
 		{"EffectOptionsAreImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Effects[1].Options = `{"labels":["a"]}` }},
-		{"EffectFirstTryIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Effects[1].FirstTry = effectsEpoch.Add(time.Hour) }},
 		{"EffectOptionsAreAJSONObject", withEventsAndEffects, func(item *repository.WorkItem) {
-			added := effect("effect-3", "github_issue_create", "", repository.EffectPending)
+			added := effect("effect-3", "work_item_create", "", repository.EffectPending)
 			added.Options = `["a"]`
 			item.Effects = append(item.Effects, added)
 		}},
@@ -505,7 +504,7 @@ func withEventsAndEffects(repositories repository.Repositories, t *testing.T, it
 	done := effect("effect-1", "github_label_add", "work:started", repository.EffectDone)
 	done.Tries, done.FinishedAt = 1, effectsEpoch.Add(-2*time.Minute)
 	retry := effect("effect-2", "github_label_add", "work:published", repository.EffectPending)
-	retry.Tries, retry.LastError, retry.FirstTry = 2, "GitHub answered 502", effectsEpoch.Add(-3*time.Minute)
+	retry.Tries, retry.LastError = 2, "GitHub answered 502"
 	retry.NotBefore, retry.ClaimedUntil = effectsEpoch.Add(2*time.Minute), effectsEpoch.Add(time.Minute)
 	item.Effects = []repository.Effect{done, retry}
 	return saved(t, repositories, item)
@@ -583,19 +582,19 @@ func wantEventsAndEffects(t *testing.T, what string, got, want repository.WorkIt
 	}
 	for index := range got.Effects {
 		gotEffect, wantEffect := got.Effects[index], want.Effects[index]
-		times := [][2]time.Time{{gotEffect.NotBefore, wantEffect.NotBefore}, {gotEffect.ClaimedUntil, wantEffect.ClaimedUntil}, {gotEffect.FinishedAt, wantEffect.FinishedAt}, {gotEffect.FirstTry, wantEffect.FirstTry}}
+		times := [][2]time.Time{{gotEffect.NotBefore, wantEffect.NotBefore}, {gotEffect.ClaimedUntil, wantEffect.ClaimedUntil}, {gotEffect.FinishedAt, wantEffect.FinishedAt}}
 		for _, pair := range times {
 			if !pair[0].Equal(pair[1]) {
-				t.Errorf("%s: Effects[%d] times (NotBefore, ClaimedUntil, FinishedAt, FirstTry) = (%s, %s, %s, %s), want (%s, %s, %s, %s)", what, index,
-					gotEffect.NotBefore, gotEffect.ClaimedUntil, gotEffect.FinishedAt, gotEffect.FirstTry, wantEffect.NotBefore, wantEffect.ClaimedUntil, wantEffect.FinishedAt, wantEffect.FirstTry)
+				t.Errorf("%s: Effects[%d] times (NotBefore, ClaimedUntil, FinishedAt) = (%s, %s, %s), want (%s, %s, %s)", what, index,
+					gotEffect.NotBefore, gotEffect.ClaimedUntil, gotEffect.FinishedAt, wantEffect.NotBefore, wantEffect.ClaimedUntil, wantEffect.FinishedAt)
 				break
 			}
 		}
 		if !sameJSONValue(gotEffect.ChangeProposal, wantEffect.ChangeProposal) {
 			t.Errorf("%s: Effects[%d] Change Proposal = %s, want %s", what, index, gotEffect.ChangeProposal, wantEffect.ChangeProposal)
 		}
-		gotEffect.NotBefore, gotEffect.ClaimedUntil, gotEffect.FinishedAt, gotEffect.FirstTry = time.Time{}, time.Time{}, time.Time{}, time.Time{}
-		wantEffect.NotBefore, wantEffect.ClaimedUntil, wantEffect.FinishedAt, wantEffect.FirstTry = time.Time{}, time.Time{}, time.Time{}, time.Time{}
+		gotEffect.NotBefore, gotEffect.ClaimedUntil, gotEffect.FinishedAt = time.Time{}, time.Time{}, time.Time{}
+		wantEffect.NotBefore, wantEffect.ClaimedUntil, wantEffect.FinishedAt = time.Time{}, time.Time{}, time.Time{}
 		gotEffect.ChangeProposal, wantEffect.ChangeProposal = nil, nil
 		if !reflect.DeepEqual(gotEffect, wantEffect) {
 			t.Errorf("%s: Effects[%d] = %+v, want %+v", what, index, gotEffect, wantEffect)

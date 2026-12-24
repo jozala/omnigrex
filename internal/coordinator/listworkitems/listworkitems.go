@@ -3,7 +3,7 @@
 // Dispatcher's Turn reads the state of every Work Item that its Work Item
 // started through create_work_item, newest first, each time it wakes, so an
 // event only wakes it. It reads the coordinator's records, and of GitHub
-// only the state of each Change Proposal; it returns no comments, bodies,
+// only the state of each Change Proposal; it returns no comments, descriptions,
 // or agent outputs.
 package listworkitems
 
@@ -33,31 +33,30 @@ const (
 	AttemptHumanHandoff = "human_handoff"
 	// AttemptCompleted is a completed Attempt.
 	AttemptCompleted = "completed"
-	// AttemptCancelled is an Attempt that the closure of its Issue
+	// AttemptCancelled is an Attempt that the closure of its Work Item
 	// cancelled.
 	AttemptCancelled = "cancelled"
 )
 
 // WorkItem is one Started Work Item as list_work_items reports it: its key
-// within the calling Work Item, the provider's name of its subject, such as
-// Issue #12, its title and Workflow, the keys it depends on (M7-Q40),
-// whether its subject is open, its latest Attempt, if it has one, and its
-// Change Proposal, if any.
+// within the calling Work Item, its name, such as W-12, its title and
+// Workflow, the names of the Work Items it depends on (M7-Q40), whether it is
+// open, its latest Attempt, and its Change Proposal, if any.
 type WorkItem struct {
 	Key            string          `json:"key"`
 	WorkItem       string          `json:"work_item"`
 	Title          string          `json:"title"`
 	Workflow       string          `json:"workflow"`
 	DependsOn      []string        `json:"depends_on"`
-	IssueState     string          `json:"issue_state"`
+	State          string          `json:"state"`
 	Attempt        *Attempt        `json:"attempt,omitempty"`
 	ChangeProposal *ChangeProposal `json:"change_proposal,omitempty"`
 }
 
-// The states of a Started Work Item's subject.
+// The states of a Started Work Item.
 const (
-	IssueOpen   = "open"
-	IssueClosed = "closed"
+	StateOpen   = "open"
+	StateClosed = "closed"
 )
 
 // Attempt is the latest Attempt of a Started Work Item: its state, the
@@ -88,7 +87,7 @@ type ChangeProposal struct {
 // Ports are the coordinator's registration-bound ports of one Turn.
 type Ports interface {
 	// ListWorkItems returns every Work Item that the Turn's Work Item
-	// started, the one whose key was reserved last first.
+	// started, the one started last first.
 	ListWorkItems(ctx context.Context) ([]WorkItem, error)
 }
 
@@ -116,11 +115,11 @@ func (tool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name: ToolName,
 		Description: "List the Work Items that the current Work Item started with create_work_item, the one started last first. " +
-			"Each shows its key, Issue, title, Workflow, depends_on, whether its Issue is open or closed, " +
+			"Each shows its key, its name, such as W-12, as work_item, its title, its Workflow, the names of the Work Items it depends on as depends_on, whether it is open or closed as state, " +
 			"its latest Attempt's state (active, idle, waiting_for_input, human_handoff with its cause, completed, or cancelled) " +
 			"with its active Stage, or in human_handoff the Stage that a resume restarts, and state_since, the RFC 3339 time since when it waits, is in human_handoff, or is idle, which tells a second wait or stop from the first, " +
 			"and its Change Proposal's number, head, and state (open, merged, closed, or replaced when its number names another), if any. " +
-			"It shows no comments, bodies, or agent outputs: read the state here each time you wake.",
+			"It shows no comments, descriptions, or agent outputs: read the state here each time you wake.",
 		InputSchema: mcp.ObjectSchema(map[string]any{}),
 		Class:       mcp.ReadTool,
 	}

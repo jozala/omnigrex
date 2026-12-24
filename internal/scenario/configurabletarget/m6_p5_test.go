@@ -9,20 +9,21 @@ package configurabletarget_test
 //
 // Expected behaviour of the targets:
 //
-//   - A github_issue_create action creates an Issue in the Work Item's
+//   - A work_item_create action creates an Issue in the Work Item's
 //     repository through the Developer App, the App of the Definition's
 //     other GitHub actions: the source Issue's title with an optional
 //     literal title_prefix, a body of the rendered agent output with a
 //     "Planned in #N" line and a hidden Omnigrex marker, and the configured
-//     labels. It then comments on the source Issue with a link to the new
-//     Issue, so the two link both ways (M6-Q10).
+//     labels. The new Issue is a sub-issue of the source Issue, so the two
+//     link both ways (M6-Q10, UI-Q33). It is the Linked Issue of the Work
+//     Item that the action creates, and mirroring creates it (M8 slice S7).
 //   - It starts no Workflow: a human adds omnigrex:workflow:<name> to the
 //     new Issue, which starts that Workflow under the write-or-above actor
 //     policy. Definition validation rejects a binding label in its labels
 //     and in every label action (M6-Q10).
 //   - A retry after an uncertain create finds the Issue it created before,
 //     by listing the repository's recent Issues created by the Omnigrex App
-//     and matching the marker that carries the effect's identity, and never
+//     and matching the marker that names the Work Item, and never
 //     creates a second one (section 3.4).
 //   - The source Issue stays open (M6-Q11).
 //   - The output renders as Markdown, published whole or refused at
@@ -39,7 +40,7 @@ package configurabletarget_test
 // The action's syntax these scenarios assume, in the shape of
 // github_comment's object form:
 //
-//	- github_issue_create:
+//	- work_item_create:
 //	    include_agent_output: true
 //	    title_prefix: "Implement: "
 //	    labels: [planned, needs-implementation]
@@ -73,7 +74,7 @@ const (
 	sourceTitle = "Add a greeting"
 	// issuesPath is the REST collection of the repository's Issues.
 	issuesPath = "/repos/acme/widgets/issues"
-	// plannedLabels are the labels a github_issue_create action configures.
+	// plannedLabels are the labels a work_item_create action configures.
 	plannedLabels = "labels: [planned, needs-implementation]"
 	// planningTemplate and its binding label are the new-Issue planning
 	// template of this repository (M6-Q16).
@@ -84,11 +85,11 @@ const (
 // wantPlannedLabels are plannedLabels, sorted.
 var wantPlannedLabels = []string{"needs-implementation", "planned"}
 
-// issueCreateWith returns a github_issue_create action, indented for an
+// issueCreateWith returns a work_item_create action, indented for an
 // outcome's actions, that includes the agent output, with the options
 // members.
 func issueCreateWith(indent string, options ...string) string {
-	action := indent + "- github_issue_create:\n" + indent + "    " + includeOutput + "\n"
+	action := indent + "- work_item_create:\n" + indent + "    " + includeOutput + "\n"
 	for _, option := range options {
 		action += indent + "    " + option + "\n"
 	}
@@ -213,19 +214,22 @@ func issueCreations(run *scenario.Run) []fakegithub.Mutation {
 }
 
 // wantOneIssueCreatedAndLinked checks that the Developer App created one
-// Issue, with one creation request that GitHub applied, and linked it once
-// from the source Issue, and returns it.
+// Issue, with one creation request that GitHub applied, and linked it from the
+// source Issue, once and only as its sub-issue (UI-Q31, Q33), and returns it.
 func wantOneIssueCreatedAndLinked(t *testing.T, run *scenario.Run) githubapi.Issue {
 	t.Helper()
 	if creations := issueCreations(run); len(creations) != 1 {
 		t.Errorf("the Developer App's Issue creations = %+v, want one", creations)
 	}
 	created := onlyCreatedIssue(t, run)
+	if nested := run.GitHub().SubIssues(workItem); !slices.Equal(nested, []int{created.Number}) {
+		t.Errorf("the sub-issues of the source Issue = %v, want #%d", nested, created.Number)
+	}
 	links := slices.DeleteFunc(backLinks(t, run, created.Number), func(body string) bool {
 		return startedReport.MatchString(body) || strings.HasPrefix(body, handoffNotice)
 	})
-	if len(links) != 1 {
-		t.Errorf("the source Issue's comments that link to #%d = %q, want one", created.Number, links)
+	if len(links) != 0 {
+		t.Errorf("the source Issue's comments that link to #%d = %q, want none", created.Number, links)
 	}
 	return created
 }
@@ -253,13 +257,12 @@ func wantSourceIssueOpen(t *testing.T, run *scenario.Run) {
 }
 
 // plan-creates-new-issue-with-backlink (M6-Q10, Q16, Q19, Q20, Q24,
-// section 3.4): the plan outcome's github_issue_create creates one Issue
+// section 3.4): the plan outcome's work_item_create creates one Issue
 // through the Developer App with the source Issue's title, a body of the
 // plan rendered as Markdown, not the summary, with a "Planned in #1" line
-// and an Omnigrex marker, and the configured labels, and comments on the
-// source Issue with a link to it. It starts no Workflow: the planning Turn
-// is the only Turn, and the new Issue binds no Work Item. A plan at the
-// output limit is published whole, never cut.
+// and an Omnigrex marker, and the configured labels, and nests it in the
+// source Issue. It starts no Workflow: the planning Turn is the only Turn. A
+// plan at the output limit is published whole, never cut.
 func TestPlanCreatesNewIssueWithBacklink(t *testing.T) {
 	t.Parallel()
 	t.Run("a plan", func(t *testing.T) {
@@ -289,24 +292,6 @@ func TestPlanCreatesNewIssueWithBacklink(t *testing.T) {
 				t.Errorf("the new Issue's body holds the summary %q, want only the output (M6-Q20):\n%s", planSummary, body)
 			}
 			wantMarked(t, "the new Issue's body", created.Body)
-			link := backLinks(t, run, created.Number)
-			if len(link) == 1 {
-				wantMarked(t, "the back-link comment", link[0])
-			}
-
-			// The back-link follows the creation it links to.
-			creation, comment := -1, -1
-			for index, mutation := range run.GitHub().Mutations() {
-				switch {
-				case mutation.Actor == developerBot && mutation.Method == http.MethodPost && mutation.Path == issuesPath:
-					creation = index
-				case mutation.Actor == developerBot && mutation.Method == http.MethodPost && mutation.Path == fmt.Sprintf("%s/%d/comments", issuesPath, workItem):
-					comment = index
-				}
-			}
-			if creation < 0 || comment < creation {
-				t.Errorf("the creation is mutation %d and the back-link comment %d, want the comment after the creation", creation, comment)
-			}
 
 			// It starts no Workflow (M6-Q10).
 			if admissions := run.Effects().Admissions; len(admissions) != 1 || admissions[0].Stage != "planning" {
@@ -440,15 +425,14 @@ func (items *stoppingWorkItems) SaveFenced(ctx context.Context, item repository.
 }
 
 // issue-create-retry-creates-one-issue (section 3.4, M6-Q10): the
-// creation runs as a durable effect with bounded retries, and a retry
+// creation is mirroring with bounded retries, and a retry
 // after an uncertain create finds the Issue it created before instead of
 // creating a second: after a refused request, after a response lost once
 // GitHub created the Issue, also when a human meanwhile opened a copy of
 // it with its body and marker, which is no Issue of the Omnigrex App,
-// after a lost response of the back-link comment, and after a crash
-// between the create and its record, once the coordinator restarts. Each
-// ends with one created Issue, one back-link to it, and the Attempt
-// COMPLETED.
+// after a lost response of the nesting, and after a crash between the create
+// and its record, once the coordinator restarts. Each ends with one created
+// Issue, nested once, and the Attempt COMPLETED.
 func TestIssueCreateRetryCreatesOneIssue(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -469,8 +453,8 @@ func TestIssueCreateRetryCreatesOneIssue(t *testing.T) {
 				run.OpenIssue(maintainer, created.Title, created.Body)
 			},
 		},
-		"a back-link comment whose response is lost": {
-			fault: fakegithub.Fault{Method: http.MethodPost, Path: fmt.Sprintf("%s/%d/comments", issuesPath, workItem), Actor: developerBot, Status: http.StatusBadGateway, AfterApply: true, Times: 1},
+		"a nesting whose response is lost": {
+			fault: fakegithub.Fault{Method: http.MethodPost, Path: fmt.Sprintf("%s/%d/sub_issues", issuesPath, workItem), Actor: developerBot, Status: http.StatusBadGateway, AfterApply: true, Times: 1},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -547,11 +531,11 @@ func TestIssueCreateRetryCreatesOneIssue(t *testing.T) {
 // binding-label-in-label-action-rejected (M6-Q10, section 3.4): Omnigrex
 // cannot add a binding label itself, since events it authors are ignored,
 // so a Definition that names a binding label omnigrex:workflow:<name>, in
-// any case, in github_issue_create's labels or in any label action fails
+// any case, in work_item_create's labels or in any label action fails
 // to load and is reported with the label; the same Definition without it
 // loads. The label actions github_label_add and github_label_remove
 // already reject every label that Omnigrex owns (internal/provider/github
-// labels.go), so their cases guard that rule; github_issue_create's labels
+// labels.go), so their cases guard that rule; work_item_create's labels
 // are the new case.
 func TestBindingLabelInLabelActionRejected(t *testing.T) {
 	t.Parallel()
@@ -561,11 +545,11 @@ func TestBindingLabelInLabelActionRejected(t *testing.T) {
 		return strings.Replace(planWorkflow, "      needs_input:\n", action+"      needs_input:\n", 1)
 	}
 	for name, tc := range map[string]struct{ invalid, valid string }{
-		"github_issue_create labels": {
+		"work_item_create labels": {
 			invalid: newIssueWorkflow("labels: [planned, " + binding + "]"),
 			valid:   newIssueWorkflow("labels: [planned]"),
 		},
-		"github_issue_create labels in another case": {
+		"work_item_create labels in another case": {
 			invalid: newIssueWorkflow("labels: [OMNIGREX:Workflow:Development]"),
 			valid:   newIssueWorkflow("labels: [planned]"),
 		},
@@ -607,7 +591,7 @@ func readTemplate(t *testing.T, path string) string {
 // Issue and ends the Attempt; nothing runs on the new Issue until a
 // maintainer adds omnigrex:workflow:development to it, which starts the
 // development Stage on the new Issue with the whole plan in its issue
-// input. The source Issue stays open throughout (M6-Q11).
+// input and its source in its conversation. The source Issue stays open throughout (M6-Q11).
 func TestNewIssueStartsDevelopmentWhenHumanBinds(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -651,9 +635,9 @@ func TestNewIssueStartsDevelopmentWhenHumanBinds(t *testing.T) {
 			t.Errorf("second admission = %+v, want the development Stage of the developer Profile on the new Issue #%d", development, created.Number)
 		}
 		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
-		for _, fragment := range []string{"Link it from the README.", "## Acceptance criteria", "Planned in #1"} {
+		for _, fragment := range []string{"Link it from the README.", "## Acceptance criteria", "Created from W-1."} {
 			if !strings.Contains(prompt, fragment) {
-				t.Errorf("the development prompt lacks %q of the new Issue's body:\n%s", fragment, prompt)
+				t.Errorf("the development prompt lacks %q:\n%s", fragment, prompt)
 			}
 		}
 		wantSourceIssueOpen(t, run)
@@ -661,12 +645,11 @@ func TestNewIssueStartsDevelopmentWhenHumanBinds(t *testing.T) {
 }
 
 // issue-create-publishes-summary-without-output (M6-Q20, Q26), a scenario
-// this slice adds for its clause M6-Q26: github_issue_create is not
+// this slice adds for its clause M6-Q26: work_item_create is not
 // limited to outcomes whose kind requires an output. With
 // include_agent_output on a declaration without an output, in a done
 // outcome or in on_handoff after a blocked declaration, the new Issue's
-// body publishes the summary, quoted as summaries are, with & and <
-// escaped (M6-Q19).
+// body publishes the summary, quoted as summaries are (M6-Q19).
 func TestIssueCreatePublishesSummaryWithoutOutput(t *testing.T) {
 	t.Parallel()
 	const summary = "Found a follow-up: a < b & c.\nNothing else."
@@ -702,7 +685,7 @@ func TestIssueCreatePublishesSummaryWithoutOutput(t *testing.T) {
 
 				wantDeclarations(t, run, baseline.Developer)
 				created := wantOneIssueCreatedAndLinked(t, run)
-				wantQuoted(t, "the new Issue's body", published(created.Body), "a &lt; b &amp; c.", "Nothing else.")
+				wantQuoted(t, "the new Issue's body", published(created.Body), "a < b & c.", "Nothing else.")
 			})
 		})
 	}
@@ -742,7 +725,7 @@ func TestCreatedIssueMentionsOnlyTheSourceIssuesHumanParticipants(t *testing.T) 
 // An output within the output limit that would exceed GitHub's 65,536-byte
 // body once rendered as the new Issue's body fails complete_stage with the
 // reason, so the Planner shortens it in the same Turn; the shortened plan is
-// published whole (M6-Q24 under github_issue_create).
+// published whole (M6-Q24 under work_item_create).
 func TestIssueCreateOutputTooLargeOnceRenderedRejected(t *testing.T) {
 	t.Parallel()
 	// Rendering breaks every mention with a zero-width space of three
@@ -756,7 +739,7 @@ func TestIssueCreateOutputTooLargeOnceRenderedRejected(t *testing.T) {
 		bind(run, maintainer, issue)
 		wantBound(t, run)
 
-		wantDeclarations(t, run, planner, regexp.MustCompile(`(?i)github|65[,.]?536|github_issue_create`))
+		wantDeclarations(t, run, planner, regexp.MustCompile(`(?i)github|65[,.]?536|work_item_create`))
 		body := wantOneIssueCreatedAndLinked(t, run).Body
 		if len(body) > maxBodyBytes {
 			t.Errorf("the new Issue's body has %d bytes, more than GitHub's body limit", len(body))

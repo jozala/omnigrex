@@ -1,14 +1,13 @@
 // Package createworkitem is the create_work_item MCP capability of the
 // configurable coordinator (M7 plan section 3.2, M7-Q6, Q13, Q22): a
 // Dispatcher's Turn creates a Work Item in the Source Work Item's
-// repository and binds it to a Workflow in one call. The coordinator,
+// repository and starts a Workflow on it in one call. The coordinator,
 // through the registration-bound Ports of the Turn, checks the call against
-// the target Workflow on the default branch, records the link of the
-// Started Work Item to its Source Work Item under the call's key, has the
-// integration provider create and link the Work Item's subject, and binds
-// it. The same key with the same content is the same Started Work Item, so
-// a call repeated under a new operation, after a failure or a lost
-// response, finishes it and never creates another; with different content
+// the target Workflow on the default branch and creates the Work Item, its
+// link to its Source Work Item under the call's key, and its start in one
+// write, or nothing (UI-Q31). The same key with the same content is the same
+// Started Work Item, so a call repeated under a new operation, after a
+// failure or a lost response, never creates another; with different content
 // it is refused.
 package createworkitem
 
@@ -59,19 +58,18 @@ type Request struct {
 }
 
 // Started is a Started Work Item as create_work_item reports it: its key,
-// its Workflow, and the provider's name of its subject, such as Issue #12.
+// its Workflow, and its name, such as W-12.
 type Started struct {
 	Key, Workflow, WorkItem string
 }
 
 // Ports are the coordinator's registration-bound ports of one Turn.
 type Ports interface {
-	// CreateWorkItem creates and binds the Started Work Item of request,
+	// CreateWorkItem creates and starts the Started Work Item of request,
 	// or returns the one the Turn's Work Item already started under its
-	// key with the same content. A call the coordinator refuses before it
-	// creates anything, such as one with changed content, is a Refusal;
-	// any other failure leaves the key reserved, so the same call again
-	// finishes the Work Item.
+	// key with the same content. A call the coordinator refuses, such as one
+	// with changed content, is a Refusal. No failure leaves a part of a Work
+	// Item.
 	CreateWorkItem(ctx context.Context, request Request) (Started, error)
 }
 
@@ -79,9 +77,7 @@ type Ports interface {
 // ports of a live and of a recovered Turn serve them.
 type RecordPorts interface {
 	// StartedWorkItem returns the Started Work Item that the Turn's Work
-	// Item started under the key of request, found once it is bound, or
-	// once its link is settled CLOSED because its subject was closed or
-	// gone when the coordinator would have bound it. A key that names a
+	// Item started under the key of request, if any. A key that names a
 	// Started Work Item of other content is a Refusal.
 	StartedWorkItem(ctx context.Context, request Request) (started Started, found bool, err error)
 }
@@ -121,11 +117,14 @@ func (tool) Definition() mcp.ToolDefinition {
 		Description: "Create a Work Item in this repository and start a Workflow on it in one call, as a Started Work Item of the current Work Item. " +
 			"The key names the work within the current Work Item, such as S3: calling again with the same key and content returns the same Work Item " +
 			"and never creates another, while the same key with a different Workflow, title, body, labels, or depends_on is refused. " +
-			"The Workflow must admit the current Workflow in its started_by. The body is Markdown, published like a Stage output: " +
-			"it mentions only the current Issue's human participants and is never cut, so a body too large is refused. " +
-			"Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels; Omnigrex adds the binding label itself. " +
+			"The result names the Work Item, such as W-12. " +
+			"The Workflow must admit the current Workflow in its started_by. The body is Markdown and becomes the new Work Item's description; " +
+			"it is never cut, so a body too large is refused. " +
+			"When the current Work Item has a GitHub Issue, Omnigrex then creates one for the new Work Item too, with this title, body, and labels, as its sub-issue: " +
+			"there the body mentions only the current Issue's human participants. " +
+			"Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels. " +
 			"depends_on names the keys of Work Items that the current Work Item already started and that this one depends on: " +
-			"Omnigrex records them and shows them as \"Depends on #N\" lines in the new Issue, but starts nothing by them.",
+			"Omnigrex records and shows them, but starts nothing by them.",
 		InputSchema: mcp.ObjectSchema(map[string]any{
 			"operation_id": mcp.OperationIDSchema(),
 			"key": map[string]any{
@@ -144,7 +143,7 @@ func (tool) Definition() mcp.ToolDefinition {
 			"labels": map[string]any{
 				"type": "array", "maxItems": MaxLabels, "uniqueItems": true,
 				"items":       mcp.StringSchema(1, MaxLabelLength),
-				"description": "Further labels of the new Work Item.",
+				"description": "The labels of the new Work Item's GitHub Issue, if it gets one.",
 			},
 			"depends_on": map[string]any{
 				"type": "array", "maxItems": repository.MaxDependsOn, "uniqueItems": true,
@@ -280,16 +279,12 @@ func stripped(text string, multiline bool) string {
 
 // ReconcileMutation implements mcp.MutationReconciler from the links the
 // coordinator recorded, and never creates: the operation is FOUND when the
-// Turn's Work Item started a Work Item of the call's content under its key
-// and either bound it or settled its link CLOSED, as for a subject that
-// was closed or gone before the binding, which returns the same Started
-// Work Item that a call again would. Otherwise it DEFINITELY_FAILED: with
-// the refusal of changed content when the key names other content, and
-// else with the record of an unavailable call, which says that Omnigrex
-// binds an Issue the lost execution created by itself and tells the agent
-// to call again with the same key and content, which returns the Work
-// Item, or creates it if no Issue was created. A record that cannot be
-// read proves nothing and is returned as an error.
+// Turn's Work Item started a Work Item of the call's content under its key,
+// which returns the same Started Work Item that a call again would.
+// Otherwise it DEFINITELY_FAILED: with the refusal of changed content when
+// the key names other content, and else with the record of an unavailable
+// call, which tells the agent to call again. A record that cannot be read
+// proves nothing and is returned as an error.
 func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocation, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
 	if reservation.ID != invocation.OperationID || reservation.Metadata != tool.metadata(invocation.Scope) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidInvocation
@@ -331,43 +326,20 @@ func result(started Started) (json.RawMessage, error) {
 
 const (
 	refusedCode     = "create_work_item_refused"
-	pendingCode     = "create_work_item_pending"
 	unavailableCode = "create_work_item_unavailable"
 )
 
-// Refusal is a refused call: Reason, which the agent reads, says why. A
-// call refused before its key was reserved created and bound nothing. A
-// Pending refusal is of a key that an earlier call reserved, which may
-// already have created the Work Item's subject without binding it, which
-// the coordinator then binds by itself: the agent must neither believe
-// that nothing exists nor start the work again under a new key, but call
-// again with the same key once the reason is resolved, or ask a human. Its
-// durable record carries the reason, so an identical retry renders the
-// same message.
-type Refusal struct {
-	Reason  string
-	Pending bool
-}
+// Refusal is a refused call, which created nothing: Reason, which the agent
+// reads, says why. Its durable record carries the reason, so an identical
+// retry renders the same message.
+type Refusal struct{ Reason string }
 
-func (refusal Refusal) Error() string       { return refusal.FailureCode() + ": " + refusal.Reason }
+func (refusal Refusal) Error() string       { return refusedCode + ": " + refusal.Reason }
+func (Refusal) FailureCode() string         { return refusedCode }
 func (Refusal) FailureDetails() []any       { return nil }
-func (refusal Refusal) ToolMessage() string { return refusalMessage(refusal.Reason, refusal.Pending) }
-func (refusal Refusal) FailureCode() string {
-	if refusal.Pending {
-		return pendingCode
-	}
-	return refusedCode
-}
+func (refusal Refusal) ToolMessage() string { return refusalMessage(refusal.Reason) }
 
-func refusalMessage(reason string, pending bool) string {
-	if pending {
-		return "Omnigrex did not finish the Work Item that an earlier create_work_item call with this key began, whose Issue may already exist: " + reason +
-			". Nothing was bound now; if the earlier call already created the Issue, Omnigrex binds it by itself. " +
-			"Call create_work_item again with the same key and content once that is resolved, or ask a human; " +
-			"a new key would start the same work a second time."
-	}
-	return "Omnigrex created no Work Item: " + reason + "."
-}
+func refusalMessage(reason string) string { return "Omnigrex created no Work Item: " + reason + "." }
 
 func (unavailable) FailureCode() string   { return unavailableCode }
 func (unavailable) FailureDetails() []any { return nil }
@@ -378,21 +350,17 @@ func (tool) FailureRecordMessage(record string) (string, bool) {
 		return unavailableMessage, true
 	}
 	if reason, refused := strings.CutPrefix(record, refusedCode+": "); refused && reason != "" {
-		return refusalMessage(reason, false), true
-	}
-	if reason, pending := strings.CutPrefix(record, pendingCode+": "); pending && reason != "" {
-		return refusalMessage(reason, true), true
+		return refusalMessage(reason), true
 	}
 	return "", false
 }
 
-// unavailable is a call that failed after its key was reserved, such as on
-// a failed GitHub request: the Work Item may be partly created, and the
-// same call again finishes it.
+// unavailable is a call that failed, such as on a read of the default branch,
+// and created nothing.
 type unavailable struct{}
 
-const unavailableMessage = "Omnigrex could not finish create_work_item now, so the Work Item may be partly created; Omnigrex binds an Issue that it already created by itself. " +
-	"Call create_work_item again with the same key and content under a new operation_id to get the Work Item, or to create it if its Issue was never created: it never creates a second."
+const unavailableMessage = "Omnigrex could not run create_work_item now and created no Work Item. " +
+	"Call create_work_item again with the same key and content under a new operation_id: a key never creates a second Work Item."
 
 func classify(err error) error {
 	var refusal Refusal
@@ -403,8 +371,8 @@ func classify(err error) error {
 	if errors.As(err, &rejection) && rejection.Message != "" {
 		return Refusal{Reason: strings.TrimSuffix(rejection.Message, ".")}
 	}
-	// A call cut short may have done anything a call again finishes: the
-	// gateway keeps it unresolved for reconciliation.
+	// A call cut short may have created the Work Item: the gateway keeps it
+	// unresolved for reconciliation.
 	if mcp.IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, mcp.ErrToolPrecondition) || errors.Is(err, mcp.ErrInvalidInvocation) || errors.Is(err, mcp.ErrToolNotAuthorized) {
 		return err

@@ -49,7 +49,7 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 		}
 		payload.Reason = coordinator.redactedHandoffDetail(attempt)
 	}
-	payload.Sender = &eventSender{Name: coordinator.nameOf(item), Workflow: item.Workflow}
+	payload.Sender = &eventSender{Name: repository.WorkItemName(item.Number), Workflow: item.Workflow}
 	stage := sent.SourceStage
 	if sent.Name == definition.EventWorkItemClosed {
 		// The closure comes from the Work Item, not from a Stage of it.
@@ -58,56 +58,6 @@ func (coordinator *Coordinator) deliverToSource(ctx context.Context, item reposi
 	return coordinator.receive(ctx, link.Source, repository.Event{
 		ID: receivedEvent(item.ID, sent.ID), Name: sent.Name, SourceStage: stage, Sender: item.ID, Payload: encodePayload(payload),
 	})
-}
-
-// deliverClosedStart delivers the built-in work_item.closed of a Started
-// Work Item that was never bound, because its subject was closed or is gone
-// before its binding (M7-Q78), to its source: it has no Work Item to record
-// the event, so its link names the sender, and the event's ID is the
-// closure's, so a delivery made again receives nothing more.
-func (coordinator *Coordinator) deliverClosedStart(ctx context.Context, link repository.StartedWorkItem) error {
-	name := coordinator.config.Provider.NameSubject(link.Issue)
-	payload := eventPayload{Reason: reasonClosed, Sender: &eventSender{Name: name, Workflow: link.Workflow}}
-	return coordinator.receive(ctx, link.Source, repository.Event{
-		ID: receivedEvent(link.WorkItem, "closed"), Name: definition.EventWorkItemClosed, Sender: link.WorkItem, Payload: encodePayload(payload),
-	})
-}
-
-// closeStarted settles CLOSED the link of a Started Work Item whose subject
-// was closed, or is gone, before its binding, which records the closure,
-// and then reports it to its source (reportClosed, M7-Q78), and returns the
-// link. A link that a concurrent binding settled otherwise reports nothing:
-// its Work Item's own closure sends the event.
-func (coordinator *Coordinator) closeStarted(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
-	closed := coordinator.settleStarted(ctx, link, repository.StartClosed)
-	if closed.Settled != repository.StartClosed {
-		return closed
-	}
-	return coordinator.reportClosed(ctx, closed)
-}
-
-// reportClosed delivers work_item.closed of a CLOSED link that has not
-// reported its closure to its source and records the report. A failure is
-// logged and leaves the link unreported, so the effect worker, which
-// finishes every unreported CLOSED link (completeStarted), delivers the
-// event again, without reading the subject: the CLOSED settlement already
-// recorded the closure, so a subject reopened meanwhile changes nothing.
-func (coordinator *Coordinator) reportClosed(ctx context.Context, link repository.StartedWorkItem) repository.StartedWorkItem {
-	if link.Settled != repository.StartClosed || link.Reported {
-		return link
-	}
-	if err := coordinator.deliverClosedStart(ctx, link); err != nil {
-		coordinator.config.Logger.WarnContext(ctx, "the closure of a Started Work Item that was never bound did not reach its Source Work Item; the effect worker delivers it",
-			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "name", definition.EventWorkItemClosed, "error", err)
-		return link
-	}
-	reported, err := coordinator.config.Repositories.StartedWorkItems.Report(ctx, link.Source, link.Key)
-	if err != nil {
-		coordinator.config.Logger.WarnContext(ctx, "the report of a closed Started Work Item was not recorded; the effect worker records it",
-			"work_item", link.WorkItem, "source_work_item", link.Source, "key", link.Key, "error", err)
-		return link
-	}
-	return reported
 }
 
 // receivedEvent is the ID of the event sent, whose ID is event, that the

@@ -169,13 +169,12 @@ func TestABackfilledOrDeletedCommandNeverActs(t *testing.T) {
 // An edit is by who edited the Issue, not by who opened it, and leaves out
 // what Omnigrex adds: its markers and its block, also one whose end somebody
 // deleted, but no text of a person that only looks like it (UI-Q5). An edit by
-// Omnigrex is a revision only when an action described the Issue.
+// Omnigrex tells nothing: the Work Item has it already.
 func TestAnEditIsByItsEditorWithoutOmnigrexsAdditions(t *testing.T) {
 	const (
-		start     = "<!-- omnigrex:v1 workflow=work-item-1 operation=added -->"
-		end       = "<!-- omnigrex:v1 workflow=work-item-1 operation=added:end -->"
-		described = "<!-- omnigrex:v1 workflow=work-item-1 operation=description:planned -->"
-		links     = "Started from #7.\nDepends on #8."
+		start = "<!-- omnigrex:v1 workflow=work-item-1 operation=added -->"
+		end   = "<!-- omnigrex:v1 workflow=work-item-1 operation=added:end -->"
+		links = "Started from #7.\nDepends on #8."
 	)
 	bob, before := human("bob"), "Before."
 	for name, test := range map[string]struct {
@@ -188,7 +187,6 @@ func TestAnEditIsByItsEditorWithoutOmnigrexsAdditions(t *testing.T) {
 		"with a block without an end": {"Write it.\n\n" + start + "\n\n" + links, bob, []string{"Write it."}},
 		"with the same words":         {links + "\n\nWrite it.\n\n" + operationMarker, bob, []string{links + "\n\nWrite it."}},
 		"by Omnigrex, which mirrored": {"Write it.\n\n" + start + "\n\n" + links + "\n\n" + end, developer, nil},
-		"by Omnigrex, for an action":  {"Write it.\n\n" + described, developer, []string{"Write it."}},
 	} {
 		core := &conversationCore{}
 		intake := conversationIntake(core)

@@ -30,9 +30,6 @@ import (
 // that added no label, such as a command, a review, or a push, needs no
 // consumption, so it reads nothing.
 //
-// A github_issue_create action creates a new Issue once and links it from
-// the Work Item's Issue once (createIssue).
-//
 // The removal of a binding (integration.ActionUnbind) removes the earlier
 // Workflow's binding label, omnigrex:workflow:<name>, from the Issue. For a
 // Work Item that its Workflow keeps open (integration.ActionKeepOpen), it takes
@@ -43,7 +40,7 @@ import (
 //
 // It returns the text of the comment it posted, for a github_comment action
 // the action's own text alone, since other records hold what the action
-// appends to it, or the description it wrote.
+// appends to it.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 	published, err := provider.act(ctx, request)
 	return published, permanent(err)
@@ -133,11 +130,6 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 			return body, nil
 		})
 		return message(request.Value, err)
-	case ActionDescriptionUpdate:
-		texts, err := issue.replaceBody(ctx, request)
-		return integration.Published{Texts: texts}, err
-	case ActionIssueCreate:
-		return message(issue.createIssue(ctx, request))
 	case integration.ActionSafetyReport:
 		return message(issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(request))))
 	}
@@ -239,6 +231,16 @@ func (issue issueOf) participants(ctx context.Context, listed []githubapi.IssueC
 		}
 	}
 	return live, nil
+}
+
+// mentionable reads the participants of the Work Item's Issue with its comments.
+func (issue issueOf) mentionable(ctx context.Context) (mentionable, error) {
+	repository, number := issue.repository, int(issue.workItemIssue)
+	comments, err := issue.provider.config.GitHub.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
+	}
+	return issue.participants(ctx, comments)
 }
 
 // labels returns the Issue's labels, spelt as GitHub reports them.

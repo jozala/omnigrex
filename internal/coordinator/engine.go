@@ -340,8 +340,7 @@ type eventPayload struct {
 }
 
 // eventSender is the Started Work Item that sent an event to its Source
-// Work Item: its subject as an agent reads it, such as Issue #12, and its
-// Workflow (M7-Q24).
+// Work Item: its name, such as W-12, and its Workflow (M7-Q24).
 type eventSender struct {
 	Name     string `json:"name"`
 	Workflow string `json:"workflow"`
