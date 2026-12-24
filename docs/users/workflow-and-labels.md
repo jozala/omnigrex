@@ -26,6 +26,14 @@ After the Attempt completed, `omnigrex:run` starts a new Attempt with the Stage 
 An `omnigrex:run` added by someone with less than write permission is ignored and stays on the Issue.
 Each new Attempt has fresh budgets, and every agent continues its own Agent Session.
 
+## When labels and commands do nothing
+
+The operator of your installation can turn its collaboration on GitHub off.
+Then nothing on an Issue reaches Omnigrex, and labels and `/omnigrex` commands do nothing, on a pull request neither: they stay as they are, without an answer.
+Work goes on in Omnigrex, and your pushes, reviews, and plain comments on the pull request still count.
+Once the operator turns it on again, what you do from then on counts, and nothing of the time before does: repeat a comment that Omnigrex should know, and remove and add a label that should start something.
+[Collaboration on GitHub](../operators/github-collaboration.md) has the details.
+
 ## Budgets and retries
 
 Each Attempt allows three CI repairs and two rounds of requested changes; the next CI failure or changes-requested review moves the Work Item to Human Handoff.

@@ -27,6 +27,13 @@ You may perform both responsibilities yourself.
 Several Profiles may share a Role, and each agent Stage names the one it runs.
 Creating another Profile does not add a new Role.
 
+## When the collaboration on GitHub is off
+
+The operator can [turn the collaboration on GitHub off](../operators/github-collaboration.md) for the whole installation.
+Your Workflow Definitions stay valid, and their Workflows run, but every `github_label` trigger and indicator and every `github_comment`, `github_label_add`, and `github_label_remove` action in them is skipped.
+So give each Stage that a person starts an [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) trigger too, and not a `github_label` alone: people run the action in Omnigrex.
+A `github_push` trigger, a `review` trigger, and the CI, merge, and publish Stages work as before.
+
 ## Planning and implementation consent
 
 [Adopt the planned-development Workflow](planning-workflow.md) to let a Planner write a plan into the Issue description before a human authorizes the implementation with `/omnigrex implement`.

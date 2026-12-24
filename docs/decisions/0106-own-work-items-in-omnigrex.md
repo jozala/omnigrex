@@ -67,6 +67,15 @@ An action that writes the description that the Work Item already has adds a revi
 One rare case takes the simple option (accepted, UI-Q42).
 A binding label that a person adds to a created Issue before Omnigrex recorded its number binds the Issue to a new Work Item; the created one goes on without an Issue and shows the failure.
 
+The deployment setting that turns the integration off is `OMNIGREX_GITHUB_COLLABORATION`, `on` by default (UI-Q13, Q42, Q49).
+While it is off, Omnigrex treats every Work Item as one without a Linked Issue: it reads and writes no Issue, Issue comment, or label, and refuses to create or link an Issue, while the stored links stay.
+The Code Host is not concerned: pushes, reviews, checks, and merges count, a comment on a pull request becomes an entry, and a person's Review in Omnigrex is posted on the pull request; labels and commands on it do nothing and are logged (UI-Q26, Q52).
+Nothing is caught up when it is on again: what waited to be mirrored is retired while it is off, and what happens on either side then never crosses by itself.
+Omnigrex only records from the webhooks whether the Issue and the Work Item differ in being closed, without reading the Issue, so that a merge Stage or a binding does not take a closing that was missed for a new one.
+A missed webhook leaves that record wrong until one of the two is closed or reopened again (accepted, UI-Q42).
+The next edit of a text on either side, or the next closing or reopening in Omnigrex, writes the title, description, and state that the Work Item has then to the Issue, and takes over a text that only the Issue changed meanwhile.
+A Turn that was requested before the switch keeps the Issue that its request names, so its pull request may still close that Issue with `Closes #N`, and its recovery finds what it did.
+
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.
 A second provider beside GitHub would keep a Work Item in one place and rule out continuing it in the other.

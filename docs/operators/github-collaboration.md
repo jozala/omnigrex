@@ -32,8 +32,8 @@ Linked Issues sync from then on, and nothing of the time before is caught up:
 
 - What people and agents said or did in Omnigrex while it was off, and what still waited to be mirrored when it was turned off, never appears on the Issue.
 - Comments, edits, and labels made on GitHub meanwhile stay unknown to Omnigrex; add a binding label again to start its Workflow.
-- A Work Item and its Issue of which only one was closed or reopened stay different until somebody closes or reopens one of them again.
+- A Work Item and its Issue of which only one was closed or reopened stay different for now.
 - A Work Item that a Workflow created meanwhile has no Issue until somebody asks for one.
 
-The next title, description, closing, or reopening that Omnigrex writes to an Issue brings all of them to what the Work Item says then.
+The next edit of a title or description on either side, or closing or reopening the Work Item in Omnigrex, brings the two together again: the Issue then gets the title, the description, and the state that the Work Item has.
 A title or description that somebody changed only on the Issue meanwhile is taken over by the Work Item at that write, by an unknown author.
