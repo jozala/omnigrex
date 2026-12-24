@@ -260,9 +260,10 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 
 // linkSidePullRequest posts the comment on the Work Item's Issue that links
 // the Side Pull Request of the state, once by its marker, and returns its
-// text, which the conversation alone holds without a Linked Issue, or the evaluation that postpones or ends the poll instead, which
-// records the state with the head the activation pushed, so the next poll
-// posts it again without writing anew.
+// text, which the conversation alone holds without a Linked Issue, or the
+// evaluation that postpones or ends the poll instead, which records the state
+// with the head the activation pushed, so the next poll posts it again without
+// writing anew.
 func (provider *Integration) linkSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) (string, *integration.Evaluation) {
 	subject, state := evaluation.subject, evaluation.state
 	noun := subjectNoun(subject)

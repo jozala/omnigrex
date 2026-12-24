@@ -89,7 +89,7 @@ Ask the operator about installation-specific [retention settings](../operators/r
 Omnigrex closes the Work Item, and then its Issue, once its pull request was merged, whoever merged it: a merge Stage, you, or someone else.
 After a merge Stage, the actions of its `merged` outcome run first, such as a comment; when one of them fails for good, the Work Item is closed all the same.
 An Attempt that is still active when a person merges is cancelled, as when you close the Issue.
-Closing the pull request without merging it changes nothing.
+Closing the pull request without merging it does not close the Work Item.
 Omnigrex learns of your merge from GitHub's webhook.
 If that is lost, a CI gate or a merge Stage that still waits finds the merge when it next looks at the pull request, or GitHub closes the Issue for the pull request's `Closes #<number>`; otherwise you close the Issue yourself.
 

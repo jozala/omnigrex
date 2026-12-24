@@ -99,6 +99,7 @@ Removing any other label, including an indicator whose state does not hold, pres
 An Attempt shows the indicators of its own Definition snapshot, so a Definition change on the default branch changes the labels only from the next Attempt on.
 When a later Attempt's Definition renames an indicator, Omnigrex removes the label that an earlier Attempt showed under its old name, unless the latest Definition names it otherwise.
 The Change Proposal carries no indicator.
+A Work Item without a Linked Issue shows none anywhere, which Omnigrex only logs; when it gets its Issue, the Issue shows the states that hold then.
 
 No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, in a `github_label_add` or `github_label_remove` action, or in the `labels` of a `github_issue_create` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
 Omnigrex never binds an Issue through a label event, since it ignores the events that it causes: a human adds a binding label, or a Dispatcher's `create_work_item` binds the Issue it creates directly.
@@ -152,7 +153,7 @@ started_by:
 
 Without `started_by`, only a person starts the Workflow.
 Without `human`, a start by a person is refused with the reason, whether the Work Item is new or ran another Workflow before.
-One start is admitted all the same: a dormant Started Work Item restarts with the binding label of the Workflow that a Dispatcher started it into, because it was admitted when it was created.
+One start is admitted all the same: a Started Work Item restarts with the binding label of the Workflow that a Dispatcher started it into, because it was admitted when it was created.
 That holds also when the Work Item ran another Workflow since.
 A person who starts any other Workflow on a Started Work Item keeps its link to its Source Work Item, and that Workflow's `started_by` must list `human`.
 `started_by`, when present, must list at least one entry.
@@ -236,10 +237,11 @@ An `omnigrex_event` action with `to: source` sends its event to the Source Work 
 
 `source` is the only value of `to`, and an action without it emits the event within its Work Item, as before.
 An agent Stage's outcome, including a `needs_human_input` outcome, a `github_checks`, `github_merge`, or `repository_publish` outcome, `on_handoff`, and `on_cancel` may send events; `on_start` and `on_limit_exhausted` may not.
-An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and its detail, redacted, and one sent by `on_cancel` says that the Issue was closed.
+An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and its detail, redacted, and one sent by `on_cancel` says why the Attempt was cancelled: because the Issue or the Work Item was closed, or because the Change Proposal was merged.
 Every event names the sender's Stage: the Stage of the outcome, or of the activation that the hook ran on.
 The Work Item records the event with its outcome or hook and delivers it once to the Source Work Item's latest Attempt.
 The events of an outcome that ends the Attempt are delivered after its other actions and the Attempt's completion, so the Source Work Item usually sees it completed; when one of those actions fails for good, the Attempt moves to Human Handoff instead and the events are still delivered.
+After `merged` of a Workflow that closes after a merge, the Attempt ends before those actions run, and one that fails for good is only logged.
 A Human Handoff or the closure of the Issue never drops a delivery that is already queued.
 
 Omnigrex itself sends the built-in event `work_item.closed` to the Source Work Item whenever a Started Work Item is closed, whatever its Attempt's state: by a human, or [after the merge](#closing-after-a-merge) of its Change Proposal.
@@ -523,7 +525,7 @@ Omnigrex writes its own additions in a block of the Issue's body after the descr
 Closing or reopening the Issue does the same to the Work Item, and the other way round.
 While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigrex undoes an opposite act on the Issue.
 
-When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item meanwhile, so their order stays.
+When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item for the same place meanwhile, so their order stays: Reviews on the pull request and entries on the Issue do not wait for each other.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
 The failure stays on the Work Item with its cause and time until mirroring works again; until the UI shows it, the operator finds it in the [log](../observability/application.md).
 An entry that was given up stays off the Issue or the pull request; the conversation in Omnigrex is complete.
@@ -687,7 +689,7 @@ The next retires the question rounds of the earlier Attempts, so an answer to an
 The binding label of another Workflow starts that Workflow also without a closure, whenever no Attempt is active: after the last Attempt completed, or in Human Handoff.
 While an Attempt is active, idle and waiting ones included, that label is rejected: Omnigrex removes it and names the active Attempt in a comment.
 The binding label of the Work Item's own Workflow does nothing on a Work Item that is neither closed nor dormant; `omnigrex:run` starts that Workflow again.
-The binding label of the Workflow that a Dispatcher started a dormant Started Work Item into restarts it without a `started_by` check, also after another Workflow ran on it, while any other Workflow's `started_by` must list `human`, and the Started Work Item keeps its link to its Source Work Item either way.
+The binding label of the Workflow that a Dispatcher started a Started Work Item into restarts it without a `started_by` check, also after another Workflow ran on it, while any other Workflow's `started_by` must list `human`, and the Started Work Item keeps its link to its Source Work Item either way.
 A start of another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.

@@ -64,8 +64,8 @@ func (provider *Integration) CheckStart(start integration.WorkItemStart) string 
 // marker: the body rendered like a Stage output, whose mentions stay live only
 // for the logins of live (M7-Q22, decision 0093), and then, in the block of
 // what Omnigrex adds (addedBlock), a "Started from #N" line that links the
-// Source Issue, or names a Source Work Item without one, and a "Depends on #N" line for each Started Work Item it depends
-// on, in the start's order (M7-Q40).
+// Source Issue, or names a Source Work Item without one, and a "Depends on #N"
+// line for each Started Work Item it depends on, in the start's order (M7-Q40).
 // The lines carry no marker and nothing GitHub mirrors, such as a
 // dependency of the Issue: depends_on is shown, not enforced (M7-Q64).
 func startedBody(source integration.WorkItemReference, start integration.WorkItemStart, live mentionable) (string, error) {

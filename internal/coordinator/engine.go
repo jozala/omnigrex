@@ -110,8 +110,7 @@ const (
 	// ordinal among the Work Item's reports from 1 (M7-Q72).
 	listReportStarted = "started.%d"
 	// listUnbind names the removal of the earlier Workflow's binding by the
-	// first activation of a dormant Work Item that a binding of another
-	// Workflow bound again.
+	// first activation of a Work Item on which another Workflow was started.
 	listUnbind = "unbind"
 	// listKeepOpen names the request that the merge of the Change Proposal,
 	// which an earlier Attempt opened, does not close the subject.

@@ -44,7 +44,7 @@ _Avoid_: Code-defined Stage graph, deployment workflow, pipeline
 
 **Workflow Attempt**:
 A bounded period of autonomous work in a Workflow, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
-A person who starts the Workflow, a resume, or a reactivation begins one.
+A person who starts the Workflow, a resume, or a reactivation begins one, and a Dispatcher begins the first one of a Started Work Item.
 An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled because its Work Item was closed or its Change Proposal merged.
 _Avoid_: Run, execution
 
