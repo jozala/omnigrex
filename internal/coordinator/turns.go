@@ -678,11 +678,11 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // trigger input does not supply (integration.TriggerInput,
 // Provider.SuppliedInputs), such as a command's text that a resume cannot give
 // a Stage the Definition changed to require it. The Issue and a literal every
-// activation has, and a resumed activation without an open Change Proposal works on none and
-// opens one (V5 r2 E5). The first agent Turn since a resume from Human Handoff,
-// and its retries, receive the Human Handoff record of the interrupted Attempt
-// (resumedHandoff), on a new Participant identity marked as such (decision 8 of
-// the V5 tests).
+// activation has, and a resumed activation without an open Change Proposal
+// works on none and opens one (V5 r2 E5). The first agent Turn since a resume
+// from Human Handoff, and its retries, receive the Human Handoff record of the
+// interrupted Attempt (resumedHandoff), on a new Participant identity marked as
+// such (decision 8 of the V5 tests).
 func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integration.Reads, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {

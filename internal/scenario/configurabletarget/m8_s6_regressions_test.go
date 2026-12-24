@@ -1299,6 +1299,34 @@ func TestAReviewDoesNotWaitForTheIssueThatWasAskedFor(t *testing.T) {
 	})
 }
 
+// A Review that GitHub refuses for now holds up nothing but later Reviews: a
+// message that Ann writes after it is on the Issue before the Review is tried
+// again (decision 0109).
+func TestAReviewThatGitHubRefusesHoldsUpNoMessage(t *testing.T) {
+	t.Parallel()
+	const message, text = "Greet them soon.", "Now it reads well."
+	reviewScenario(t, "refused-review-holds-up-no-message", pullRequestFlow, func(t *testing.T, reviewed *reviewedRun) {
+		run := &lifecycleRun{&mirrorRun{conversationRun: reviewed.conversationRun, core: reviewed.observed.Operations()}}
+		reviewed.propose()
+		number, pull := reviewedPull-1, run.proposal()
+		down := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: commentsPathOf(pull), Status: http.StatusServiceUnavailable, Times: 1})
+		_, err := reviewed.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{Person: carol, Key: "review-1", Verdict: configurabletarget.VerdictApproved, Text: text})
+		run.must(err)
+		run.must(run.core.PostMessage(t.Context(), ann, "W-1", message))
+		run.Step()
+		holds := func(number int, text string) bool {
+			return slices.ContainsFunc(run.commentsOn(number), func(comment githubapi.IssueComment) bool { return strings.Contains(comment.Body, text) })
+		}
+		if down() != 1 || holds(pull, text) || !holds(number, message) {
+			t.Errorf("after %d refused Reviews the pull request has the comments %+v and the Issue %+v, want no Review and Ann's message", down(), run.commentsOn(pull), run.commentsOn(number))
+		}
+		run.settled()
+		if !holds(pull, text) {
+			t.Errorf("comments on the pull request = %+v, want carol's Review", run.commentsOn(pull))
+		}
+	})
+}
+
 // A backup that was restored lost the Attempts of W-1, but the pull request that
 // its work opened is still there. A Review of it in Omnigrex is recorded and
 // posted and starts nothing, and the first start continues it, or is refused
