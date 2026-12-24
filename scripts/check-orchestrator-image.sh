@@ -31,6 +31,8 @@ docker run --rm --entrypoint /bin/sh "$image" -ec '
   test -s /usr/share/licenses/omnigrex/LICENSE
   grep -q "internal/agentinstructions/planner.md" /usr/share/licenses/omnigrex/THIRD_PARTY_NOTICES.md
   grep -q "Copyright (c) 2026 Matt Pocock" /usr/share/licenses/omnigrex/third-party/mattpocock-grilling/LICENSE
+  grep -q "Copyright (c) Meta Platforms, Inc. and affiliates." /usr/share/licenses/omnigrex/THIRD_PARTY_NOTICES.md
+  grep -q "/assets/index-" /usr/local/bin/omnigrex # The page of the built UI that the binary embeds.
   for package in bash ca-certificates curl git jq gcc musl-dev openssh-client-default ripgrep; do
     grep -q "^${package}-" /usr/share/omnigrex/apk-packages.txt
   done

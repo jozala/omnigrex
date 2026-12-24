@@ -129,6 +129,7 @@ OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE=./secrets/github-reviewer-private-key.
 OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE=./secrets/github-webhook-secret
 OMNIGREX_PROVIDER_CREDENTIALS_FILE=./secrets/provider-credentials.json
 OMNIGREX_HTTP_PORT=0
+OMNIGREX_UI_ADDR=:8082
 EOF
 cat > "$directory/smoke.yaml" <<EOF
 networks:
@@ -149,6 +150,7 @@ volumes:
     name: $namespace-mise
 services:
   orchestrator:
+    ports: ["127.0.0.1:0:8082"]
     environment:
       OMNIGREX_DOCKER_AGENT_NETWORK: $namespace-agent
       OMNIGREX_WORKSPACE_VOLUME: $namespace-workspaces
@@ -196,6 +198,12 @@ compose up --no-build --wait --wait-timeout 180
 port="$(compose port orchestrator 8080 | cut -d : -f 2)"
 curl -fsS "http://127.0.0.1:$port/healthz"
 curl -fsS "http://127.0.0.1:$port/readyz"
+step='UI for the person whom a proxy names'
+ui="http://$(compose port orchestrator 8082)"
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$ui/")" = 401
+curl -fsS -H 'Remote-User: smoke' "$ui/" | grep -q '/assets/index-'
+curl -fsS -H 'Remote-User: smoke' "$ui/api/me" | grep -q '"user":"smoke"'
+curl -fsS -H 'Remote-User: smoke' "$ui/api/work-items" | grep -q '"work_items":\[\]'
 # External GitHub fixture IDs intentionally fail. All independent operational
 # checks must pass, including disposable Pi/MCP initialization without prompts.
 step='doctor checks'
