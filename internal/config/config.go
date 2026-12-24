@@ -97,6 +97,17 @@ type Config struct {
 	// UIURL is the address at which people open the Omnigrex UI, which what is
 	// mirrored to GitHub links to, or "" for no link (UI-Q43).
 	UIURL string
+	// UIAddr is the address of the listener of the UI and its API, or "" to
+	// serve neither (OMNIGREX_UI_ADDR, UI-Q20).
+	UIAddr string
+	// UISingleUser is the fixed person of the single-user mode, or "" to take
+	// the person from the headers of the authentication proxy
+	// (OMNIGREX_UI_SINGLE_USER, UI-Q19).
+	UISingleUser string
+	// UIUserHeader, UINameHeader, and UIEmailHeader are the names of those
+	// headers (OMNIGREX_UI_USER_HEADER, OMNIGREX_UI_NAME_HEADER,
+	// OMNIGREX_UI_EMAIL_HEADER).
+	UIUserHeader, UINameHeader, UIEmailHeader string
 	// GitHubCollaborationOff turns GitHub collaboration off for the whole
 	// deployment: every Work Item is treated as one without a Linked Issue.
 	GitHubCollaborationOff                bool
