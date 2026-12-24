@@ -49,6 +49,7 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
 3. The plan replaces the description and ends with the approved record: every question by its short reference, your answer quoted verbatim, and the clause it settles.
    Nothing else runs until you comment.
 4. For a new design, write your feedback and comment `/omnigrex redesign`.
+   An edit of the description counts only after a redesign, because `/omnigrex dispatch` publishes the plan as the Planner wrote it.
    To approve the design, comment `/omnigrex dispatch`; the lines after the command reach the Dispatcher as guidance, such as which slice to start with.
 5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-w-<n>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
 6. The Dispatcher starts each slice that can start now as a new Work Item, whose Issue follows a moment later, says "Started from #N", and shows as a sub-issue of the milestone, and reports what it started.
@@ -56,7 +57,7 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
    When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue; to drop a slice, close its Issue.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.
 
-A later `/omnigrex redesign` writes a new plan revision, which stays unpublished until your next `/omnigrex dispatch` publishes it and wakes the Dispatcher; meanwhile the Dispatcher starts slices from the published plan, and every slice keeps reading the plan it was started under, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
+A later `/omnigrex redesign` writes a new plan revision, and your next `/omnigrex dispatch` publishes it and wakes the Dispatcher, unless [an acceptance comes in between](#a-redesign-around-the-acceptance); meanwhile the Dispatcher starts slices from the published plan, and every slice keeps reading the plan it was started under, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
 `/omnigrex dispatch` on a completed milestone starts it again from the publish Stage.
 Closing the milestone closes none of its slices: they continue, and Omnigrex comments with the slices that stay open.
 A milestone without a Linked Issue starts slices without one: labels and comments are skipped, and the plans, the Dispatcher's updates, and the ATDD commits stand in the conversations.
@@ -102,13 +103,20 @@ It declares it once per round, that is once after it last started a slice or rea
 Whatever it decides, `passed`, `failed`, or `timed_out`, it starts `acceptance`, whose prompt names the failing or unfinished checks.
 `acceptance` runs the `planner` Profile, so it continues the design Agent Session that holds your answers.
 It checks the default branch against the approved record of the published plan clause by clause and relies on CI on the default branch for the gates, heavy ones included; no human qualification step follows.
+The clauses of a slice that you told the Dispatcher to drop are no gap.
 
 - `accepted` is a plan revision whose status says delivered and accepted, with the evidence for each clause and the decisions of the approved record that no slice implemented; `publish_final` publishes it to the same file and merges it, which completes the milestone.
 - `gaps_found` is a plan revision with a remaining-work section; `publish_plan` publishes it and wakes the Dispatcher, which starts the follow-up slices, and those slices pin the revision with the remaining work.
 
-A redesign that nobody dispatched before the acceptance is not judged and not delivered: both outcomes start from the published plan and name the redesign by its revision.
+### A redesign around the acceptance
+
+What you write to ask for a redesign, and the redesign itself, count only once you dispatched it.
+When the acceptance comes first, it judges the published plan, and its own revision names the redesign in one line as not approved.
 Dispatching then publishes the acceptance's revision and not the redesign, so to take the redesign up, run `design` again, which reads it: comment `/omnigrex redesign`, or add `omnigrex:run` once the milestone is completed.
 Then dispatch the new plan.
+
+Do not run `/omnigrex redesign` while `acceptance` runs, that is from the end of `main_checks` until the acceptance's plan is published.
+The redesign would wait for the acceptance and then run before the publish Stage, which publishes the latest revision, so your redesign would reach the default branch without your approval.
 
 ## The slice template
 
