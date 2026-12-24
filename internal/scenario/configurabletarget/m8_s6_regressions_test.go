@@ -755,6 +755,46 @@ func TestAFailureToTakeTheClosingLineOutStopsNothing(t *testing.T) {
 	}
 }
 
+// A merge Stage that starts the Attempt waits for the closing line to be taken
+// out, too, as a first Turn does: a merge that came first would close the Linked
+// Issue, and with it W-1 (UI-Q30, Q50). When every try fails, the work goes on,
+// and the merge closes them.
+func TestAMergeWaitsUntilTheClosingLineIsTakenOut(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// fails is how many tries fail.
+		fails  int
+		closes bool
+	}{
+		"one try fails":   {1, false},
+		"every try fails": {8, true},
+	} {
+		lifecycleScenario(t, "merge-waits-for-the-closing-line/"+name, true, func(t *testing.T, run *lifecycleRun) {
+			run.proposes("published")
+			run.approves(meanwhile(run.Run, func() {
+				run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: fmt.Sprintf("%s/%d/merge", pullsAPI, run.proposal()), Status: http.StatusForbidden, Times: 1})
+			}))
+			number := run.opened(deliveryFlow)
+			run.inState(deliveryFlow, 1, repository.AttemptHumanHandoff)
+
+			run.CommitDefaultBranch(run.bob, map[string]string{".omnigrex/workflows/" + deliveryFlow + ".yaml": mergingDefinition(staysOpen, mergedEnds+mergedActions)})
+			hits := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPatch, Path: issuePathOf(run.proposal()), Status: http.StatusBadGateway, Times: tc.fails})
+			run.resume()
+			settleForADay(run.Run)
+			run.inState(deliveryFlow, 2, repository.AttemptCompleted)
+			if stages := run.item(1).Attempts[1].Activations; len(stages) != 1 || stages[0].Stage != "merge" {
+				t.Errorf("the second Attempt ran %+v, want the merge Stage alone", stages)
+			}
+			if pull := run.GitHub().Projection().PullRequests[0]; !pull.Merged || hits() != tc.fails {
+				t.Errorf("Pull Request = %+v after %d failed tries, want it merged after %d", pull, hits(), tc.fails)
+			}
+			if closed := run.issue(number).State == "closed"; closed != tc.closes || run.item(1).Closed != tc.closes {
+				t.Errorf("after the merge Issue #%d is closed: %t, and W-1: %t; want both %t", number, closed, run.item(1).Closed, tc.closes)
+			}
+		})
+	}
+}
+
 // A Change Proposal without the line costs no write, and a Workflow that closes
 // the Work Item adds none: Omnigrex then closes the Work Item and its Issue
 // itself.

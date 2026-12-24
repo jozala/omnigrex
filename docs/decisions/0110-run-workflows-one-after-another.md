@@ -34,7 +34,9 @@ A person who merges at a head that nobody approved closes the Work Item too, and
 A Work Item that somebody closes and reopens while the actions of `merged` run is closed again by the event of that merge (accepted, UI-Q42).
 The Definition of the latest Attempt decides whether a merge closes the Work Item and whether the pull request says `Closes #<n>`; that line names the Issue that was linked when the Turn was requested, so an Issue linked later is closed by Omnigrex alone.
 An Attempt whose Definition keeps the Work Item open takes that line out of the open pull request that an earlier Attempt opened with it, before its first Turn or merge Stage starts, and leaves the rest of the text alone.
+It takes out every line that is exactly that line, also one that somebody quoted in a code block (accepted, UI-Q42).
 Omnigrex tries that again while GitHub fails, for about two hours, and then goes on without it (accepted, UI-Q42).
+That time counts towards the deadline of a Stage that polls GitHub, such as a merge Stage, so such a Stage may hand off instead (accepted, UI-Q42).
 In the other direction no line is added, because Omnigrex closes the Work Item and its Issue itself.
 While the Workflow keeps the Work Item open, `open_pr` refuses a title or text that closes the Linked Issue.
 A closing keyword in a commit message, in a text that a person edited, or in one that an agent wrote while an earlier Workflow closed the Issue still makes GitHub close the Issue, which ends the Work Item (accepted, UI-Q42).

@@ -251,7 +251,7 @@ const ActionUnbind = "unbind"
 // which an earlier Attempt opened it with (UI-Q30, Q50). Nothing that someone
 // else wrote changes. A Change Proposal without it is no failure and costs no
 // write.
-const ActionKeepOpen = "keep_open"
+const ActionKeepOpen = repository.EffectKindKeepOpen
 
 // ActionSafetyReport is the kind of the request (ActionRequest) that
 // publishes the safety report of an irreversible platform Job of one of the

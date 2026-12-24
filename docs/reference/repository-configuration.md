@@ -873,6 +873,7 @@ The Change Proposal's body names its Work Item as `W-<n>`.
 It references the Linked Issue with `Closes #<number>` when the Work Item has one and the Workflow closes after a merge, so a merge into the default branch also makes GitHub close that Issue, perhaps before Omnigrex does; GitHub closes no Issue for a merge into another branch.
 With `close_on_merge: false`, an Attempt that continues an open Pull Request which an earlier Attempt opened with that line takes the line out before it does anything else, and leaves the rest of the text as it is.
 When GitHub fails, Omnigrex tries that again for about two hours and then goes on.
+That time counts towards the `deadline` of a Stage that waits for it.
 `open_pr` refuses a title or a body that closes the Linked Issue then, and tells the agent to name the Issue without a closing keyword.
 Omnigrex does not check commit messages, a text that a person edited, or what an agent wrote while an earlier Workflow closed the Issue: a closing keyword for the Issue there, such as `Fixes #12`, makes GitHub close it with the merge, which ends the Work Item.
 A closure of the Issue that arrives while the Stage polls makes it poll at once, and the poll, which finds the Pull Request merged at the approved head, ends with `merged`, merging nothing again, and then ends the Work Item.

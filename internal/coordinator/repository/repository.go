@@ -814,6 +814,12 @@ const EffectKindStopTurn = "stop_turn"
 // request of an activation.
 const EffectKindSubmitTurn = "submit_turn"
 
+// EffectKindKeepOpen is the kind of the effect that keeps the subject of a Work
+// Item open after the merge of the Change Proposal that its Attempt continues
+// (integration.ActionKeepOpen). No evaluated Stage of the Attempt, which may
+// merge it, is polled before that effect ended (ChecksDue).
+const EffectKindKeepOpen = "keep_open"
+
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
 // the queue (Blocking). DONE and SKIPPED effects have ended, and so has a
@@ -1076,10 +1082,14 @@ func (item WorkItem) ActiveChecks() (*Activation, bool) {
 }
 
 // ChecksDue returns the evaluation of the active github_checks activation of
-// the Work Item's active Attempt when its poll is due at now.
+// the Work Item's active Attempt when its poll is due at now. It is not due while
+// the Attempt still has to keep the subject open (EffectKindKeepOpen), since the
+// poll may merge the Change Proposal; the wait counts towards the deadline.
 func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 	activation, found := item.ActiveChecks()
-	if !found || !activation.Checks.PollDue(now) {
+	if !found || !activation.Checks.PollDue(now) || slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindKeepOpen && effect.State == EffectPending && effect.Attempt == len(item.Attempts)
+	}) {
 		return ChecksEvaluation{}, false
 	}
 	return *activation.Checks, true

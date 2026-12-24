@@ -106,7 +106,8 @@ A `close_work_item` effect behind its actions, the events that they send to the 
 The Attempt is final then, so an action that failed for good neither hands off nor holds the effect back.
 Until the effect ran, `admit` refuses every start because of the merge.
 An Attempt after the first whose Definition has `close_on_merge: false` begins with a `keep_open` effect (`integration.ActionKeepOpen`) when it continues an open Change Proposal of a Work Item with a Linked Issue: the provider takes its own closing line out of the Pull Request's body.
-The effect ignores its failure, and as effects run in order, the first Turn and any merge wait for it.
+The effect ignores its failure.
+The first Turn waits for it because effects run in order, and the poll of an evaluated Stage, which may merge, is not due while it is `PENDING` (`repository.WorkItem.ChecksDue`).
 The provider turns the `closed` event of a merged Pull Request into the trigger `integration.TriggerMerged`, which closes the Work Item that recorded it, or defers to the poll of an active `github_merge` activation; one of an Omnigrex App is handled alike, so a merge whose response was lost is found at once.
 A Turn that declares a `needs_human_input` outcome ends without ending its activation, which waits; human input admitted for its Participant continues it in a new Turn request of the same activation, Participant, and Agent Session, after the asking Turn's result is acknowledged, and a continuation uses no activation budget ([decision 0076](../decisions/0076-continue-waiting-activations-in-the-same-session.md)).
 Human input is admitted only while the Work Item has an ACTIVE Attempt, and a Human Handoff closes an open wait.

@@ -928,7 +928,8 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	// and the queue never waits for a stop; or when its
 	// projection job is wanted, due, and unclaimed (Q19); or when the
 	// active github_checks activation of its active Attempt is due for its
-	// next poll and unclaimed (Q10). Work Items due at the same time come
+	// next poll and unclaimed (Q10), and that Attempt has no PENDING
+	// keep_open effect (WorkItem.ChecksDue). Work Items due at the same time come
 	// in the order in which their next due effect was first recorded
 	// (M7-Q20), those due only for a projection or poll after them.
 	rows, err := items.store.pool.Query(ctx, `
@@ -968,6 +969,11 @@ FROM (
     WHERE activation.state = 'ACTIVE' AND activation.checks_head IS NOT NULL AND attempt.state = 'ACTIVE'
       AND (activation.checks_next_poll IS NULL OR activation.checks_next_poll <= $1)
       AND (activation.checks_claimed_until IS NULL OR activation.checks_claimed_until <= $1)
+      AND NOT EXISTS (
+          SELECT 1 FROM coordinator_effects AS keep_open
+          WHERE keep_open.work_item_id = activation.work_item_id AND keep_open.attempt_number = activation.attempt_number
+            AND keep_open.kind = 'keep_open' AND keep_open.state = 'PENDING'
+      )
 ) AS due
 GROUP BY due.work_item_id
 ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), MIN(due.recorded) NULLS LAST, due.work_item_id
