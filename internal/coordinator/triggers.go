@@ -355,8 +355,8 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEv
 		return reference, item, found, err
 	}
 	found = coordinator.config.Provider.Claims(reference, item.ChangeProposal, event.changeProposal)
-	if found && event.onChangeProposal && item.Issue.ID == 0 {
-		coordinator.config.Logger.InfoContext(ctx, "ignored a trigger on the Change Proposal: the Work Item has no Linked Issue",
+	if found && event.onChangeProposal && coordinator.issueOf(item).ID == 0 {
+		coordinator.config.Logger.InfoContext(ctx, "ignored a trigger on the Change Proposal: "+coordinator.withoutIssue(),
 			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
 		return reference, item, false, nil
 	}
@@ -407,7 +407,7 @@ func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, ite
 		// The binding of a Workflow that does not start is none of the Work
 		// Item's.
 		return consumed, coordinator.reject(ctx, bindingEvent{
-			deliveryID: event.delivery, workflow: event.value, permission: event.permission, workItem: referenceOf(item),
+			deliveryID: event.delivery, workflow: event.value, permission: event.permission, workItem: coordinator.referenceOf(item),
 		}, *admitted.refusal)
 	case admitted.refusal != nil:
 		return coordinator.refuse(ctx, event, item, *admitted.refusal)
@@ -677,7 +677,7 @@ func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, read
 	if err != nil || len(associated) == 0 {
 		return nil, false, err
 	}
-	if !coordinator.config.Provider.Associated(referenceOf(item), associated, event.changeProposal) {
+	if !coordinator.config.Provider.Associated(coordinator.referenceOf(item), associated, event.changeProposal) {
 		coordinator.config.Logger.DebugContext(ctx, "an occurrence on a Change Proposal that is not the Work Item's current one fires no trigger",
 			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
 		return nil, false, nil
@@ -699,7 +699,7 @@ func (coordinator *Coordinator) Subscribes(ctx context.Context, workItemID, kind
 	if err != nil {
 		return false, fmt.Errorf("read Work Item %s: %w", workItemID, err)
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return false, err
 	}
@@ -911,7 +911,7 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 	})) {
 		return "", nil
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return "", err
 	}
@@ -1064,7 +1064,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		}
 		starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
 	}
-	if !loaded.ClosesOnMerge() && len(next.ChangeProposal) != 0 && next.Issue.ID != 0 {
+	if !loaded.ClosesOnMerge() && len(next.ChangeProposal) != 0 && coordinator.issueOf(next).ID != 0 {
 		starting.enqueue(id, listKeepOpen, 0, integration.ActionKeepOpen, "")
 		keepOpen := &next.Effects[len(next.Effects)-1]
 		keepOpen.IgnoreFailure = true
@@ -1246,7 +1246,7 @@ func (coordinator *Coordinator) refuse(ctx context.Context, event humanEvent, it
 		refusal.Key = refusalPrefix + event.delivery
 	}
 	refusal.Workflow = item.Workflow
-	refusal.WorkItem, refusal.Delivery, refusal.Trigger = referenceOf(item), event.delivery, event.kind
+	refusal.WorkItem, refusal.Delivery, refusal.Trigger = coordinator.referenceOf(item), event.delivery, event.kind
 	if event.kind == triggerBinding {
 		refusal.Trigger = integration.TriggerBinding
 	}

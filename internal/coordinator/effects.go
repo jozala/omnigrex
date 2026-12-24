@@ -316,7 +316,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 				if _, err := coordinator.close(ctx, &item, false, reasonMerged); err != nil {
 					return err
 				}
-				requestStateWrite(&item)
+				coordinator.requestStateWrite(&item)
 			}
 		case errors.Is(failure, errNothingSubmitted):
 			effect.State = repository.EffectSkipped
@@ -386,7 +386,10 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectDeliverEvent:
 		return coordinator.deliverToSource(ctx, item, effect)
 	case effectApplyIssueState:
-		_, err := coordinator.recordIssueState(ctx, referenceOf(item), integration.Trigger{})
+		if coordinator.issueOf(item).ID == 0 {
+			return nil
+		}
+		_, err := coordinator.recordIssueState(ctx, coordinator.referenceOf(item), integration.Trigger{})
 		if errors.Is(err, integration.ErrPermanent) {
 			return fmt.Errorf("%w: %w", errPermanent, err)
 		}
@@ -396,7 +399,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	}
 	if effect.Kind != effectSubmitTurn {
 		own := effect.Kind == definition.ActionWorkItemCreate || effect.Kind == definition.ActionWorkItemDescriptionUpdate
-		if !own && item.Issue.ID == 0 {
+		if !own && coordinator.issueOf(item).ID == 0 {
 			coordinator.logSkipped(ctx, item, []repository.Effect{effect})
 			return nil
 		}
@@ -405,7 +408,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 			return err
 		}
 		request := integration.ActionRequest{
-			Key: effect.ID, WorkItem: referenceOf(item), Kind: effect.Kind, Value: effect.Value,
+			Key: effect.ID, WorkItem: coordinator.referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
 			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
 		}
@@ -416,7 +419,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	}
 	// The submission is one coordinator.submit_turn operation.
 	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err == nil {
 		err = coordinator.submit(ctx, reads, item, effect)
 	}

@@ -521,6 +521,9 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	}
 	notices = append(notices, leftover...)
 	notices = append(notices, state.mergeBypassNotices(ctx, api, definitions)...)
+	if state.settings.GitHubCollaborationOff {
+		notices = append(notices, withoutEffectNotices(definitions)...)
+	}
 	profileLoader := agentprofile.NewLoader(role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
 	if len(definitions.Names()) == 0 {
 		profiles, err := profileLoader.Profiles(ctx, content, definitions.CommitSHA())
@@ -574,6 +577,23 @@ func removedSettingsNotice(ctx context.Context, content definition.Content, comm
 		return nil, nil
 	}
 	return []string{removedSettings + " is ignored: a Workflow Definition declares the labels of its states as indicators (states and Stage status), so the file can be deleted"}, nil
+}
+
+// withoutEffectNotices returns the Notice that names each Workflow Definition
+// with the kinds in it that have no effect while the collaboration on GitHub is
+// off, or none (UI-Q14). Such a Definition is valid.
+func withoutEffectNotices(definitions definition.Set) []string {
+	var affected []string
+	for _, name := range definitions.Names() {
+		loaded, _ := definitions.Definition(name)
+		if kinds := githubprovider.CollaborationKinds(loaded); len(kinds) != 0 {
+			affected = append(affected, name+" ("+strings.Join(kinds, ", ")+")")
+		}
+	}
+	if len(affected) == 0 {
+		return nil
+	}
+	return []string{"OMNIGREX_GITHUB_COLLABORATION is off, so these kinds in the Workflow Definitions have no effect: " + strings.Join(affected, ", ")}
 }
 
 // mergeBypassNotices returns the Notices that the Workflow Definitions with

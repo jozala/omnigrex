@@ -70,6 +70,23 @@ func (mirroring coordinatorMirroring) Lanes(ctx context.Context, workItem string
 	return mirroring.lanes(ctx, `WHERE lane.work_item_id = $1 ORDER BY lane.lane`, workItem)
 }
 
+func (mirroring coordinatorMirroring) Retire(ctx context.Context) error {
+	if _, err := mirroring.store.pool.Exec(ctx, `
+UPDATE coordinator_mirroring AS lane
+SET handled = CASE lane.lane WHEN $1 THEN waiting.entries ELSE waiting.changes END, tries = 0, not_before = NULL, claimed_until = NULL
+FROM (
+    SELECT item.id, item.mirror_changes AS changes,
+        (SELECT COALESCE(max("position"), 0) FROM work_item_conversation WHERE work_item_id = item.id) AS entries
+    FROM coordinator_work_items AS item
+) AS waiting
+WHERE lane.work_item_id = waiting.id AND lane.lane IN ($1, $2)
+  AND lane.handled < CASE lane.lane WHEN $1 THEN waiting.entries ELSE waiting.changes END`,
+		string(repository.MirrorConversation), string(repository.MirrorIssue)); err != nil {
+		return fmt.Errorf("retire what waits to be mirrored to the Linked Issues: %w", err)
+	}
+	return nil
+}
+
 func (mirroring coordinatorMirroring) Save(ctx context.Context, stored, next repository.MirrorJob) error {
 	saved, err := mirroring.store.pool.Exec(ctx, `
 UPDATE coordinator_mirroring SET handled = $6, tries = $7, not_before = $8, claimed_until = $9, failure = $10, failed_at = $11

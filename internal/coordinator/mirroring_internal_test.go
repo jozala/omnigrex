@@ -1774,7 +1774,7 @@ func TestALinkedIssueOfACreatedWorkItemIsNotNested(t *testing.T) {
 	source.Issue = repository.LinkedIssue{ID: 30, Number: 3}
 	created, _, err := run.create(t.Context(), source, creation{key: "planned-1", title: "Plan: Greet", description: "The plan.", author: repository.OmnigrexPerson})
 	run.must(err)
-	run.reference = referenceOf(created)
+	run.reference = run.referenceOf(created)
 	run.provider.fail = func(string) error { return errGone }
 	run.drain()
 	if failures := run.failures(); len(failures) != 1 {
@@ -1849,7 +1849,7 @@ func TestARefusedNestingHoldsBackNothing(t *testing.T) {
 	if err != nil || first || again.ID != created.ID {
 		t.Fatalf("create() again = %s, %t, %v, want %s", again.ID, first, err, created.ID)
 	}
-	run.reference = referenceOf(created)
+	run.reference = run.referenceOf(created)
 	run.provider.fail = func(what string) error {
 		if what == "nest" {
 			return errGone

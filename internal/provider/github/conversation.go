@@ -110,8 +110,13 @@ func (intake *Intake) onPullRequest(ctx context.Context, repository webhook.Repo
 	return comment, err
 }
 
-// IngestComment implements webhook.Conversation.
+// IngestComment implements webhook.Conversation. While the collaboration on
+// GitHub is off, a comment on an Issue is not recorded, and no command in it
+// acts.
 func (intake *Intake) IngestComment(ctx context.Context, event webhook.CommentEvent) (bool, error) {
+	if intake.provider.config.CollaborationOff && !event.OnPullRequest {
+		return false, nil
+	}
 	comment := integration.Comment{WorkItem: integration.WorkItemReference{
 		Repository: Repository(event.Repository), Issue: Issue{ID: event.Issue.ID, Number: int64(event.Issue.Number)},
 	}}
@@ -246,7 +251,11 @@ func (intake *Intake) claimedBy(ctx context.Context, pullRequest githubapi.Issue
 // IngestEdit implements webhook.Conversation: the author of the revision is
 // who edited the Issue, and only what the edit changed is told. An edit by
 // Omnigrex is none: what it writes there is what the Work Item says already.
+// While the collaboration on GitHub is off, no edit is one.
 func (intake *Intake) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
+	if intake.provider.config.CollaborationOff {
+		return nil
+	}
 	editor, err := intake.provider.person(ctx, event.Editor)
 	if err != nil || editor.Kind == repository.PersonOmnigrex {
 		return err

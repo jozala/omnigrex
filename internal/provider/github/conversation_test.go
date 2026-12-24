@@ -417,3 +417,48 @@ func TestAReviewOfOmnigrexTellsItsWorkItem(t *testing.T) {
 		}
 	}
 }
+
+// While the collaboration on GitHub is off, nothing on an Issue reaches the
+// core but its closing and its reopening, which the core only records, and no
+// command in a comment on it acts. Comments and commands on a Pull Request are
+// passed on, for the core to record or ignore (UI-Q42, Q52).
+func TestAnIssueTellsNothingWhileTheCollaborationIsOff(t *testing.T) {
+	core := &conversationCore{}
+	intake := conversationIntake(core)
+	intake.provider.config.CollaborationOff = true
+	issue, before := githubapi.Issue{ID: 30, Number: 3, Title: "Greet", Body: "Hello"}, "Before."
+	for _, action := range []string{"created", "edited", "deleted"} {
+		if acts, err := intake.IngestComment(t.Context(), webhook.CommentEvent{Repository: home, Action: action, Issue: issue, Comment: commentBy(human("alice"), "/omnigrex steer\nGo.")}); err != nil || acts {
+			t.Errorf("IngestComment() of a comment that was %s = %t, %v, want one that never acts", action, acts, err)
+		}
+	}
+	if err := intake.IngestEdit(t.Context(), webhook.IssueEdit{Repository: home, Issue: issue, Editor: human("bob"), TitleEdited: true, BodyBefore: &before}); err != nil {
+		t.Fatal(err)
+	}
+	// The core of these answers no question about an event either.
+	alice := &webhook.Actor{ID: 5, Login: "alice", Type: "User"}
+	for name, event := range map[string]webhook.NormalizedEvent{
+		"a binding label":    {EventName: "issues", Action: "labeled", Label: "omnigrex:workflow:x", WorkflowBinding: &webhook.WorkflowBinding{Workflow: "x"}},
+		"another label":      {EventName: "issues", Action: "labeled", Label: "work:polish"},
+		"a label taken away": {EventName: "issues", Action: "unlabeled", Label: "omnigrex:idle"},
+		"a command":          {EventName: "issue_comment", Action: "created", Command: &webhook.Command{Name: "polish", Comment: 7}},
+	} {
+		event.Sender, event.Repository, event.Issue = alice, home, &webhook.Issue{ID: 30, Number: 3}
+		if _, found, err := intake.trigger(t.Context(), event); err != nil || found {
+			t.Errorf("trigger() of %s = %t, %v, want none", name, found, err)
+		}
+	}
+	if len(core.comments) != 0 || len(core.edits) != 0 {
+		t.Errorf("the core heard of the comments %+v and the edits %+v, want of none", core.comments, core.edits)
+	}
+	for _, action := range []string{"closed", "reopened"} {
+		event := webhook.NormalizedEvent{EventName: "issues", Action: action, Sender: alice, Repository: home, Issue: &webhook.Issue{ID: 30, Number: 3}}
+		if trigger, found, err := intake.trigger(t.Context(), event); err != nil || !found || trigger.Kind != integration.TriggerLifecycle || trigger.Value != action {
+			t.Errorf("trigger() of an Issue that was %s = %+v, %t, %v, want its lifecycle", action, trigger, found, err)
+		}
+	}
+	onPull := webhook.CommentEvent{Repository: home, Action: "created", Issue: githubapi.Issue{ID: 70, Number: 9, User: human("bob")}, OnPullRequest: true, Comment: commentBy(human("alice"), "Rename it.")}
+	if acts, err := intake.IngestComment(t.Context(), onPull); err != nil || !acts || len(core.comments) != 1 {
+		t.Errorf("IngestComment() on a Pull Request = %t, %v, with %d comments, want one that the core decides", acts, err, len(core.comments))
+	}
+}

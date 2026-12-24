@@ -365,7 +365,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
 		ProviderAuthEntitled: profile.ProviderAuthEntitled(),
-		Number:               state.item.Number, RepositoryID: state.item.Repository.ID, Issue: state.item.Issue,
+		Number:               state.item.Number, RepositoryID: state.item.Repository.ID, Issue: coordinator.issueOf(state.item),
 		Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
@@ -402,11 +402,16 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		Capabilities: frozen.grant, Route: coordinator.config.Route, RetryOf: repository.PreviousRequest(state.activation.TurnRequestID),
 	}
 	_, err = coordinator.config.Turns.Submit(ctx, request)
-	if errors.Is(err, turnexecution.ErrTurnRequestConflict) && effect.Tries > 1 && turn.Issue.ID != 0 {
-		// The Work Item may have got its Linked Issue, which never changes,
-		// after an earlier try whose response was lost: the Turn that was
-		// accepted then has none.
-		turn.Issue = repository.LinkedIssue{}
+	if errors.Is(err, turnexecution.ErrTurnRequestConflict) && effect.Tries > 1 && state.item.Issue.ID != 0 {
+		// The Work Item may have got its Linked Issue, which never changes, or
+		// the collaboration on GitHub was turned off or on, after an earlier
+		// try whose response was lost: the Turn that was accepted then has the
+		// other of the Linked Issue and none.
+		if turn.Issue.ID == 0 {
+			turn.Issue = state.item.Issue
+		} else {
+			turn.Issue = repository.LinkedIssue{}
+		}
 		if request.Intent, err = json.Marshal(turn); err != nil {
 			return err
 		}
@@ -588,7 +593,7 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 				}
 				if frozen.adopted = branch.Adoptable; len(frozen.adopted) == 0 {
 					detail, err := coordinator.config.Provider.DescribeLoss(integration.ChangeProposalLoss{
-						WorkItem: referenceOf(item), Adopted: true, Request: requestID, Head: recorded.Head,
+						WorkItem: coordinator.referenceOf(item), Adopted: true, Request: requestID, Head: recorded.Head,
 					})
 					if err != nil {
 						return frozenRequest{}, err
@@ -606,7 +611,7 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integrati
 				return frozenRequest{}, err
 			}
 			if read.State != integration.ChangeProposalOpen {
-				return frozenRequest{}, coordinator.lost(referenceOf(item), read)
+				return frozenRequest{}, coordinator.lost(coordinator.referenceOf(item), read)
 			}
 			head = read.Head
 		} else {
@@ -705,7 +710,7 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 		if read, err := reads.ChangeProposal(ctx, state.item.ChangeProposal); err != nil {
 			return err
 		} else if read.State == integration.ChangeProposalReplaced {
-			return coordinator.lost(referenceOf(state.item), read)
+			return coordinator.lost(coordinator.referenceOf(state.item), read)
 		}
 		turn.ChangeProposal = &TurnChangeProposal{Reference: slices.Clone(state.item.ChangeProposal), Head: frozen.head}
 	case len(frozen.adopted) != 0:
@@ -831,14 +836,14 @@ func (application *application) workItem(ctx context.Context) (integration.WorkI
 	if err != nil {
 		return integration.WorkItemReference{}, fmt.Errorf("read Work Item %s: %w", application.turn.WorkItem, err)
 	}
-	return referenceOf(item), nil
+	return application.coordinator.referenceOf(item), nil
 }
 
-// reference is item as its provider references it, with the Linked Issue that
+// turnReference is item as its provider references it, with the Linked Issue that
 // it had when the Turn was requested, so that a recovery of the Turn renders
 // what the Turn did.
-func (turn Turn) reference(item repository.WorkItem) integration.WorkItemReference {
-	reference := referenceOf(item)
+func (coordinator *Coordinator) turnReference(turn Turn, item repository.WorkItem) integration.WorkItemReference {
+	reference := coordinator.referenceOf(item)
 	reference.Issue = turn.Issue
 	return reference
 }
@@ -924,7 +929,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 		!found || participant.ID != state.activation.Participant || participant.SessionID != record.ID {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: activation %s is no longer this Turn's", turnexecution.ErrRuntimeBinding, turn.Activation)
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(state.item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(state.item))
 	if err != nil {
 		return turnexecution.LaunchIntent{}, err
 	}
@@ -939,7 +944,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
-	launch := &launchState{workItem: turn.reference(state.item), closesIssue: state.definition.ClosesOnMerge(), profile: profile, policy: policy, stage: state.stage, reads: reads}
+	launch := &launchState{workItem: coordinator.turnReference(turn, state.item), closesIssue: state.definition.ClosesOnMerge(), profile: profile, policy: policy, stage: state.stage, reads: reads}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		read, err := reads.ChangeProposal(ctx, proposal.Reference)
 		if err != nil {
@@ -1007,7 +1012,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	application.mutex.Lock()
 	launch := application.launch
 	application.mutex.Unlock()
-	content, err := application.coordinator.config.Provider.TurnContent(application.work(referenceOf(state.item), launch))
+	content, err := application.coordinator.config.Provider.TurnContent(application.work(application.coordinator.referenceOf(state.item), launch))
 	if err != nil {
 		return nil, fmt.Errorf("render the provider's content of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -1752,7 +1757,7 @@ func (coordinator *Coordinator) fitOutput(state activationState, declaration def
 	if activation.OutcomeOutput == "" {
 		return nil
 	}
-	reference := referenceOf(state.item)
+	reference := coordinator.referenceOf(state.item)
 	actionContext := integration.ActionContext{
 		Event: activation.Trigger, Outcome: declaration.Outcome, OutcomeKind: declaration.Kind,
 		AgentOutput: activation.OutcomeSummary, RedactedAgentOutput: repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary),
@@ -1821,7 +1826,7 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	if len(item.ChangeProposal) == 0 {
 		return definition.ReviewEvidence{}, nil
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return definition.ReviewEvidence{}, err
 	}

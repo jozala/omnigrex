@@ -304,4 +304,55 @@ func RunMirroring(t *testing.T, open Open) {
 			t.Errorf("Due() of one = (%+v, %v), want one", lanes, err)
 		}
 	})
+	// With the collaboration on GitHub off, nothing that waits for a Linked
+	// Issue is caught up later (UI-Q42, M8 slice S9).
+	t.Run("WhatWaitsForALinkedIssueIsRetired", func(t *testing.T) {
+		repositories := open(t)
+		linked, asked, idle := createWithIssue(t, repositories, "work-item-1", 1), createUnlinked(t, repositories, "work-item-2"), createWithIssue(t, repositories, "work-item-3", 3)
+		linked.Mirror.Changes, asked.Mirror = 2, repository.Mirror{Changes: 1, Asked: now}
+		linked, asked = save(t, repositories, linked), save(t, repositories, asked)
+		for _, id := range []string{linked.ID, asked.ID} {
+			review := omnigrexEntry("review")
+			review.Kind, review.Author.Kind, review.ChangeProposal = repository.EntryReview, repository.PersonOmnigrexUser, 8
+			review.Review = &repository.Review{Verdict: definition.ReviewApproved}
+			record(t, repositories, id, omnigrexEntry("waits"))
+			record(t, repositories, id, review)
+		}
+		// A retry holds one lane back, and a claim another one.
+		retried := lane(t, repositories, linked.ID, repository.MirrorConversation)
+		waiting := retried
+		waiting.Tries, waiting.NotBefore, waiting.Failure, waiting.FailedAt = 3, now.Add(time.Hour), "GitHub is away", now
+		claimed := lane(t, repositories, linked.ID, repository.MirrorIssue)
+		held := claimed
+		held.Tries, held.ClaimedUntil = 1, now.Add(time.Hour)
+		if err := errors.Join(repositories.Mirroring.Save(t.Context(), retried, waiting), repositories.Mirroring.Save(t.Context(), claimed, held)); err != nil {
+			t.Fatal(err)
+		}
+		untouched := lane(t, repositories, idle.ID, repository.MirrorConversation)
+
+		if err := errors.Join(repositories.Mirroring.Retire(t.Context()), repositories.Mirroring.Retire(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+
+		wantLanesDue(t, "after everything was retired", repositories, now.Add(24*time.Hour), "work-item-1 REVIEWS", "work-item-2 REVIEWS")
+		if got, want := lane(t, repositories, linked.ID, repository.MirrorConversation), (repository.MirrorJob{
+			WorkItem: linked.ID, Lane: repository.MirrorConversation, Handled: 2, Failure: waiting.Failure, FailedAt: now,
+		}); got != want {
+			t.Errorf("the retired conversation = %+v, want %+v", got, want)
+		}
+		if got := lane(t, repositories, asked.ID, repository.MirrorConversation); got.Handled != 3 {
+			t.Errorf("the conversation without an Issue = %+v, want its 3 entries handled too", got)
+		}
+		if got, want := lane(t, repositories, linked.ID, repository.MirrorIssue), (repository.MirrorJob{WorkItem: linked.ID, Lane: repository.MirrorIssue, Handled: 2}); got != want {
+			t.Errorf("the retired Issue lane = %+v, want %+v", got, want)
+		}
+		if err := repositories.Mirroring.Save(t.Context(), held, claimed); !errors.Is(err, repository.ErrStale) {
+			t.Errorf("Save() of the claim from before error = %v, want ErrStale", err)
+		}
+		if got := lane(t, repositories, idle.ID, repository.MirrorConversation); got != untouched {
+			t.Errorf("a lane with nothing to handle = %+v, want %+v", got, untouched)
+		}
+		record(t, repositories, linked.ID, omnigrexEntry("new"))
+		wantLanesDue(t, "after a new entry", repositories, now, "work-item-1 CONVERSATION", "work-item-1 REVIEWS", "work-item-2 REVIEWS")
+	})
 }

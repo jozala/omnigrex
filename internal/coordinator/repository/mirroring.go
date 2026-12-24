@@ -16,7 +16,9 @@ type Mirror struct {
 	// from the other.
 	Title, Description MirroredText
 	// StateWaits tells that the Work Item was closed or reopened in Omnigrex,
-	// and that the Issue is not known to have that state since.
+	// and that the Issue is not known to have that state since, or that one of
+	// the two was closed or reopened alone while the collaboration on GitHub
+	// was off.
 	StateWaits bool
 	// Asked is when somebody asked for a new Issue for the Work Item, or zero.
 	Asked time.Time
@@ -40,9 +42,10 @@ type MirroredText struct {
 // which on its conversation is mirrored to that Issue (UI-Q16).
 func (item WorkItem) Mirrored() bool { return item.Issue.ID != 0 || !item.Mirror.Asked.IsZero() }
 
-// Reopening reports whether the Work Item was reopened in Omnigrex and its
-// Linked Issue may still be closed. That Issue counts as open then, also once
-// its reopening was given up.
+// Reopening reports whether the Work Item is open and its Linked Issue may
+// still be closed, since it was reopened in Omnigrex, or since the Issue was
+// closed while the collaboration on GitHub was off. That Issue counts as open
+// then, also once its reopening was given up.
 func (item WorkItem) Reopening() bool { return item.Mirror.StateWaits && !item.Closed }
 
 // MirrorLane is one of the lanes in which a Work Item is mirrored to the Code
@@ -98,4 +101,9 @@ type Mirroring interface {
 	// Save replaces stored with next, the same lane, or returns ErrStale when
 	// the lane is not as stored any more.
 	Save(ctx context.Context, stored, next MirrorJob) error
+	// Retire hands every lane to a Linked Issue as if all that it has to
+	// handle were handled, also what a retry or a claim holds back and the
+	// conversation of a Work Item that has no Issue yet. The Reviews keep
+	// waiting, and what was given up still shows.
+	Retire(ctx context.Context) error
 }

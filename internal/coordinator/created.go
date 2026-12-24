@@ -56,8 +56,8 @@ func (coordinator *Coordinator) create(ctx context.Context, source repository.Wo
 		ID: uuid.NewSHA1(integration.Identities, []byte("work-item:"+source.ID+":"+made.key)).String(), Repository: source.Repository,
 		Texts: []repository.TextRevision{{Title: made.title, Description: made.description, Author: made.author, At: now}},
 	}
-	if source.Issue.ID != 0 {
-		item.Mirror = repository.Mirror{Changes: 1, Asked: now, Parent: source.Issue, NestWaits: true}
+	if parent := coordinator.issueOf(source); parent.ID != 0 {
+		item.Mirror = repository.Mirror{Changes: 1, Asked: now, Parent: parent, NestWaits: true}
 		item.IssueLabels = made.labels
 	}
 	if made.link != nil {
@@ -146,7 +146,7 @@ func (coordinator *Coordinator) describe(ctx context.Context, workItem, descript
 		}
 		revision.Title, revision.Operation = latest.Title, key
 		item.Texts = append(item.Texts, revision)
-		requestIssueWrite(item)
+		coordinator.requestIssueWrite(item)
 		return nil
 	})
 	return err
@@ -224,7 +224,7 @@ func (ports turnPorts) startWorkItem(ctx context.Context, source repository.Work
 			return none, err
 		}
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(source))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(source))
 	if err != nil {
 		return none, err
 	}

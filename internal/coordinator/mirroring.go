@@ -23,13 +23,26 @@ import (
 // or at once when no retry can cure it, so nothing after it waits for good; the
 // failure then shows on the Work Item (MirroringFailures) and is logged. It is no
 // error of the worker; only a repository failure is.
+//
+// While the collaboration on GitHub is off, it posts only the Reviews and
+// retires everything else that waits, so that nothing of that time is caught up
+// later (UI-Q42).
 func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
 	mirroring := coordinator.config.Repositories.Mirroring
+	if coordinator.config.CollaborationOff {
+		if err := mirroring.Retire(ctx); err != nil {
+			return false, err
+		}
+	}
 	due, err := mirroring.Due(ctx, coordinator.config.Now(), 1)
 	if err != nil || len(due) == 0 {
 		return false, err
 	}
 	claimed := due[0]
+	if coordinator.config.CollaborationOff && claimed.Lane != repository.MirrorReviews {
+		// It waits since the lanes were retired, and the next call retires it.
+		return true, nil
+	}
 	claimed.Tries++
 	claimed.ClaimedUntil = coordinator.config.Now().Add(effectLease)
 	if err := mirroring.Save(ctx, due[0], claimed); errors.Is(err, repository.ErrStale) {
@@ -151,7 +164,7 @@ func (coordinator *Coordinator) mirrorEntry(ctx context.Context, lane repository
 // secrets.
 func (coordinator *Coordinator) mirroredEntry(ctx context.Context, item repository.WorkItem, entry said) (integration.MirroredEntry, error) {
 	posted := integration.MirroredEntry{
-		Key: entryKey(entry.Entry), WorkItem: referenceOf(item), Kind: entry.Kind, Author: entry.Author,
+		Key: entryKey(entry.Entry), WorkItem: coordinator.referenceOf(item), Kind: entry.Kind, Author: entry.Author,
 		RoleDisplayName: coordinator.roleOf(item, entry.Activation), Text: coordinator.redact(entry.text), ChangeProposal: entry.ChangeProposal,
 	}
 	var err error
@@ -238,7 +251,7 @@ func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string
 	handled, provider := item.Mirror.Changes, coordinator.config.Provider
 	titles, descriptions := coordinator.mirroredTexts(item, titleText), coordinator.mirroredTexts(item, descriptionText)
 	if item.Issue.ID == 0 {
-		creation := integration.IssueCreation{WorkItem: referenceOf(item), Titles: titles, Descriptions: descriptions, Asked: item.Mirror.Asked, Parent: item.Mirror.Parent, Labels: item.IssueLabels}
+		creation := integration.IssueCreation{WorkItem: coordinator.referenceOf(item), Titles: titles, Descriptions: descriptions, Asked: item.Mirror.Asked, Parent: item.Mirror.Parent, Labels: item.IssueLabels}
 		if creation.Started, creation.DependsOn, err = coordinator.startedFrom(ctx, item); err != nil {
 			return 0, repositoryFailure{err}
 		}
@@ -248,7 +261,7 @@ func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string
 		}
 		return handled, coordinator.recordWritten(ctx, item, created, true)
 	}
-	write := integration.IssueWrite{WorkItem: referenceOf(item), Titles: titles, Descriptions: descriptions, Takeover: item.Mirror.Description.Revision == 0}
+	write := integration.IssueWrite{WorkItem: coordinator.referenceOf(item), Titles: titles, Descriptions: descriptions, Takeover: item.Mirror.Description.Revision == 0}
 	if item.Mirror.StateWaits {
 		write.Closed = &item.Closed
 	}
@@ -259,7 +272,7 @@ func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string
 	if err := coordinator.recordWritten(ctx, item, written, write.Closed != nil); err != nil || !item.Mirror.NestWaits {
 		return handled, err
 	}
-	if err := provider.NestIssue(ctx, referenceOf(item), item.Mirror.Parent); err != nil {
+	if err := provider.NestIssue(ctx, coordinator.referenceOf(item), item.Mirror.Parent); err != nil {
 		return handled, err
 	}
 	if _, err := coordinator.change(ctx, item.ID, func(item *repository.WorkItem) error {
@@ -292,7 +305,7 @@ func (coordinator *Coordinator) startedFrom(ctx context.Context, item repository
 		if err != nil {
 			return false, nil, err
 		}
-		dependsOn = append(dependsOn, referenceOf(stored))
+		dependsOn = append(dependsOn, coordinator.referenceOf(stored))
 	}
 	return true, dependsOn, nil
 }
@@ -369,7 +382,7 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 			}
 			forward = forward || field.waits(mirrored) && held.Revision != before.Revision
 		}
-		if requestIssueWrite(item) && !forward {
+		if coordinator.requestIssueWrite(item) && !forward {
 			return errNothingWritten
 		}
 		return nil
@@ -415,9 +428,10 @@ func (coordinator *Coordinator) change(ctx context.Context, id string, apply fun
 }
 
 // requestIssueWrite requests a write of the Linked Issue if it differs from
-// the Work Item as far as Omnigrex knows, and reports whether it does.
-func requestIssueWrite(item *repository.WorkItem) bool {
-	if !item.Mirrored() || !titleText.waits(*item) && !descriptionText.waits(*item) && !item.Mirror.StateWaits {
+// the Work Item as far as Omnigrex knows, and reports whether it does. While the
+// collaboration on GitHub is off, it requests none.
+func (coordinator *Coordinator) requestIssueWrite(item *repository.WorkItem) bool {
+	if coordinator.config.CollaborationOff || !item.Mirrored() || !titleText.waits(*item) && !descriptionText.waits(*item) && !item.Mirror.StateWaits {
 		return false
 	}
 	item.Mirror.Changes++

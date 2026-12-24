@@ -313,6 +313,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
 		Deliveries: githubServices.inbox, RemoteBase: remoteBase, UIAddress: settings.UIURL,
+		CollaborationOff: settings.GitHubCollaborationOff,
 	}))
 	if err != nil {
 		return fmt.Errorf("configure the GitHub provider: %w", err)
@@ -331,7 +332,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	defer zeroBytes(providerCredentialJSON)
 	configurable, err := coordinator.New(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
-		Provider: integration,
+		Provider: integration, CollaborationOff: settings.GitHubCollaborationOff,
 		Sessions: database.CoordinatorSessions(profiles[0]),
 		Turns:    database.TurnRequests(), Results: database.ResultDeliveries(), Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Operator: operatorInstructions,

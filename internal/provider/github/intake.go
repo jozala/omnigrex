@@ -109,8 +109,13 @@ func (intake *Intake) WorkflowTriggerCommands(ctx context.Context, workItemID st
 	return commands, nil
 }
 
-// trigger decodes the trigger of a normalized event, if it has one.
+// trigger decodes the trigger of a normalized event, if it has one. While the
+// collaboration on GitHub is off, only the closing and reopening of an Issue is
+// one of those on an Issue.
 func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
+	if intake.provider.config.CollaborationOff && event.Issue != nil && event.PullRequest == nil && event.Action != "closed" && event.Action != "reopened" {
+		return integration.Trigger{}, false, nil
+	}
 	switch {
 	case event.WorkflowBinding != nil:
 		if event.EventName != "issues" || event.Action != "labeled" || event.Sender == nil || event.Sender.ID <= 0 || event.Sender.Login == "" ||

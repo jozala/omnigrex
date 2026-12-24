@@ -142,7 +142,7 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // Linked Issue nothing shows them, which is logged when there is one to show,
 // until the Work Item gets its Issue and is presented again (UI-Q14).
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
-	presentation := integration.Presentation{WorkItem: referenceOf(item)}
+	presentation := integration.Presentation{WorkItem: coordinator.referenceOf(item)}
 	latest := len(item.Attempts) - 1
 	for index := range item.Attempts {
 		presented, err := coordinator.presentedAttempt(ctx, item, index)
@@ -155,9 +155,9 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		}
 		presentation.Attempts = append(presentation.Attempts, presented)
 	}
-	if item.Issue.ID == 0 {
+	if coordinator.issueOf(item).ID == 0 {
 		if len(presentation.Attempts[latest].Shown()) != 0 {
-			coordinator.config.Logger.InfoContext(ctx, "skipped the state indicators: the Work Item has no Linked Issue",
+			coordinator.config.Logger.InfoContext(ctx, "skipped the state indicators: "+coordinator.withoutIssue(),
 				"work_item", item.ID, "attempt", item.Attempts[latest].Number)
 		}
 		return nil

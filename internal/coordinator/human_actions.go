@@ -172,7 +172,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if len(item.Attempts) == 0 && event.kind != triggerBinding {
 			return ActionResult{Reason: notStarted}, nil
 		}
-		reads, err := coordinator.reads(ctx, "", referenceOf(item))
+		reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 		if err != nil {
 			return ActionResult{}, err
 		}
@@ -333,7 +333,7 @@ func (coordinator *Coordinator) acceptedInput(ctx context.Context, workItem stri
 // openCollaboration opens the Work Item's collaboration on the channel that
 // its provider names for its subject.
 func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repository.WorkItem) error {
-	channel, err := coordinator.config.Provider.CollaborationChannel(ctx, referenceOf(item))
+	channel, err := coordinator.config.Provider.CollaborationChannel(ctx, coordinator.referenceOf(item))
 	if err == nil {
 		err = coordinator.config.Repositories.Collaboration.Open(ctx, item.ID, channel)
 	}
@@ -354,7 +354,7 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 	if err != nil {
 		return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
 		return nil, err
 	}

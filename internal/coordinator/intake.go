@@ -129,7 +129,7 @@ func (coordinator *Coordinator) find(ctx context.Context, named integration.Work
 	if err != nil {
 		return named, repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	found := referenceOf(item)
+	found := coordinator.referenceOf(item)
 	if named.Repository.ID != 0 {
 		if named.Repository.ID != found.Repository.ID {
 			return integration.WorkItemReference{}, repository.WorkItem{}, false, nil
@@ -406,13 +406,26 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 
 // recordIssueState records the state of the Work Item's subject, as
 // applyIssueState applies it, without running the Work Item's effects, and
-// reports whether the Work Item exists.
+// reports whether the Work Item exists. While the collaboration on GitHub is
+// off, only whether the two differ is recorded, as cause tells it, without
+// reading the Issue: such a closing or reopening is never applied (UI-Q42).
 func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem integration.WorkItemReference, cause integration.Trigger) (bool, error) {
 	id := workItem.ID
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
 		return false, nil
 	} else if err != nil {
 		return false, fmt.Errorf("read Work Item %s: %w", id, err)
+	}
+	if coordinator.config.CollaborationOff {
+		_, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+			differs := item.Closed != (cause.Value == "closed")
+			if item.Mirror.StateWaits == differs {
+				return errUnchanged
+			}
+			item.Mirror.StateWaits = differs
+			return nil
+		})
+		return true, err
 	}
 	for range staleRetries {
 		// The Work Item is read before its Issue: whatever Omnigrex records of
@@ -517,7 +530,7 @@ func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integrat
 			return err
 		}
 		if closed = !deferred; closed {
-			requestStateWrite(item)
+			coordinator.requestStateWrite(item)
 		}
 		item.Entries = append(item.Entries, coordinator.humanAction(trigger.Actor, trigger.Delivery, "Merged the Change Proposal.")...)
 		return nil

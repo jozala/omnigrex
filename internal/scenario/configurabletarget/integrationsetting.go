@@ -10,15 +10,14 @@ import (
 // the GitHub collaboration integration on or off, as cmd/omnigrex does for
 // OMNIGREX_GITHUB_COLLABORATION (M8 slice S9; M8 plan section 2.8; UI-Q13).
 //
-// It is the one stub of the M8 S9 acceptance scenarios (m8_s9_test.go), which
-// the implementation fills in. Off must mean that Omnigrex treats every Work
-// Item as one without a Linked Issue, while the stored link stays: it reads and
-// writes no Issue, label, or comment of an Issue, ignores what happens there,
-// and refuses to create or to link one. The Code Host is not concerned: pushes,
-// checks, merges, pull requests, and Reviews count as before (UI-Q42, Q52). When
-// the integration also needs something of the webhook Processor that start
-// composes, start passes it.
-func setGitHubCollaboration(_ *Composition, _ bool) {}
+// Off, Omnigrex treats every Work Item as one without a Linked Issue, while the
+// stored link stays: it reads and writes no Issue, label, or comment of an
+// Issue, ignores what happens there, and refuses to create or to link one. The
+// Code Host is not concerned: pushes, checks, merges, pull requests, and Reviews
+// count as before (UI-Q42, Q52).
+func setGitHubCollaboration(composition *Composition, on bool) {
+	composition.Provider.CollaborationOff, composition.Core.CollaborationOff = !on, !on
+}
 
 // Restart stops the coordinator that was composed over observed and starts
 // another one over the same store and execution platform, with the deployment

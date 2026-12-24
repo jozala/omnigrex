@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -378,6 +379,66 @@ func TestARetriedSubmissionIsTheSameRequestAfterAnIssueWasLinked(t *testing.T) {
 	}
 	if index := slices.IndexFunc(item.Effects, func(effect repository.Effect) bool { return effect.State != repository.EffectDone }); index >= 0 {
 		t.Errorf("effect %+v, want every one done", item.Effects[index])
+	}
+}
+
+// The collaboration on GitHub is turned off or on between an accepted submission,
+// whose response was lost, and its retry: the retry is the same request too,
+// although the Work Item has its Linked Issue in only one of the two.
+func TestARetriedSubmissionIsTheSameRequestAfterTheCollaborationWasSwitched(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		t.Run(fmt.Sprintf("turned off first: %t", off), func(t *testing.T) {
+			h := newHarness(t)
+			now := time.Now()
+			h.config.Core.Turns = &lostAcceptances{TurnRequests: refusingTurns{h.turns}}
+			h.config.Core.Now = func() time.Time { return now }
+			items, person := h.config.Core.Repositories.WorkItems, repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Ann Nowak", ExternalID: "ann"}
+			stored, err := items.Create(t.Context(), repository.WorkItem{
+				ID: "b0a7f8f2-3a87-4c13-8b1b-1d4b1f0d5c11", Repository: repository.CodeRepository{ID: 9123, Owner: owner, Name: name},
+				Issue: repository.LinkedIssue{ID: 501, Number: int64(h.openIssue())}, Texts: []repository.TextRevision{{Title: "Add a greeting", Author: person, At: now}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switched := func(off bool) {
+				t.Helper()
+				h.config.Core.CollaborationOff = off
+				if err := h.recompose(h.config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switched(off)
+			if started, err := h.coordinator.StartWorkflow(t.Context(), stored.ID, "x", coordinator.Submission{By: person, Key: "start"}); err != nil || !started.Accepted {
+				t.Fatalf("StartWorkflow() = %+v, %v", started, err)
+			}
+			switched(!off)
+			now = now.Add(time.Hour)
+			for processed := true; processed; {
+				if processed, err = h.coordinator.ProcessEffects(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			item, err := items.Get(t.Context(), stored.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			submitted := h.turns.submitted()
+			if attempt := item.Attempts[0]; attempt.State != repository.AttemptActive || len(submitted) != 1 {
+				t.Fatalf("the Attempt is %s with the Handoff %+v, and %d Turns were accepted, want one Turn of an ACTIVE Attempt", attempt.State, attempt.Handoff, len(submitted))
+			}
+			turn, err := coordinator.DecodeTurn(submitted[0].Intent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (turn.Issue.ID == 0) != off {
+				t.Errorf("the Turn has the Issue %+v, want one only when it was requested with the collaboration on", turn.Issue)
+			}
+			if index := slices.IndexFunc(item.Effects, func(effect repository.Effect) bool {
+				return effect.Kind == "submit_turn" && effect.State != repository.EffectDone
+			}); index >= 0 {
+				t.Errorf("effect %+v, want it done", item.Effects[index])
+			}
+		})
 	}
 }
 

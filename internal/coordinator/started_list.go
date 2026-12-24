@@ -45,7 +45,7 @@ func (coordinator *Coordinator) listStarted(ctx context.Context, source string) 
 				return integration.ChangeProposal{}, fmt.Errorf("read Work Item %s: %w", source, err)
 			}
 			// A Started Work Item is in its source's repository (M7-Q12).
-			if reads, err = coordinator.reads(ctx, "", referenceOf(item)); err != nil {
+			if reads, err = coordinator.reads(ctx, "", coordinator.referenceOf(item)); err != nil {
 				return integration.ChangeProposal{}, err
 			}
 		}
@@ -211,7 +211,7 @@ func (coordinator *Coordinator) reportOpenStarted(ctx context.Context, item repo
 	if len(open) == 0 {
 		return nil
 	}
-	text, err := coordinator.config.Provider.ReportOpenStarted(ctx, integration.OpenStartedReport{Key: effect.ID, Source: referenceOf(item), Open: open})
+	text, err := coordinator.config.Provider.ReportOpenStarted(ctx, integration.OpenStartedReport{Key: effect.ID, Source: coordinator.referenceOf(item), Open: open})
 	if errors.Is(err, integration.ErrPermanent) {
 		return fmt.Errorf("%w: %w", errPermanent, err)
 	}
