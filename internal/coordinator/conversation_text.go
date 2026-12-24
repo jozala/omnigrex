@@ -317,7 +317,7 @@ func (ports turnPorts) Conversation(ctx context.Context) ([]workitem.Entry, erro
 
 // RecordMessage records what the Turn's agent said (integration.ConversationPorts).
 func (ports turnPorts) RecordMessage(ctx context.Context, operation, text string, changeProposal int64) error {
-	return ports.coordinator.recordMessage(ctx, ports.turn, operation, text, changeProposal)
+	return ports.coordinator.recordMessage(ctx, ports.turn, operation, ports.coordinator.redact(text, ports.turnSecrets()...), changeProposal)
 }
 
 // RecordMessage records what the recovered Turn's agent said in a comment

@@ -191,6 +191,7 @@ func (seam *composedCoordinator) Workers() []scenario.Worker {
 		seam.processor,
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().ConsumeResult(ctx) }),
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().ProcessEffects(ctx) }),
+		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().Mirror(ctx) }),
 	}
 }
 

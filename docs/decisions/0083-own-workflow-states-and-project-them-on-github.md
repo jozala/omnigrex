@@ -8,6 +8,7 @@ decision-makers: [Mariusz]
 The settings-file part of this decision, with its interim default labels, is superseded by [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md); the rest remains in force.
 Decision 0089 also corrects the Decision's "with no two Stages sharing one": several Stages may share one status, because a Work Item has at most one active activation, and the template shows `omnigrex:developing` for its three Developer Stages.
 The interim implementation that the Consequences describe until slice V12 ended when V12 landed.
+[Decision 0106](0106-own-work-items-in-omnigrex.md) amends two parts: Omnigrex posts the notice of a Human Handoff itself, which was the task of an `on_handoff` action, and a Change Proposal that the Work Item has not recorded is looked for when it is the turn of the action that needs it, and not when the action is queued.
 
 ## Context
 The legacy Workflow hard-coded its state labels and Human Handoff comments.

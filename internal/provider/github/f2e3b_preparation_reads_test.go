@@ -33,7 +33,7 @@ func TestTurnPreparationReadsOneCredentialAndOneDefaultBranch(t *testing.T) {
 	var calls []string
 	config := completeConfig(t)
 	config.GitHub = preparationGitHub{calls: &calls}
-	config.Credential = func(_ context.Context, owner, repository string) (string, error) {
+	config.Credential = func(_ context.Context, owner, repository string, id int64) (string, error) {
 		calls = append(calls, "credential "+owner+"/"+repository)
 		return "installation-token", nil
 	}

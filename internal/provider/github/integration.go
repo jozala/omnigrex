@@ -32,8 +32,11 @@ type GitHub interface {
 	// UpdateIssueBody replaces the body of an Issue with the body and the
 	// marker of description (M6-Q4).
 	UpdateIssueBody(ctx context.Context, credential, owner, repository string, issue int, description githubapi.CommentRequest) (githubapi.Issue, error)
-	// CreateIssue and VisitNewestIssues create an Issue and find the one a
-	// github_issue_create action created (createIssue).
+	// UpdateIssue writes the title, description, and state of a Work Item to
+	// its Linked Issue (WriteIssue).
+	UpdateIssue(ctx context.Context, credential, owner, repository string, issue int, update githubapi.IssueUpdate) (githubapi.Issue, error)
+	// CreateIssue and VisitNewestIssues create an Issue and find the one that
+	// an earlier try created (createdIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
 	// AddSubIssue adds the Issue of ID subIssue as a sub-issue of the Issue
@@ -107,14 +110,15 @@ type Deliveries interface {
 // Config holds what the GitHub provider owns.
 type Config struct {
 	GitHub GitHub
-	// Credential returns the Developer App's installation credential for a
-	// repository.
-	Credential func(ctx context.Context, owner, repository string) (string, error)
+	// Credential returns the Developer App's installation credential for the
+	// repository owner/repository, which reaches only the one with
+	// repositoryID.
+	Credential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
 	// ReviewerCredential returns the Reviewer App's installation credential
 	// for a repository, through which the core observes the review evidence
 	// of a review outcome (Q5). Without it no review outcome can be
 	// declared.
-	ReviewerCredential func(ctx context.Context, owner, repository string) (string, error)
+	ReviewerCredential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
 	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
 	// particular order. Their events never trigger (Q16). They are
 	// required: GitHub may report an App as a collaborator with write
@@ -135,6 +139,9 @@ type Config struct {
 	// RemoteBase is the Git remote of the repositories a Turn clones and
 	// publishes to.
 	RemoteBase gitremote.BaseURL
+	// UIAddress is the address of the Omnigrex UI, which what is mirrored to
+	// an Issue links to, or "" for no links (UI-Q43).
+	UIAddress string
 }
 
 // Integration is the GitHub provider composed for the coordinator core: an
@@ -169,7 +176,7 @@ func (provider *Integration) DefinitionProvider() definition.Provider { return P
 
 // credential returns the Developer App's credential of a repository.
 func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
-	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name)
+	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name, repository.ID)
 	if err != nil {
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
@@ -246,7 +253,7 @@ func (provider *Integration) reviewerCredential(ctx context.Context, repository 
 	if provider.config.ReviewerCredential == nil {
 		return "", errors.New("no Reviewer App credential is configured")
 	}
-	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
+	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name, repository.ID)
 	if err != nil {
 		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}

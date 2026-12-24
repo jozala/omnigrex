@@ -24,7 +24,7 @@ The recommendation is not an answer, and a question that nobody answered stays o
 _Avoid_: Form, survey, poll
 
 **Linked Issue**:
-The Issue on the Code Host that mirrors a Work Item.
+The Issue on the Code Host that mirrors a Work Item: its title, description, and state in both directions, what people say and do, and what agents and Omnigrex say, but no outcome summaries, Stage outputs, or plans.
 An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.
 _Avoid_: Source Issue
 

@@ -218,7 +218,7 @@ func TestMutationIsDurablySequencedAndSuccessfulRetryUsesCachedResult(t *testing
 		t.Fatalf("backend calls = %d, want one", backend.Count())
 	}
 	call := backend.SingleCall(t)
-	if call.Class != mcp.MutationTool || call.OperationID != mcptest.MutationID(1) || call.Mutation.ExternalService != "github" || call.Mutation.ExternalResourceID != "9123:456" {
+	if call.Class != mcp.MutationTool || call.OperationID != mcptest.MutationID(1) || call.Mutation.ExternalService != "omnigrex" || call.Mutation.ExternalResourceID != "workflow-1" {
 		t.Fatalf("mutation invocation metadata = %#v", call)
 	}
 	if strings.Contains(call.OperationID, "issue-comment-42") {

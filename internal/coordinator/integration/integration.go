@@ -26,6 +26,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -189,9 +190,9 @@ type Published struct {
 	// of the Change Proposal it is on, or 0 for the subject.
 	Message        string
 	ChangeProposal int64
-	// Texts are the subject's title and description as the action wrote
-	// them, or nil when it wrote none or someone else changed them since.
-	Texts *repository.TextRevision
+	// Texts are what the action wrote of the subject's title and
+	// description, or nil when it wrote none or someone else changed it since.
+	Texts *IssueTexts
 }
 
 // Permission resolves an actor's permission level in today's
@@ -553,6 +554,10 @@ type EvaluationRequest struct {
 	// this poll, or nil when the Work Item holds no such plan or the Stage
 	// publishes none.
 	Publication *Publication
+	// Reopened tells that the Work Item was reopened in Omnigrex and its
+	// Linked Issue was not yet, so that it is closed there ends nothing
+	// (Evaluation.SubjectClosed).
+	Reopened bool
 	// Unread, if set, is what the core could not read for this poll: the
 	// provider reads nothing, and the activation waits for its next poll,
 	// or times out at its deadline, which the provider reports naming it.
@@ -785,9 +790,122 @@ type Provider interface {
 	// the Source Issue (M7-Q64). It is presentation only: the core logs a
 	// failure and never retries it or hands off for it.
 	NestStartedWorkItem(ctx context.Context, link StartedLink) error
+	// PostEntry posts an entry of a conversation on the Linked Issue, once
+	// under its key (UI-Q17, Q33). A failure that no retry cures, such as an
+	// Issue that refuses comments, is ErrPermanent, as for every method of
+	// mirroring.
+	PostEntry(ctx context.Context, entry MirroredEntry) error
+	// WriteIssue brings what write names of the Linked Issue to the state of
+	// the Work Item and leaves the rest of the Issue as it is.
+	WriteIssue(ctx context.Context, write IssueWrite) (WrittenIssue, error)
+	// CreateIssue creates the Linked Issue of a Work Item that has none, once,
+	// with its title and description and, if it can, a link to the Work Item
+	// (UI-Q16). It first looks for one that an earlier try created.
+	CreateIssue(ctx context.Context, creation IssueCreation) (WrittenIssue, error)
+	// ReadIssue reads the open Issue of number in the repository with its
+	// comments, to link it to a Work Item (UI-Q16). An Issue that cannot be
+	// linked, such as a closed one or a Change Proposal, is an error that says
+	// why.
+	ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (ExistingIssue, error)
+	// ShowsTitle reports whether an Issue can have title, of which the
+	// provider leaves out what it cannot write.
+	ShowsTitle(title string) bool
 	// NameSubject names the Linked Issue of a Work Item as an agent reads
 	// it, such as Issue #12.
 	NameSubject(issue repository.LinkedIssue) string
+}
+
+// MirroredEntry is an entry of the conversation that the provider posts on
+// the Linked Issue of WorkItem in its own words (Provider.PostEntry).
+type MirroredEntry struct {
+	// Key is the core's deterministic key, under which the entry is posted
+	// once.
+	Key      string
+	WorkItem WorkItemReference
+	Kind     repository.EntryKind
+	// Author wrote the entry; RoleDisplayName is the display name of the Role
+	// of an agent, or "". Only the Name of a person may be published (UI-Q43).
+	Author          repository.Person
+	RoleDisplayName string
+	// Text is what the entry says, without the deployment's secrets. Round is
+	// the question round of a QUESTIONS entry, Answers what an ANSWER entry
+	// says to single questions of its Round, if it does, and Handoff the
+	// context of the Human Handoff of a HANDOFF entry, all without them too.
+	Text    string
+	Round   collaboration.Round
+	Answers []collaboration.QuestionAnswer
+	Handoff ActionContext
+}
+
+// IssueWrite is what the Linked Issue of WorkItem has to take over
+// (Provider.WriteIssue). Titles and Descriptions are the ones that the Issue
+// may hold, as far as the core knows, and the last of each is the one that it
+// has to hold. Any other that it shows was given to it by somebody else, and is
+// told and not overwritten (ShownText). With Takeover, the Issue has its own
+// texts from before it was linked: the title is replaced, and the body stays
+// quoted after the description (UI-Q16), unless an earlier try did that. Closed
+// is whether to close or to open the Issue, or nil for neither.
+type IssueWrite struct {
+	WorkItem             WorkItemReference
+	Titles, Descriptions []IssueText
+	Takeover             bool
+	Closed               *bool
+}
+
+// IssueText is a title or a description of a Work Item: Text as somebody wrote
+// it, and Public without the deployment's secrets, the only form that may be
+// written to an Issue.
+type IssueText struct{ Text, Public string }
+
+// Is reports whether an Issue that shows shown shows text, in either form,
+// since a person may have written a secret there. written is how the Code Host
+// holds a text.
+func (text IssueText) Is(shown string, written func(string) string) bool {
+	shown = written(shown)
+	return shown == written(text.Text) || shown == written(text.Public)
+}
+
+// IssueCreation is the Issue to create for WorkItem with the last of Titles
+// and of Descriptions (Provider.CreateIssue), which was first asked for at
+// Asked. An earlier try may have created it with others of them.
+type IssueCreation struct {
+	WorkItem             WorkItemReference
+	Titles, Descriptions []IssueText
+	Asked                time.Time
+}
+
+// WrittenIssue is an Issue after the provider wrote it, or found it written:
+// its title and description, and whether it is closed.
+type WrittenIssue struct {
+	Issue              repository.LinkedIssue
+	Title, Description ShownText
+	Closed             bool
+}
+
+// ShownText is the title or the description that an Issue shows: Known is the
+// number, from 1, of the one among those of the write or creation, the last
+// one if several are the same, or 0 for Text, which somebody else gave it. The
+// Issue shows it since Updated at the latest, on the Code Host's clock.
+type ShownText struct {
+	Known   int
+	Text    string
+	Updated time.Time
+}
+
+// IssueTexts are the title and the description that the Code Host tells of a
+// Linked Issue, or nil for one that it tells nothing of. Author gave them to
+// it, and Updated is when it last changed, on the Code Host's clock.
+type IssueTexts struct {
+	Title, Description *string
+	Author             repository.Person
+	Updated            time.Time
+}
+
+// ExistingIssue is an Issue that a Work Item can be linked to, with its
+// comments, oldest first.
+type ExistingIssue struct {
+	Issue    repository.LinkedIssue
+	Comments []Comment
 }
 
 // WorkItemStart is a Started Work Item that a Dispatcher's Turn starts
@@ -932,7 +1050,6 @@ type TurnPorts interface {
 	clarification.ResolutionPorts
 	clarification.AssessmentPorts
 	clarification.RecordPorts
-	clarification.ArtifactPorts
 	// AdmitReview fences a native review of the Turn by the core's rule
 	// (decision 0076).
 	AdmitReview(ctx context.Context) error
@@ -992,9 +1109,10 @@ type Core interface {
 	// Record records an entry in the conversation of a Work Item
 	// (repository.Conversation), now when it has no time.
 	Record(ctx context.Context, workItem string, entry repository.Entry) error
-	// EditTexts records an edit of the title and description of a Work
-	// Item's subject (UI-Q5), if the subject has a Work Item.
-	EditTexts(ctx context.Context, workItem WorkItemReference, texts repository.TextRevision) error
+	// EditTexts records an edit of the title, the description, or both of a
+	// Work Item's subject (UI-Q5), if the subject has a Work Item. The texts
+	// that the edit left alone are nil.
+	EditTexts(ctx context.Context, workItem WorkItemReference, texts IssueTexts) error
 	// Concerns is the cheap Work Item gate: whether a human trigger
 	// concerns one of the core's Work Items, which the core decides from
 	// its own records alone. A provider reads nothing more for a trigger

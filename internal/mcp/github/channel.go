@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -9,9 +8,9 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 )
 
-// The GitHub comment channel of collaboration publication is shared by normal
-// execution and recovery. The collaboration application operation never
-// renders or reads GitHub artifacts.
+// The channel of collaboration publication is shared by normal execution and
+// recovery. It publishes in Omnigrex, and signs and bounds what the coordinator
+// then mirrors to the Linked Issue as a comment.
 
 // CollaborationPublisher returns the publication channel of one collaboration
 // tool invocation.
@@ -20,11 +19,7 @@ func (provider *Provider) CollaborationPublisher(invocation mcp.Invocation) coll
 		return provider.clarificationPublisher
 	}
 	scope := TurnScopeOf(invocation.Scope)
-	return githubapi.ClarificationPublisher{API: provider.github,
-		Credential: func(ctx context.Context) (string, error) {
-			return provider.credential(ctx, mcp.ToolRequestClarification, scope.Role, scope.Repository)
-		},
-		Owner: scope.Repository.Owner, Repository: scope.Repository.Name, IssueNumber: int(scope.Issue.Number),
+	return githubapi.ClarificationPublisher{
 		Marker: githubapi.Marker{WorkflowID: scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID}}
 }
 
@@ -63,13 +58,9 @@ func (provider *Provider) RecoveryCollaborationPublisher(invocation mcp.Invocati
 		return provider.clarificationPublisher, nil
 	}
 	metadata := reservation.Metadata
-	if !(metadata.ExternalService == "omnigrex" && metadata.ExternalResourceID == recovery.WorkflowID) && !(metadata.ExternalService == "github" && exactNumericResource(metadata.ExternalResourceID, recovery.Repository.ID, recovery.Issue.ID)) {
+	if metadata.ExternalService != "omnigrex" || metadata.ExternalResourceID != recovery.WorkflowID {
 		return nil, mcp.ErrInvalidMutationReconciliation
 	}
-	return githubapi.ClarificationPublisher{API: provider.github,
-		Credential: func(ctx context.Context) (string, error) {
-			return provider.recoveryCredential(ctx, recovery.Role, reservation.ToolName, recovery.Repository)
-		},
-		Owner: recovery.Repository.Owner, Repository: recovery.Repository.Name, IssueNumber: int(recovery.Issue.Number),
+	return githubapi.ClarificationPublisher{
 		Marker: githubapi.Marker{WorkflowID: recovery.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: reservation.ID}}, nil
 }

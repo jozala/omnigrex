@@ -7,43 +7,10 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 )
 
-// SaveCollaborationArtifact commits exact bytes before the first external POST.
-// It is not permitted to replace a payload when a renderer changes on restart.
-func (s *Store) SaveCollaborationArtifact(ctx context.Context, lease AgentTurnLease, id string, artifact collaboration.RenderedPublication) error {
-	return s.withLockedAgentTurnLease(ctx, lease, "freeze collaboration publication", func(tx pgx.Tx, turn lockedTurn) error {
-		if !turn.MutationAdmissionOpen || turn.Status != AgentTurnRunning {
-			return ErrMutationAdmissionClosed
-		}
-		state, err := readCollaborationTx(ctx, tx, turn.owner.ID)
-		if err != nil {
-			return err
-		}
-		var target **collaboration.RenderedPublication
-		for i := range state.Rounds {
-			r := &state.Rounds[i]
-			if r.ID == id && r.TurnID == turn.ID && r.ParticipantID == turn.AgentParticipantID && !r.PublicationFailed {
-				target = &r.Artifact
-			}
-		}
-		if target == nil || artifact.Body == "" || artifact.Marker == "" {
-			return collaboration.ErrInvalid
-		}
-		if *target != nil {
-			if **target == artifact {
-				return nil
-			}
-			return ErrMutationOperationConflict
-		}
-		*target = &artifact
-		return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
-	})
-}
-
 // ReconcileClarificationNonPublication proves absence of an external effect
-// only after stopping and fencing the exact old Turn of the owner. A
-// persisted artifact means a POST may have started and must stay on
-// exact-artifact reconciliation. The recovered Turn is locked before the
-// owner's collaboration, as Turn-fenced writers lock them.
+// only after stopping and fencing the exact old Turn of the owner. The
+// recovered Turn is locked before the owner's collaboration, as Turn-fenced
+// writers lock them.
 func (s *Store) ReconcileClarificationNonPublication(ctx context.Context, ownerID, turnID, operation string) (bool, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -74,7 +41,7 @@ FOR UPDATE OF t, i`, ownerID, turnID, operation).Scan(&stopped); errors.Is(err, 
 		return false, err
 	}
 	for _, r := range state.Rounds {
-		if r.ID == "R"+operation && (r.Published || r.Artifact != nil) {
+		if r.ID == "R"+operation && r.Published {
 			return false, nil
 		}
 	}

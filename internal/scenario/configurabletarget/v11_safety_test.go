@@ -371,8 +371,8 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 			run.FailRuntimeStops(false)
 			advance(t, run, 20*time.Minute, 5*time.Minute)
 			wantHandoff(t, mustRead(t, read), repository.HandoffTurnFailed)
-			if reports := safetyReports(t, run); reports != 1 {
-				t.Errorf("Omnigrex comments after the recovery = %d, want the one safety report", reports)
+			if reports, notices := safetyReports(t, run), len(developerComments(t, run, handoffNotice)); reports != 2 || notices != 1 {
+				t.Errorf("Omnigrex comments after the recovery = %d, %d of them Human Handoff notices, want the one safety report and the one notice", reports, notices)
 			}
 		})
 	})

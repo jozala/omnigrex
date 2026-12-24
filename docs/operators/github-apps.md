@@ -23,7 +23,7 @@ Configure these repository permissions:
 | Pull requests | Read and write |
 | Workflows | Read and write |
 
-Issues read and write also covers the Issue descriptions that a Workflow's `github_issue_description_update` action replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), the Issues that a `github_issue_create` action opens, as in [new-Issue planning](../repository-owners/new-issue-planning.md), and the Issues that a Dispatcher's `create_work_item` opens with their linking comments and sub-issue links, as for [Started Work Items](../reference/repository-configuration.md#started-work-items), and the comment on a closed Source Work Item's Issue, so neither planning nor dispatching needs a new permission.
+Issues read and write also covers the [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue) of Work Items to their Linked Issues, the Issue descriptions that a Workflow's `github_issue_description_update` action replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), the Issues that a `github_issue_create` action opens, as in [new-Issue planning](../repository-owners/new-issue-planning.md), and the Issues that a Dispatcher's `create_work_item` opens with their linking comments and sub-issue links, as for [Started Work Items](../reference/repository-configuration.md#started-work-items), and the comment on a closed Source Work Item's Issue, so neither planning nor dispatching needs a new permission.
 A Workflow's [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) merges the approved head of the Change Proposal and deletes its head branch with the Developer App's existing Contents and Pull requests write permissions, so merging needs no new permission either.
 Before it merges, it reads the comparison of the base branch with the approved head, with Contents read, and the base branch's classic protection and rulesets, with the Administration read permission already required, to tell whether the base requires up-to-date branches.
 When GitHub refuses one of those reads for good, such as for a denied permission, the Stage merges nothing and hands off with `MERGE_REFUSED`, and a read that fails for now waits for the next poll; when a refused policy read meets another that may still pass, the Stage waits, and a deadline handoff names the refusal.
@@ -86,6 +86,8 @@ Install both Apps on the owning account or organization and grant each access to
 For selected-repository installations, add new repositories to both Apps before preflight.
 Coordinate access approvals with repository owners and organization administrators.
 Omnigrex creates short-lived installation tokens; no personal access token is required.
+Each one is limited to the repository that it is used for, by the repository's ID, so nothing is written to another repository that took over the name of a renamed one.
+Only preflight, which knows a repository by its name, uses a token for the whole installation.
 
 Follow [secret placement and groups](secrets.md) before starting the orchestrator.
 Verify an actual Developer App delivery receives HTTP 202 as described in [installation](installation.md#7-verify-and-hand-over).

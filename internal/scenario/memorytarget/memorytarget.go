@@ -61,8 +61,9 @@ type Ports struct {
 	Gateway *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
-	// Credential mints an installation token of the App slug.
-	Credential func(ctx context.Context, app string) (string, error)
+	// Credential mints an installation token of the App slug for the
+	// repository with repositoryID, or for all when that is 0.
+	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
 	// Now is the scenario clock.
 	Now func() time.Time
 	// Deployment is the Run's deployment configuration.

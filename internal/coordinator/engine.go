@@ -187,9 +187,9 @@ func (engine *engine) enqueueAction(activation, list string, index int, action d
 
 // target fixes the target of an effect queued now (plan section 3.8): on
 // the Change Proposal, the Work Item's association, which every try then
-// acts on. Without one, the coordinator resolves the Change Proposal that a
-// resume would adopt before it stores the change, and skips the effect
-// when there is none (settleTargets).
+// acts on. Without one, the effect worker resolves the Change Proposal that a
+// resume would adopt when the effect comes next, and skips the effect when
+// there is none (settleTargets).
 func (engine *engine) target(effect *repository.Effect, onChangeProposal bool) {
 	effect.OnChangeProposal = onChangeProposal
 	if onChangeProposal {

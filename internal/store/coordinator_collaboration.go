@@ -79,14 +79,6 @@ func (collaborations coordinatorCollaboration) ConfirmPublication(ctx context.Co
 	return portError(collaborations.ConfirmClarificationPublication(ctx, workItem, round, source))
 }
 
-func (collaborations coordinatorCollaboration) SaveArtifact(ctx context.Context, fence execution.AuthorityFence, _, id string, artifact collaboration.RenderedPublication) error {
-	lease, err := fencedLease(fence)
-	if err != nil {
-		return err
-	}
-	return portError(collaborations.SaveCollaborationArtifact(ctx, lease, id, artifact))
-}
-
 func (collaborations coordinatorCollaboration) Resolve(ctx context.Context, fence execution.AuthorityFence, _, operation, round string, resolutions []collaboration.Resolution) error {
 	lease, err := fencedLease(fence)
 	if err != nil {

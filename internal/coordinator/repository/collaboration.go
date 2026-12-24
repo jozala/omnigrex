@@ -95,9 +95,6 @@ type Collaboration interface {
 	Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error)
 	// ConfirmPublication records the verified publication of a round.
 	ConfirmPublication(ctx context.Context, workItem, round string, source collaboration.Source) error
-	// SaveArtifact saves the rendered publication artifact of a round or a
-	// receipt of the live Turn of fence.
-	SaveArtifact(ctx context.Context, fence execution.AuthorityFence, workItem, id string, artifact collaboration.RenderedPublication) error
 	// Resolve records the resolutions of the operation (a
 	// resolve_clarification reservation) of the live Turn of fence. A
 	// rejected resolution is recorded and returned as its

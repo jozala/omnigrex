@@ -28,7 +28,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0018: Gate Pi publication on both backend deployments](0018-gate-pi-publication-on-both-backend-deployments.md) | Superseded by 0020; publication gates retained | 2026-10-11 |
 | [0019: Separate Pi startup readiness from ordinary RPC deadlines](0019-separate-pi-startup-readiness-from-rpc-deadlines.md) | Proposed | 2026-10-12 |
 | [0020: Finish Pi-only runtime selection and neutral outcome evidence](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-13 |
-| [0021: Activate from the current Change Proposal](0021-activate-from-current-change-proposal.md) | Accepted | 2026-10-04 |
+| [0021: Activate from the current Change Proposal](0021-activate-from-current-change-proposal.md) | Accepted; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) | 2026-10-04 |
 | [0022: Track heads without resuming work](0022-track-heads-without-resuming-work.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-07 |
 | [0023: Expose scoped CI failure diagnostics with orchestrator-owned credentials](0023-scoped-ci-failure-diagnostics.md) | Proposed | 2026-10-06 |
 | [0024: Establish a clean supported release baseline](0024-establish-a-clean-supported-release-baseline.md) | Accepted | 2026-10-16 |
@@ -131,7 +131,7 @@ Do not copy an existing ADR into a second record.
 
 - [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10.
 
-- [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10.
+- [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
 
 - [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md) and [0093](0093-show-a-stage-output-on-github-through-definition-actions.md).
 
@@ -139,7 +139,7 @@ Do not copy an existing ADR into a second record.
 
 - [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10; supersedes 0048.
 
-- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amended by [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md); extended by [0096](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md).
+- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amended by [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md); extended by [0096](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md); Human Handoff notice and the Change Proposal of an action amended by [0106](0106-own-work-items-in-omnigrex.md).
 
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10; supersedes 0052, 0058, 0059, and 0067.
 
@@ -147,7 +147,7 @@ Do not copy an existing ADR into a second record.
 
 - [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md).
 
-- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11.
+- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11; amended by [0106](0106-own-work-items-in-omnigrex.md) and [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
 
 - [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
 
@@ -155,7 +155,7 @@ Do not copy an existing ADR into a second record.
 
 - [0090: Record the Agent Profile content hash per Turn instead of its canonical configuration](0090-record-the-agent-profile-content-hash-per-turn.md) - Accepted, 2026-12-11; amends ADR 0011 and 0081.
 
-- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; comment filter clause and Issue body bound superseded by [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md).
+- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; comment filter clause and Issue body bound superseded by [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md); amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md).
 
 - [0092: Build the Planner from generic Stage primitives](0092-build-the-planner-from-generic-stage-primitives.md) - Accepted, 2026-12-15; amends 0080 and 0086.
 
@@ -185,7 +185,7 @@ Do not copy an existing ADR into a second record.
 
 - [0105: Skip code qualification for documentation and website Pull Requests](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) - Accepted, 2026-12-22; amends 0036.
 
-- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0087 and supersedes ADR 0001 in part.
+- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0083 and 0087 and supersedes ADR 0001 in part; amended the same day with how mirroring works.
 
 - [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094.
 

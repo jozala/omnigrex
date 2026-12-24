@@ -113,7 +113,7 @@ func TestABlockedOutcomeRunsItsActionsBeforeOnHandoff(t *testing.T) {
 		if got := countLines(mutations, labelAddition("work:blocked")); got != 1 {
 			t.Errorf("work:blocked additions = %d, want one", got)
 		}
-		wantIssue(t, run, []string{needsHumanLabel, bindingLabelX, "work:blocked"}, 2)
+		wantIssue(t, run, []string{needsHumanLabel, bindingLabelX, "work:blocked"}, 3)
 	})
 }
 

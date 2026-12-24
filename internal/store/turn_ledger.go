@@ -24,7 +24,6 @@ var (
 	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
 	_ clarification.RecordPorts           = turnPorts{}
-	_ clarification.ArtifactPorts         = turnPorts{}
 	_ clarification.RequestPorts          = turnPorts{}
 	_ clarification.ResolutionPorts       = turnPorts{}
 	_ clarification.AssessmentPorts       = turnPorts{}
@@ -258,10 +257,6 @@ SELECT EXISTS (
 func (ports turnPorts) GetCollaborationRecord(ctx context.Context, ownerID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
 	page, err := ports.ledger.store.GetCollaborationRecord(ctx, ownerID, participant, turn, collection, index, offset)
 	return page, portError(err)
-}
-
-func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-	return portError(ports.ledger.store.SaveCollaborationArtifact(ctx, ports.ledger.lease, id, artifact))
 }
 
 func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, ownerID, roundID string, source collaboration.Source) error {

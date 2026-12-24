@@ -198,14 +198,16 @@ func (coordinator *Coordinator) drain(ctx context.Context, workItem string) erro
 // claimed effect is one coordinator.process_effect operation, which ends
 // with the failure of its try.
 func (coordinator *Coordinator) runNextEffect(ctx context.Context, workItem string) (bool, error) {
-	item, effect, claimed, err := coordinator.claimEffect(ctx, workItem)
+	item, effect, claimed, failure, err := coordinator.claimEffect(ctx, workItem)
 	if err != nil || !claimed {
 		return false, err
 	}
 	ctx, finish := coordinator.startOperation(ctx, operationProcessEffect)
-	failure := coordinator.tryClaimed(ctx, effect.ID, effect.ClaimedUntil, func(ctx context.Context) error {
-		return coordinator.runEffect(ctx, item, effect)
-	})
+	if failure == nil {
+		failure = coordinator.tryClaimed(ctx, effect.ID, effect.ClaimedUntil, func(ctx context.Context) error {
+			return coordinator.runEffect(ctx, item, effect)
+		})
+	}
 	err = coordinator.finishEffect(ctx, workItem, effect, failure)
 	if errors.Is(failure, errNothingSubmitted) {
 		failure = nil
@@ -233,34 +235,50 @@ func (coordinator *Coordinator) tryClaimed(ctx context.Context, job string, clai
 
 // claimEffect claims the Work Item's next effect when it is due: its try
 // is counted and a lease holds it, so a concurrent drain never runs it at
-// the same time.
-func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string) (repository.WorkItem, repository.Effect, bool, error) {
+// the same time. When the effect acts on a Change Proposal that is not known
+// yet, that is resolved first, which may skip the effect (settleTargets). A
+// failure of that is the failure of the try, which then runs nothing.
+func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string) (claimedItem repository.WorkItem, claimed repository.Effect, found bool, failure, err error) {
+	var none repository.WorkItem
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
-			return repository.WorkItem{}, repository.Effect{}, false, fmt.Errorf("read Work Item %s: %w", workItem, err)
+			return none, repository.Effect{}, false, nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		now := coordinator.config.Now()
 		index, due := item.NextDueEffect(now)
 		if !due {
-			return repository.WorkItem{}, repository.Effect{}, false, nil
+			return none, repository.Effect{}, false, nil, nil
 		}
-		effect := &item.Effects[index]
-		if effect.Tries == 0 {
-			effect.FirstTry = now
+		var skipped []repository.Effect
+		var failure error
+		if unsettled(item.Effects[index]) {
+			if skipped, failure = coordinator.settleTargets(ctx, &item); failure == nil {
+				index, due = item.NextDueEffect(now)
+			}
 		}
-		effect.Tries++
-		effect.ClaimedUntil = now.Add(effectLease)
+		if due {
+			effect := &item.Effects[index]
+			if effect.Tries == 0 {
+				effect.FirstTry = now
+			}
+			effect.Tries++
+			effect.ClaimedUntil = now.Add(effectLease)
+		}
 		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}
 		if err != nil {
-			return repository.WorkItem{}, repository.Effect{}, false, fmt.Errorf("claim effect %s: %w", effect.ID, err)
+			return none, repository.Effect{}, false, nil, fmt.Errorf("claim the next effect of Work Item %s: %w", workItem, err)
 		}
-		return saved, saved.Effects[index], true, nil
+		coordinator.logSkipped(ctx, workItem, skipped)
+		if !due {
+			return none, repository.Effect{}, false, nil, nil
+		}
+		return saved, saved.Effects[index], true, failure, nil
 	}
-	return repository.WorkItem{}, repository.Effect{}, false, nil
+	return none, repository.Effect{}, false, nil, nil
 }
 
 // finishEffect records the result of a claimed effect's try: DONE, SKIPPED for
@@ -315,7 +333,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)
 		}
-		_, err = coordinator.saveChange(ctx, item)
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

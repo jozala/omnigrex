@@ -1457,16 +1457,32 @@ func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.
 // The clarification group's ports record and read the Work Item's
 // collaboration, every record fenced by the execution's authority.
 
+// RequestClarification rejects a round that shows a credential of the Turn
+// (collaboration.QuestionShowsCredential), also in an option of a question.
 func (ports turnPorts) RequestClarification(ctx context.Context, operationID, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, introduction, questions, preflight)
+	secrets := ports.turnSecrets()
+	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, introduction, questions, func(round collaboration.Round) error {
+		texts := [][]string{{round.Introduction}}
+		for _, question := range round.Questions {
+			shown := []string{question.Body}
+			for _, option := range question.Options {
+				shown = append(shown, option.ID, option.Label)
+			}
+			texts = append(texts, shown)
+		}
+		for index, shown := range texts {
+			if slices.ContainsFunc(secrets, func(secret string) bool {
+				return secret != "" && slices.ContainsFunc(shown, func(text string) bool { return strings.Contains(text, secret) })
+			}) {
+				return &collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: index}
+			}
+		}
+		return preflight(round)
+	})
 }
 
 func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
 	return ports.coordinator.confirmQuestions(ctx, ports.turn, workflowID, roundID, source)
-}
-
-func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-	return ports.coordinator.config.Repositories.Collaboration.SaveArtifact(ctx, ports.fence, ports.turn.WorkItem, id, artifact)
 }
 
 func (ports turnPorts) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {

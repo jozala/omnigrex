@@ -71,7 +71,7 @@ func completeConfig(t *testing.T) githubprovider.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := func(context.Context, string, string) (string, error) { return "installation-token", nil }
+	credential := func(context.Context, string, string, int64) (string, error) { return "installation-token", nil }
 	login := func(name string) func(context.Context) (string, error) {
 		return func(context.Context) (string, error) { return name, nil }
 	}

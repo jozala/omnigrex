@@ -95,15 +95,15 @@ func TestWhatOmnigrexPostedForTheWorkItemIsNeverIngested(t *testing.T) {
 }
 
 // The edits of the title and description arrive in any order and more than
-// once: the last one written stays current, by who wrote it (UI-Q5).
+// once: the last one written stays current, by who wrote it, and an older one
+// is a revision before it, once (UI-Q5).
 func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 	core, repositories, id := bound(t)
-	edit := func(description string, second int) repository.TextRevision {
-		at := start.Add(time.Duration(second) * time.Second)
-		return repository.TextRevision{Title: "Greet", Description: description, Author: visitor, At: at, Updated: at}
+	edit := func(description string, second int) integration.IssueTexts {
+		return integration.IssueTexts{Description: &description, Author: visitor, Updated: start.Add(time.Duration(second) * time.Second)}
 	}
 	first, last := edit("First.", 1), edit("Last.", 2)
-	for _, texts := range []repository.TextRevision{last, first, last, first} {
+	for _, texts := range []integration.IssueTexts{last, first, last, first} {
 		if err := core.EditTexts(t.Context(), subject, texts); err != nil {
 			t.Fatal(err)
 		}
@@ -112,8 +112,12 @@ func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(item.Texts) != 2 || item.Texts[1].Description != "Last." || item.Texts[1].Author != visitor {
-		t.Errorf("revisions = %+v, want the opener's and the visitor's last", item.Texts)
+	var descriptions []string
+	for _, texts := range item.Texts {
+		descriptions = append(descriptions, texts.Author.Name+": "+texts.Description)
+	}
+	if want := []string{"tracker: Say hello.", "visitor: Last.", "visitor: First.", "visitor: Last."}; !slices.Equal(descriptions, want) {
+		t.Errorf("revisions = %q, want %q", descriptions, want)
 	}
 	elsewhere := subject
 	elsewhere.Issue.ID++
@@ -123,14 +127,15 @@ func TestAnOlderEditNeverReplacesANewerOne(t *testing.T) {
 }
 
 // An edit that restores the current text, and that is delivered before the
-// edit it undid, keeps that one from becoming current (UI-Q5). Its redelivery
-// adds nothing.
+// edit it undid, keeps that one from becoming current (UI-Q5). It says the same
+// as the current text, so it is no revision itself; the one that it undid is.
 func TestAnEditThatRestoresTheTextStaysCurrent(t *testing.T) {
 	core, repositories, id := bound(t)
 	carol := repository.Person{Kind: repository.PersonGitHubUser, Name: "carol", ExternalID: "6"}
-	undone := repository.TextRevision{Title: "Greet", Description: "Shout.", Author: visitor, At: start.Add(time.Second), Updated: start.Add(time.Second)}
-	restored := repository.TextRevision{Title: "Greet", Description: "Say hello.", Author: carol, At: start.Add(2 * time.Second), Updated: start.Add(2 * time.Second)}
-	for _, texts := range []repository.TextRevision{restored, undone, restored} {
+	shout, hello := "Shout.", "Say hello."
+	undone := integration.IssueTexts{Description: &shout, Author: visitor, Updated: start.Add(time.Second)}
+	restored := integration.IssueTexts{Description: &hello, Author: carol, Updated: start.Add(2 * time.Second)}
+	for _, texts := range []integration.IssueTexts{restored, undone, restored} {
 		if err := core.EditTexts(t.Context(), subject, texts); err != nil {
 			t.Fatal(err)
 		}
@@ -139,8 +144,8 @@ func TestAnEditThatRestoresTheTextStaysCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(item.Texts) != 2 || item.Texts[1] != restored {
-		t.Errorf("revisions = %+v, want the opener's and carol's, which says the same", item.Texts)
+	if len(item.Texts) != 3 || item.Texts[1].Description != shout || item.Texts[1].Author != visitor || item.Texts[2].Description != hello || item.Texts[2].Author != item.Texts[0].Author {
+		t.Errorf("revisions = %+v, want the opener's, the undone one, and the opener's again", item.Texts)
 	}
 }
 
@@ -204,18 +209,19 @@ func TestALateClosingReopensInNobodysName(t *testing.T) {
 }
 
 // What Omnigrex wrote is recorded once, although the event of the edit names
-// one of its Apps, and an equal text of the same time by somebody else tells
-// who wrote it (UI-Q5).
+// one of its Apps, and nobody else gets the same text by saying it again
+// (UI-Q5).
 func TestAnEditIsRecordedOncePerAuthor(t *testing.T) {
 	core, repositories, id := bound(t)
-	edit := func(author repository.Person) repository.TextRevision {
-		return repository.TextRevision{Title: "Greet", Description: "The plan.", Author: author, At: start.Add(time.Minute), Updated: start.Add(time.Minute)}
+	plan := "The plan."
+	edit := func(author repository.Person) integration.IssueTexts {
+		return integration.IssueTexts{Description: &plan, Author: author, Updated: start.Add(time.Minute)}
 	}
 	app := repository.Person{Kind: repository.PersonOmnigrex, Name: "fake-app", ExternalID: "9"}
 	for _, step := range []struct {
 		author repository.Person
 		want   int
-	}{{repository.OmnigrexPerson, 2}, {app, 2}, {visitor, 3}, {visitor, 3}} {
+	}{{repository.OmnigrexPerson, 2}, {app, 2}, {visitor, 2}, {visitor, 2}} {
 		if err := core.EditTexts(t.Context(), subject, edit(step.author)); err != nil {
 			t.Fatal(err)
 		}

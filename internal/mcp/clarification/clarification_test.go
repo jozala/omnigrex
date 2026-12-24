@@ -17,12 +17,14 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 )
 
-func TestSignedClarificationPublishesBeforeReturningWaiting(t *testing.T) {
+// A question round is published once the conversation holds it, whatever state
+// GitHub is in (UI-Q41): the coordinator mirrors it afterwards.
+func TestClarificationPublishesInOmnigrexBeforeReturningWaiting(t *testing.T) {
 	for _, role := range []role.ID{role.Developer, role.Reviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			ledger := &mcptest.ClarificationLedger{}
-			api := &mcptest.GitHub{}
-			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+			unavailable := errors.New("GitHub is unavailable")
+			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{MutationErr: unavailable}, Credentials: &mcptest.Credentials{Err: unavailable}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -30,18 +32,19 @@ func TestSignedClarificationPublishesBeforeReturningWaiting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !ledger.Published || !strings.Contains(string(result), "CLARIFICATION_WAIT") || !strings.Contains(api.IssueCommentRequest.Body, "persisted-signature") || !strings.Contains(api.IssueCommentRequest.Body, ledger.Round.Reference) {
-				t.Fatalf("publication=%+v result=%s", api.IssueCommentRequest, result)
+			if want := (collaboration.Source{Channel: "omnigrex", ID: ledger.Round.ID}); !ledger.Published || ledger.Source != want || !strings.Contains(string(result), "CLARIFICATION_WAIT") {
+				t.Fatalf("published=%t source=%+v result=%s", ledger.Published, ledger.Source, result)
 			}
 		})
 	}
 }
 
-func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *testing.T) {
-	ledger := &mcptest.ClarificationLedger{}
-	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
-	credentials := &mcptest.Credentials{Developer: "developer-secret"}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+// A round whose confirmation was lost is confirmed by recovery, without
+// looking for it on GitHub, and by no other Work Item's reservation.
+func TestClarificationLostConfirmationReconcilesWithoutGitHub(t *testing.T) {
+	ledger := &mcptest.ClarificationLedger{ConfirmErr: errors.New("the store lost the connection")}
+	credentials := &mcptest.Credentials{Err: errors.New("GitHub is unavailable")}
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,41 +53,38 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	if !mcp.IsOutcomeUnknown(err) || ledger.Published {
 		t.Fatalf("uncertain publication acted delivered: %t %v", ledger.Published, err)
 	}
-	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.ReconciliationGitHub{Err: credentials.Err}, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestClarification, string(request))
-	mutation.Metadata.ExternalResourceID = "9123:456"
-	api.Tamper = true
-	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || ledger.Published {
-		t.Fatalf("changed question was accepted: %+v %v", result, err)
+	mutation.Metadata = mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: "workflow-2"}
+	if result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation); !errors.Is(err, mcp.ErrInvalidMutationReconciliation) || ledger.Published {
+		t.Fatalf("the reservation of another Work Item was accepted: %+v %v", result, err)
 	}
-	api.Tamper = false
-	result, err = reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || api.Posts != 1 || !strings.Contains(string(result.Result), ledger.Round.ID) {
-		t.Fatalf("recovery=%+v %v posts=%d", result, err, api.Posts)
+	mutation.Metadata.ExternalResourceID = "workflow-1"
+	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || !strings.Contains(string(result.Result), ledger.Round.ID) {
+		t.Fatalf("recovery=%+v %v", result, err)
 	}
 }
 
-// A lost response is reconciled for a round with an introduction, options, and
+// A lost confirmation is reconciled for a round with an introduction, options, and
 // a recommendation as well, also when a question has an empty list of them,
 // which the stored round leaves out; another text is another request.
-func TestClarificationWithOptionsReconcilesAfterALostResponse(t *testing.T) {
+func TestClarificationWithOptionsReconcilesAfterALostConfirmation(t *testing.T) {
 	const request = `{"operation_id":"ask1","introduction":"Two choices.","questions":[` +
 		`{"id":"Q1","body":"Which policy?","options":[{"id":"keep","label":"Keep it"},{"id":"drop","label":"Drop it"}],"recommended":"keep"},` +
 		`{"id":"Q2","body":"Which file?","options":[]}],"signature":"persisted-signature"}`
-	ledger := &mcptest.ClarificationLedger{}
-	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
-	credentials := &mcptest.Credentials{Developer: "developer-secret"}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	ledger := &mcptest.ClarificationLedger{ConfirmErr: errors.New("the store lost the connection")}
+	credentials := &mcptest.Credentials{Err: errors.New("GitHub is unavailable")}
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(request)})
-	if !mcp.IsOutcomeUnknown(err) || !strings.Contains(api.Posted.Body, "Two choices.") || !strings.Contains(api.Posted.Body, "- `Keep it` **(recommended)**\n- `Drop it`\n") {
-		t.Fatalf("Execute() error = %v after posting %q, want the round posted with its options and the response lost", err, api.Posted.Body)
+	if !mcp.IsOutcomeUnknown(err) || ledger.Published || len(ledger.Round.Questions) != 2 {
+		t.Fatalf("Execute() error = %v with the round %+v, want it reserved and its confirmation lost", err, ledger.Round)
 	}
 	// The ledger stores the round as JSON.
 	stored, err := json.Marshal(ledger.Round)
@@ -95,13 +95,13 @@ func TestClarificationWithOptionsReconcilesAfterALostResponse(t *testing.T) {
 	if err := json.Unmarshal(stored, &ledger.Round); err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.ReconciliationGitHub{Err: credentials.Err}, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
 	reconcile := func(request string) (mcp.MutationReconciliation, error) {
 		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestClarification, request)
-		mutation.Metadata.ExternalResourceID = "9123:456"
+		mutation.Metadata = mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: "workflow-1"}
 		return reconciler.Reconcile(t.Context(), mcptest.ReconciliationContext(), mutation)
 	}
 	for _, change := range [][2]string{{"Drop it", "Drop all"}, {`"recommended":"keep"`, `"recommended":"drop"`}, {"Two choices.", "Three choices."}} {
@@ -109,8 +109,8 @@ func TestClarificationWithOptionsReconcilesAfterALostResponse(t *testing.T) {
 			t.Errorf("Reconcile() with %s instead of %s = %+v, %v, want it invalid", change[1], change[0], result, err)
 		}
 	}
-	if result, err := reconcile(request); err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || api.Posts != 1 {
-		t.Errorf("Reconcile() = %+v, %v after %d posts, want the one posted round found", result, err, api.Posts)
+	if result, err := reconcile(request); err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published {
+		t.Errorf("Reconcile() = %+v, %v, want the reserved round found", result, err)
 	}
 }
 
@@ -141,8 +141,8 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 	}
 	request := json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Policy?"}]}`)
 	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
-	if err != nil || !ledger.Published || ledger.Source.Channel != "web" || api.IssueCommentRequest.Body != "" {
-		t.Fatal("alternate delivery touched GitHub", err)
+	if err != nil || !ledger.Published || ledger.Source.Channel != "web" {
+		t.Fatal("alternate delivery was not used", ledger.Source, err)
 	}
 	ledger.Published = false
 	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger, ClarificationPublisher: publisher})

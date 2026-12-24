@@ -42,9 +42,9 @@ func TestRequestValidationPreservesImmutableRound(t *testing.T) {
 }
 
 func TestRequestRejectionRecognitionIsStrict(t *testing.T) {
-	for _, code := range []string{"question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", "empty_questions_without_wait", "earlier_publication_unsettled"} {
+	for _, code := range []string{"question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", "empty_questions_without_wait", "earlier_publication_unsettled", QuestionShowsCredential} {
 		index := 0
-		if code == "question_identity_content_changed" || code == "duplicate_question" {
+		if code == "question_identity_content_changed" || code == "duplicate_question" || code == QuestionShowsCredential {
 			index = 1
 		}
 		raw, err := RequestRejectionResult(&RequestValidationError{Code: code, QuestionIndex: index})

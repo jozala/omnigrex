@@ -59,9 +59,9 @@ func (reconciler *Provider) reconcileMutation(ctx context.Context, invocation mc
 	case mcp.ToolOpenPR:
 		return reconciler.reconcileOpenPullRequest(ctx, reconciliation, mutation, marker)
 	case mcp.ToolPostMessage:
-		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker, false)
+		return reconcileMessage(ctx, invocation.Ports, reconciliation, mutation)
 	case mcp.ToolCommentOnPullRequest:
-		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker, true)
+		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker)
 	case mcp.ToolSubmitReview:
 		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
 	default:
@@ -181,7 +181,25 @@ func (reconciler *Provider) reconcileOpenPullRequest(ctx context.Context, reconc
 	return unresolvedReconciliation(), nil
 }
 
-func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation, marker string, pullRequestComment bool) (mcp.MutationReconciliation, error) {
+// reconcileMessage records the message of the reservation, which its
+// operation records once, so the message is posted whether or not the
+// interrupted Turn recorded it.
+func reconcileMessage(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation) (mcp.MutationReconciliation, error) {
+	var request struct {
+		Body string `json:"body"`
+	}
+	conversation, ok := ports.(ConversationPorts)
+	resource := mcp.MutationMetadata{ExternalService: mutation.ExternalService, ExternalResourceID: mutation.ExternalResourceID, ExpectedSHA: mutation.ExpectedSHA}
+	if !ok || resource != conversationMetadata(reconciliation.WorkflowID) || !decodePersistedRequest(mutation.Request, &request) {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
+	}
+	if err := conversation.RecordMessage(ctx, mutation.ID, request.Body, 0); err != nil {
+		return mcp.MutationReconciliation{}, dependencyError("record the message")
+	}
+	return foundReconciliation(postedMessage), nil
+}
+
+func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation, marker string) (mcp.MutationReconciliation, error) {
 	var request struct {
 		Body      string `json:"body"`
 		Signature string `json:"signature"`
@@ -199,23 +217,18 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.Turn
 	if !ok {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
-	number, changeProposal := int(reconciliation.Issue.Number), int64(0)
-	expectedResourceID := reconciliation.Issue.ID
-	if pullRequestComment {
-		if reconciliation.ChangeProposal == nil || !exactTurnExpectedHead(reconciliation, mutation) {
-			return unresolvedReconciliation(), nil
-		}
-		number, changeProposal = int(reconciliation.ChangeProposal.PullRequestNumber), reconciliation.ChangeProposal.PullRequestNumber
-		expectedResourceID = reconciliation.ChangeProposal.PullRequestID
+	if reconciliation.ChangeProposal == nil || !exactTurnExpectedHead(reconciliation, mutation) {
+		return unresolvedReconciliation(), nil
 	}
-	if !exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, expectedResourceID) {
+	number := reconciliation.ChangeProposal.PullRequestNumber
+	if !exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, reconciliation.ChangeProposal.PullRequestID) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	credential, err := reconciler.recoveryCredential(ctx, reconciliation.Role, mutation.ToolName, reconciliation.Repository)
 	if err != nil {
 		return mcp.MutationReconciliation{}, err
 	}
-	comments, err := reconciler.github.ListIssueComments(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, number)
+	comments, err := reconciler.github.ListIssueComments(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, int(number))
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list comments")
 	}
@@ -236,7 +249,7 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.Turn
 		if err != nil {
 			return unresolvedReconciliation(), nil
 		}
-		if err := conversation.RecordMessage(ctx, mutation.ID, request.Body, changeProposal); err != nil {
+		if err := conversation.RecordMessage(ctx, mutation.ID, request.Body, number); err != nil {
 			return mcp.MutationReconciliation{}, dependencyError("record the message")
 		}
 		return foundReconciliation(result), nil

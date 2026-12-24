@@ -290,9 +290,6 @@ func (github *gatewayGitHub) OpenPullRequest(_ context.Context, _, _, _ string, 
 	github.body = request.PublishedBody()
 	return github.pullRequest(), nil
 }
-func (*gatewayGitHub) CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	return githubapi.IssueComment{}, errors.New("unexpected call")
-}
 func (github *gatewayGitHub) CreatePullRequestComment(_ context.Context, _, _, _ string, _ int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	github.mutex.Lock()
 	defer github.mutex.Unlock()

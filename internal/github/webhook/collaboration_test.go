@@ -32,7 +32,7 @@ func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in collaborati
 	id := fmt.Sprintf("A00000000-0000-4000-8000-%012d", f.calls)
 	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
 }
-func (f *collaborationFixture) RepositoryCredential(context.Context, string, string) (string, error) {
+func (f *collaborationFixture) RepositoryCredential(context.Context, string, string, int64) (string, error) {
 	return "fixture", nil
 }
 func (f *collaborationFixture) CanDecideWorkItem(context.Context, string, string, string, string, int64) (bool, error) {

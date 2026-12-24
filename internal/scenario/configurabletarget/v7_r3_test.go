@@ -305,8 +305,8 @@ func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T)
 		run.Step()
 		settle(run)
 		wantHandoff(t, mustRead(t, read), repository.HandoffNoOutcome)
-		if after != before+1 {
-			t.Fatalf("Omnigrex comments grew from %d to %d on the answer, want its one receipt: the answer must be admitted", before, after)
+		if after != before+2 {
+			t.Fatalf("Omnigrex comments grew from %d to %d on the answer, want its one receipt and the mirrored question: the answer must be admitted", before, after)
 		}
 
 		scriptProposal(run)

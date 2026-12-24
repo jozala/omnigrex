@@ -27,7 +27,7 @@ func TestReviewEvidenceIsRefusedForAnActivationWithoutTheAssociatedProposalsWate
 	h := newHarness(t)
 	reads := &countedChangeProposalReads{permissionGitHub: h.permissions}
 	h.config.Provider.GitHub = reads
-	h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
+	h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string, _ int64) (string, error) {
 		return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
 	}
 	var err error

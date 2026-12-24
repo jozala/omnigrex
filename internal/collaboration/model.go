@@ -47,20 +47,19 @@ type Resolution struct {
 	Explanation           string   `json:"explanation"`
 }
 type Round struct {
-	SupersedesReference string               `json:"supersedes_reference,omitempty"`
-	Artifact            *RenderedPublication `json:"artifact,omitempty"`
-	Reference           string               `json:"reference"`
-	Introduction        string               `json:"introduction,omitempty"`
-	PublicationFailed   bool                 `json:"publication_failed,omitempty"`
-	Supersedes          string               `json:"supersedes,omitempty"`
-	ID                  string               `json:"id"`
-	Purpose             Purpose              `json:"purpose"`
-	ParticipantID       string               `json:"participant_id"`
-	TurnID              string               `json:"turn_id"`
-	HeadSHA             string               `json:"head_sha"`
-	Questions           []Question           `json:"questions"`
-	Resolutions         []Resolution         `json:"resolutions,omitempty"`
-	SupersededBy        string               `json:"superseded_by,omitempty"`
+	SupersedesReference string       `json:"supersedes_reference,omitempty"`
+	Reference           string       `json:"reference"`
+	Introduction        string       `json:"introduction,omitempty"`
+	PublicationFailed   bool         `json:"publication_failed,omitempty"`
+	Supersedes          string       `json:"supersedes,omitempty"`
+	ID                  string       `json:"id"`
+	Purpose             Purpose      `json:"purpose"`
+	ParticipantID       string       `json:"participant_id"`
+	TurnID              string       `json:"turn_id"`
+	HeadSHA             string       `json:"head_sha"`
+	Questions           []Question   `json:"questions"`
+	Resolutions         []Resolution `json:"resolutions,omitempty"`
+	SupersededBy        string       `json:"superseded_by,omitempty"`
 	// Retired records that the round was asked in an earlier Attempt of
 	// the Work Item: it is never current or answerable again, and its
 	// question identities bind no later round (Retire).
@@ -78,10 +77,6 @@ func (r Round) Clone() Round {
 		resolution := &r.Resolutions[index]
 		resolution.ResponseIDs = slices.Clone(resolution.ResponseIDs)
 		resolution.ConsideredResponseIDs = slices.Clone(resolution.ConsideredResponseIDs)
-	}
-	if r.Artifact != nil {
-		artifact := *r.Artifact
-		r.Artifact = &artifact
 	}
 	if r.Source != nil {
 		source := *r.Source

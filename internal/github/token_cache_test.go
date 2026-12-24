@@ -20,7 +20,7 @@ func (provider appJWTProviderFunc) AppJWT(ctx context.Context) (string, error) {
 
 type installationTokenRequesterFunc func(context.Context, string, int64) (githubapi.InstallationToken, error)
 
-func (requester installationTokenRequesterFunc) CreateInstallationToken(ctx context.Context, jwt string, installationID int64) (githubapi.InstallationToken, error) {
+func (requester installationTokenRequesterFunc) CreateInstallationToken(ctx context.Context, jwt string, installationID int64, _ ...int64) (githubapi.InstallationToken, error) {
 	return requester(ctx, jwt, installationID)
 }
 
@@ -105,6 +105,38 @@ func TestInstallationTokenCacheCachesByInstallationAndRefreshesBeforeExpiry(t *t
 	if requestCalls != 3 || jwtCalls != 3 {
 		t.Errorf("calls after refresh = requester %d, JWT %d; want 3 each", requestCalls, jwtCalls)
 	}
+}
+
+// A token for one repository serves no other one, and neither does the token for
+// all repositories of the installation serve a caller that wants a limited one.
+func TestInstallationTokensAreCachedPerRepository(t *testing.T) {
+	clock := &mutableClock{now: time.Date(2026, time.September, 2, 12, 0, 0, 0, time.UTC)}
+	var requested []string
+	cache := githubapi.NewInstallationTokenCache(
+		appJWTProviderFunc(func(context.Context) (string, error) { return "app-jwt", nil }),
+		limitedTokenRequesterFunc(func(installationID int64, repositoryIDs []int64) (githubapi.InstallationToken, error) {
+			token := fmt.Sprintf("%d%v", installationID, repositoryIDs)
+			requested = append(requested, token)
+			return githubapi.InstallationToken{Token: token, ExpiresAt: clock.Now().Add(time.Hour)}, nil
+		}),
+		clock,
+	)
+	for range 2 {
+		for repositoryID, want := range map[int64]string{0: "41[]", 7: "41[7]", 8: "41[8]"} {
+			if token, err := cache.RepositoryToken(t.Context(), 41, repositoryID); err != nil || token != want {
+				t.Errorf("RepositoryToken(41, %d) = %q, %v, want %q", repositoryID, token, err, want)
+			}
+		}
+	}
+	if len(requested) != 3 {
+		t.Errorf("requested %q, want each token once", requested)
+	}
+}
+
+type limitedTokenRequesterFunc func(installationID int64, repositoryIDs []int64) (githubapi.InstallationToken, error)
+
+func (requester limitedTokenRequesterFunc) CreateInstallationToken(_ context.Context, _ string, installationID int64, repositoryIDs ...int64) (githubapi.InstallationToken, error) {
+	return requester(installationID, repositoryIDs)
 }
 
 func TestInstallationTokenCacheCollapsesConcurrentRequests(t *testing.T) {

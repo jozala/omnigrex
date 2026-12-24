@@ -23,12 +23,12 @@ func TestProductionReconcilerFindsExactCommentArtifactUsingReservationIdentity(t
 		t.Fatal(err)
 	}
 	api := &mcptest.ReconciliationGitHub{IssueComments: []githubapi.IssueComment{
-		{ID: 701, NodeID: "IC_701", Body: "Visible update\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-701"},
+		{ID: 701, NodeID: "IC_701", Body: "Visible update\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23#issuecomment-701"},
 		{ID: 702, NodeID: "IC_702", Body: "Visible update\n\n<!-- omnigrex:v1 workflow=workflow-1 assignment=assignment-1 operation=caller-key -->"},
 	}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-	mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"caller-key","body":"Visible update"}`)
-	mutation.Metadata.ExternalResourceID = "9123:456"
+	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, `{"operation_id":"caller-key","body":"Visible update"}`)
+	mutation.Metadata.ExternalResourceID = "9123:654"
 	mutation.State = mcp.MutationSucceeded
 
 	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
@@ -36,10 +36,10 @@ func TestProductionReconcilerFindsExactCommentArtifactUsingReservationIdentity(t
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 	if result.Disposition != mcp.ReconciliationFound ||
-		string(result.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/issues/12#issuecomment-701"}` {
+		string(result.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/pull/23#issuecomment-701"}` {
 		t.Fatalf("Reconcile() = %#v", result)
 	}
-	if api.IssueNumber != 12 || api.Credential != "developer-secret" {
+	if api.IssueNumber != 23 || api.Credential != "developer-secret" {
 		t.Fatalf("GitHub lookup = credential %q, Issue %d", api.Credential, api.IssueNumber)
 	}
 }
@@ -56,11 +56,11 @@ func TestProductionReconcilerFindsSignedCommentFromPersistedSignature(t *testing
 
 	t.Run("signed match", func(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{IssueComments: []githubapi.IssueComment{
-			{ID: 701, NodeID: "IC_701", Body: "Visible update\n\n" + signature + "\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-701"},
+			{ID: 701, NodeID: "IC_701", Body: "Visible update\n\n" + signature + "\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23#issuecomment-701"},
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, reservation)
-		mutation.Metadata.ExternalResourceID = "9123:456"
+		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, reservation)
+		mutation.Metadata.ExternalResourceID = "9123:654"
 		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
@@ -68,18 +68,18 @@ func TestProductionReconcilerFindsSignedCommentFromPersistedSignature(t *testing
 			t.Fatalf("Reconcile() error = %v", err)
 		}
 		if result.Disposition != mcp.ReconciliationFound ||
-			string(result.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/issues/12#issuecomment-701"}` {
+			string(result.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/pull/23#issuecomment-701"}` {
 			t.Fatalf("Reconcile() = %#v", result)
 		}
 	})
 
 	t.Run("changed signature does not match", func(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{IssueComments: []githubapi.IssueComment{
-			{ID: 703, NodeID: "IC_703", Body: "Visible update\n\n_By Omnigrex: `other-profile` [Developer]_\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-703"},
+			{ID: 703, NodeID: "IC_703", Body: "Visible update\n\n_By Omnigrex: `other-profile` [Developer]_\n\n" + marker, HTMLURL: "https://github.test/acme/widgets/pull/23#issuecomment-703"},
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, reservation)
-		mutation.Metadata.ExternalResourceID = "9123:456"
+		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, reservation)
+		mutation.Metadata.ExternalResourceID = "9123:654"
 		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
@@ -254,12 +254,12 @@ func TestProductionReconcilerRecoversMutationsForRoleRemovedFromPolicyCatalog(t 
 	t.Run("orchestrator-authority operation", func(t *testing.T) {
 		api := &mcptest.ReconciliationGitHub{IssueComments: []githubapi.IssueComment{{
 			ID: 703, NodeID: "IC_703", Body: "Retired update\n\n" + marker,
-			HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-703",
+			HTMLURL: "https://github.test/acme/widgets/pull/23#issuecomment-703",
 		}}}
 		reconciliation := mcptest.ReconciliationContext()
 		reconciliation.Role = retiredRole
-		mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"retired-comment","body":"Retired update"}`)
-		mutation.Metadata.ExternalResourceID = "9123:456"
+		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, `{"operation_id":"retired-comment","body":"Retired update"}`)
+		mutation.Metadata.ExternalResourceID = "9123:654"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound || api.Credential != "developer-secret" {
@@ -537,8 +537,8 @@ func TestProductionReconcilerReconcilesPublications(t *testing.T) {
 
 func TestProductionReconcilerTreatsAbsentExternalArtifactAsUnresolved(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
-	mutation := mcptest.ReconciliationMutation(mcp.ToolPostMessage, `{"operation_id":"caller-key","body":"Visible update"}`)
-	mutation.Metadata.ExternalResourceID = "9123:456"
+	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, `{"operation_id":"caller-key","body":"Visible update"}`)
+	mutation.Metadata.ExternalResourceID = "9123:654"
 
 	t.Run("not yet visible", func(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
