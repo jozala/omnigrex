@@ -65,7 +65,7 @@ h2 {
 }
 
 .person,
-.summary {
+.meaning {
   color: var(--muted);
 }
 
@@ -113,10 +113,6 @@ select {
 
 button {
   cursor: pointer;
-}
-
-.summary strong {
-  color: var(--text);
 }
 
 .notice {

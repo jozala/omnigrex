@@ -28,12 +28,22 @@ export async function answer(page: Page, { me = ann, workItems = [] }: Partial<A
   });
 }
 
-/** A test that fails when the page logs an error or asks for something that the test does not answer. */
+/** A test that fails when the page raises an error, breaks the policy of Omnigrex, or asks for something that the test does not answer. */
 export const test = base.extend<{ unanswered: undefined }>({
   unanswered: [
     async ({ page }, use) => {
       const problems: string[] = [];
       page.on('pageerror', (error) => problems.push(error.message));
+      page.on('console', (message) => {
+        if (message.text().includes('Content Security Policy')) {
+          problems.push(message.text());
+        }
+      });
+      page.on('response', (response) => {
+        if (response.request().isNavigationRequest() && !response.headers()['content-security-policy']) {
+          problems.push(`${response.url()} has no Content-Security-Policy`);
+        }
+      });
       await page.route('**/api/**', (route) => {
         problems.push(`no answer for ${route.request().url()}`);
         return route.abort();

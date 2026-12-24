@@ -30,7 +30,8 @@ func EmbeddedApplication() fs.FS {
 
 // serveApplication serves the files of application, or, without one, the page
 // that tells how to build it. The build names every file under /assets/ after
-// its content, so a browser keeps these and asks for the others again.
+// its content, so a browser keeps these and asks for the others again. It lists
+// no directory.
 func serveApplication(application fs.FS) http.Handler {
 	if application == nil {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -40,6 +41,10 @@ func serveApplication(application fs.FS) http.Handler {
 	}
 	files := http.FileServerFS(application)
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/" && strings.HasSuffix(request.URL.Path, "/") {
+			http.NotFound(response, request)
+			return
+		}
 		if strings.HasPrefix(request.URL.Path, "/assets/") {
 			response.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {

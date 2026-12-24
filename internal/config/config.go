@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/stepbudget"
@@ -366,6 +368,13 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		if err != nil || (uiURL.Scheme != "http" && uiURL.Scheme != "https") || uiURL.Host == "" || uiURL.User != nil ||
 			strings.ContainsAny(config.UIURL, "?#()<>[] ") {
 			problems = append(problems, fmt.Errorf("OMNIGREX_UI_URL must be an HTTP or HTTPS URL without credentials, query, fragment, spaces, or brackets"))
+		}
+	}
+	for _, header := range []struct{ setting, name string }{
+		{"OMNIGREX_UI_USER_HEADER", config.UIUserHeader}, {"OMNIGREX_UI_NAME_HEADER", config.UINameHeader}, {"OMNIGREX_UI_EMAIL_HEADER", config.UIEmailHeader},
+	} {
+		if !httpguts.ValidHeaderFieldName(header.name) {
+			problems = append(problems, fmt.Errorf("%s must be the name of an HTTP header", header.setting))
 		}
 	}
 	switch getenv("OMNIGREX_GITHUB_COLLABORATION") {

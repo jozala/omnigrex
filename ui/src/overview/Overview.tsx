@@ -19,16 +19,16 @@ export function Overview() {
     <>
       <h1>Work Items</h1>
       <FilterForm filters={filters} workItems={workItems} onChange={setFilters} />
-      <p className="summary" role="status">
+      <p role="status">
         {list.status === 'loading' && 'Loading the Work Items…'}
         {list.status === 'loaded' && (
-          <>
-            <strong>
-              {shown.length} {shown.length === 1 ? 'Work Item' : 'Work Items'}
-            </strong>{' '}
-            {states[filters.state].meaning}
-          </>
+          <strong>
+            {shown.length || 'No'} {shown.length === 1 ? 'Work Item' : 'Work Items'}
+          </strong>
         )}
+      </p>
+      <p className="meaning">
+        {states[filters.state].label}: {states[filters.state].meaning}
       </p>
       {list.status === 'failed' && (
         <Notice role="alert" title="The Work Items could not be loaded" text={list.reason}>
@@ -103,7 +103,7 @@ function Choice(props: { label: string; value: string; options: Option[]; onChan
 
 function Empty({ filters, onChange }: { filters: Filters; onChange: (filters: Filters) => void }) {
   if (writeFilters(filters) === '') {
-    return <Notice title="Nothing is going on" text="Choose another state to see the other Work Items." />;
+    return <Notice title="No active Work Items" text="Choose another state to see the other Work Items." />;
   }
   return (
     <Notice title="No Work Item matches these filters">

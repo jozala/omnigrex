@@ -80,7 +80,7 @@ export interface components {
             ci_outcome?: components["schemas"]["CIOutcome"];
             /**
              * Format: date-time
-             * @description When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started.
+             * @description When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time.
              */
             started_at?: string;
         };
@@ -99,7 +99,7 @@ export interface components {
             url: string;
         };
         /**
-         * @description The Outcome of the latest Stage that evaluated the checks of the Change Proposal, absent before the first one.
+         * @description What the checks of the Change Proposal last came to, absent until its first ones ended.
          * @enum {string}
          */
         CIOutcome: "passed" | "failed" | "timed_out";
@@ -107,6 +107,15 @@ export interface components {
     responses: {
         /** @description The request names no person. */
         Refused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Omnigrex could not serve the request, which can succeed when it is sent again. */
+        Failed: {
             headers: {
                 [name: string]: unknown;
             };
@@ -141,6 +150,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            500: components["responses"]["Failed"];
         };
     };
     listWorkItems: {
@@ -178,6 +188,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            500: components["responses"]["Failed"];
         };
     };
 }

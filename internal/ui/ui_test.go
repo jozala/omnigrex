@@ -108,6 +108,7 @@ func TestAnswersCarryTheirHeaders(t *testing.T) {
 		{"/", ann, http.StatusOK, "no-cache"},
 		{"/assets/index-1a2b.js", ann, http.StatusOK, "public, max-age=31536000, immutable"},
 		{"/assets/gone.js", ann, http.StatusNotFound, ""},
+		{"/assets/", ann, http.StatusNotFound, ""},
 		{"/api/me", ann, http.StatusOK, "no-store"},
 		{"/api/me", nil, http.StatusUnauthorized, "no-store"},
 		{"/", nil, http.StatusUnauthorized, ""},
@@ -122,5 +123,18 @@ func TestAnswersCarryTheirHeaders(t *testing.T) {
 		if response.Header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("GET %s lacks X-Content-Type-Options", tc.path)
 		}
+	}
+}
+
+// The refusal of a write from another origin comes first, so that no other site
+// learns whether somebody is signed in.
+func TestTheOriginIsCheckedBeforeThePerson(t *testing.T) {
+	handler, _ := handlerOf(t, memory.New(), nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://omnigrex.example/api/me", nil)
+	request.Header.Set("Origin", "https://evil.example")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Errorf("a write from another origin without a person = %d, want 403", response.Code)
 	}
 }

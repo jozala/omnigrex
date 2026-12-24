@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	_ "embed"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -64,13 +65,20 @@ func NewHandler(config Config) http.Handler {
 	return withHeaders(origins.Handler(handler.withPerson(mux)))
 }
 
+// contentSecurityPolicy is a file so that the browser suite of the application
+// runs under the same policy (ui/vite.config.ts).
+//
+//go:embed content-security-policy.txt
+var contentSecurityPolicy string
+
 // withHeaders sets the headers that every answer has. The application loads
 // nothing from elsewhere, and no other site shows it in a frame, in which a
 // person could act without knowing.
 func withHeaders(next http.Handler) http.Handler {
+	policy := strings.TrimSpace(contentSecurityPolicy)
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		header := response.Header()
-		header.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
+		header.Set("Content-Security-Policy", policy)
 		header.Set("Referrer-Policy", "same-origin")
 		header.Set("X-Content-Type-Options", "nosniff")
 		if isAPI(request) {

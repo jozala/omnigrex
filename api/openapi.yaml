@@ -20,6 +20,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Person"}
         "401": {$ref: "#/components/responses/Refused"}
+        "500": {$ref: "#/components/responses/Failed"}
   /api/work-items:
     get:
       operationId: listWorkItems
@@ -52,10 +53,16 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "401": {$ref: "#/components/responses/Refused"}
+        "500": {$ref: "#/components/responses/Failed"}
 components:
   responses:
     Refused:
       description: The request names no person.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Failed:
+      description: Omnigrex could not serve the request, which can succeed when it is sent again.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -96,7 +103,7 @@ components:
         active_stage: {type: string, description: "The Stage that runs, waits for input, or is queued first, absent when there is none."}
         change_proposal: {$ref: "#/components/schemas/ChangeProposal"}
         ci_outcome: {$ref: "#/components/schemas/CIOutcome"}
-        started_at: {type: string, format: date-time, description: "When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started."}
+        started_at: {type: string, format: date-time, description: "When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time."}
     WorkItemState:
       type: string
       description: >-
@@ -113,5 +120,5 @@ components:
         url: {type: string, format: uri, description: "The link to it on the Code Host."}
     CIOutcome:
       type: string
-      description: The Outcome of the latest Stage that evaluated the checks of the Change Proposal, absent before the first one.
+      description: What the checks of the Change Proposal last came to, absent until its first ones ended.
       enum: [passed, failed, timed_out]
