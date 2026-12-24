@@ -836,6 +836,7 @@ func TestOpenPRRefusesToCloseAnIssueThatStaysOpen(t *testing.T) {
 	}{
 		"a keyword in the text":       {handmergedFlow, "Add the greeting", "Adds what was asked.\n\nFixes #2.", true},
 		"a keyword in the title":      {handmergedFlow, "Closes acme/widgets#2: add the greeting", "Adds what was asked.", true},
+		"across title and text":       {handmergedFlow, "Bug fixes", "#2 asked for a greeting.", false},
 		"another Issue":               {handmergedFlow, "Add the greeting", "Fixes #1. Part of #2.", false},
 		"a Workflow that closes both": {developmentFlow, "Add the greeting", "Fixes #2.", false},
 	} {

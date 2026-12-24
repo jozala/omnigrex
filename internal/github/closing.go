@@ -8,9 +8,10 @@ import (
 )
 
 // closingReference is a GitHub closing keyword followed by an Issue reference,
-// #N, owner/repository#N, or an Issue or Pull Request URL, which closes that
-// Issue when a Pull Request or a commit with it reaches the default branch.
-var closingReference = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s*` +
+// #N, owner/repository#N, or an Issue or Pull Request URL, on the same line,
+// which closes that Issue when a Pull Request or a commit with it reaches the
+// default branch.
+var closingReference = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b[ \t]*:?[ \t]*` +
 	`(?:https?://\S+?/([\w.-]+)/([\w.-]+)/(?:issues|pull)/(\d+)|(?:([\w.-]+)/([\w.-]+))?#(\d+))`)
 
 // ClosingReference is the first closing reference of text, or "".

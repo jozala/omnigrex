@@ -18,6 +18,9 @@ func TestClosesIssueFindsOnlyTheIssue(t *testing.T) {
 		"fix https://github.com/other/widgets/issues/1":  false,
 		"Part of #1, which it does not close":            false,
 		"Discloses #1":                                   false,
+		"Fixes:\t #1":                                    true,
+		"Bug fixes\n#1 is the first":                     false,
+		"Fixes:\r\n\r\n#1":                               false,
 	} {
 		if found := github.ClosesIssue(text, "acme", "widgets", 1); found != want {
 			t.Errorf("ClosesIssue(%q) = %t, want %t", text, found, want)
