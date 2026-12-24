@@ -145,12 +145,7 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 	if err != nil {
 		return ActionResult{}, err
 	}
-	submission := coordinator.Submission{By: repository.Person{Name: action.By.Name, ExternalID: action.By.ExternalID}, Key: action.Key, Text: action.Text}
-	for stored, kind := range personKinds {
-		if kind == action.By.Kind {
-			submission.By.Kind = stored
-		}
-	}
+	submission := submissionOf(action.By, action.Key, action.Text)
 	core := actions.adapter.coordinator
 	var result coordinator.ActionResult
 	switch action.Kind {
@@ -181,6 +176,17 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 		Accepted: result.Accepted, Reason: result.Reason,
 		By: Person{Kind: personKinds[result.By.Kind], Name: result.By.Name, ExternalID: result.By.ExternalID},
 	}, err
+}
+
+// submissionOf is the submission of text by the person by under key.
+func submissionOf(by Person, key, text string) coordinator.Submission {
+	submission := coordinator.Submission{By: repository.Person{Name: by.Name, ExternalID: by.ExternalID}, Key: key, Text: text}
+	for stored, kind := range personKinds {
+		if kind == by.Kind {
+			submission.By.Kind = stored
+		}
+	}
+	return submission
 }
 
 // find returns the ID of the Work Item with the reference workItem.

@@ -59,7 +59,8 @@ func requestRejectionAction(code string) string {
 	switch code {
 	case StageCannotPause:
 		return "continue_without_asking"
-	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", QuestionShowsCredential:
+	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", QuestionShowsCredential,
+		"option_limit_exceeded", "invalid_option_id", "invalid_option_label", "duplicate_option", "unknown_recommended_option":
 		return "correct_arguments_new_operation"
 	case "empty_questions_without_wait":
 		// A request without questions asks nothing and never waits: the
@@ -72,9 +73,9 @@ func requestRejectionAction(code string) string {
 }
 func (r RequestRejectedResult) valid() bool {
 	action := requestRejectionAction(r.Reason)
-	positioned := r.Reason == "question_identity_content_changed" || r.Reason == "duplicate_question"
-	validIndex := positioned && r.QuestionIndex >= 1 && r.QuestionIndex <= 50 || !positioned && r.QuestionIndex == 0 ||
-		r.Reason == QuestionShowsCredential && r.QuestionIndex >= 1 && r.QuestionIndex <= 50
+	positioned := action == "correct_arguments_new_operation" && r.Reason != "unresolved_question_dropped" && r.Reason != "question_limit_exceeded"
+	validIndex := positioned && r.QuestionIndex >= 1 && r.QuestionIndex <= 50 ||
+		r.QuestionIndex == 0 && (!positioned || r.Reason == QuestionShowsCredential)
 	return action != "" && validIndex && r.Status == "rejected" && r.Publication == "not_applied" && r.NextAction == action
 }
 func RequestRejectionResult(e *RequestValidationError) (json.RawMessage, error) {

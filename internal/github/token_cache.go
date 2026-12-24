@@ -60,11 +60,6 @@ func NewInstallationTokenCache(provider AppJWTProvider, requester InstallationTo
 	}
 }
 
-// Token returns a token for every repository of the installation.
-func (cache *InstallationTokenCache) Token(ctx context.Context, installationID int64) (string, error) {
-	return cache.RepositoryToken(ctx, installationID, 0)
-}
-
 // RepositoryToken returns a token that is limited to the repository with
 // repositoryID, or for every one of the installation when that is 0.
 func (cache *InstallationTokenCache) RepositoryToken(ctx context.Context, installationID, repositoryID int64) (string, error) {

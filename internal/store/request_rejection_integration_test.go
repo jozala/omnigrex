@@ -139,7 +139,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				if err = json.Unmarshal(raw, &state); err != nil {
 					t.Fatal(err)
 				}
-				if len(state.Rounds) != 1 || len(state.References) != 2 || len(state.Assessments) != 1 || len(state.Rounds[0].Resolutions) != 1 || len(state.RequestRejections) != 4 || len(state.RequestAdmissionRejections) != 1 || published(state) != 1 || state.Rounds[0].Questions[0] != original[0] {
+				if len(state.Rounds) != 1 || len(state.References) != 2 || len(state.Assessments) != 1 || len(state.Rounds[0].Resolutions) != 1 || len(state.RequestRejections) != 4 || len(state.RequestAdmissionRejections) != 1 || published(state) != 1 || !state.Rounds[0].Questions[0].Equal(original[0]) {
 					t.Fatal("rejection changed conversation", state)
 				}
 				corrected := []collaboration.Question{original[0]}

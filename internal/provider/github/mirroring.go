@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -342,17 +344,14 @@ func (issue issueOf) mirroredText(ctx context.Context, entry integration.Mirrore
 	case entry.Author.Kind == repository.PersonAgent:
 		return boundedText(withoutMarkers(entry.Text), signature, marker), nil
 	}
-	head, parts := "**"+displayName(entry.Author.Name)+"** in Omnigrex", []string{personText(entry.Text)}
-	if entry.Kind == repository.EntryReview {
-		head += " " + verdictTexts[entry.Review.Verdict]
-		if entry.Review.Commit != "" {
-			head += " at commit " + entry.Review.Commit
-		}
-		for _, comment := range entry.Review.Comments {
-			parts = append(parts, codeSpan(comment.Path)+comment.Lines()+":", personText(comment.Text))
-		}
+	head, text := "**"+displayName(entry.Author.Name)+"** in Omnigrex", ownWords(entry.Text)
+	switch {
+	case len(entry.Answers) != 0:
+		text = answersText(entry.Round, entry.Answers)
+	case entry.Kind == repository.EntryReview:
+		head += " " + verdictText(entry.Review)
+		text = reviewText(entry)
 	}
-	text := githubapi.JoinBodyParts(parts...)
 	if text == "" {
 		head += "."
 	} else {
@@ -362,28 +361,59 @@ func (issue issueOf) mirroredText(ctx context.Context, entry integration.Mirrore
 	return boundedText(text, issue.provider.link(entry.WorkItem), marker), nil
 }
 
-// verdictTexts say what the author of a Review did with each verdict.
-var verdictTexts = map[string]string{
-	definition.ReviewApproved: "approved", definition.ReviewChangesRequested: "requested changes", definition.ReviewCommented: "commented",
+// ownWords is text as a person wrote it, without what reads as an Omnigrex
+// marker or would not show.
+func ownWords(text string) string {
+	return strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(text)))))
 }
 
-// personText is a person's text as it was written, but without what may read as
-// an Omnigrex marker. A code block that it leaves open ends with it.
-func personText(text string) string {
-	return closeFence(strings.TrimSpace(withoutMarkers(readable(withoutMarkers(withoutControlCharacters(text))))))
+// answersText is the text of answers to single questions of round. The
+// questions go by the numbers that the comment with the round gives them, and
+// a chosen option by its label, as that comment shows it.
+func answersText(round collaboration.Round, answers []collaboration.QuestionAnswer) string {
+	parts := []string{"Answers to " + round.Reference + ":"}
+	var open []string
+	for index, question := range round.Questions {
+		number := strconv.Itoa(index + 1)
+		at := slices.IndexFunc(answers, func(answer collaboration.QuestionAnswer) bool { return answer.QuestionID == question.ID })
+		if at < 0 {
+			open = append(open, number)
+			continue
+		}
+		answered := "**Question " + number + ":**"
+		for _, option := range question.Options {
+			if option.ID == answers[at].Option {
+				answered += " " + githubapi.CodeSpan(strings.TrimSpace(option.Label))
+			}
+		}
+		parts = append(parts, answered, closeFence(ownWords(answers[at].Text)))
+	}
+	if len(open) != 0 {
+		parts = append(parts, "**Left open:** question "+strings.Join(open, ", "))
+	}
+	return githubapi.JoinBodyParts(parts...)
 }
 
-// codeSpan renders text on one line of code, whatever backticks it holds.
-func codeSpan(text string) string {
-	text = strings.Join(strings.Fields(withoutMarkers(withoutControlCharacters(text))), " ")
-	fence := "`"
-	for strings.Contains(text, fence) {
-		fence += "`"
+// verdictText says what the author of review did, and at which commit, if any.
+func verdictText(review repository.Review) string {
+	verdict := map[string]string{
+		definition.ReviewApproved: "approved", definition.ReviewChangesRequested: "requested changes", definition.ReviewCommented: "commented",
+	}[review.Verdict]
+	if review.Commit == "" {
+		return verdict
 	}
-	if fence == "`" {
-		return fence + text + fence
+	return verdict + " at commit " + review.Commit
+}
+
+// reviewText is the text of a Review, and each of its inline comments after its
+// file, on one line, and its lines.
+func reviewText(entry integration.MirroredEntry) string {
+	parts := []string{closeFence(ownWords(entry.Text))}
+	for _, comment := range entry.Review.Comments {
+		path := strings.Join(strings.Fields(withoutMarkers(withoutControlCharacters(comment.Path))), " ")
+		parts = append(parts, githubapi.CodeSpan(path)+comment.Lines()+":", closeFence(ownWords(comment.Text)))
 	}
-	return fence + " " + text + " " + fence
+	return githubapi.JoinBodyParts(parts...)
 }
 
 // boundedText is text and then footer, with text truncated visibly when they

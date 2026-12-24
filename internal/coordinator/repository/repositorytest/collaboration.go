@@ -262,7 +262,7 @@ func (c collaborating) ask(t *testing.T, turn Turn, question string) collaborati
 	t.Helper()
 	questions := []collaboration.Question{{ID: "question-1", Body: question}}
 	operation := turn.Reserve(t, "request_clarification", map[string]any{"questions": []any{map[string]any{"id": "question-1", "body": question}}})
-	round, err := c.repositories.Collaboration.Request(t.Context(), turn.Fence, collaborationWorkItem, operation, questions, nil)
+	round, err := c.repositories.Collaboration.Request(t.Context(), turn.Fence, collaborationWorkItem, operation, "", questions, nil)
 	if err != nil {
 		t.Fatalf("Request() error = %v", err)
 	}
@@ -505,4 +505,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	runCollaborationIntegrityRound3(t, binding)
 	runCollaborationIntegrityRound4(t, binding)
 	runCollaborationChannels(t, binding)
+	runCollaborationOptions(t, binding)
 }

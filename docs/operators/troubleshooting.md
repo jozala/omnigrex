@@ -39,7 +39,7 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | --- | --- |
 | No Developer webhook deliveries | App event subscriptions, Recent deliveries, DNS/TLS, proxy logs, firewall, exact path |
 | Agents do not see a comment or an edit of the Issue | Its webhook in the Developer App's Recent deliveries: Omnigrex reads comments and edits from webhooks alone, so one it missed stays missing until you redeliver it; when GitHub no longer lists it, ask its author to repeat what matters in a new comment |
-| A message, a question, or a Human Handoff notice is missing on the Issue, or a person's Review in Omnigrex on the pull request | The error `the mirroring of a Work Item to its Linked Issue gave something up` in the [application log](../observability/application.md), which names the cause; a temporary failure is tried again for a few hours and not logged before |
+| A message, a question, or a Human Handoff notice is missing on the Issue, or a person's Review in Omnigrex on the pull request | The error `the mirroring of a Work Item to its Linked Issue gave something up` in the [application log](../observability/application.md), which names the cause; a temporary failure is tried again for about two hours and not logged before |
 | Delivery HTTP 401 | Exact match between local and GitHub webhook secrets |
 | Readiness fails | PostgreSQL, backend access, protected images/state, compatibility results, healthcheck time budget |
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |
@@ -243,7 +243,9 @@ Restore availability of that exact historical image and canonical ledger contrac
 A successful MCP transport with `status: rejected` and `publication: not_applied` means that request did not publish a new question round and is not terminal waiting intent.
 A question round is published in the Work Item's conversation; its comment on the Linked Issue follows through [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue), so a missing comment is no sign of a rejected request.
 The durable operation-specific receipt contains a canonical reason and bounded structural position, not human source bodies.
-For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving exact question bodies or using explicit replacement identities.
+For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving the exact bodies, options, and recommendations of its questions or using explicit replacement identities.
+For `question_shows_credential`, the agent should instead remove the credential from the question at `question_index`, with its options, or from the introduction when that is 0; the question may keep its identity.
+`option_limit_exceeded`, `invalid_option_id`, `invalid_option_label`, `duplicate_option`, and `unknown_recommended_option` name what is wrong with the options of the question at `question_index`, counted from 1.
 Do not request another sufficient human answer, approve a technical retry, or repair the database for this condition.
 Identical-operation replay returns the same rejection, not a corrected publication attempt.
 

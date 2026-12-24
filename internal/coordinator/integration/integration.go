@@ -829,11 +829,13 @@ type MirroredEntry struct {
 	Author          repository.Person
 	RoleDisplayName string
 	// Text is what the entry says, without the deployment's secrets. Round is
-	// the question round of a QUESTIONS entry, Handoff the context of the Human
-	// Handoff of a HANDOFF entry, and Review what a REVIEW entry judged, all
-	// without them too.
+	// the question round of a QUESTIONS entry, Answers what an ANSWER entry
+	// says to single questions of its Round, if it does, Handoff the context of
+	// the Human Handoff of a HANDOFF entry, and Review what a REVIEW entry
+	// judged, all without them too.
 	Text           string
 	Round          collaboration.Round
+	Answers        []collaboration.QuestionAnswer
 	Handoff        ActionContext
 	Review         repository.Review
 	ChangeProposal int64

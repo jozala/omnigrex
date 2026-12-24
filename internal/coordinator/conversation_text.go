@@ -82,7 +82,7 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 			}
 			// An edited comment holds its own text, and a deleted one none.
 			if !entry.Edited && !entry.Deleted {
-				spoken.text = input.Body
+				spoken.text = state.InputText(input)
 			}
 		case repository.EntryHumanAction:
 			if entry.CommentID == 0 {
@@ -216,6 +216,13 @@ func questionsText(round collaboration.Round) string {
 	}
 	for _, question := range round.Questions {
 		lines = append(lines, question.ID+": "+question.Body)
+		for _, option := range question.Options {
+			line := "- " + strconv.Quote(option.Label)
+			if option.ID == question.Recommended {
+				line += " (recommended)"
+			}
+			lines = append(lines, line)
+		}
 	}
 	return strings.Join(lines, "\n")
 }

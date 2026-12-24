@@ -52,7 +52,9 @@ type mirroringProvider struct {
 	// between runs once a write read the Issue and before it changes it, and
 	// answered after that and before its response.
 	between, answered func()
-	existing          integration.ExistingIssue
+	// reading runs once the state of the Issue is read.
+	reading  func()
+	existing integration.ExistingIssue
 	// ignores tells that the Code Host accepts a write without applying it, and
 	// applied counts the texts that it applied.
 	ignores bool
@@ -675,17 +677,28 @@ func TestNoSecretIsMirrored(t *testing.T) {
 	if issue := run.provider.issue; issue.title != "Greet [REDACTED]" || issue.description != "Hello [REDACTED]" {
 		t.Errorf("Issue = %+v, want its texts redacted", issue)
 	}
-	round, err := (&Coordinator{config: Config{Redact: run.config.Redact, Repositories: repository.Repositories{Collaboration: oneRound{}}}}).redactedRound(t.Context(), "work-item-1", "R1")
-	if err != nil || round.Introduction != "About [REDACTED]" || round.Questions[0].Body != "Keep [REDACTED]?" {
-		t.Errorf("round = %+v, %v, want it redacted", round, err)
+	coordinator := &Coordinator{config: Config{Redact: run.config.Redact, Repositories: repository.Repositories{Collaboration: oneRound{}}}}
+	for _, entry := range []repository.Entry{{Kind: repository.EntryQuestions, Round: "R1"}, {Kind: repository.EntryAnswer, Input: "A1"}} {
+		round, answers, err := coordinator.redactedRound(t.Context(), "work-item-1", entry)
+		if err != nil || round.Introduction != "About [REDACTED]" || round.Questions[0].Body != "Keep [REDACTED]?" || round.Questions[0].Options[0].Label != "Keep [REDACTED]" {
+			t.Errorf("round of the entry %s = %+v, %v, want it redacted", entry.Kind, round, err)
+		}
+		if entry.Kind == repository.EntryAnswer && (len(answers) != 1 || answers[0].Text != "Not [REDACTED].") {
+			t.Errorf("answers = %+v, want them redacted", answers)
+		}
 	}
 }
 
-// oneRound holds a question round with a secret.
+// oneRound holds a question round and an answer with a secret.
 type oneRound struct{ repository.Collaboration }
 
 func (oneRound) Get(context.Context, string) (collaboration.State, error) {
-	return collaboration.State{Rounds: []collaboration.Round{{ID: "R1", Introduction: "About " + mirroredSecret, Questions: []collaboration.Question{{Body: "Keep " + mirroredSecret + "?"}}}}}, nil
+	return collaboration.State{
+		Rounds: []collaboration.Round{{ID: "R1", Introduction: "About " + mirroredSecret, Questions: []collaboration.Question{
+			{ID: "Q1", Body: "Keep " + mirroredSecret + "?", Options: []collaboration.Option{{ID: "keep", Label: "Keep " + mirroredSecret}}},
+		}}},
+		Inputs: []collaboration.Input{{ID: "A1", RoundID: "R1", Answers: []collaboration.QuestionAnswer{{QuestionID: "Q1", Text: "Not " + mirroredSecret + "."}}}},
+	}, nil
 }
 
 // plainTexts are texts without a secret.
@@ -1346,8 +1359,8 @@ func TestAnExistingIssueIsTakenOver(t *testing.T) {
 // requestedRounds stands in for the collaboration: it validates a round.
 type requestedRounds struct{ repository.Collaboration }
 
-func (requestedRounds) Request(_ context.Context, _ execution.AuthorityFence, _, _ string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	round := collaboration.Round{Introduction: "About it.", Questions: questions}
+func (requestedRounds) Request(_ context.Context, _ execution.AuthorityFence, _, _, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	round := collaboration.Round{Introduction: introduction, Questions: questions}
 	return round, preflight(round)
 }
 
@@ -1365,12 +1378,41 @@ func TestACredentialOfTheTurnIsNeverMirrored(t *testing.T) {
 
 	run.config.Repositories.Collaboration = requestedRounds{}
 	accept := func(collaboration.Round) error { return nil }
-	for text, refused := range map[string]bool{"Keep turn-token?": true, "Keep it?": false} {
-		_, err := ports.RequestClarification(t.Context(), "round-1", []collaboration.Question{{ID: "Q1", Body: "Which one?"}, {ID: "Q2", Body: text}}, accept)
+	for name, test := range map[string]struct {
+		introduction, body string
+		option             collaboration.Option
+		refused            bool
+		index              int
+	}{
+		"the introduction":    {"About turn-token.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep it"}, true, 0},
+		"a question":          {"About it.", "Keep turn-token?", collaboration.Option{ID: "keep", Label: "Keep it"}, true, 2},
+		"an option's label":   {"About it.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep turn-token"}, true, 2},
+		"an option's ID":      {"About it.", "Keep it?", collaboration.Option{ID: "turn-token", Label: "Keep it"}, true, 2},
+		"nothing of the kind": {"About it.", "Keep it?", collaboration.Option{ID: "keep", Label: "Keep it"}, false, 0},
+	} {
+		_, err := ports.RequestClarification(t.Context(), "round-1", test.introduction, []collaboration.Question{{ID: "Q1", Body: "Which one?"}, {ID: "Q2", Body: test.body, Options: []collaboration.Option{{ID: "a", Label: "A"}, test.option}}}, accept)
 		var rejection *collaboration.RequestValidationError
-		if errors.As(err, &rejection) != refused || refused && *rejection != (collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: 2}) {
-			t.Errorf("a round that asks %q = %v, want it refused for its second question: %t", text, err, refused)
+		if errors.As(err, &rejection) != test.refused || test.refused && *rejection != (collaboration.RequestValidationError{Code: collaboration.QuestionShowsCredential, QuestionIndex: test.index}) {
+			t.Errorf("a round with a credential in %s = %v, want it refused: %t, at %d", name, err, test.refused, test.index)
 		}
+	}
+}
+
+// A submission that an equal one overtakes is a repeat of it, also when it would
+// be refused by now: Ann linked the Issue, and it was closed since (UI-Q12).
+func TestAnOvertakenSubmissionIsARepeat(t *testing.T) {
+	run := mirroringOf(t, false)
+	run.provider.existing.Issue = repository.LinkedIssue{ID: 70, Number: 7}
+	first := run.anew()
+	run.provider.fail = func(string) error {
+		run.provider.fail = nil
+		run.did(run.LinkIssue(t.Context(), run.reference.ID, 7, first))
+		return errors.New("the Issue #7 is closed")
+	}
+	second := first
+	second.By = repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Carl", ExternalID: "carl"}
+	if result, err := run.LinkIssue(t.Context(), run.reference.ID, 7, second); err != nil || result != (ActionResult{Accepted: true, By: ann}) {
+		t.Errorf("the overtaken submission = %+v, %v, want it accepted as Ann's", result, err)
 	}
 }
 
@@ -1383,7 +1425,26 @@ type stateReads struct {
 func (reads stateReads) Open(context.Context) (bool, error) { return reads.open, nil }
 
 func (provider *mirroringProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
-	return stateReads{open: !provider.closed}, nil
+	read := stateReads{open: !provider.closed}
+	provider.run(&provider.reading)
+	return read, nil
+}
+
+// A late webhook of a reopening is handled while Ann closes the Work Item, and
+// the Issue takes that over before the state that was read is compared. The older
+// state undoes nothing, since the Work Item is read before its Issue.
+func TestAStateReadBeforeAClosingDoesNotUndoIt(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.provider.reading = func() {
+		run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+		run.drain()
+	}
+	_, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: "reopened", Actor: conversationAuthor, Delivery: "late"})
+	run.must(err)
+	run.drain()
+	if item := run.item(); !item.Closed || !run.provider.closed || run.provider.reading != nil {
+		t.Errorf("the Work Item is closed: %t, and the Issue: %t, want Ann's closing on both", item.Closed, run.provider.closed)
+	}
 }
 
 // A reopening on the Issue, or a closing, that Omnigrex hears of before the
@@ -1409,6 +1470,43 @@ func TestAStateThatOvertakesAResponseLeavesBothSidesAlike(t *testing.T) {
 		run.drain()
 		if item := run.item(); item.Closed != closing || run.provider.closed != closing || item.Mirror.StateWaits {
 			t.Errorf("the Work Item is closed: %t, and the Issue: %t, want Omnigrex's act on both: %t", item.Closed, run.provider.closed, closing)
+		}
+	}
+}
+
+// An act in Omnigrex stands only until Omnigrex sees it on the Issue (decision
+// 0106). Ann reopens a closed Work Item, and Omnigrex hears of its own write
+// before the response to it. The opposite act of alice on the Issue after that is
+// one of its own, which stands, and so does it the other way round.
+func TestAnActAfterTheSeenOneOfOmnigrexStands(t *testing.T) {
+	for _, reopening := range []bool{true, false} {
+		run := mirroringOf(t, true)
+		last, seen, opposite := run.Close, "closed", "reopened"
+		if reopening {
+			run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
+			run.drain()
+			last, seen, opposite = run.Reopen, opposite, seen
+		}
+		hear := func(action string, actor repository.Person) {
+			_, err := run.recordIssueState(t.Context(), run.reference, integration.Trigger{Value: action, Actor: actor, Delivery: action + "-webhook"})
+			run.must(err)
+		}
+		run.did(last(t.Context(), run.reference.ID, run.anew()))
+		run.provider.answered = func() { hear(seen, repository.OmnigrexPerson) }
+		for range 10 {
+			if run.provider.answered != nil {
+				_, err := run.Mirror(t.Context())
+				run.must(err)
+			}
+		}
+		if run.provider.answered != nil || run.provider.closed == reopening {
+			t.Fatalf("the Issue is closed: %t, want Omnigrex's act written and heard of", run.provider.closed)
+		}
+		run.provider.closed = reopening
+		hear(opposite, conversationAuthor)
+		run.drain()
+		if item := run.item(); item.Closed != reopening || run.provider.closed != reopening || item.Mirror.StateWaits {
+			t.Errorf("the Work Item is closed: %t, and the Issue: %t, want alice's later act on both: %t", item.Closed, run.provider.closed, reopening)
 		}
 	}
 }

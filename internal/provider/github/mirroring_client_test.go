@@ -162,4 +162,10 @@ func TestAFailureTellsWhatGitHubAnswered(t *testing.T) {
 			t.Errorf("%s: %v, want %q, permanent: %t", test.name, err, test.want, test.permanent)
 		}
 	}
+	widgets.Close()
+	for name, try := range map[string]func() error{"a reading": read(1), "a comment": post} {
+		if err := try(); err == nil || !strings.HasSuffix(err.Error(), "GitHub gave no answer") || errors.Is(err, integration.ErrPermanent) {
+			t.Errorf("%s without a connection: %v, want that GitHub gave no answer, to be tried again", name, err)
+		}
+	}
 }

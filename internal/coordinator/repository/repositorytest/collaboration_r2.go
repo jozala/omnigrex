@@ -108,7 +108,7 @@ func runCollaborationRound2(t *testing.T, binding Binding) {
 		request := func(what string) {
 			t.Helper()
 			operation := c.developer.Reserve(t, "request_clarification", map[string]any{"questions": []any{}})
-			round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, nil, nil)
+			round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, "", nil, nil)
 			var rejection *collaboration.RequestValidationError
 			if !errors.As(err, &rejection) || round.ID != "" {
 				t.Errorf("%s: Request() without questions = %+v, %v, want a request rejection and no round", what, round, err)

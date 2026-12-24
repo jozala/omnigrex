@@ -457,7 +457,7 @@ The conversation holds:
 
 - what people and bots wrote in comments on the Issue and on the Work Item's Change Proposal, with the comments that the Issue already had when the Work Item was bound;
 - answers, amendments, and steering, and what people did, such as starting the Workflow, asking for a Stage, resuming it, or closing the Issue;
-- the messages of agents, their question rounds, and the summary of every outcome;
+- the messages of agents, their question rounds with the options and the recommendation of each question, and the summary of every outcome;
 - a reference to every Stage output and plan revision;
 - the comments that Omnigrex posts, Human Handoffs, and refusals;
 - every [Review](#reviews) of the Work Item's Change Proposal.
@@ -497,10 +497,10 @@ People act in Omnigrex itself through its UI, which a later release brings; unti
 
 Omnigrex posts these entries of the conversation on the Issue, each once and in their order, through the Developer App:
 
-- what people say and do in Omnigrex, as "**Name** in Omnigrex:" with the text;
+- what people say and do in Omnigrex, as "**Name** in Omnigrex:" with the text; answers to single questions show the number of each question in the comment with the round, the label of the chosen option, and what the person wrote, and name the questions left open;
 - a person's Review in Omnigrex while the Work Item has no pull request; any other one goes on the pull request instead, by the same rules;
 - the messages that agents post with `post_message`;
-- question rounds;
+- question rounds, with the options and the recommendation of each question;
 - the notice of every Human Handoff, with its cause, the detail, the output or summary of the `blocked` declaration that caused it, and how to resume; an output that does not fit in the comment beside the rest is left out whole, which the notice says, and stays in Omnigrex.
 
 It does not post the summary of an outcome, a Stage output, or a plan; a Workflow shows those with a [`github_comment` action](#outcome-guidance-and-published-output).
@@ -508,7 +508,7 @@ It does not repeat on the Issue what GitHub already shows: comments and actions 
 A comment shows a person's display name only.
 When the deployment sets [`OMNIGREX_UI_URL`](deployment-configuration.md), a comment for a person and an Issue that a person asks Omnigrex to create link to the Work Item; the comments for agents, the notices, and the Issue of a Started Work Item do not.
 Omnigrex leaves the deployment's credentials out of everything it mirrors, and it refuses a question round that shows a credential of its own Turn.
-A credential that a person wrote on the Issue stays there until somebody edits that text.
+A credential that a person wrote on the Issue stays there until somebody removes it there or edits that text in Omnigrex.
 
 The title and the description follow each other in both directions, each on its own.
 When one of them was changed on both sides before Omnigrex could mirror it, the last write wins, and the other text stays in the Work Item's history.

@@ -285,34 +285,6 @@ type Review struct {
 	SubmittedAt    time.Time `json:"submitted_at"`
 }
 
-type API interface {
-	ResolveRepositoryInstallation(context.Context, string, string, string) (int64, error)
-	VerifyRepositoryInstallation(context.Context, string, int64, string, string) error
-	CreateInstallationToken(context.Context, string, int64) (InstallationToken, error)
-	GetIssue(context.Context, string, string, string, int) (Issue, error)
-	ListIssueComments(context.Context, string, string, string, int) ([]IssueComment, error)
-	GetPullRequest(context.Context, string, string, string, int) (PullRequest, error)
-	ListPullRequests(context.Context, string, string, string, ListPullRequestsRequest) ([]PullRequest, error)
-	ListPullRequestFiles(context.Context, string, string, string, int) ([]PullRequestFile, error)
-	ListPullRequestReviews(context.Context, string, string, string, int) ([]Review, error)
-	ListReviewThreads(context.Context, string, string, string, int) ([]ReviewThread, error)
-	GetCheckRuns(context.Context, string, string, string, int64, string) ([]CheckRun, error)
-	OpenPullRequest(context.Context, string, string, string, OpenPullRequestRequest) (PullRequest, error)
-	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	CreatePullRequestComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	DeleteIssueComment(context.Context, string, string, string, int64) error
-	ListRepositoryLabels(context.Context, string, string, string) ([]Label, error)
-	ListIssueLabels(context.Context, string, string, string, int) ([]Label, error)
-	CreateRepositoryLabel(context.Context, string, string, string, Label) (Label, error)
-	AddIssueLabels(context.Context, string, string, string, int, []string) ([]Label, error)
-	RemoveIssueLabel(context.Context, string, string, string, int, string) error
-	SubmitReview(context.Context, string, string, string, int, ReviewRequest) (Review, error)
-	ResolveDefaultBranch(context.Context, string, string, string) (DefaultBranch, error)
-	ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error)
-	ListRepositoryDirectoryFiles(context.Context, string, string, string, string, string) ([]string, error)
-	FetchRepositoryFile(context.Context, string, string, string, string, string) ([]byte, error)
-}
-
 type APIClient struct {
 	httpClient HTTPDoer
 	baseURL    string
