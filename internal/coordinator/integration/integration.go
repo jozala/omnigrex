@@ -48,8 +48,7 @@ var Identities = uuid.MustParse("4f6d6e69-6772-4578-8000-636f6f726469")
 // WorkItemReference is a Work Item as the core and its provider name it to
 // each other: its ID and number, its repository, and its Linked Issue. The
 // provider's subject of a Work Item is its Linked Issue in its repository.
-// The core fills in what it knows: a Started Work Item that is not bound yet
-// has no Number. A Trigger names its Work Item by a part of it.
+// A Trigger names its Work Item by a part of it.
 type WorkItemReference struct {
 	ID         string
 	Number     int64
@@ -201,16 +200,13 @@ type Comment struct {
 }
 
 // Published is what an action published in Omnigrex's own words, for the
-// conversation and the texts of the Work Item.
+// conversation of the Work Item.
 type Published struct {
 	// Message is what a comment says, without the texts of other records
 	// that it includes, or "" without a comment. ChangeProposal is the number
 	// of the Change Proposal it is on, or 0 for the subject.
 	Message        string
 	ChangeProposal int64
-	// Texts are what the action wrote of the subject's title and
-	// description, or nil when it wrote none or someone else changed it since.
-	Texts *IssueTexts
 }
 
 // Permission resolves an actor's permission level in today's
@@ -304,17 +300,9 @@ type ActionRequest struct {
 	// the redacted text.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
 	// Options are the kind's own members of a Definition action's context
-	// form (definition.ContextForm.Members), such as the labels of a new
-	// Issue, as the action's canonical JSON object, or "" for none.
+	// form (definition.ContextForm.Members), as the action's canonical JSON
+	// object, or "" for none (decision 0096).
 	Options string
-	// Try is the number of this try of the effect that runs the action,
-	// counted from 1, and FirstTry when its first try was claimed, on the
-	// coordinator's clock; both are zero for an action that no effect runs,
-	// such as a trigger's consumption. Every try's claim is recorded before
-	// the try runs, so a Try of 1 means that no earlier try of the action
-	// ran, even one that a crash interrupted.
-	Try      int
-	FirstTry time.Time
 	// Context is the action context of a Definition action, which every
 	// such action receives whatever its kind; each kind decides what of it
 	// it uses (plan section 3.8). It is empty for a consumption.
@@ -774,38 +762,15 @@ type Provider interface {
 	// CheckStart returns why the provider refuses a Started Work Item
 	// before anything is created (M7-Q22): a label that Omnigrex owns or
 	// that is an indicator of the started Workflow's Definition, or a body
-	// that would not publish whole beside the subject's own text, sized at
-	// its largest; "" when it would publish.
+	// that an Issue could not show whole, sized at its largest, also for a
+	// Work Item that gets none for now; "" when it has nothing against it.
 	CheckStart(start WorkItemStart) string
-	// StartWorkItem creates the subject of a Started Work Item once, with
-	// the started Workflow's binding shown on it, in the repository of its
-	// Source Work Item, and returns the Issue; the core links it from the
-	// Source Work Item's subject once it recorded it
-	// (LinkStartedWorkItem). A start whose key an earlier call reserved
-	// first looks for the subject that call created, so a lost response
-	// never creates a second.
-	StartWorkItem(ctx context.Context, start WorkItemStart) (repository.LinkedIssue, error)
-	// FindStartedWorkItem looks for the subject, open or closed, that an
-	// earlier call of the reserved start created, and returns the Issue;
-	// it never creates or links one. The core completes with it a Started
-	// Work Item whose call ended before it recorded the subject.
-	FindStartedWorkItem(ctx context.Context, start WorkItemStart) (issue repository.LinkedIssue, found bool, err error)
-	// LinkStartedWorkItem links the subject of a recorded Started Work Item
-	// from the Source Work Item's subject once, and returns the text of the
-	// link. A failure that no retry cures, such as a Source Work Item's
-	// subject that is gone or that refuses comments, is ErrPermanent.
-	LinkStartedWorkItem(ctx context.Context, link StartedLink) (string, error)
 	// ReportOpenStarted comments on the subject of a Source Work Item that
 	// was closed, once under the report's key, with its Started Work Items
 	// that stay open (M7-Q72), and returns the text of the comment. A
 	// failure that no retry cures, such as a subject that refuses comments,
 	// is ErrPermanent.
 	ReportOpenStarted(ctx context.Context, report OpenStartedReport) (string, error)
-	// NestStartedWorkItem shows the subject of a recorded Started Work
-	// Item under the Source Work Item's subject, as a GitHub sub-issue of
-	// the Source Issue (M7-Q64). It is presentation only: the core logs a
-	// failure and never retries it or hands off for it.
-	NestStartedWorkItem(ctx context.Context, link StartedLink) error
 	// PostEntry posts an entry of a conversation on the Linked Issue, or on
 	// its Change Proposal, once under its key (UI-Q17, Q26, Q33). A failure
 	// that no retry cures, such as an Issue that refuses comments, is
@@ -818,17 +783,35 @@ type Provider interface {
 	// with its title and description and, if it can, a link to the Work Item
 	// (UI-Q16). It first looks for one that an earlier try created.
 	CreateIssue(ctx context.Context, creation IssueCreation) (WrittenIssue, error)
+	// NestIssue shows the Linked Issue of workItem as a sub-issue of parent, in
+	// the same repository (M7-Q64). One that is nested there already is no
+	// failure.
+	NestIssue(ctx context.Context, workItem WorkItemReference, parent repository.LinkedIssue) error
 	// ReadIssue reads the open Issue of number in the repository with its
 	// comments, to link it to a Work Item (UI-Q16). An Issue that cannot be
 	// linked, such as a closed one or a Change Proposal, is an error that says
 	// why.
 	ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (ExistingIssue, error)
+	// Quotable is text as a description quotes it, which is safe by itself:
+	// wherever a provider publishes the description, it mentions nobody and
+	// changes nothing of what follows it.
+	Quotable(text string) string
+	// ShowsOutput reports whether an Issue shows anything of output.
+	ShowsOutput(output string) bool
+	// IsTitle and IsDescription report whether the title or the description
+	// that an Issue shows, without what the provider added to it, is text as the
+	// provider writes it. They alone decide whether a text there is Omnigrex's
+	// own or an edit by somebody else, in an event as after a write.
+	IsTitle(text IssueText, shown string) bool
+	IsDescription(text IssueText, shown string) bool
 	// ShowsTitle reports whether an Issue can have title, of which the
 	// provider leaves out what it cannot write.
 	ShowsTitle(title string) bool
-	// NameSubject names the Linked Issue of a Work Item as an agent reads
-	// it, such as Issue #12.
+	// NameSubject names the Linked Issue of a Work Item, such as Issue #12.
 	NameSubject(issue repository.LinkedIssue) string
+	// ExplainCause explains a Human Handoff cause to a person, without its
+	// code (Q14).
+	ExplainCause(cause repository.HandoffCause) string
 }
 
 // MirroredEntry is an entry of the conversation that the provider posts on
@@ -874,8 +857,12 @@ type IssueWrite struct {
 
 // IssueText is a title or a description of a Work Item: Text as somebody wrote
 // it, and Public without the deployment's secrets, the only form that may be
-// written to an Issue.
-type IssueText struct{ Text, Public string }
+// written to an Issue. Agent is whether an agent or a Workflow wrote it and not a
+// person, so that an Issue mentions only its participants for it (decision 0093).
+type IssueText struct {
+	Text, Public string
+	Agent        bool
+}
 
 // Is reports whether an Issue that shows shown shows text, in either form,
 // since a person may have written a secret there. written is how the Code Host
@@ -887,11 +874,19 @@ func (text IssueText) Is(shown string, written func(string) string) bool {
 
 // IssueCreation is the Issue to create for WorkItem with the last of Titles
 // and of Descriptions (Provider.CreateIssue), which was first asked for at
-// Asked. An earlier try may have created it with others of them.
+// Asked. An earlier try may have created it with others of them. Parent is the
+// Issue of the Source Work Item that WorkItem was created from, or zero for one
+// that a person created: the Issue names it after the description, as the one
+// that a Dispatcher started it from, with the Work Items that it depends on, if
+// Started, and has Labels.
 type IssueCreation struct {
 	WorkItem             WorkItemReference
 	Titles, Descriptions []IssueText
 	Asked                time.Time
+	Parent               repository.LinkedIssue
+	Labels               []string
+	Started              bool
+	DependsOn            []WorkItemReference
 }
 
 // WrittenIssue is an Issue after the provider wrote it, or found it written:
@@ -928,42 +923,31 @@ type ExistingIssue struct {
 	Comments []Comment
 }
 
-// WorkItemStart is a Started Work Item that a Dispatcher's Turn starts
-// through create_work_item (M7-Q13, Q22): its Source Work Item, the key
-// that names it there, the started Workflow's Definition, the title, body,
-// and labels of its subject, the title and body without the Turn's
-// secrets, and the Started Work Items of the same source that it depends
-// on, which its subject shows (M7-Q40). Reserved is when an earlier call
-// reserved the key, or zero when this call reserved it, so no earlier call
-// can have created its subject.
+// WorkItemStart is what the provider checks of a Started Work Item that a
+// Dispatcher's Turn starts through create_work_item (M7-Q22): the started
+// Workflow's Definition, the title and the body without the Turn's secrets, and
+// the labels of its Issue.
 type WorkItemStart struct {
-	Source      WorkItemReference
-	Key         string
 	Definition  definition.Definition
 	Title, Body string
 	Labels      []string
-	DependsOn   []WorkItemReference
-	Reserved    time.Time
-}
-
-// StartedLink is a recorded Started Work Item to link from its Source Work
-// Item's subject: the Source Work Item, the key that names the Started
-// Work Item there, the Workflow it was started into, and its reference.
-type StartedLink struct {
-	Source   WorkItemReference
-	Key      string
-	Workflow string
-	Started  WorkItemReference
 }
 
 // OpenStartedReport is the report on the closed subject of a Source Work
 // Item (Provider.ReportOpenStarted): the core's deterministic key, the
 // Source Work Item, and its Started Work Items that stay open, oldest
-// first, each with its key and current Workflow.
+// first.
 type OpenStartedReport struct {
 	Key    string
 	Source WorkItemReference
-	Open   []StartedLink
+	Open   []OpenStarted
+}
+
+// OpenStarted is a Started Work Item that stays open: its number, the key that
+// names it in its Source Work Item, and its current Workflow.
+type OpenStarted struct {
+	Number        int64
+	Key, Workflow string
 }
 
 // ChangeProposalLoss is why a Turn request cannot work on its Change

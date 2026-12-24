@@ -44,6 +44,17 @@ A top-level fenced code block that an output leaves open is closed so the marker
 ## Amendments
 2026-12-15: after reviewing the first implementation (M6 slice P1), Mariusz decided that an output keeps live the mentions of the Issue's human participants and breaks every other mention wherever it stands, instead of breaking the mentions that a Markdown parser finds outside code.
 2026-12-15: after reviewing slice P4, Mariusz decided that `development.yaml` stays behaviorally unchanged except that the instructions of its `development`, `ci_fix`, `review`, and `review_fix` Stages name the Issue description as the requirement, also when Omnigrex wrote it, such as a published plan, so a plan is the requirement in later Stages and on a Planned Issue (M6-Q16 as amended); the phase-two parity goldens are unchanged.
+2026-12-24: a plan is published on the Work Item, and its Linked Issue follows by mirroring ([decision 0106](0106-own-work-items-in-omnigrex.md); UI-Q29, Q31, Q37).
+`work_item_description_update` and `work_item_create` replace `github_issue_description_update` and `github_issue_create`, without an alias.
+The first writes a revision of the description as Omnigrex, so what it replaces stays in the Work Item's history, and the second creates a Work Item on which no Workflow runs, which needs no Issue.
+Both store what the agent wrote without secrets, or as written with `redact: false`, and the Issue never gets the deployment's credentials.
+The rules above for mentions, commands, and HTML comments apply when it is written on the Issue, where a summary in a description is quoted without escaping `&` and `<`, because the description is Markdown for other readers too.
+What a description quotes, a summary or a Human Handoff's detail, is made safe by itself already in the Work Item, because the Issue could not tell it from an output, which keeps its participants' mentions: its mentions are broken, and its HTML comments show as text, so none can put a mention together or hide what follows the quote.
+An output of which nothing would show, such as only an HTML comment, gives way to the summary, as in a comment.
+When making a quote safe would hide one of the deployment's credentials from the redaction, the Work Item stores the text without it, also with `redact: false`.
+A write that GitHub refuses no longer moves the Work Item to Human Handoff; the failure shows on it.
+The created Issue links back with its "Planned in #N" line below the plan, and the Issue it was planned in shows it as a sub-issue, so Omnigrex posts no linking comment.
+Because GitHub follows a moment later, a comment that points to the plan may stand on the Issue before the plan does.
 
 ## Links
 [M6 plan](../plans/omnigrex-2.0-m6-planner.md), [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md).

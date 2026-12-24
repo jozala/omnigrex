@@ -1619,11 +1619,19 @@ func recordable(entry repository.Entry) error {
 // Handoff or the Attempt's completion ended, or that moved on to a later
 // Turn request (V5 r1 D5, V5 r2 E2).
 func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
-	state, err := ports.activation(ctx)
+	item, err := ports.coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
 	if err != nil {
-		return err
+		return fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
 	}
-	if state.activation.State == repository.ActivationActive && state.activation.TurnRequestID == ports.requestID {
+	return ports.admits(item)
+}
+
+// admits refuses a mutation of the Turn unless item, its Work Item, still has
+// the activation that runs the Turn. A closing, a Human Handoff, and a resume
+// each end that.
+func (ports turnPorts) admits(item repository.WorkItem) error {
+	activation := findActivation(&item, ports.turn.Activation)
+	if activation != nil && activation.State == repository.ActivationActive && activation.TurnRequestID == ports.requestID {
 		return nil
 	}
 	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further GitHub mutation or clarification request of it: " +

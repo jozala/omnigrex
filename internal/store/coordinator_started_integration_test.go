@@ -2,165 +2,79 @@
 
 package store_test
 
-// M7 S1 fix rounds 3 and 4: the table of Started Work Item links accepts
-// only the changes the repository makes, and its CHECK constraints pin
-// every row's shape. A link records its Started Work Item once, its latest
-// call only moves forward until then, it settles once, BOUND or CLOSED
-// with its Started Work Item and RETIRED without it, except that a call
-// again or the record of its Started Work Item ends a retirement, and it
-// records its linking comment once; no link is deleted. The effect worker
-// reads the links it has yet to finish through a partial index.
+// The link of a Started Work Item is stored with its Work Item (UI-Q31) and
+// never changes: no key, content, dependency, or pin moves, and none is deleted.
+// The CHECK constraints pin the shape of every row.
 
 import (
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
-func TestPostgresStartedWorkItemLinksChangeOnlyAsTheRepositoryChangesThem(t *testing.T) {
+func TestPostgresStartedWorkItemLinksNeverChange(t *testing.T) {
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	source := coordinatorWorkItem(t, repositories)
-	links := repositories.StartedWorkItems
-	reserved := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
-	for _, key := range []string{"S1", "S2"} {
-		if _, _, err := links.Reserve(t.Context(), repository.StartedWorkItem{
-			Source: source.ID, Key: key, Workflow: "slice", Title: "Slice " + key, Content: strings.Repeat("a", 64), Reserved: reserved,
-		}, 5); err != nil {
-			t.Fatalf("Reserve(%s) error = %v", key, err)
+	pins := []repository.PlanPin{{WorkItem: source.ID, Revision: 2}, {WorkItem: "root-1", Revision: 1}}
+	for _, id := range []string{"started-1", "unlinked-1"} {
+		creation := repository.Creation{
+			Source: source.ID, Item: repository.WorkItem{ID: id, Repository: storedRepository, Texts: storedTexts(), Workflow: "slice"},
+			Entry: func(number int64) repository.Entry {
+				return repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson, At: storedTexts()[0].At, Text: repository.WorkItemName(number), Operation: id}
+			},
+		}
+		if id == "started-1" {
+			creation.Limit = 5
+			creation.Item.Mirror = repository.Mirror{Changes: 1, Asked: storedTexts()[0].At, Parent: repository.LinkedIssue{ID: 80, Number: 8}, NestWaits: true}
+			creation.Item.IssueLabels = []string{"slice"}
+			creation.Link = &repository.StartedWorkItem{
+				Source: source.ID, Key: "S1", Workflow: "slice", Content: strings.Repeat("a", 64), DependsOn: []string{"S0"}, WorkItem: id, Pins: pins,
+			}
+		}
+		if _, created, err := repositories.WorkItems.CreateFrom(t.Context(), creation); err != nil || !created {
+			t.Fatalf("CreateFrom(%s) = (%t, %v), want it created", id, created, err)
 		}
 	}
-	update := func(key, assignments string) error {
-		_, err := pool.Exec(t.Context(), `UPDATE coordinator_started_work_items SET `+assignments+` WHERE source_work_item_id = $1 AND key = $2`, source.ID, key)
-		return err
-	}
-	// wantRejected checks that the change failed for the reason named, the
-	// name of the CHECK constraint or the trigger's message.
-	const changeTrigger = "change only when they are called again"
-	wantRejected := func(change, reason string, err error) {
-		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), reason) {
-			t.Errorf("%s error = %v, want the table to reject it with %q", change, err, reason)
-		}
-	}
-	get := func(key string) repository.StartedWorkItem {
-		t.Helper()
-		link, err := links.Get(t.Context(), source.ID, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return link
-	}
-
-	_, err := pool.Exec(t.Context(), `INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, reserved_at, called_at)
-VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), $2, $3)`, source.ID, reserved, reserved.Add(-time.Second))
-	wantRejected("a call before the reservation", "coordinator_started_work_items_called_check", err)
-	wantRejected("settling a reserved key CLOSED", "coordinator_started_work_items_settled_check", update("S1", `settled = 'CLOSED', settled_at = now()`))
-	wantRejected("settling a reserved key without its time", "coordinator_started_work_items_settled_check", update("S1", `settled = 'RETIRED'`))
-	wantRejected("the time of a settlement without one", "coordinator_started_work_items_settled_check", update("S1", `settled_at = now()`))
-	wantRejected("a Started Work Item that is its own source", "coordinator_started_work_items_started_check", update("S2", `work_item_id = source_work_item_id`))
-	wantRejected("a Started Work Item without its Linked Issue", "coordinator_started_work_items_linked_issue_fkey", update("S2", `work_item_id = 'started-2'`))
-	wantRejected("a linking comment of a reserved key", "coordinator_started_work_items_linked_check", update("S2", `linked = 'POSTED'`))
-
-	if got, err := links.Settle(t.Context(), get("S1"), repository.StartRetired, reserved.Add(3*time.Hour)); err != nil || got.Settled != repository.StartRetired {
-		t.Fatalf("Settle(RETIRED) = (%+v, %v)", got, err)
-	}
-	if got, err := links.Settle(t.Context(), get("S2"), repository.StartRetired, reserved.Add(3*time.Hour)); err != nil || got.Settled != repository.StartRetired {
-		t.Fatalf("Settle(RETIRED) of S2 = (%+v, %v)", got, err)
-	}
-	if got, err := links.Start(t.Context(), source.ID, "S2", "started-2", repository.LinkedIssue{ID: 7003, Number: 3}); err != nil || got.Settled != "" || !got.SettledAt.IsZero() {
-		t.Fatalf("Start() of a retired key = (%+v, %v), want its record to end the retirement", got, err)
-	}
-	var settled *string
-	if err := pool.QueryRow(t.Context(), `SELECT settled FROM coordinator_started_work_items WHERE source_work_item_id = $1 AND key = 'S2'`, source.ID).Scan(&settled); err != nil || settled != nil {
-		t.Errorf("the stored settlement of S2 after Start() = (%v, %v), want NULL", settled, err)
-	}
-	wantRejected("moving a retirement", changeTrigger, update("S1", `settled_at = now()`))
-	calledAgain := reserved.Add(4 * time.Hour)
-	if got, err := links.Call(t.Context(), source.ID, "S1", calledAgain, nil); err != nil || got.Settled != "" || !got.Called.Equal(calledAgain) {
-		t.Fatalf("Call() of a retired key = (%+v, %v), want its call to end the retirement", got, err)
-	}
-	wantRejected("moving a call back", changeTrigger, update("S1", `called_at = called_at - interval '1 second'`))
-	if _, err := links.Start(t.Context(), source.ID, "S1", "started-1", repository.LinkedIssue{ID: 7002, Number: 2}); err != nil {
+	var stored string
+	if err := pool.QueryRow(t.Context(), `SELECT plan_pins::text FROM coordinator_started_work_items WHERE key = 'S1'`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	wantRejected("moving the call of a link that records its Started Work Item", changeTrigger, update("S1", `called_at = called_at + interval '1 second'`))
-	wantRejected("an unknown settlement", "coordinator_started_work_items_settled_check", update("S1", `settled = 'DONE', settled_at = now()`))
-	wantRejected("retiring a link that records its Started Work Item", "coordinator_started_work_items_settled_check", update("S1", `settled = 'RETIRED', settled_at = now()`))
-	wantRejected("settling BOUND without its time", "coordinator_started_work_items_settled_check", update("S1", `settled = 'BOUND'`))
-	wantRejected("an unknown linking comment state", "coordinator_started_work_items_linked_check", update("S1", `linked = 'LOST'`))
-
-	if _, err := links.Settle(t.Context(), get("S1"), repository.StartBound, reserved.Add(5*time.Hour)); err != nil {
-		t.Fatal(err)
+	if want := `[{"revision": 2, "work_item": "` + source.ID + `"}, {"revision": 1, "work_item": "root-1"}]`; stored != want {
+		t.Errorf("stored plan_pins = %s, want %s, nearest source first", stored, want)
 	}
-	if got, _, err := links.Link(t.Context(), source.ID, "S1", repository.StartLinked); err != nil || got.Linked != repository.StartLinked {
-		t.Fatalf("Link() = (%+v, %v)", got, err)
+	insert := func(columns, values string) string {
+		return `INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, content_sha256, work_item_id` + columns + `)
+VALUES ('` + source.ID + `', 'S9', 'slice', repeat('a', 64), 'unlinked-1'` + values + `)`
 	}
-	wantRejected("changing the linking comment state", changeTrigger, update("S1", `linked = 'ABANDONED'`))
-	wantRejected("unsettling a BOUND link", changeTrigger, update("S1", `settled = NULL, settled_at = NULL`))
-	wantRejected("settling a BOUND link CLOSED", changeTrigger, update("S1", `settled = 'CLOSED'`))
-	wantRejected("changing the Started Work Item of a link", changeTrigger, update("S1", `work_item_id = 'started-9'`))
-	wantRejected("reporting the closure of a BOUND link", "coordinator_started_work_items_reported_check", update("S1", `reported = true`))
-	if got, err := links.Settle(t.Context(), get("S2"), repository.StartClosed, reserved.Add(5*time.Hour)); err != nil || got.Settled != repository.StartClosed {
-		t.Fatalf("Settle(CLOSED) of S2 = (%+v, %v)", got, err)
-	}
-	if got, err := links.Report(t.Context(), source.ID, "S2"); err != nil || !got.Reported {
-		t.Fatalf("Report() of S2 = (%+v, %v)", got, err)
-	}
-	wantRejected("taking a report back", changeTrigger, update("S2", `reported = false`))
-	_, err = pool.Exec(t.Context(), `DELETE FROM coordinator_started_work_items WHERE source_work_item_id = $1 AND key = 'S1'`, source.ID)
-	wantRejected("deleting a link", changeTrigger, err)
-
-	var index string
-	if err := pool.QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = 'coordinator_started_work_items_unfinished_idx'`).Scan(&index); err != nil {
-		t.Fatalf("read the index of the links to finish: %v", err)
-	}
-	if !strings.Contains(index, "WHERE ((settled IS NULL) OR ((settled = 'CLOSED'::text) AND (NOT reported)) OR ((work_item_id IS NOT NULL) AND (linked IS NULL)))") {
-		t.Errorf("the index of the links to finish = %q, want it partial on the unsettled, the unreported closed, and the unlinked links", index)
-	}
-}
-
-// M7 slice S2 (M7-Q40): the keys a link depends on are recorded with its
-// reservation and never change, never name the link's own key, an empty
-// key, or more than MaxDependsOn keys, and the order of a source's
-// reservations never changes.
-func TestPostgresStartedWorkItemDependsOnNeverChanges(t *testing.T) {
-	database, pool := openCleanStore(t, conformanceRoute)
-	repositories := database.CoordinatorRepositories()
-	source := coordinatorWorkItem(t, repositories)
-	reserved := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
-	for _, link := range []repository.StartedWorkItem{
-		{Source: source.ID, Key: "S1", Workflow: "slice", Title: "Slice S1", Content: strings.Repeat("a", 64), Reserved: reserved},
-		{Source: source.ID, Key: "S2", Workflow: "slice", Title: "Slice S2", Content: strings.Repeat("a", 64), DependsOn: []string{"S1"}, Reserved: reserved},
+	const immutable = "coordinator_started_work_items records are immutable"
+	for change, test := range map[string]struct{ statement, reason string }{
+		"moving a pin":               {`UPDATE coordinator_started_work_items SET plan_pins = jsonb_set(plan_pins, '{0,revision}', '3')`, immutable},
+		"changing depends_on":        {`UPDATE coordinator_started_work_items SET depends_on = '{}'`, immutable},
+		"changing the Work Item":     {`UPDATE coordinator_started_work_items SET work_item_id = 'unlinked-1'`, immutable},
+		"changing the content":       {`UPDATE coordinator_started_work_items SET content_sha256 = repeat('b', 64)`, immutable},
+		"changing the labels":        {`UPDATE work_item_issue_parents SET labels = '{}'`, "work_item_issue_parents records are immutable"},
+		"deleting the parent":        {`DELETE FROM work_item_issue_parents`, "work_item_issue_parents records are immutable"},
+		"deleting a link":            {`DELETE FROM coordinator_started_work_items`, immutable},
+		"a link without a Work Item": {strings.Replace(insert("", ""), "'unlinked-1'", "NULL", 1), "work_item_id"},
+		"a link of no Work Item":     {strings.Replace(insert("", ""), "'unlinked-1'", "'started-9'", 1), "coordinator_started_work_items_work_item_fkey"},
+		"a second source":            {strings.Replace(insert("", ""), "'unlinked-1'", "'started-1'", 1), "coordinator_started_work_items_work_item_key"},
+		"its source as its own":      {strings.Replace(insert("", ""), "'unlinked-1'", "'"+source.ID+"'", 1), "coordinator_started_work_items_started_check"},
+		"content that is no digest":  {strings.Replace(insert("", ""), "repeat('a', 64)", "'a'", 1), "coordinator_started_work_items_content_check"},
+		"depending on its own key":   {insert(", depends_on", ", '{S1,S9}'"), "coordinator_started_work_items_depends_on_check"},
+		"depending on an empty key":  {insert(", depends_on", `, '{""}'`), "coordinator_started_work_items_depends_on_check"},
+		"depending on too many keys": {insert(", depends_on", ", array_fill('K'::text, ARRAY[101])"), "coordinator_started_work_items_depends_on_check"},
+		"a NULL depends_on":          {insert(", depends_on", ", NULL"), "depends_on"},
+		"pins that are no array":     {insert(", plan_pins", ", '{}'"), "coordinator_started_work_items_plan_pins_check"},
 	} {
-		if _, _, err := repositories.StartedWorkItems.Reserve(t.Context(), link, 5); err != nil {
-			t.Fatalf("Reserve(%s) error = %v", link.Key, err)
+		if _, err := pool.Exec(t.Context(), test.statement); err == nil || !strings.Contains(err.Error(), test.reason) {
+			t.Errorf("%s error = %v, want the table to reject it with %q", change, err, test.reason)
 		}
 	}
-	update := func(assignments string) error {
-		_, err := pool.Exec(t.Context(), `UPDATE coordinator_started_work_items SET `+assignments+` WHERE source_work_item_id = $1 AND key = 'S2'`, source.ID)
-		return err
-	}
-	insert := func(dependsOn string) error {
-		_, err := pool.Exec(t.Context(), `INSERT INTO coordinator_started_work_items (source_work_item_id, key, workflow, title, content_sha256, depends_on, reserved_at, called_at)
-VALUES ($1, 'S9', 'slice', 'Slice S9', repeat('a', 64), `+dependsOn+`, $2, $2)`, source.ID, reserved)
-		return err
-	}
-	for change, test := range map[string]struct {
-		err    error
-		reason string
-	}{
-		"changing depends_on":         {update(`depends_on = '{}'`), "change only when they are called again"},
-		"reordering the reservations": {update(`reservation_order = DEFAULT`), "change only when they are called again"},
-		"depending on its own key":    {insert(`'{S1,S9}'`), "coordinator_started_work_items_depends_on_check"},
-		"depending on an empty key":   {insert(`'{""}'`), "coordinator_started_work_items_depends_on_check"},
-		"depending on too many keys":  {insert(`array_fill('K'::text, ARRAY[101])`), "coordinator_started_work_items_depends_on_check"},
-		"a NULL depends_on":           {insert(`NULL`), "depends_on"},
-	} {
-		if test.err == nil || !strings.Contains(test.err.Error(), test.reason) {
-			t.Errorf("%s error = %v, want the table to reject it with %q", change, test.err, test.reason)
-		}
+	got, err := repositories.StartedWorkItems.Get(t.Context(), source.ID, "S1")
+	if err != nil || !reflect.DeepEqual(got.Pins, pins) {
+		t.Errorf("Get() = (%+v, %v), want the pins %+v unchanged", got, err, pins)
 	}
 }

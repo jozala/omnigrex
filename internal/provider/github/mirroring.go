@@ -29,7 +29,7 @@ const (
 	// created for its Work Item.
 	createdOperation = "issue"
 	// maxAdded is how much of a body, in bytes, is left for what Omnigrex adds
-	// when a Stage output becomes the description.
+	// when an agent writes the description.
 	maxAdded = 4096
 
 	collapsedStart = "<details>\n<summary>Original description of this Issue</summary>"
@@ -103,7 +103,7 @@ func roomForAdded(marker string) string {
 // writes them to an Issue. They are the person's own words, but nothing in them
 // may read as an Omnigrex marker.
 func writtenTitle(title string) string {
-	return issueTitle("", strings.TrimSpace(withoutMarkers(withoutControlCharacters(title))))
+	return issueTitle(strings.TrimSpace(withoutMarkers(withoutControlCharacters(title))))
 }
 
 // ShowsTitle implements integration.Provider.
@@ -113,23 +113,54 @@ func writtenDescription(description string) string {
 	return strings.TrimSpace(withoutMarkers(description))
 }
 
-// shown is which of texts, as written writes them, live is since updated, or
-// live itself when it is none of them.
-func shown(texts []integration.IssueText, live string, updated time.Time, written func(string) string) integration.ShownText {
+// publicDescription is text as an Issue gets it: what an agent wrote is
+// rendered as in a comment, where it mentions only the logins of live
+// (decision 0093).
+func publicDescription(text integration.IssueText, live mentionable) string {
+	if text.Agent {
+		return markdown(text.Public, live)
+	}
+	return writtenDescription(text.Public)
+}
+
+// IsTitle implements integration.Provider.
+func (*Integration) IsTitle(text integration.IssueText, shown string) bool {
+	return text.Is(shown, writtenTitle)
+}
+
+// IsDescription implements integration.Provider. An Issue shows what an agent
+// wrote as publicDescription renders it, whichever mentions that kept live, or as
+// it is where a person wrote the same. Saving an Issue on GitHub changes the ends
+// of its lines, which makes no other text of it. Any other difference is an edit,
+// also a zero-width space that breaks no mention.
+func (*Integration) IsDescription(text integration.IssueText, shown string) bool {
+	if text.Is(shown, func(description string) string { return writtenDescription(withoutControlCharacters(description)) }) {
+		return true
+	}
+	if !text.Agent {
+		return false
+	}
+	unmentioned := strings.TrimSpace(breakMentions(withoutControlCharacters(shown), nil))
+	return unmentioned == strings.TrimSpace(markdown(text.Text, nil)) || unmentioned == strings.TrimSpace(markdown(text.Public, nil))
+}
+
+// shown is which of texts live is, by is, since updated, or live itself when it
+// is none of them.
+func shown(texts []integration.IssueText, live string, updated time.Time, is func(integration.IssueText, string) bool) integration.ShownText {
 	for index, text := range slices.Backward(texts) {
-		if text.Is(live, written) {
+		if is(text, live) {
 			return integration.ShownText{Known: index + 1, Updated: updated}
 		}
 	}
 	return integration.ShownText{Text: live, Updated: updated}
 }
 
-func shownTitle(titles []integration.IssueText, live githubapi.Issue) integration.ShownText {
-	return shown(titles, stored(live.Title), live.UpdatedAt, writtenTitle)
+func (provider *Integration) shownTitle(titles []integration.IssueText, live githubapi.Issue) integration.ShownText {
+	return shown(titles, stored(live.Title), live.UpdatedAt, provider.IsTitle)
 }
 
-func shownDescription(descriptions []integration.IssueText, live githubapi.Issue) integration.ShownText {
-	return shown(descriptions, description(stored(live.Body)), live.UpdatedAt, writtenDescription)
+func (provider *Integration) shownDescription(descriptions []integration.IssueText, live githubapi.Issue) integration.ShownText {
+	return shown(descriptions, description(stored(live.Body)), live.UpdatedAt, provider.IsDescription)
 }
 
 // since is after, which the Issue shows once it was written, with the time of
@@ -196,7 +227,7 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 	lacks := func(shown integration.ShownText, texts []integration.IssueText) bool {
 		return takeover || shown.Known != 0 && shown.Known != len(texts)
 	}
-	titleBefore, descriptionBefore := shownTitle(write.Titles, live), shownDescription(write.Descriptions, live)
+	titleBefore, descriptionBefore := provider.shownTitle(write.Titles, live), provider.shownDescription(write.Descriptions, live)
 	var update githubapi.IssueUpdate
 	if lacks(titleBefore, write.Titles) {
 		title := writtenTitle(write.Titles[len(write.Titles)-1].Public)
@@ -209,7 +240,13 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 				return integration.WrittenIssue{}, err
 			}
 		}
-		body := joinedBody(writtenDescription(write.Descriptions[len(write.Descriptions)-1].Public), added, markers...)
+		latest, mentioned := write.Descriptions[len(write.Descriptions)-1], mentionable(nil)
+		if latest.Agent {
+			if mentioned, err = issue.mentionable(ctx); err != nil {
+				return integration.WrittenIssue{}, err
+			}
+		}
+		body := joinedBody(publicDescription(latest, mentioned), added, markers...)
 		if len(body) > githubapi.MaxPostedBodyLength {
 			return integration.WrittenIssue{}, fmt.Errorf("%w: the description takes %d bytes in the body of the Issue, over GitHub's limit of %d", integration.ErrPermanent, len(body), githubapi.MaxPostedBodyLength)
 		}
@@ -230,7 +267,7 @@ func (provider *Integration) writeIssue(ctx context.Context, write integration.I
 	}
 	return integration.WrittenIssue{
 		Issue: write.WorkItem.Issue, Closed: live.State == "closed",
-		Title: since(titleBefore, shownTitle(write.Titles, live)), Description: since(descriptionBefore, shownDescription(write.Descriptions, live)),
+		Title: since(titleBefore, provider.shownTitle(write.Titles, live)), Description: since(descriptionBefore, provider.shownDescription(write.Descriptions, live)),
 	}, nil
 }
 
@@ -257,7 +294,7 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 		return integration.WrittenIssue{}, err
 	}
 	target := issueOf{provider: provider, credential: credential, repository: workItem.Repository, noun: "Issue"}
-	created, found, err := target.createdIssue(ctx, workItem.ID, createdOperation, creation.Asked)
+	created, found, err := target.createdIssue(ctx, workItem.ID, creation.Asked)
 	if err != nil {
 		return integration.WrittenIssue{}, err
 	}
@@ -266,21 +303,80 @@ func (provider *Integration) createLinkedIssue(ctx context.Context, creation int
 		if err != nil {
 			return integration.WrittenIssue{}, err
 		}
-		added, err := block(workItem.ID, provider.link(workItem))
+		added, err := block(workItem.ID, origin(creation), provider.link(workItem))
 		if err != nil {
 			return integration.WrittenIssue{}, err
 		}
+		description, mentioned := creation.Descriptions[len(creation.Descriptions)-1], mentionable(nil)
+		if description.Agent && creation.Parent.Number != 0 {
+			target.number, target.workItemIssue = creation.Parent.Number, creation.Parent.Number
+			// A source's Issue that is gone has nobody to mention.
+			if mentioned, err = target.mentionable(ctx); err != nil && !errors.Is(lasting(err), integration.ErrPermanent) {
+				return integration.WrittenIssue{}, err
+			}
+		}
 		created, err = provider.config.GitHub.CreateIssue(ctx, credential, workItem.Repository.Owner, workItem.Repository.Name, githubapi.CreateIssueRequest{
-			Title: writtenTitle(creation.Titles[len(creation.Titles)-1].Public), Body: githubapi.JoinBodyParts(writtenDescription(creation.Descriptions[len(creation.Descriptions)-1].Public), added), Marker: marker,
+			Title: writtenTitle(creation.Titles[len(creation.Titles)-1].Public), Body: githubapi.JoinBodyParts(publicDescription(description, mentioned), added),
+			Labels: creation.Labels, Marker: marker,
 		})
 		if err != nil {
 			return integration.WrittenIssue{}, fmt.Errorf("create the Issue: %w", err)
 		}
 	}
 	return integration.WrittenIssue{
-		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Title: shownTitle(creation.Titles, created), Description: shownDescription(creation.Descriptions, created),
+		Issue: Issue{ID: created.ID, Number: int64(created.Number)}, Title: provider.shownTitle(creation.Titles, created), Description: provider.shownDescription(creation.Descriptions, created),
 		Closed: created.State == "closed",
 	}, nil
+}
+
+// origin tells where a Work Item comes from that a Workflow created, or is "" for
+// any other: the Issue of its Source Work Item, which GitHub links from there
+// too, and, for a Started Work Item, a line for each Work Item it depends on
+// (M7-Q40), which is shown and not enforced (M7-Q64).
+func origin(creation integration.IssueCreation) string {
+	if creation.Parent.Number == 0 {
+		return ""
+	}
+	if !creation.Started {
+		return fmt.Sprintf("Planned in #%d.", creation.Parent.Number)
+	}
+	lines := []string{fmt.Sprintf("Started from #%d.", creation.Parent.Number)}
+	for _, dependency := range creation.DependsOn {
+		lines = append(lines, fmt.Sprintf("Depends on %s.", nameOf(dependency)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// NestIssue implements integration.Provider. GitHub refuses an Issue that is a
+// sub-issue already as it refuses one that cannot be one, so after a refusal the
+// sub-issues of parent tell whether an earlier try nested it.
+func (provider *Integration) NestIssue(ctx context.Context, workItem integration.WorkItemReference, parent repository.LinkedIssue) error {
+	return lasting(provider.nestIssue(ctx, workItem, parent))
+}
+
+func (provider *Integration) nestIssue(ctx context.Context, workItem integration.WorkItemReference, parent repository.LinkedIssue) error {
+	credential, err := provider.credential(ctx, workItem.Repository)
+	if err != nil {
+		return err
+	}
+	github, target := provider.config.GitHub, workItem.Repository
+	refused := github.AddSubIssue(ctx, credential, target.Owner, target.Name, int(parent.Number), workItem.Issue.ID)
+	if refused == nil {
+		return nil
+	}
+	refused = fmt.Errorf("add Issue #%d as a sub-issue of Issue #%d: %w", workItem.Issue.Number, parent.Number, refused)
+	var apiError *githubapi.APIError
+	if !errors.As(refused, &apiError) || apiError.StatusCode != http.StatusUnprocessableEntity {
+		return refused
+	}
+	nested, err := github.HasSubIssue(ctx, credential, target.Owner, target.Name, int(parent.Number), workItem.Issue.ID)
+	if err != nil {
+		return fmt.Errorf("read the sub-issues of Issue #%d: %w", parent.Number, err)
+	}
+	if nested {
+		return nil
+	}
+	return refused
 }
 
 // ReadIssue implements integration.Provider.

@@ -62,7 +62,7 @@ WHERE (lane.not_before IS NULL OR lane.not_before <= $1) AND (lane.claimed_until
       WHEN $3 THEN EXISTS (SELECT 1 FROM work_item_conversation AS entry WHERE entry.work_item_id = item.id AND entry."position" > lane.handled
        AND entry.kind = 'REVIEW' AND entry.author_kind = 'OMNIGREX_USER' AND entry.change_proposal <> 0)
       ELSE item.mirror_changes > lane.handled END
-ORDER BY lane.not_before NULLS FIRST, lane.work_item_id, lane.lane
+ORDER BY lane.not_before NULLS FIRST, item.number, lane.lane
 LIMIT $4`, now, string(repository.MirrorConversation), string(repository.MirrorReviews), limit)
 }
 

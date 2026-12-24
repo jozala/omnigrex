@@ -42,6 +42,9 @@ type mirroringProvider struct {
 	posts   int
 	writes  []integration.IssueWrite
 	created []integration.IssueCreation
+	// nestings are the numbers of the Issues under which the Linked Issue was
+	// nested, one for each try.
+	nestings []int64
 	// issue is the Linked Issue, closed tells its state, and now is the time of
 	// its writes.
 	issue  linkedIssue
@@ -90,10 +93,33 @@ func (*mirroringProvider) ShowsTitle(title string) bool { return title != ownMar
 // ownMark is a title of which nothing is left on the Issue.
 const ownMark = "<!-- omnigrex -->"
 
-// shownOf is which of texts live is since updated.
-func shownOf(texts []integration.IssueText, live string, updated time.Time) integration.ShownText {
+// rendered is text as the Linked Issue shows it: one that an agent wrote with
+// its mentions broken.
+func rendered(text integration.IssueText) string {
+	if text.Agent {
+		return strings.ReplaceAll(text.Public, "@", "(at)")
+	}
+	return text.Public
+}
+
+func (*mirroringProvider) IsTitle(text integration.IssueText, shown string) bool {
+	return text.Is(shown, strings.TrimSpace)
+}
+
+func (*mirroringProvider) IsDescription(text integration.IssueText, shown string) bool {
+	return text.Is(shown, strings.TrimSpace) || strings.TrimSpace(shown) == strings.TrimSpace(rendered(text))
+}
+
+func (*mirroringProvider) ExplainCause(cause repository.HandoffCause) string { return string(cause) }
+
+func (*mirroringProvider) Quotable(text string) string { return strings.ReplaceAll(text, "@", "(at)") }
+
+func (*mirroringProvider) ShowsOutput(output string) bool { return strings.TrimSpace(output) != "" }
+
+// shownOf is which of texts live is, by is, since updated.
+func shownOf(texts []integration.IssueText, live string, updated time.Time, is func(integration.IssueText, string) bool) integration.ShownText {
 	for index, text := range slices.Backward(texts) {
-		if text.Is(live, strings.TrimSpace) {
+		if is(text, live) {
 			return integration.ShownText{Known: index + 1, Updated: updated}
 		}
 	}
@@ -102,8 +128,8 @@ func shownOf(texts []integration.IssueText, live string, updated time.Time) inte
 
 func (provider *mirroringProvider) shows(titles, descriptions []integration.IssueText) integration.WrittenIssue {
 	return integration.WrittenIssue{
-		Issue: repository.LinkedIssue{ID: 70, Number: 7}, Title: shownOf(titles, provider.issue.title, provider.issue.updated),
-		Description: shownOf(descriptions, provider.issue.description, provider.issue.updated), Closed: provider.closed,
+		Issue: repository.LinkedIssue{ID: 70, Number: 7}, Title: shownOf(titles, provider.issue.title, provider.issue.updated, provider.IsTitle),
+		Description: shownOf(descriptions, provider.issue.description, provider.issue.updated, provider.IsDescription), Closed: provider.closed,
 	}
 }
 
@@ -123,7 +149,7 @@ func (provider *mirroringProvider) WriteIssue(_ context.Context, write integrati
 		live  *string
 	}{{found.Title, write.Titles, &provider.issue.title}, {found.Description, write.Descriptions, &provider.issue.description}} {
 		if lacks(text.shown, text.texts) && !provider.ignores {
-			*text.live, provider.issue.updated = text.texts[len(text.texts)-1].Public, provider.now().Truncate(time.Second)
+			*text.live, provider.issue.updated = rendered(text.texts[len(text.texts)-1]), provider.now().Truncate(time.Second)
 			provider.applied++
 		}
 	}
@@ -156,13 +182,18 @@ func (provider *mirroringProvider) CreateIssue(_ context.Context, creation integ
 		return integration.WrittenIssue{}, err
 	}
 	if provider.issue.updated.IsZero() {
-		provider.issue = linkedIssue{creation.Titles[len(creation.Titles)-1].Public, creation.Descriptions[len(creation.Descriptions)-1].Public, provider.now().Truncate(time.Second)}
+		provider.issue = linkedIssue{rendered(creation.Titles[len(creation.Titles)-1]), rendered(creation.Descriptions[len(creation.Descriptions)-1]), provider.now().Truncate(time.Second)}
 	}
 	return provider.shows(creation.Titles, creation.Descriptions), nil
 }
 
 func (provider *mirroringProvider) ReadIssue(context.Context, repository.CodeRepository, int64) (integration.ExistingIssue, error) {
 	return provider.existing, provider.failure("read")
+}
+
+func (provider *mirroringProvider) NestIssue(_ context.Context, _ integration.WorkItemReference, parent repository.LinkedIssue) error {
+	provider.nestings = append(provider.nestings, parent.Number)
+	return provider.failure("nest")
 }
 
 func (*mirroringProvider) NameSubject(issue repository.LinkedIssue) string {
@@ -195,7 +226,8 @@ func mirroringOf(t *testing.T, linked bool) *mirroringRun {
 	if linked {
 		run.reference.Issue = repository.LinkedIssue{ID: 70, Number: 7}
 		texts.Author, texts.Updated = conversationAuthor, conversationStart
-		item = newWorkItem(run.reference, texts, "x")
+		item = newWorkItem(run.reference, texts)
+		item.ID, item.Workflow = run.reference.ID, "x"
 		run.provider.issue = linkedIssue{texts.Title, texts.Description, conversationStart}
 	}
 	repositories := repositorymemory.New()
@@ -317,6 +349,14 @@ func (run *mirroringRun) replace(title, description string, second int) {
 	run.t.Helper()
 	run.now = conversationStart.Add(time.Duration(second) * time.Second)
 	run.did(run.ReplaceTexts(run.t.Context(), run.reference.ID, title, description, run.anew()))
+}
+
+// describe replaces the description as the action of a Workflow under key does
+// at the second of the run.
+func (run *mirroringRun) describe(description, key string, second int) {
+	run.t.Helper()
+	run.now = conversationStart.Add(time.Duration(second) * time.Second)
+	run.must(run.Coordinator.describe(run.t.Context(), run.reference.ID, description, key))
 }
 
 // wantAlike checks that the Issue shows what the Work Item says, and that
@@ -855,10 +895,11 @@ func TestEditsOfBothSidesMeet(t *testing.T) {
 			run.drain()
 		}, []string{first, "Ann: Greet/Hello all", "alice: Welcome/Hello all", "alice: Welcome/Hello in Polish", "Ann: Welcome/Hello all"}},
 		"an edit that a Workflow's description replaced unseen": {func(run *mirroringRun) {
-			event := run.onIssue("", "Hello in Polish", 3600)
-			described := run.onIssue("", "Hello from a Workflow", 3601)
-			described.Author = repository.OmnigrexPerson
-			run.must(run.takeOverTexts(run.t.Context(), run.reference.ID, described))
+			run.describe("Hello from a Workflow", "planned", 3600)
+			run.now = run.now.Add(5 * time.Second)
+			var event integration.IssueTexts
+			run.provider.between = func() { event = run.onIssue("", "Hello in Polish", 3604) }
+			run.drain()
 			run.deliver(event)
 			run.drain()
 		}, []string{first, "Omnigrex: Greet/Hello from a Workflow", "alice: Greet/Hello in Polish", "Omnigrex: Greet/Hello from a Workflow"}},
@@ -906,6 +947,29 @@ func TestEditsOfBothSidesMeet(t *testing.T) {
 			run.deliver(event)
 			run.drain()
 		}, []string{first, "Ann: Greet all/Hello", "Ann: Greet all/Hello all", "alice: Welcome/Hello all"}},
+		// Ann's text replaced one of alice's that Omnigrex learned of only then. She
+		// puts that back while Ann's next one waits, which is an edit, since
+		// Omnigrex never wrote it there.
+		"an edit that a write replaced unseen, put back while the next one waits": {func(run *mirroringRun) {
+			run.replace("Greet", "Hello all", 3600)
+			run.now = run.now.Add(5 * time.Second)
+			var event integration.IssueTexts
+			run.provider.between = func() { event = run.onIssue("", "Hello in Polish", 3604) }
+			run.drain()
+			run.deliver(event)
+			run.replace("Greet", "Hello again", 3610)
+			run.deliver(run.onIssue("", "Hello in Polish", 3620))
+			run.drain()
+		}, []string{first, "Ann: Greet/Hello all", "alice: Greet/Hello in Polish", "Ann: Greet/Hello all", "Ann: Greet/Hello again", "alice: Greet/Hello in Polish"}},
+		"a late edit, put back while a text from here waits": {func(run *mirroringRun) {
+			run.deliver(run.onIssue("", "X", 3))
+			late := run.onIssue("", "Y", 4)
+			run.deliver(run.onIssue("", "Z", 6))
+			run.deliver(late)
+			run.replace("Greet", "Hello all", 10)
+			run.deliver(run.onIssue("", "Y", 20))
+			run.drain()
+		}, []string{first, "alice: Greet/X", "alice: Greet/Z", "alice: Greet/Y", "alice: Greet/Z", "Ann: Greet/Hello all", "alice: Greet/Y"}},
 		"an edit there in the second of one here": {func(run *mirroringRun) {
 			run.now = conversationStart.Add(3600*time.Second + 700*time.Millisecond)
 			run.did(run.ReplaceTexts(run.t.Context(), run.reference.ID, "Greet", "Hello all", run.anew()))
@@ -1000,7 +1064,7 @@ func TestReadingTheSameTextsAgainAddsNoRevision(t *testing.T) {
 	run.onIssue("Greet", "Hello", 2)
 	run.onIssue("", "", 3)
 	issue := run.provider.issue
-	run.must(run.catchUp(t.Context(), noComments{}, run.reference, true, repository.TextRevision{Title: issue.title, Description: issue.description, Author: conversationAuthor, At: conversationStart, Updated: issue.updated}))
+	run.deliver(integration.IssueTexts{Title: &issue.title, Description: &issue.description, Author: unknownPerson, Updated: issue.updated})
 	run.wantRevisions("alice: Greet/Hello")
 	for range 2 {
 		run.deliver(late)
@@ -1237,7 +1301,7 @@ func TestAnIssueIsCreatedOnce(t *testing.T) {
 func TestAnIssueThatBelongsToAnotherWorkItemIsGivenUp(t *testing.T) {
 	run := mirroringOf(t, false)
 	taken := newWorkItem(integration.WorkItemReference{ID: "work-item-2", Repository: run.reference.Repository, Issue: repository.LinkedIssue{ID: 70, Number: 7}},
-		repository.TextRevision{Title: "Taken", Author: conversationAuthor, At: conversationStart, Updated: conversationStart}, "x")
+		repository.TextRevision{Title: "Taken", Author: conversationAuthor, At: conversationStart, Updated: conversationStart})
 	if _, err := run.config.Repositories.WorkItems.Create(t.Context(), taken); err != nil {
 		t.Fatal(err)
 	}
@@ -1590,5 +1654,226 @@ func TestTheStatesOfBothSidesMeet(t *testing.T) {
 				t.Errorf("entries = %q, want %q", got, test.entries)
 			}
 		})
+	}
+}
+
+// An action of a Workflow writes the description as Omnigrex, once under its
+// key: a try after it leaves what somebody wrote since, which stands as after any
+// other revision. A text without anything to say changes nothing (UI-Q37, Q42).
+func TestAWorkflowDescribesTheWorkItemOncePerAction(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.describe("The plan.", "planned-1", 10)
+	run.drain()
+	run.wantAlike()
+	if texts := run.provider.writes[0].Descriptions; !texts[len(texts)-1].Agent || texts[0].Agent {
+		t.Errorf("written descriptions = %+v, want only the plan told as one that an agent wrote", texts)
+	}
+	run.deliver(run.onIssue("", "The plan, shorter.", 20))
+	run.describe("The plan.", "planned-1", 30)
+	run.describe(" \n", "planned-2", 40)
+	run.describe("The plan, shorter.", "planned-3", 50)
+	// The action that says the same as she does leaves the text hers.
+	revisions := []string{"alice: Greet/Hello", "Omnigrex: Greet/The plan.", "alice: Greet/The plan, shorter.", "alice: Greet/The plan, shorter."}
+	run.wantRevisions(revisions...)
+	run.drain()
+	run.wantAlike()
+	if writes := run.provider.writes; len(writes) != 1 {
+		t.Errorf("writes of the Issue = %+v, want none for a text that it shows already", writes[1:])
+	}
+
+	// Its acknowledgement was lost, so it runs again after somebody edited.
+	run.replace("Greet", "Ann's plan.", 55)
+	run.describe("The plan, shorter.", "planned-3", 56)
+	revisions = append(revisions, "Ann: Greet/Ann's plan.")
+	run.wantRevisions(revisions...)
+
+	stored := run.config.Repositories.WorkItems
+	run.config.Repositories.WorkItems = failingSave{stored}
+	if err := run.Coordinator.describe(t.Context(), run.reference.ID, "The second plan.", "planned-4"); !errors.Is(err, errStore) {
+		t.Errorf("describe() = %v, want the store's error, so that the action is tried again", err)
+	}
+	run.config.Repositories.WorkItems = stored
+	run.describe("The second plan.", "planned-4", 60)
+	run.drain()
+	run.wantAlike()
+	run.wantRevisions(append(revisions, "Omnigrex: Greet/The second plan.")...)
+}
+
+// An Issue shows what an agent wrote as the Code Host renders it. Whoever saves
+// the Issue without changing that writes nothing, whichever of Omnigrex's texts
+// it shows, so a newer one that waits is still written (UI-Q5; decision 0093).
+func TestSavingAnAgentsTextIsNoEditOfIt(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.describe("The plan of @alice.", "planned-1", 10)
+	run.drain()
+	run.deliver(run.onIssue("", "The plan of (at)alice.\n", 20))
+	revisions := []string{"alice: Greet/Hello", "Omnigrex: Greet/The plan of @alice."}
+	run.wantRevisions(revisions...)
+
+	run.provider.fail = func(string) error { return errOutage }
+	run.describe("The second plan of @alice.", "planned-2", 30)
+	run.drain()
+	run.deliver(run.onIssue("", "The plan of (at)alice.\n\n", 40))
+	revisions = append(revisions, "Omnigrex: Greet/The second plan of @alice.")
+	run.wantRevisions(revisions...)
+
+	run.provider.fail = nil
+	run.now = run.now.Add(time.Hour)
+	run.drain()
+	run.wantRevisions(revisions...)
+	if shown := run.provider.issue.description; shown != "The second plan of (at)alice." || len(run.failures()) != 0 {
+		t.Errorf("the Issue shows %q with the failures %+v, want the second plan", shown, run.failures())
+	}
+}
+
+// Only the Turn request that runs an activation may still create a Work Item: a
+// resume of the same activation runs a later one (V5 r2 E2).
+func TestAnEarlierTurnRequestOfAnActivationIsNotAdmitted(t *testing.T) {
+	item := repository.WorkItem{Attempts: []repository.Attempt{{Activations: []repository.Activation{{ID: "activation-1", State: repository.ActivationActive, TurnRequestID: "turn-2"}}}}}
+	for request, admitted := range map[string]bool{"turn-1": false, "turn-2": true} {
+		if err := (turnPorts{turn: Turn{Activation: "activation-1"}, requestID: request}).admits(item); (err == nil) != admitted {
+			t.Errorf("admits() of the Turn request %s = %v, want it admitted: %t", request, err, admitted)
+		}
+	}
+}
+
+// The provider sizes an action with the members that it will run with (decision
+// 0096).
+func TestTheRequestsOfAnOutcomeHaveTheirOptions(t *testing.T) {
+	requests := actionRequests(integration.WorkItemReference{}, []definition.Action{{Kind: "fake_deliver", Options: `{"channel":"production"}`}}, integration.ActionContext{})
+	if len(requests) != 1 || requests[0].Options != `{"channel":"production"}` {
+		t.Errorf("requests = %+v, want one with its options", requests)
+	}
+}
+
+// A secret that quoting a summary changes would not be found in the description
+// before it gets to the Issue, so the description leaves it out at once.
+func TestAQuotedSecretStaysOutOfTheIssue(t *testing.T) {
+	const secret = "s3@cret"
+	run := mirroringOf(t, true)
+	run.config.Redact = func(text string) string { return strings.ReplaceAll(text, secret, "[REDACTED]") }
+	request := integration.ActionRequest{
+		Key: "planned-1", Kind: definition.ActionWorkItemDescriptionUpdate, IncludeAgentOutput: true, Unredacted: true,
+		Context: integration.ActionContext{AgentOutput: "The key is " + secret + "."},
+	}
+	run.must(run.runWorkItemAction(t.Context(), run.item(), request))
+	request.Key, request.Context = "planned-2", integration.ActionContext{Output: "The key is " + secret + "."}
+	run.must(run.runWorkItemAction(t.Context(), run.item(), request))
+	run.wantRevisions("alice: Greet/Hello", "Omnigrex: Greet/The agent reported:\n\n> The key is [REDACTED].", "Omnigrex: Greet/The key is "+secret+".")
+	run.drain()
+	if shown := run.provider.issue.description; shown != "The key is [REDACTED]." {
+		t.Errorf("the Issue shows %q, want no secret", shown)
+	}
+}
+
+// Somebody who links an existing Issue to a created Work Item, whose own could
+// not be created, decides where that Issue belongs: it is nested nowhere.
+func TestALinkedIssueOfACreatedWorkItemIsNotNested(t *testing.T) {
+	run := mirroringOf(t, false)
+	source := run.item()
+	source.Issue = repository.LinkedIssue{ID: 30, Number: 3}
+	created, _, err := run.create(t.Context(), source, creation{key: "planned-1", title: "Plan: Greet", description: "The plan.", author: repository.OmnigrexPerson})
+	run.must(err)
+	run.reference = referenceOf(created)
+	run.provider.fail = func(string) error { return errGone }
+	run.drain()
+	if failures := run.failures(); len(failures) != 1 {
+		t.Fatalf("failures = %+v, want the creation of the Issue given up", failures)
+	}
+
+	run.provider.fail = nil
+	run.provider.existing = integration.ExistingIssue{Issue: repository.LinkedIssue{ID: 70, Number: 7}}
+	run.did(run.LinkIssue(t.Context(), run.reference.ID, 7, run.anew()))
+	run.drain()
+	if item := run.item(); item.Issue.Number != 7 || len(run.provider.nestings) != 0 {
+		t.Errorf("the Issue is #%d, nested under %v, want #7, nested nowhere", item.Issue.Number, run.provider.nestings)
+	}
+}
+
+// list_work_items leaves out a key in depends_on that names no Work Item, as the
+// upgrade may leave one (UI-Q42).
+func TestTheListLeavesOutADependencyWithoutAWorkItem(t *testing.T) {
+	run := mirroringOf(t, false)
+	source := run.item()
+	for _, link := range []repository.StartedWorkItem{{Key: "S1"}, {Key: "S3", DependsOn: []string{"S2", "S1"}}} {
+		item := repository.WorkItem{ID: "started-" + link.Key, Repository: source.Repository, Texts: source.Texts, Workflow: "slice"}
+		link.Source, link.WorkItem, link.Workflow, link.Content = source.ID, item.ID, item.Workflow, strings.Repeat("a", 64)
+		_, _, err := run.config.Repositories.WorkItems.CreateFrom(t.Context(), repository.Creation{
+			Source: source.ID, Item: item, Link: &link, Limit: 5,
+			Entry: func(int64) repository.Entry {
+				return repository.Entry{Kind: repository.EntryMessage, Author: repository.OmnigrexPerson, At: conversationStart, Text: link.Key, Operation: link.Key}
+			},
+		})
+		run.must(err)
+	}
+	listed, err := run.listStarted(t.Context(), source.ID)
+	run.must(err)
+	if len(listed) != 2 || !slices.Equal(listed[0].DependsOn, []string{listed[1].WorkItem}) {
+		t.Errorf("listStarted() = %+v, want S3 to depend on S1 alone", listed)
+	}
+}
+
+// The title of a created Work Item is that of its source after the prefix, cut
+// to the length that every title has.
+func TestTheTitleOfACreatedWorkItemIsCut(t *testing.T) {
+	run := mirroringOf(t, false)
+	source := run.item()
+	source.Texts[0].Title = strings.Repeat("ż", MaxTitle)
+	run.must(run.runWorkItemAction(t.Context(), source, integration.ActionRequest{
+		Options: `{"title_prefix":"Plan: "}`,
+		Key:     "planned-1", Kind: definition.ActionWorkItemCreate, Value: "The plan.",
+	}))
+	id, err := run.config.Repositories.WorkItems.Numbered(t.Context(), source.Number+1)
+	run.must(err)
+	created, err := run.config.Repositories.WorkItems.Get(t.Context(), id)
+	run.must(err)
+	if text, want := created.Texts[0], "Plan: "+strings.Repeat("ż", MaxTitle-len("Plan: ")); text.Title != want || text.Description != "The plan." {
+		t.Errorf("created Work Item = %q with %q, want the title %q and the plan", text.Title, text.Description, want)
+	}
+}
+
+// A created Work Item whose Issue the Code Host refuses to nest keeps that Issue
+// with the labels, shows the failure, and is mirrored on. The next change of it
+// tries the nesting again (UI-Q31, Q33, Q41).
+func TestARefusedNestingHoldsBackNothing(t *testing.T) {
+	run := mirroringOf(t, false)
+	source, err := run.config.Repositories.WorkItems.Create(t.Context(), repository.WorkItem{
+		ID: "work-item-2", Repository: run.reference.Repository, Issue: repository.LinkedIssue{ID: 30, Number: 3}, Texts: run.item().Texts,
+	})
+	run.must(err)
+	created, first, err := run.create(t.Context(), source, creation{key: "planned-1", title: "Plan: Greet", description: "The plan.", author: repository.OmnigrexPerson, labels: []string{"plan"}})
+	if err != nil || !first {
+		t.Fatalf("create() = %t, %v, want a new Work Item", first, err)
+	}
+	again, first, err := run.create(t.Context(), source, creation{key: "planned-1", title: "Plan: Greet", description: "The plan.", author: repository.OmnigrexPerson})
+	if err != nil || first || again.ID != created.ID {
+		t.Fatalf("create() again = %s, %t, %v, want %s", again.ID, first, err, created.ID)
+	}
+	run.reference = referenceOf(created)
+	run.provider.fail = func(what string) error {
+		if what == "nest" {
+			return errGone
+		}
+		return nil
+	}
+	run.drain()
+	if len(run.provider.created) != 1 || !slices.Equal(run.provider.created[0].Labels, []string{"plan"}) || run.provider.created[0].Parent != source.Issue || run.provider.created[0].Started {
+		t.Errorf("creations = %+v, want one with the label under the Issue of the source", run.provider.created)
+	}
+	if failures := run.failures(); run.item().Issue.ID == 0 || len(failures) != 1 || !strings.Contains(failures[0].Failure, "the Issue is locked") {
+		t.Errorf("Work Item = %+v with the failures %+v, want its Issue linked and the refused nesting shown", run.item(), failures)
+	}
+
+	run.provider.fail = nil
+	run.replace("Plan: Greet", "The plan, longer.", 3700)
+	run.drain()
+	run.wantAlike()
+	if failures := run.failures(); len(failures) != 0 || !slices.Equal(run.provider.nestings, []int64{3, 3}) {
+		t.Errorf("failures = %+v after nestings under %v, want none after a second one under #3", failures, run.provider.nestings)
+	}
+	run.replace("Plan: Greet", "The plan.", 3800)
+	run.drain()
+	if len(run.provider.nestings) != 2 {
+		t.Errorf("nestings under %v, want none after the one that the Code Host accepted", run.provider.nestings)
 	}
 }

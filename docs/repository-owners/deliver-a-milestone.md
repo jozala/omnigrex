@@ -51,7 +51,7 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
 4. For a new design, write your feedback and comment `/omnigrex redesign`.
    To approve the design, comment `/omnigrex dispatch`; the lines after the command reach the Dispatcher as guidance, such as which slice to start with.
 5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-w-<n>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
-6. The Dispatcher starts each slice that can start now as a new Issue, which says "Started from #N" and shows as a sub-issue of the milestone, and reports what it started on the milestone Issue.
+6. The Dispatcher starts each slice that can start now as a new Work Item, whose Issue follows a moment later, says "Started from #N", and shows as a sub-issue of the milestone, and reports what it started on the milestone Issue.
 7. Each slice runs on its own Issue.
    When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue; to drop a slice, close its Issue.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.
@@ -86,7 +86,7 @@ Before it starts a slice that depends on a slice that a human closed, it asks th
 
 When a slice asks a question or stops in a Human Handoff, the slice sends `slice.asks` or `slice.stopped`, which wakes the Dispatcher.
 When the milestone itself stops in a Human Handoff, its slices go on with their own work, and their events wake no Dispatcher until you resume the milestone.
-On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, with a link to the slice, its state, the Stage, and a mention of the milestone's author.
+On every wake it relays each slice that waits for an answer, stopped in a Human Handoff, or sits idle until a human comments a command, with the slice's key, Work Item, and title, such as S3 W-12 "Add the greeting file", by which you find its Issue among the sub-issues of the milestone Issue, its state, the Stage, and a mention of the milestone's author.
 It skips a slice that an earlier relay already covered with the same state and the same `state_since`, the time that `list_work_items` reports for the state, so a slice that asks or stops a second time is relayed again.
 It cannot read the slice Issue, so it quotes a slice's question or stop only when that slice's own event woke it; otherwise you read the details on the slice Issue.
 When the same wake asks you a question of its own, the relays go into that question.

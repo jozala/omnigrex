@@ -2,8 +2,8 @@ package createworkitem_test
 
 // create_work_item checks a call's key and body before it reaches the
 // coordinator, renders a refusal again from its durable record, tells the
-// agent to call again after a failure past the reservation, and reconciles
-// a lost execution from the coordinator's links (M7-Q6, Q22).
+// agent to call again after a failure, and reconciles a lost execution from
+// what the coordinator stored (M7-Q6, Q22, UI-Q31).
 
 import (
 	"context"
@@ -38,7 +38,7 @@ func (ports *fakePorts) CreateWorkItem(_ context.Context, request createworkitem
 	if ports.err != nil {
 		return createworkitem.Started{}, ports.err
 	}
-	return createworkitem.Started{Key: request.Key, Workflow: request.Workflow, WorkItem: "Issue #2"}, nil
+	return createworkitem.Started{Key: request.Key, Workflow: request.Workflow, WorkItem: "W-2"}, nil
 }
 
 func (*fakePorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
@@ -82,7 +82,7 @@ func TestExecuteStripsControlCharactersAndReportsTheStartedWorkItem(t *testing.T
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if want := `{"key":"S1","workflow":"slice","work_item":"Issue #2"}`; string(result) != want {
+	if want := `{"key":"S1","workflow":"slice","work_item":"W-2"}`; string(result) != want {
 		t.Errorf("Execute() = %s, want %s", result, want)
 	}
 	if request := ports.requests[0]; request.Title != "S1: Slice one" || request.Body != "Line one\n\tLine two" {
@@ -147,30 +147,29 @@ func TestExecuteClassifiesTheCoordinatorsFailures(t *testing.T) {
 	}
 }
 
-// I1, N1, and integrity nit 2 of S1 fix round 1: a reconciled call is FOUND
-// only for a bound Started Work Item of its content; a key that names other
-// content reconciles as the refusal, and any other key, such as one whose
-// Issue was created and linked but whose Work Item was never bound, as the
-// unavailable call that tells the agent to call again with the same key.
+// A reconciled call is FOUND only for a Started Work Item of its content; a key
+// that names other content reconciles as the refusal, and any other key, whose
+// creation left nothing, as the unavailable call that tells the agent to call
+// again with the same key.
 func TestReconcileMutationReadsTheCoordinatorsLinks(t *testing.T) {
 	tool := capability(t)
 	reconciler := tool.(mcp.MutationReconciler)
 	ports := &fakePorts{
-		started: map[string]createworkitem.Started{"S1": {Key: "S1", Workflow: "slice", WorkItem: "Issue #2"}},
+		started: map[string]createworkitem.Started{"S1": {Key: "S1", Workflow: "slice", WorkItem: "W-2"}},
 		changed: map[string]bool{"S3": true},
 	}
 	call := invocation(t, ports, arguments("S1", "Body."))
 	reservation := mcp.MutationReservation{ID: call.OperationID, Metadata: call.Mutation}
 	reconciled, err := reconciler.ReconcileMutation(t.Context(), call, reservation)
-	if err != nil || reconciled.Disposition != mcp.ReconciliationFound || string(reconciled.Result) != `{"key":"S1","workflow":"slice","work_item":"Issue #2"}` {
-		t.Errorf("ReconcileMutation() of a bound key = (%+v, %v), want FOUND with the result", reconciled, err)
+	if err != nil || reconciled.Disposition != mcp.ReconciliationFound || string(reconciled.Result) != `{"key":"S1","workflow":"slice","work_item":"W-2"}` {
+		t.Errorf("ReconcileMutation() of a key = (%+v, %v), want FOUND with the result", reconciled, err)
 	}
 	reconciled, err = reconciler.ReconcileMutation(t.Context(), invocation(t, ports, arguments("S2", "Body.")), reservation)
 	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {
-		t.Fatalf("ReconcileMutation() of a key without a bound Work Item = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
+		t.Fatalf("ReconcileMutation() of a key without a Work Item = (%+v, %v), want DEFINITELY_FAILED", reconciled, err)
 	}
-	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "same key and content") || !strings.Contains(message, "binds an Issue that it already created by itself") {
-		t.Errorf("the reconciled failure renders (%q, %t), want the message to say that Omnigrex binds a created Issue itself and to call again with the same key and content", message, known)
+	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "same key and content") || !strings.Contains(message, "created no Work Item") {
+		t.Errorf("the reconciled failure renders (%q, %t), want the message to say that nothing was created and to call again with the same key and content", message, known)
 	}
 	reconciled, err = reconciler.ReconcileMutation(t.Context(), invocation(t, ports, arguments("S3", "Body.")), reservation)
 	if err != nil || reconciled.Disposition != mcp.ReconciliationDefinitelyFailed {
@@ -178,25 +177,6 @@ func TestReconcileMutationReadsTheCoordinatorsLinks(t *testing.T) {
 	}
 	if message, known := tool.(mcp.FailureRecordRenderer).FailureRecordMessage(reconciled.LastError); !known || !strings.Contains(message, "already names other content") {
 		t.Errorf("the reconciled refusal renders (%q, %t), want the refusal of changed content", message, known)
-	}
-}
-
-// N3 of S1 fix round 1: a pending refusal never says that nothing exists or
-// that a new key should start the work, and renders again from its record.
-func TestPendingRefusalTellsTheAgentToCallAgainWithTheKey(t *testing.T) {
-	tool := capability(t)
-	pending := createworkitem.Refusal{Reason: "the default branch defines no Workflow `slice`", Pending: true}
-	_, err := tool.Execute(t.Context(), invocation(t, &fakePorts{err: pending}, arguments("S1", "Body.")))
-	var failure mcp.MutationFailure
-	if !errors.As(err, &failure) {
-		t.Fatalf("Execute() error = %v, want the pending refusal", err)
-	}
-	message := failure.ToolMessage()
-	if strings.Contains(message, "created no Work Item") || !strings.Contains(message, "same key") || !strings.Contains(message, pending.Reason) {
-		t.Errorf("the pending refusal says %q, want the reason and to call again with the same key, never that nothing was created", message)
-	}
-	if replayed(t, tool, err) != message {
-		t.Errorf("the replayed pending refusal = %q, want %q", replayed(t, tool, err), message)
 	}
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "create_work_item",
-  "description": "Create a Work Item in this repository and start a Workflow on it in one call, as a Started Work Item of the current Work Item. The key names the work within the current Work Item, such as S3: calling again with the same key and content returns the same Work Item and never creates another, while the same key with a different Workflow, title, body, labels, or depends_on is refused. The Workflow must admit the current Workflow in its started_by. The body is Markdown, published like a Stage output: it mentions only the current Issue's human participants and is never cut, so a body too large is refused. Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels; Omnigrex adds the binding label itself. depends_on names the keys of Work Items that the current Work Item already started and that this one depends on: Omnigrex records them and shows them as \"Depends on #N\" lines in the new Issue, but starts nothing by them.",
+  "description": "Create a Work Item in this repository and start a Workflow on it in one call, as a Started Work Item of the current Work Item. The key names the work within the current Work Item, such as S3: calling again with the same key and content returns the same Work Item and never creates another, while the same key with a different Workflow, title, body, labels, or depends_on is refused. The result names the Work Item, such as W-12. The Workflow must admit the current Workflow in its started_by. The body is Markdown and becomes the new Work Item's description; it is never cut, so a body too large is refused. When the current Work Item has a GitHub Issue, Omnigrex then creates one for the new Work Item too, with this title, body, and labels, as its sub-issue: there the body mentions only the current Issue's human participants. Labels must not be binding labels, omnigrex:run, or the Workflow's indicator labels. depends_on names the keys of Work Items that the current Work Item already started and that this one depends on: Omnigrex records and shows them, but starts nothing by them.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -28,7 +28,7 @@
         "type": "string"
       },
       "labels": {
-        "description": "Further labels of the new Work Item.",
+        "description": "The labels of the new Work Item's GitHub Issue, if it gets one.",
         "items": {
           "maxLength": 50,
           "minLength": 1,

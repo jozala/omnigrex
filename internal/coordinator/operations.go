@@ -213,6 +213,8 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 		issue = existing.Issue
 		item.Issue = issue
 		item.Mirror.Title, item.Mirror.Description, item.Mirror.StateWaits = repository.MirroredText{}, repository.MirroredText{}, false
+		// The Issue is a person's, who decides where it belongs.
+		item.Mirror.NestWaits = false
 		requestIssueWrite(item)
 		if len(item.Attempts) != 0 {
 			requestProjection(item)

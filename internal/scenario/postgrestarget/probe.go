@@ -41,9 +41,8 @@ type Probe struct {
 	loseReactivationResponse bool
 	retentionBusy            bool
 	declaration              *declarationFault
-	cutCreation              bool
+	creation                 *creationFault
 	cancelLinkRead           bool
-	holdCompletion           bool
 	saveFault                SaveFault
 	collaboration            func(repository.Collaboration) repository.Collaboration
 
@@ -63,6 +62,10 @@ type RecoveredMutation struct {
 // declarationFault is an armed unknown commit outcome of the next fenced
 // Work Item write: committed reports whether the write is stored.
 type declarationFault struct{ committed bool }
+
+// creationFault is an armed unknown commit outcome of the next creation of a
+// Work Item from another one: committed reports whether it is stored.
+type creationFault struct{ committed bool }
 
 // NewProbed returns the factory of PostgreSQL targets of test t, as New
 // does, and the Probe of the target that one Run builds from it.
@@ -114,14 +117,15 @@ func (probe *Probe) AmbiguousDeclaration(committed bool) {
 	probe.declaration = &declarationFault{committed: committed}
 }
 
-// CutWorkItemCreation arms an unknown commit outcome of the next creation
-// of a coordinator Work Item, such as the binding of a Started Work Item:
-// the creation reports repository.ErrOutcomeUnknown, as the PostgreSQL
-// binding reports a connection lost during COMMIT, without storing it.
-func (probe *Probe) CutWorkItemCreation() {
+// AmbiguousCreation arms an unknown commit outcome of the next creation of a
+// Work Item from another one, such as that of a create_work_item call: it
+// reports repository.ErrOutcomeUnknown, as the PostgreSQL binding reports a
+// connection lost during COMMIT, after it was stored when committed, or without
+// storing it.
+func (probe *Probe) AmbiguousCreation(committed bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
-	probe.cutCreation = true
+	probe.creation = &creationFault{committed: committed}
 }
 
 // CancelStartedWorkItemRead arms the cancellation of the next read of a
@@ -132,30 +136,6 @@ func (probe *Probe) CancelStartedWorkItemRead() {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.cancelLinkRead = true
-}
-
-// HoldStartedWorkItemCompletion keeps the effect worker from seeing any
-// unbound Started Work Item until ReleaseStartedWorkItemCompletion, as an
-// effect worker that has not looked yet: the coordinator's list of them
-// is empty meanwhile.
-func (probe *Probe) HoldStartedWorkItemCompletion() {
-	probe.mutex.Lock()
-	defer probe.mutex.Unlock()
-	probe.holdCompletion = true
-}
-
-// ReleaseStartedWorkItemCompletion lets the effect worker see the unbound
-// Started Work Items again.
-func (probe *Probe) ReleaseStartedWorkItemCompletion() {
-	probe.mutex.Lock()
-	defer probe.mutex.Unlock()
-	probe.holdCompletion = false
-}
-
-func (probe *Probe) completionHeld() bool {
-	probe.mutex.Lock()
-	defer probe.mutex.Unlock()
-	return probe.holdCompletion
 }
 
 // SaveFault decides whether a write of the coordinator's Work Items fails:
@@ -271,12 +251,12 @@ func (probe *Probe) retentionHeldBusy() bool {
 	return probe.retentionBusy
 }
 
-func (probe *Probe) takeCreationFault() bool {
+func (probe *Probe) takeCreationFault() *creationFault {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
-	armed := probe.cutCreation
-	probe.cutCreation = false
-	return armed
+	fault := probe.creation
+	probe.creation = nil
+	return fault
 }
 
 func (probe *Probe) takeLinkReadFault() bool {
@@ -310,13 +290,6 @@ func (links faultyStartedWorkItems) Get(ctx context.Context, source, key string)
 		return repository.StartedWorkItem{}, fmt.Errorf("postgrestarget: read the Started Work Item %s: %w", key, context.Canceled)
 	}
 	return links.StartedWorkItems.Get(ctx, source, key)
-}
-
-func (links faultyStartedWorkItems) Unfinished(ctx context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
-	if links.probe.completionHeld() {
-		return nil, nil
-	}
-	return links.StartedWorkItems.Unfinished(ctx, calledBefore, limit)
 }
 
 // observedExecutions is the production binding of the coordinator, which
@@ -395,11 +368,17 @@ type faultyWorkItems struct {
 	probe *Probe
 }
 
-func (items faultyWorkItems) Create(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
-	if items.probe.takeCreationFault() {
-		return repository.WorkItem{}, fmt.Errorf("postgrestarget: commit Work Item %s: the connection was lost: %w", item.ID, repository.ErrOutcomeUnknown)
+func (items faultyWorkItems) CreateFrom(ctx context.Context, creation repository.Creation) (repository.WorkItem, bool, error) {
+	fault := items.probe.takeCreationFault()
+	if fault == nil {
+		return items.WorkItems.CreateFrom(ctx, creation)
 	}
-	return items.WorkItems.Create(ctx, item)
+	if fault.committed {
+		if _, _, err := items.WorkItems.CreateFrom(ctx, creation); err != nil {
+			return repository.WorkItem{}, false, err
+		}
+	}
+	return repository.WorkItem{}, false, fmt.Errorf("postgrestarget: commit Work Item %s: the connection was lost: %w", creation.Item.ID, repository.ErrOutcomeUnknown)
 }
 
 func (items faultyWorkItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {

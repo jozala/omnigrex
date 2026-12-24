@@ -1,6 +1,6 @@
 package fakegithub_test
 
-// M6 P4 (M6 plan section 3.4): the github_issue_description_update action
+// M6 P4 (M6 plan section 3.4): the work_item_description_update action
 // replaces an Issue's body through PATCH /repos/{owner}/{repo}/issues/{number}
 // with a "body" field, and a human may edit the description meanwhile. The
 // fake records either change with Details "class", the marker class of the

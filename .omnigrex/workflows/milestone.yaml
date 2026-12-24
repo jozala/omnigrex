@@ -72,7 +72,7 @@ stages:
         description: Declare when your output is the complete milestone plan, ending with the approved record.
         # No event: the Attempt is idle until a human comments.
         actions:
-          - github_issue_description_update: {include_agent_output: true}
+          - work_item_description_update: {include_agent_output: true}
           - github_comment:
               text: >-
                 The milestone plan is in the Issue description.
@@ -139,7 +139,7 @@ stages:
     outcomes:
       dispatched:
         kind: done
-        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is the status comment, which names each slice by its Issue.
+        description: Declare when you started a slice or relayed a slice's question, stop, or wait for a command; your output is the status comment, which names each slice by its key, its Work Item, and its title.
         actions:
           - github_comment:
               text: The Dispatcher's update on the slices of this milestone.

@@ -318,12 +318,26 @@ func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution
 }
 
 // Workers are the webhook Processor and the coordinator's workers, as
-// cmd/omnigrex runs them.
+// cmd/omnigrex runs them, but the mirroring, for which nothing waits, does all
+// that is due before the effects go on (Mirrored).
 func (adapter *Adapter) Workers() []scenario.Worker {
 	return []scenario.Worker{
-		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), scenario.WorkerFunc(adapter.coordinator.ProcessEffects),
-		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions), scenario.WorkerFunc(adapter.coordinator.Mirror),
+		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), Mirrored(adapter.coordinator.Mirror),
+		scenario.WorkerFunc(adapter.coordinator.ProcessEffects), scenario.WorkerFunc(adapter.coordinator.ReportExhaustions),
 	}
+}
+
+// Mirrored is the mirroring as a worker that does all that is due, so that the
+// Issue of a Work Item that a Workflow started has its number before the first
+// Turn of the Work Item, whose admission names it.
+func Mirrored(mirror func(context.Context) (bool, error)) scenario.Worker {
+	return scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
+		for tries := 0; ; tries++ {
+			if handled, err := mirror(ctx); err != nil || !handled || tries == 100 {
+				return tries != 0, err
+			}
+		}
+	})
 }
 
 // target adapts the coordinator to the memory target's coordinator seam.

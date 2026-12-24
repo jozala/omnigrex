@@ -227,7 +227,7 @@ func eventSection(prompt, event string) string {
 
 // wantSourceWoken checks that the last admitted Turn is the source's
 // dispatch Stage, activated by event, and that its prompt renders the
-// event with the sender's Issue number and each word, such as its
+// event with the name of the Work Item of the sender's Issue and each word, such as its
 // Workflow, Stage, and outcome (M7-Q24). It returns the rendered event.
 func wantSourceWoken(t *testing.T, run *scenario.Run, source int, event string, sender int, words ...string) string {
 	t.Helper()
@@ -250,8 +250,8 @@ func wantSourceWoken(t *testing.T, run *scenario.Run, source int, event string, 
 	if section == "" {
 		t.Fatalf("the woken Dispatcher's prompt names no event %s:\n%s", event, prompts[len(prompts)-1])
 	}
-	if !mentionsIssue(sender).MatchString(section) {
-		t.Errorf("the rendered event names no sender Issue #%d:\n%s", sender, section)
+	if !namesWorkItemOf(run, sender).MatchString(section) {
+		t.Errorf("the rendered event does not name the Work Item of its sender #%d:\n%s", sender, section)
 	}
 	rest := strings.ReplaceAll(section, event, "")
 	for _, word := range words {
@@ -345,7 +345,7 @@ func TestStartedItemWakesSource(t *testing.T) {
 				newer, older = source+2, source+1
 			}
 			section := wantSourceWoken(t, run, source, sliceFinished, newer)
-			if mentionsIssue(older).MatchString(section) {
+			if namesWorkItemOf(run, older).MatchString(section) {
 				t.Errorf("the rendered event names the older sender #%d, want only the newer #%d:\n%s", older, newer, section)
 			}
 		})

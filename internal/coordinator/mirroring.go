@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -18,10 +17,10 @@ import (
 // Mirror handles the next thing that is due in the mirroring of a Work Item to
 // the Code Host, and reports whether there was any (UI-Q41): it posts one entry
 // of the conversation on the Linked Issue or one Review on the Change Proposal,
-// each in their order, or creates the Issue or writes its title, description,
-// and state. It runs beside the Workflow, whose effects never wait for it. A try
-// that fails is retried like an effect, and given up after its retries, or at
-// once when no retry can cure it, so nothing after it waits for good; the
+// each in their order, or creates the Issue, writes its title, description, and
+// state, and nests it. It runs beside the Workflow, whose effects never wait for
+// it. A try that fails is retried like an effect, and given up after its retries,
+// or at once when no retry can cure it, so nothing after it waits for good; the
 // failure then shows on the Work Item (MirroringFailures) and is logged. It is no
 // error of the worker; only a repository failure is.
 func (coordinator *Coordinator) Mirror(ctx context.Context) (bool, error) {
@@ -229,7 +228,8 @@ func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem stri
 
 // mirrorIssue brings the Linked Issue to the Work Item's title, description,
 // and state as they are now, or creates it, and returns the number of the last
-// change that this handles.
+// change that this handles. An Issue that has to become a sub-issue is nested
+// after that, so that a Code Host that refuses it holds back nothing else.
 func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string) (int64, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
@@ -238,7 +238,11 @@ func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string
 	handled, provider := item.Mirror.Changes, coordinator.config.Provider
 	titles, descriptions := coordinator.mirroredTexts(item, titleText), coordinator.mirroredTexts(item, descriptionText)
 	if item.Issue.ID == 0 {
-		created, err := provider.CreateIssue(ctx, integration.IssueCreation{WorkItem: referenceOf(item), Titles: titles, Descriptions: descriptions, Asked: item.Mirror.Asked})
+		creation := integration.IssueCreation{WorkItem: referenceOf(item), Titles: titles, Descriptions: descriptions, Asked: item.Mirror.Asked, Parent: item.Mirror.Parent, Labels: item.IssueLabels}
+		if creation.Started, creation.DependsOn, err = coordinator.startedFrom(ctx, item); err != nil {
+			return 0, repositoryFailure{err}
+		}
+		created, err := provider.CreateIssue(ctx, creation)
 		if err != nil {
 			return handled, err
 		}
@@ -252,8 +256,49 @@ func (coordinator *Coordinator) mirrorIssue(ctx context.Context, workItem string
 	if err != nil {
 		return handled, err
 	}
-	return handled, coordinator.recordWritten(ctx, item, written, write.Closed != nil)
+	if err := coordinator.recordWritten(ctx, item, written, write.Closed != nil); err != nil || !item.Mirror.NestWaits {
+		return handled, err
+	}
+	if err := provider.NestIssue(ctx, referenceOf(item), item.Mirror.Parent); err != nil {
+		return handled, err
+	}
+	if _, err := coordinator.change(ctx, item.ID, func(item *repository.WorkItem) error {
+		item.Mirror.NestWaits = false
+		return nil
+	}); err != nil {
+		return handled, repositoryFailure{err}
+	}
+	return handled, nil
 }
+
+// startedFrom reports whether a Dispatcher started item, and the Work Items
+// that it depends on then (M7-Q40).
+func (coordinator *Coordinator) startedFrom(ctx context.Context, item repository.WorkItem) (bool, []integration.WorkItemReference, error) {
+	repositories := coordinator.config.Repositories
+	link, err := repositories.StartedWorkItems.Source(ctx, item.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	var dependsOn []integration.WorkItemReference
+	for _, key := range link.DependsOn {
+		dependency, err := repositories.StartedWorkItems.Get(ctx, link.Source, key)
+		if err != nil {
+			return false, nil, err
+		}
+		stored, err := repositories.WorkItems.Get(ctx, dependency.WorkItem)
+		if err != nil {
+			return false, nil, err
+		}
+		dependsOn = append(dependsOn, referenceOf(stored))
+	}
+	return true, dependsOn, nil
+}
+
+// unknownPerson is who edited a subject when only the edit is known.
+var unknownPerson = repository.Person{Kind: repository.PersonGitHubUser, Name: "unknown"}
 
 // issueTextOf is text as the Work Item has it and as an Issue gets it.
 func (coordinator *Coordinator) issueTextOf(text string) integration.IssueText {
@@ -261,13 +306,23 @@ func (coordinator *Coordinator) issueTextOf(text string) integration.IssueText {
 }
 
 // mirroredTexts are the titles or the descriptions that the Linked Issue may
-// hold, from the one that it is known to hold to the current one.
+// hold, from the one that it is known to hold to the current one. The author of
+// a text is that of the revision that wrote it, and not of a later one that
+// kept it.
 func (coordinator *Coordinator) mirroredTexts(item repository.WorkItem, field issueText) []integration.IssueText {
 	var texts []integration.IssueText
-	for _, revision := range item.Texts[max(field.held(&item).Revision, 1)-1:] {
-		texts = append(texts, coordinator.issueTextOf(*field.of(&revision)))
+	for number := max(field.held(&item).Revision, 1); number <= len(item.Texts); number++ {
+		texts = append(texts, coordinator.mirroredText(item, field, number))
 	}
 	return texts
+}
+
+// mirroredText is the title or the description of the revision number.
+func (coordinator *Coordinator) mirroredText(item repository.WorkItem, field issueText, number int) integration.IssueText {
+	wrote := item.Texts[field.wrote(item.Texts[:number])-1]
+	text := coordinator.issueTextOf(*field.of(&wrote))
+	text.Agent = wrote.Author.Kind == repository.PersonAgent || wrote.Author.Kind == repository.PersonOmnigrex
+	return text
 }
 
 // errNothingWritten is a write after which the Issue still lacks what it
@@ -288,6 +343,9 @@ func (coordinator *Coordinator) recordWritten(ctx context.Context, mirrored repo
 			item.Issue = written.Issue
 			if len(item.Attempts) != 0 {
 				requestProjection(item)
+			}
+			if item.Mirror.NestWaits {
+				item.Mirror.Changes++
 			}
 		}
 		heard := mirrored.Issue.ID != 0 && item.Mirror.Changes != mirrored.Mirror.Changes
@@ -368,12 +426,13 @@ func requestIssueWrite(item *repository.WorkItem) bool {
 
 // issueText is the title or the description, which are mirrored apart from each
 // other (UI-Q5): where a revision has it, what the Linked Issue holds of it,
-// and where the provider tells it.
+// where the provider tells it, and how the provider recognizes it.
 type issueText struct {
 	of    func(*repository.TextRevision) *string
 	held  func(*repository.WorkItem) *repository.MirroredText
 	shown func(*integration.WrittenIssue) *integration.ShownText
 	told  func(*integration.IssueTexts) **string
+	is    func(integration.Provider, integration.IssueText, string) bool
 }
 
 var (
@@ -382,12 +441,14 @@ var (
 		held:  func(item *repository.WorkItem) *repository.MirroredText { return &item.Mirror.Title },
 		shown: func(written *integration.WrittenIssue) *integration.ShownText { return &written.Title },
 		told:  func(texts *integration.IssueTexts) **string { return &texts.Title },
+		is:    integration.Provider.IsTitle,
 	}
 	descriptionText = issueText{
 		of:    func(revision *repository.TextRevision) *string { return &revision.Description },
 		held:  func(item *repository.WorkItem) *repository.MirroredText { return &item.Mirror.Description },
 		shown: func(written *integration.WrittenIssue) *integration.ShownText { return &written.Description },
 		told:  func(texts *integration.IssueTexts) **string { return &texts.Description },
+		is:    integration.Provider.IsDescription,
 	}
 	issueTexts = []issueText{titleText, descriptionText}
 )
@@ -413,8 +474,9 @@ func (field issueText) waits(item repository.WorkItem) bool {
 // what somebody changed there or, for read, what the Issue shows now. Each of
 // the two is on its own (UI-Q5):
 //
-//   - It was edited there when it differs from the one that the Issue is known
-//     to hold, and it waits in Omnigrex when the Issue lacks the current one.
+//   - It was edited there when it differs, as the provider tells, from the one
+//     that the Issue is known to hold and from what Omnigrex may have written
+//     there since, and it waits in Omnigrex when the Issue lacks the current one.
 //   - Edited there alone, it becomes the current one, and waiting alone, it
 //     stays, whatever the times say. When both are true, the last write wins, by
 //     the times that are known.
@@ -444,30 +506,37 @@ func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts
 		if told == nil || held.Revision == 0 {
 			continue
 		}
-		says := func(revision repository.TextRevision) bool {
-			return coordinator.issueTextOf(*field.of(&revision)).Is(*told, strings.TrimSpace)
+		says := func(revision int) bool {
+			return field.is(coordinator.config.Provider, coordinator.mirroredText(*item, field, revision), *told)
 		}
 		wrote, late := field.wrote(item.Texts), texts.Updated.Before(held.At)
+		// own is the revision before the current one that says it and that the
+		// Issue may still show: the one that it is known to hold, or a later one
+		// that was written in Omnigrex, when the response to its write was lost.
+		own := held.Revision
+		for own < wrote && (!says(own) || own != held.Revision && !item.Texts[field.wrote(item.Texts[:own])-1].Updated.IsZero()) {
+			own++
+		}
 		current, waits := item.Texts[wrote-1], held.Revision < wrote
 		clear := texts.Updated.After(held.At) || read && !late
 		switch {
-		case says(current):
+		case says(wrote):
 			if clear {
 				*held = repository.MirroredText{Revision: wrote, At: texts.Updated}
 			}
 			if texts.Author != unknownPerson && !slices.ContainsFunc(item.Texts[wrote-1:], func(revision repository.TextRevision) bool { return revision.Author != unknownPerson }) {
 				won = append(won, field)
 			}
-		case says(item.Texts[held.Revision-1]):
+		case own < wrote:
 			if clear {
-				held.At = texts.Updated
+				*held = repository.MirroredText{Revision: own, At: texts.Updated}
 			}
 		case !late && (!waits || !texts.Updated.Before(writtenAt(current))):
 			won = append(won, field)
 			if clear {
 				holds = append(holds, field)
 			}
-		case clear || !slices.ContainsFunc(item.Texts, says):
+		case clear || !saidBefore(says, wrote):
 			item.Texts = append(item.Texts, field.with(latest(), edit, *told), field.with(latest(), current, *field.of(&current)))
 			if clear {
 				*held = repository.MirroredText{Revision: len(item.Texts) - 1, At: texts.Updated}
@@ -485,6 +554,16 @@ func (coordinator *Coordinator) applyIssueTexts(item *repository.WorkItem, texts
 		*field.held(item) = repository.MirroredText{Revision: len(item.Texts), At: texts.Updated}
 	}
 	return len(item.Texts) != len(before.Texts) || item.Mirror != before.Mirror
+}
+
+// saidBefore reports whether says one of the revisions before the revision wrote.
+func saidBefore(says func(revision int) bool, wrote int) bool {
+	for revision := 1; revision < wrote; revision++ {
+		if says(revision) {
+			return true
+		}
+	}
+	return false
 }
 
 // with is revision with text as its title or description, which by wrote.

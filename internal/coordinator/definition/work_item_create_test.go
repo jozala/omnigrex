@@ -1,4 +1,4 @@
-package github_test
+package definition_test
 
 import (
 	"strings"
@@ -7,8 +7,8 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 )
 
-// issueCreateDefinition is a Definition whose done outcome runs action.
-func issueCreateDefinition(action string) string {
+// workItemCreateDefinition is a Definition whose done outcome runs action.
+func workItemCreateDefinition(action string) string {
 	return `version: 1
 stages:
   report:
@@ -26,17 +26,17 @@ stages:
 `
 }
 
-// A github_issue_create action records its title prefix and labels as its
+// A work_item_create action records its title prefix and labels as its
 // options, in one canonical form however the Definition orders them, and a
 // snapshot restores them (M6-Q10).
-func TestIssueCreateOptionsAreCanonicalAndSurviveTheSnapshot(t *testing.T) {
+func TestWorkItemCreateOptionsAreCanonicalAndSurviveTheSnapshot(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	var canonical []byte
 	for _, action := range []string{
-		`github_issue_create: {include_agent_output: true, title_prefix: "Plan: ", labels: [b, a]}`,
-		`github_issue_create: {labels: [b, a], title_prefix: "Plan: ", include_agent_output: true}`,
+		`work_item_create: {include_agent_output: true, title_prefix: "Plan: ", labels: [b, a]}`,
+		`work_item_create: {labels: [b, a], title_prefix: "Plan: ", include_agent_output: true}`,
 	} {
-		parsed, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(issueCreateDefinition(action)))
+		parsed, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(workItemCreateDefinition(action)))
 		if err != nil {
 			t.Fatalf("Parse(%s) error = %v", action, err)
 		}
@@ -64,20 +64,20 @@ func TestIssueCreateOptionsAreCanonicalAndSurviveTheSnapshot(t *testing.T) {
 	}
 }
 
-// The new Issue needs a body: an action without text that appends nothing
-// is refused, and so are members the kind does not have.
-func TestIssueCreateWithoutABodyOrWithAnUnknownMemberIsRefused(t *testing.T) {
+// The new Work Item needs a description: an action without text that appends
+// nothing is refused, and so are members the kind does not have.
+func TestWorkItemCreateWithoutADescriptionOrWithAnUnknownMemberIsRefused(t *testing.T) {
 	for action, reason := range map[string]string{
-		`github_issue_create: {title_prefix: "Plan: "}`:                     "writes nothing",
-		`github_issue_create: {include_agent_output: true, assignees: [a]}`: "assignees",
-		`github_issue_create: {include_agent_output: true, labels: []}`:     "labels",
+		`work_item_create: {title_prefix: "Plan: "}`:                     "writes nothing",
+		`work_item_create: {include_agent_output: true, assignees: [a]}`: "assignees",
+		`work_item_create: {include_agent_output: true, labels: []}`:     "labels",
 	} {
-		_, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(issueCreateDefinition(action)))
+		_, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(workItemCreateDefinition(action)))
 		if err == nil || !strings.Contains(err.Error(), reason) {
 			t.Errorf("Parse(%s) error = %v, want it refused for %q", action, err, reason)
 		}
 	}
-	if _, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(issueCreateDefinition(`github_issue_create: Follow up on this Issue.`))); err != nil {
+	if _, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(workItemCreateDefinition(`work_item_create: Follow up on this Work Item.`))); err != nil {
 		t.Errorf("Parse(text alone) error = %v", err)
 	}
 }

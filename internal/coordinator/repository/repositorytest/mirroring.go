@@ -251,6 +251,17 @@ func RunMirroring(t *testing.T, open Open) {
 			t.Errorf("Save() over a claim until a time between two microseconds = %v, want it to be the same claim", err)
 		}
 	})
+	// Issues that are asked for at once are created in the order of their Work
+	// Items (M8 slice S7), here against the order of their IDs.
+	t.Run("LanesAreDueInTheOrderOfTheirWorkItems", func(t *testing.T) {
+		repositories := open(t)
+		for _, id := range []string{"work-item-2", "work-item-1"} {
+			item := createUnlinked(t, repositories, id)
+			item.Mirror = repository.Mirror{Changes: 1, Asked: now}
+			save(t, repositories, item)
+		}
+		wantLanesDue(t, "after two creations", repositories, now, "work-item-2 ISSUE", "work-item-1 ISSUE")
+	})
 	t.Run("AClaimAndARetryHoldALaneBack", func(t *testing.T) {
 		repositories := open(t)
 		for index, id := range []string{"work-item-1", "work-item-2"} {

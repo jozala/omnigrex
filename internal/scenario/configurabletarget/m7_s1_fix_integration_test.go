@@ -2,17 +2,12 @@
 
 package configurabletarget_test
 
-// M7 S1 fix rounds 1 and 2, PostgreSQL part.
-//
-// I1 and N1 (round 1) and the coordinator-side completion (rounds 2 and
-// 3): the create_work_item call cut off after it recorded the Started Work
-// Item's link and before it bound the Work Item stays UNKNOWN when the
-// Dispatcher's Turn ends. Mutation reconciliation recovers it through the
-// production binding, before the effect worker looks for unbound Started
-// Work Items, and the create_work_item reconciler finds the link without
-// its Work Item, so it is DEFINITELY_FAILED with the unavailable record,
-// never FOUND. Without any further call, the effect worker then binds the
-// Work Item that the link records and starts its first Stage.
+// The create_work_item call whose creation committed with an unknown outcome, on
+// PostgreSQL. It stays UNKNOWN when the Dispatcher's Turn ends, and mutation
+// reconciliation recovers it through the production binding from what is stored:
+// FOUND with the Started Work Item when the write took effect, and else
+// DEFINITELY_FAILED with the unavailable record, after which nothing of the Work
+// Item exists and a call again creates it (UI-Q31).
 //
 // Integrity nit A (round 2): a reconciled call whose content differs from
 // the content the key's link records is the refusal of changed content.
@@ -22,7 +17,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -32,66 +26,50 @@ import (
 )
 
 // probedM7Run starts a Run of the M7 files on a probed PostgreSQL target,
-// and returns its Probe and the Intake that records its coordinator log.
-func probedM7Run(t *testing.T) (*scenario.Run, fakegithub.User, int, *postgrestarget.Probe, *configurabletarget.Intake) {
+// and returns its Probe.
+func probedM7Run(t *testing.T) (*scenario.Run, fakegithub.User, int, *postgrestarget.Probe) {
 	t.Helper()
 	var probe *postgrestarget.Probe
-	var intake *configurabletarget.Intake
 	target := func(t testing.TB, observed *configurabletarget.Intake) scenario.TargetFactory {
 		var factory scenario.TargetFactory
 		factory, probe = postgrestarget.NewProbed(t, observed)
-		intake = observed
 		return factory
 	}
 	run, maintainer, source := m7Run(t, target, m7Files(startedBy(byMilestone), nil))
-	return run, maintainer, source, probe, intake
+	return run, maintainer, source, probe
 }
 
-func TestPostgresReconcilesCreateWorkItemCutBeforeBinding(t *testing.T) {
+func TestPostgresReconcilesACreateWorkItemOfUnknownOutcome(t *testing.T) {
 	t.Parallel()
-	run, maintainer, source, probe, intake := probedM7Run(t)
-	probe.HoldStartedWorkItemCompletion()
-	run.Script(dispatcher,
-		arm(probe.CutWorkItemCreation),
-		createSlice(),
-		scriptedagent.Finish("dispatched", dispatchedSum),
-	)
-	run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
-	startMilestone(t, run, maintainer, source)
+	for name, committed := range map[string]bool{"committed": true, "not committed": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, maintainer, source, probe := probedM7Run(t)
+			run.Script(dispatcher, arm(func() { probe.AmbiguousCreation(committed) }), createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+			run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+			startMilestone(t, run, maintainer, source)
 
-	// Reconciliation ran while the effect worker saw no unbound Started
-	// Work Item, so the Work Item was never bound: the link without its
-	// Work Item is DEFINITELY_FAILED with the unavailable record, never
-	// FOUND.
-	cutCall := onlyMutation(t, probe, toolCreateWorkItem)
-	wantReconciledThroughTheBinding(t, probe, toolCreateWorkItem)
-	if cutCall.state != "FAILED" || !strings.HasPrefix(cutCall.lastError, "create_work_item_unavailable") {
-		t.Fatalf("the cut create_work_item = %+v, want FAILED with the unavailable record: its Work Item was never bound", cutCall)
-	}
-	created := wantOneIssueCreatedAndLinked(t, run)
-	wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
-
-	// The effect worker looks after the next consumed Turn result, here of
-	// a Dispatcher Turn that makes no call, and completes the Started Work
-	// Item without any create_work_item call.
-	probe.ReleaseStartedWorkItemCompletion()
-	run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
-	run.Comment(maintainer, source, "/omnigrex dispatch")
-	run.Step()
-	settle(run)
-
-	wantIssueAdmissions(t, run,
-		fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("dispatch DISPATCHER #%d", source),
-		fmt.Sprintf("implement DEVELOPER #%d", created.Number))
-	onlyMutation(t, probe, toolCreateWorkItem)
-	wantCompletionLogged(t, intake, "S1")
-	if creations := issueCreations(run); len(creations) != 1 {
-		t.Errorf("the Developer App's Issue creations = %+v, want only the first", creations)
-	}
-	var settled *string
-	if err := probe.Pool().QueryRow(t.Context(), `SELECT settled FROM coordinator_started_work_items WHERE key = 'S1'`).Scan(&settled); err != nil ||
-		settled == nil || *settled != string(repository.StartBound) {
-		t.Errorf("the settlement of the link of S1 = (%v, %v), want BOUND", settled, err)
+			cutCall := onlyMutation(t, probe, toolCreateWorkItem)
+			wantReconciledThroughTheBinding(t, probe, toolCreateWorkItem)
+			if committed {
+				if cutCall.state != "SUCCEEDED" {
+					t.Fatalf("the cut create_work_item = %+v, want it SUCCEEDED: its Work Item exists", cutCall)
+				}
+			} else {
+				if cutCall.state != "FAILED" || cutCall.lastError != "create_work_item_unavailable" {
+					t.Fatalf("the cut create_work_item = %+v, want FAILED with the unavailable record: nothing exists", cutCall)
+				}
+				wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source))
+				run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+				run.Comment(maintainer, source, "/omnigrex dispatch")
+				run.Step()
+				settle(run)
+			}
+			created := wantOneIssueCreatedAndLinked(t, run)
+			if admissions := issueAdmissions(run); admissions[len(admissions)-1] != fmt.Sprintf("implement DEVELOPER #%d", created.Number) {
+				t.Errorf("admissions = %q, want the slice on #%d last", admissions, created.Number)
+			}
+		})
 	}
 }
 
@@ -101,7 +79,7 @@ func TestPostgresReconcilesCreateWorkItemCutBeforeBinding(t *testing.T) {
 // DEFINITELY_FAILED with the refusal of changed content, never FOUND.
 func TestPostgresReconcilesAChangedContentCallAsTheRefusal(t *testing.T) {
 	t.Parallel()
-	run, maintainer, source, probe, _ := probedM7Run(t)
+	run, maintainer, source, probe := probedM7Run(t)
 	run.Script(dispatcher,
 		createSlice(),
 		arm(probe.CancelStartedWorkItemRead),

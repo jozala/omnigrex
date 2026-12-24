@@ -1078,11 +1078,9 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 }
 
 // restartsStarted reports whether a person's start of workflow on the Work
-// Item id, or on the subject of a Started Work Item that was closed before its
-// binding and then reopened, restarts a Started Work Item in the Workflow a
-// Dispatcher started it into, which admitted it then, so no started_by check
-// applies (M7-Q71); any other Workflow is admitted as for any Work Item
-// (M7-Q77).
+// Item id restarts a Started Work Item in the Workflow a Dispatcher started it
+// into, which admitted it then, so no started_by check applies (M7-Q71); any
+// other Workflow is admitted as for any Work Item (M7-Q77).
 func (coordinator *Coordinator) restartsStarted(ctx context.Context, id, workflow string) (bool, error) {
 	link, err := coordinator.config.Repositories.StartedWorkItems.Source(ctx, id)
 	if errors.Is(err, repository.ErrNotFound) {

@@ -36,6 +36,14 @@ A newer event for a Stage supersedes a queued one, so a slice's `slice.asks` or 
 In Human Handoff, `active_stage` is the Stage that a resume restarts.
 A Dispatcher relays a slice again when its state or `state_since` differs from the one it relayed.
 Migration 000013 records when a wait began and when an activation ended, both immutable and NULL for the records made before it; the Handoff's time was already recorded.
+2026-12-24: a Started Work Item no longer begins with an Issue (UI-Q31, Q33, Q51; [decision 0106](0106-own-work-items-in-omnigrex.md)).
+`create_work_item` stores the Work Item, its link, its Pinned plans, an entry in both conversations, and its first Attempt in one write, which also decides a repeated key and `max_per_source`, for calls at once too.
+So the reservation of a key, the binding of the created Issue, its recovery by the effect worker, and the closure of an Issue before its binding are gone, and a call that fails created nothing.
+When the Source Work Item has a Linked Issue at that moment, mirroring creates one for the new Work Item and adds it as a sub-issue; it retries both, holds up no Workflow, and shows a failure on the created Work Item.
+An Issue that the source gets later changes nothing.
+The Issue does not get the binding label, because nothing decides by it and the Work Item shows its Workflow ([decision 0110](0110-run-workflows-one-after-another.md)); adding it still restarts a dormant Started Work Item without a `started_by` check.
+The source's Issue gets no linking comment, because the sub-issue and the "Started from #N" line link both ways; the comment on closing the source stays and names Work Items as `W-<n>`, as the tools, events, and entries do.
+`list_work_items` shows a Work Item's `state` instead of the state of its Issue.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md).

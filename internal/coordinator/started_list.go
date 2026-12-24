@@ -25,16 +25,13 @@ func (ports turnPorts) ListWorkItems(ctx context.Context) ([]listworkitems.WorkI
 }
 
 // listStarted returns, newest first, each Work Item that source started
-// whose link records it (M7-Q28, Q40, M7 plan section 3.4): its key, the
-// provider's name of its subject, its title, its Workflow, which a human's
-// rebinding may have changed (M7-Q77), the keys it depends on, whether its
-// subject is open, as the coordinator recorded it, the state of its latest
-// Attempt with its active Stage or its Human Handoff's cause, and its
-// Change Proposal, whose number, head, and state the provider reads now,
-// since the coordinator records no merge or closure of it. A link whose
-// Work Item is not bound yet shows no Attempt, and its subject is closed
-// only when the link was settled CLOSED. Nothing it returns is a comment,
-// a body, or an agent's output (M7-Q28).
+// (M7-Q28, Q40, M7 plan section 3.4): its key, name, and title, its Workflow,
+// which a person's start may have changed (M7-Q77), the names of the Work Items
+// it depends on, whether it is open, the state of its latest Attempt with its
+// active Stage or its Human Handoff's cause, and its Change Proposal, whose
+// number, head, and state the provider reads now, since the coordinator records
+// no merge or closure of it. Nothing it returns is a comment, a description, or
+// an agent's output (M7-Q28).
 func (coordinator *Coordinator) listStarted(ctx context.Context, source string) ([]listworkitems.WorkItem, error) {
 	links, err := coordinator.config.Repositories.StartedWorkItems.List(ctx, source)
 	if err != nil {
@@ -54,31 +51,20 @@ func (coordinator *Coordinator) listStarted(ctx context.Context, source string) 
 		}
 		return reads.ChangeProposal(ctx, reference)
 	}
-	listed := []listworkitems.WorkItem{}
+	listed, names := []listworkitems.WorkItem{}, map[string]string{}
 	for _, link := range links {
-		if !link.Started() {
-			continue
-		}
-		started := listworkitems.WorkItem{
-			Key: link.Key, WorkItem: coordinator.config.Provider.NameSubject(link.Issue), Title: link.Title, Workflow: link.Workflow, DependsOn: append([]string{}, link.DependsOn...),
-			IssueState: listworkitems.IssueOpen,
-		}
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem)
-		switch {
-		case errors.Is(err, repository.ErrNotFound):
-			if link.Settled == repository.StartClosed {
-				started.IssueState = listworkitems.IssueClosed
-			}
-			listed = append(listed, started)
-			continue
-		case err != nil:
+		if err != nil {
 			return nil, fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
 		}
-		started.Workflow = item.Workflow
-		if item.Closed {
-			started.IssueState = listworkitems.IssueClosed
+		names[link.Key] = repository.WorkItemName(item.Number)
+		started := listworkitems.WorkItem{
+			Key: link.Key, WorkItem: names[link.Key], Title: item.Texts[len(item.Texts)-1].Title, Workflow: item.Workflow, DependsOn: append([]string{}, link.DependsOn...),
+			State: listworkitems.StateOpen, Attempt: latestAttempt(item),
 		}
-		started.Attempt = latestAttempt(item)
+		if item.Closed {
+			started.State = listworkitems.StateClosed
+		}
 		if len(item.ChangeProposal) != 0 {
 			read, err := changeProposal(item.ChangeProposal)
 			if err != nil {
@@ -87,6 +73,15 @@ func (coordinator *Coordinator) listStarted(ctx context.Context, source string) 
 			started.ChangeProposal = &listworkitems.ChangeProposal{Number: read.Number, Head: read.Head, HeadBranch: read.HeadBranch, State: string(read.State)}
 		}
 		listed = append(listed, started)
+	}
+	// The upgrade to Work Items that Workflows create left out the links that no
+	// Work Item was made for, which a later one may still depend on.
+	for index := range listed {
+		started := &listed[index]
+		started.DependsOn = slices.DeleteFunc(started.DependsOn, func(key string) bool { return names[key] == "" })
+		for index, key := range started.DependsOn {
+			started.DependsOn[index] = names[key]
+		}
 	}
 	return listed, nil
 }
@@ -166,23 +161,16 @@ func stateSince(at time.Time) string {
 
 // queueStartedReport queues, on the latest activation of the Work Item that
 // changed closes, the report of its Started Work Items that stay open
-// (reportOpenStarted), when it started any Work Item whose link records it:
-// closing a Source Work Item's subject cancels only its own Attempt, and
-// its Started Work Items continue (M7-Q17, Q72). It is queued whatever the
-// state of the Attempt and whatever its Definition says, before the
-// Participant retention, which a running Turn may hold back.
-func (coordinator *Coordinator) queueStartedReport(ctx context.Context, changed *engine) error {
+// (reportOpenStarted): closing a Source Work Item's subject cancels only its own
+// Attempt, and its Started Work Items continue (M7-Q17, Q72). It is queued
+// whatever the state of the Attempt and whatever its Definition says, before the
+// Participant retention, which a running Turn may hold back, and also when no
+// Started Work Item is known, since one may be created right now.
+func queueStartedReport(changed *engine) {
 	item := changed.item
 	activations := changed.current().Activations
 	if len(activations) == 0 {
-		return nil
-	}
-	links, err := coordinator.config.Repositories.StartedWorkItems.List(ctx, item.ID)
-	if err != nil {
-		return fmt.Errorf("read the Started Work Items of Work Item %s: %w", item.ID, err)
-	}
-	if !slices.ContainsFunc(links, repository.StartedWorkItem.Started) {
-		return nil
+		return
 	}
 	reports := 0
 	for _, effect := range item.Effects {
@@ -196,16 +184,13 @@ func (coordinator *Coordinator) queueStartedReport(ctx context.Context, changed 
 	// therefore never moves to Human Handoff anyway; the flag records that
 	// the report never holds back or hands off its Work Item.
 	changed.item.Effects[len(changed.item.Effects)-1].IgnoreFailure = true
-	return nil
 }
 
 // reportOpenStarted runs the report that the closure of a Source Work
 // Item's subject queued (queueStartedReport): it comments on the source's
 // subject, once under the effect's key, with the Started Work Items that
 // are open now, oldest first, and says they stay open; with none open, it
-// posts nothing (M7-Q72). A Started Work Item is open unless the
-// coordinator recorded its subject closed, or settled its link CLOSED
-// before a Work Item existed. A failure that no retry cures, such as a
+// posts nothing (M7-Q72). A failure that no retry cures, such as a
 // subject that refuses comments, fails the report at once; it never hands
 // off, since the closure ended the source's Attempt.
 func (coordinator *Coordinator) reportOpenStarted(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
@@ -213,28 +198,15 @@ func (coordinator *Coordinator) reportOpenStarted(ctx context.Context, item repo
 	if err != nil {
 		return fmt.Errorf("read the Started Work Items of Work Item %s: %w", item.ID, err)
 	}
-	var open []integration.StartedLink
+	var open []integration.OpenStarted
 	for _, link := range slices.Backward(links) {
-		if !link.Started() {
-			continue
-		}
-		workflow := link.Workflow
 		started, err := coordinator.config.Repositories.WorkItems.Get(ctx, link.WorkItem)
-		switch {
-		case errors.Is(err, repository.ErrNotFound):
-			if link.Settled == repository.StartClosed {
-				continue
-			}
-		case err != nil:
+		if err != nil {
 			return fmt.Errorf("read Work Item %s: %w", link.WorkItem, err)
-		case started.Closed:
-			continue
-		default:
-			workflow = started.Workflow
 		}
-		open = append(open, integration.StartedLink{
-			Source: referenceOf(item), Key: link.Key, Workflow: workflow, Started: startedReference(referenceOf(item), link),
-		})
+		if !started.Closed {
+			open = append(open, integration.OpenStarted{Number: started.Number, Key: link.Key, Workflow: started.Workflow})
+		}
 	}
 	if len(open) == 0 {
 		return nil

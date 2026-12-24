@@ -32,13 +32,11 @@ package github_test
 // M6 P3 (M6 plan section 3.5, M6-Q17, decision 0095): the schema golden
 // gains the idle member of states only.
 //
-// M6 P4 (M6 plan section 3.4, M6-Q4, Q26, decision 0093): the provider
-// registers the github_issue_description_update action, and the schema
-// golden gains its action alternative only.
-//
-// M6 P5 (M6 plan section 3.4, M6-Q10, decision 0093): the provider registers
-// the github_issue_create action, and the schema golden gains its action
-// alternative only.
+// M6 P4 and P5 (M6 plan section 3.4, M6-Q4, Q10, Q26, decision 0093): the
+// provider registers the actions github_issue_description_update and
+// github_issue_create. M8 S7 (M8 plan section 2.8, UI-Q29, Q37, decision 0106):
+// the core registers work_item_description_update and work_item_create in their
+// place, and the schema golden names them in the two action alternatives.
 //
 // M7 S5 (M7 plan section 3.7, M7-Q25, Q26, decision 0099): the provider
 // registers the github_merge Stage kind, and the schema golden gains its
@@ -83,7 +81,7 @@ func TestGitHubProviderRegistersExactlyTodaysKinds(t *testing.T) {
 		StageKinds:   []string{"agent", "github_checks", "github_merge", "repository_publish"},
 		Triggers:     []string{"github_label", "github_push", "omnigrex_action", "omnigrex_event", "review"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
-		Actions:      []string{"github_comment", "github_issue_create", "github_issue_description_update", "github_label_add", "github_label_remove", "omnigrex_event"},
+		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event", "work_item_create", "work_item_description_update"},
 		// V12 (Q31): the GitHub provider's indicator kind, a label on the
 		// Issue that it presents level-based.
 		Indicators: []string{"github_label"},

@@ -241,10 +241,23 @@ func wantIssueAdmissions(t *testing.T, run *scenario.Run, want ...string) {
 	}
 }
 
-// mentionsIssue matches a reference to Issue number in a tool result: #N,
-// its URL, or a JSON number member.
-func mentionsIssue(number int) *regexp.Regexp {
-	return regexp.MustCompile(fmt.Sprintf(`#%d\b|/issues/%d\b|"[a-z_]*number"\s*:\s*%d\b`, number, number, number))
+// itemNumberOf is the number of the Work Item that the Issue number is linked to,
+// in a scenario whose Issues all belong to a Work Item: both are created in the
+// same order, but a Pull Request takes a number of GitHub alone.
+func itemNumberOf(run *scenario.Run, number int) int {
+	count := 0
+	for _, issue := range run.GitHub().Projection().Issues {
+		if issue.Number <= number {
+			count++
+		}
+	}
+	return count
+}
+
+// namesWorkItemOf matches the name of the Work Item that the Issue number is
+// linked to, by which everything that agents read names it (UI-Q42).
+func namesWorkItemOf(run *scenario.Run, number int) *regexp.Regexp {
+	return names(fmt.Sprintf("W-%d", itemNumberOf(run, number)))
 }
 
 // wantToolAnswers checks the calls of tool by profile against want, in
@@ -353,12 +366,11 @@ func wantRejectedBinding(t *testing.T, run *scenario.Run, number int, label stri
 // refused with the reason and create nothing; the Dispatcher's Role Policy
 // has no repository write. The valid call creates one Issue through the
 // Developer App with the title, a "Started from #1" line, the body
-// rendered like a Stage output, a hidden marker, the given label and the
-// binding label, links it from the Source Issue, binds it directly, and
-// starts the slice's first Stage on it, once: the label event Omnigrex
-// caused binds nothing, so it is neither rejected nor removed although
-// slice admits no human binding. The Dispatcher's done is accepted. The
-// Developer of the Started Work Item cannot call create_work_item.
+// rendered like a Stage output, a hidden marker, and the given label alone,
+// adds it to the Source Issue as a sub-issue, and starts the slice's first
+// Stage on it, once, without a binding label (UI-Q31). The Dispatcher's done
+// is accepted. The Developer of the Started Work Item cannot call
+// create_work_item.
 func TestDispatcherStartsAdmittedWorkItem(t *testing.T) {
 	t.Parallel()
 	t.Run("the Dispatcher starts a Work Item", func(t *testing.T) {
@@ -385,8 +397,8 @@ func TestDispatcherStartsAdmittedWorkItem(t *testing.T) {
 				regexp.MustCompile(`(?i)`+regexp.QuoteMeta(sliceIndicator)),
 				regexp.MustCompile(`(?i)large|limit|bytes`),
 				nil)
-			if last := calls[len(calls)-1]; last.Status == scriptedagent.Succeeded && !mentionsIssue(created.Number).MatchString(last.Text) {
-				t.Errorf("create_work_item answered %q, want it to name the created Issue #%d", last.Text, created.Number)
+			if last := calls[len(calls)-1]; last.Status == scriptedagent.Succeeded && !namesWorkItemOf(run, created.Number).MatchString(last.Text) {
+				t.Errorf("create_work_item answered %q, want it to name the Work Item of #%d", last.Text, created.Number)
 			}
 			wantRefusedOnly(t, run, dispatcher, mcp.ToolPublishChanges)
 			wantRefusedOnly(t, run, baseline.Developer, toolCreateWorkItem)
@@ -398,11 +410,8 @@ func TestDispatcherStartsAdmittedWorkItem(t *testing.T) {
 			if created.State != "open" {
 				t.Errorf("the Started Work Item's Issue is %s, want it open", created.State)
 			}
-			labels := labelNames(created)
-			for _, label := range []string{sliceWorkLabel, sliceLabel} {
-				if !containsFold(labels, label) {
-					t.Errorf("the Started Work Item's labels = %q, want %s among them (M7-Q22, Q71)", labels, label)
-				}
+			if labels := labelNames(created); !slices.Equal(labels, []string{sliceWorkLabel}) {
+				t.Errorf("the Started Work Item's labels = %q, want %s alone: no binding label tells its start (M7-Q22, UI-Q31)", labels, sliceWorkLabel)
 			}
 			body := published(created.Body)
 			if !startedFrom.MatchString(body) {
@@ -421,15 +430,9 @@ func TestDispatcherStartsAdmittedWorkItem(t *testing.T) {
 				t.Errorf("the Started Work Item's body = %q, want the Source Issue author's mention live and any other broken", body)
 			}
 
-			// Bound directly at creation: the slice's first Stage runs once
-			// on the new Issue, and the binding label Omnigrex added stays.
+			// Started directly at creation: the slice's first Stage runs once
+			// on the new Issue.
 			wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
-			if removals := removalsFrom(run, created.Number, sliceLabel); removals != 0 {
-				t.Errorf("Omnigrex removed the binding label from the Started Work Item %d times, want it kept: its own label event binds nothing (M7-Q41)", removals)
-			}
-			if !containsFold(labelsOn(run, created.Number), sliceLabel) {
-				t.Errorf("the Started Work Item's labels after its Attempt = %q, want the binding label %s kept", labelsOn(run, created.Number), sliceLabel)
-			}
 		})
 	})
 	t.Run("plan_published stays Planner-only", func(t *testing.T) {
@@ -456,14 +459,11 @@ func TestDispatcherStartsAdmittedWorkItem(t *testing.T) {
 }
 
 // dormant closes and reopens the Issue number, which makes its Work Item
-// dormant, and removes its binding label label, as a human does before
-// adding a binding label again.
-func dormant(run *scenario.Run, maintainer fakegithub.User, number int, label string) {
+// dormant.
+func dormant(run *scenario.Run, maintainer fakegithub.User, number int) {
 	run.CloseIssue(maintainer, number)
 	run.Step()
 	run.ReopenIssue(maintainer, number)
-	run.Step()
-	run.RemoveLabel(maintainer, number, label)
 	run.Step()
 	settle(run)
 }
@@ -487,8 +487,8 @@ func wantSameStartedWorkItem(t *testing.T, run *scenario.Run, number int) {
 		t.Fatal("the Dispatcher made no create_work_item call")
 	}
 	last := calls[len(calls)-1]
-	if last.Status != scriptedagent.Succeeded || !mentionsIssue(number).MatchString(last.Text) {
-		t.Errorf("create_work_item for S1 again = %s %q, want the linked Started Work Item #%d", last.Status, last.Text, number)
+	if last.Status != scriptedagent.Succeeded || !namesWorkItemOf(run, number).MatchString(last.Text) {
+		t.Errorf("create_work_item for S1 again = %s %q, want the Started Work Item of #%d", last.Status, last.Text, number)
 	}
 	if creations := issueCreations(run); len(creations) != 1 {
 		t.Errorf("the Developer App's Issue creations = %+v, want only the first", creations)
@@ -497,7 +497,7 @@ func wantSameStartedWorkItem(t *testing.T, run *scenario.Run, number int) {
 
 // relabel-restarts-started-item-with-link (M7-Q71, Q23; section 3.3): the
 // Started Work Item's Attempt completes, a human closes and reopens its
-// Issue, so it is dormant, and adds the slice's binding label again. That
+// Issue, so it is dormant, and adds the slice's binding label. That
 // restarts the slice's first Stage on it without a started_by check, so
 // although slice admits no human binding nothing is rejected. Its link is
 // kept: the Dispatcher's create_work_item for S1 still returns it, creates
@@ -511,7 +511,7 @@ func TestRelabelRestartsStartedItemWithLink(t *testing.T) {
 		startMilestone(t, run, maintainer, source)
 		started := wantOneIssueCreatedAndLinked(t, run).Number
 
-		dormant(run, maintainer, started, sliceLabel)
+		dormant(run, maintainer, started)
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice again."))
 		run.AddLabel(maintainer, started, sliceLabel)
 		run.Step()
@@ -544,7 +544,7 @@ func TestRebindToOtherWorkflowKeepsLink(t *testing.T) {
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
 		startMilestone(t, run, maintainer, source)
 		started := wantOneIssueCreatedAndLinked(t, run).Number
-		dormant(run, maintainer, started, sliceLabel)
+		dormant(run, maintainer, started)
 		return run, maintainer, source, started
 	}
 	t.Run("feature admits a human binding", func(t *testing.T) {
@@ -579,10 +579,9 @@ func TestRebindToOtherWorkflowKeepsLink(t *testing.T) {
 
 // create-work-item-retry-returns-same-item (M7-Q6, Q22; section 3.2): the
 // same key with the same content returns the existing Started Work Item:
-// on a second call, on a retry after GitHub created the Issue but its
-// response was lost, and after the Source Issue's linking comment's
-// response was lost. Each ends with one Issue, one linking comment, and
-// the slice's first Stage started once on it.
+// on a second call, on a retry while GitHub creates the Issue but its
+// response is lost, and while the response of its nesting is lost. Each ends
+// with one Issue, nested once, and the slice's first Stage started once on it.
 func TestCreateWorkItemRetryReturnsSameItem(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -600,8 +599,8 @@ func TestCreateWorkItemRetryReturnsSameItem(t *testing.T) {
 				createSlice(),
 			},
 		},
-		"a linking comment whose response is lost": {
-			fault: &fakegithub.Fault{Method: http.MethodPost, Path: fmt.Sprintf("%s/%d/comments", issuesPath, workItem), Actor: developerBot, Status: http.StatusBadGateway, AfterApply: true, Times: 1},
+		"a nesting whose response is lost": {
+			fault: &fakegithub.Fault{Method: http.MethodPost, Path: fmt.Sprintf("%s/%d/sub_issues", issuesPath, workItem), Actor: developerBot, Status: http.StatusBadGateway, AfterApply: true, Times: 1},
 			calls: []scriptedagent.Intent{
 				scriptedagent.Invoke(toolCreateWorkItem, withOperation("dispatch-s1", createArguments("S1", "slice", sliceTitle, sliceBody, sliceWorkLabel))),
 				scriptedagent.Retry(),
@@ -613,7 +612,7 @@ func TestCreateWorkItemRetryReturnsSameItem(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run, maintainer, source := m7Run(t, target, m7Files(startedBy(byMilestone), nil))
 				// The fault is armed in the Dispatcher's Turn, so it hits only
-				// what create_work_item does.
+				// what follows from create_work_item.
 				var hits func() int
 				arm := scriptedagent.Hook(func(context.Context) error {
 					hits = func() int { return 1 }
@@ -638,7 +637,10 @@ func TestCreateWorkItemRetryReturnsSameItem(t *testing.T) {
 				if !startedFrom.MatchString(published(created.Body)) {
 					t.Errorf("the Started Work Item's body has no line \"Started from #1\":\n%s", created.Body)
 				}
-				wantIssueAdmissions(t, run, fmt.Sprintf("dispatch DISPATCHER #%d", source), fmt.Sprintf("implement DEVELOPER #%d", created.Number))
+				// The slice starts whether or not Omnigrex knows its Issue yet.
+				if admissions := issueAdmissions(run); len(admissions) != 2 || !strings.HasPrefix(admissions[1], "implement DEVELOPER ") {
+					t.Errorf("admissions = %q, want the dispatch and the slice's implement once", admissions)
+				}
 			})
 		})
 	}
@@ -674,8 +676,8 @@ func TestCreateWorkItemRefusesChangedContent(t *testing.T) {
 		namesKey := regexp.MustCompile(`\bS1\b`)
 		calls := wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, nil, namesKey, namesKey, namesKey, namesKey, namesKey, nil)
 		for _, index := range []int{0, len(calls) - 1} {
-			if calls[index].Status == scriptedagent.Succeeded && !mentionsIssue(created.Number).MatchString(calls[index].Text) {
-				t.Errorf("create_work_item call %d answered %q, want the Started Work Item #%d", index, calls[index].Text, created.Number)
+			if calls[index].Status == scriptedagent.Succeeded && !namesWorkItemOf(run, created.Number).MatchString(calls[index].Text) {
+				t.Errorf("create_work_item call %d answered %q, want the Started Work Item of #%d", index, calls[index].Text, created.Number)
 			}
 		}
 		if created.Title != sliceTitle {

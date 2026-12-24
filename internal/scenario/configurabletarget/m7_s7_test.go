@@ -824,7 +824,7 @@ func TestUnpublishedRedesignIsNotPinned(t *testing.T) {
 		wantPlanText(t, "S2's level 1", calls[3], rootPlanTwo, rootPlanOne)
 
 		later := wantPlanCalls(t, run, sliceDispatcher, 2)
-		wantPlanIndex(t, "S1's index after P2 was published", later[0], []planEntry{{first, 1, sliceCommits[0]}}, []planEntry{{workItem, 1, rootOne}})
+		wantPlanIndex(t, "S1's index after P2 was published", later[0], []planEntry{{itemNumberOf(run, first), 1, sliceCommits[0]}}, []planEntry{{workItem, 1, rootOne}})
 		wantNotListed(t, "S1's index after P2 was published", later[0], rootTwo)
 		wantPlanText(t, "S1's level 1 after P2 was published", later[1], rootPlanOne, rootPlanTwo)
 		if second == first {

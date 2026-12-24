@@ -177,9 +177,9 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 	if len(actions) != 2 {
 		t.Fatalf("the plan outcome's actions = %v, want the description update and then the continue comment", actions)
 	}
-	update := member(t, actions[0], "github_issue_description_update")
+	update := member(t, actions[0], "work_item_description_update")
 	if update["include_agent_output"] != true {
-		t.Errorf("the plan outcome's first action = %v, want github_issue_description_update with include_agent_output: true", actions[0])
+		t.Errorf("the plan outcome's first action = %v, want work_item_description_update with include_agent_output: true", actions[0])
 	}
 	comment := member(t, actions[1], "github_comment")
 	text, _ := comment["text"].(string)
@@ -321,7 +321,7 @@ func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 				continue
 			}
 			commentOnly := strings.Contains(block, "plan_published") && strings.Contains(block, "github_comment") &&
-				strings.Contains(block, "include_agent_output: true") && !strings.Contains(block, "github_issue_description_update")
+				strings.Contains(block, "include_agent_output: true") && !strings.Contains(block, "work_item_description_update")
 			pointsAtPlan := regexp.MustCompile(`(?im)^\s*instructions:.*\bplan that get_plan returns\b`).MatchString(block)
 			snippet = snippet || commentOnly && pointsAtPlan
 		}
@@ -333,6 +333,6 @@ func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 		t.Error("the repository owners' guide to planned-development.yaml does not advise replanning only before /omnigrex implement")
 	}
 	if !snippet {
-		t.Error("the repository owners' guide to planned-development.yaml has no YAML snippet of the comment-only variant: a plan_published outcome whose github_comment has include_agent_output: true, no github_issue_description_update, and development instructions that point at the plan that get_plan returns")
+		t.Error("the repository owners' guide to planned-development.yaml has no YAML snippet of the comment-only variant: a plan_published outcome whose github_comment has include_agent_output: true, no work_item_description_update, and development instructions that point at the plan that get_plan returns")
 	}
 }

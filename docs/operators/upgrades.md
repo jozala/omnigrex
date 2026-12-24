@@ -116,6 +116,24 @@ A review outcome now needs a review that the Reviewer submitted with `submit_rev
 A review that somebody submits by hand as the Reviewer App no longer counts.
 An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.
 
+### Actions that create and describe Work Items
+
+The same release replaces two actions of Workflow Definitions.
+Change them in every managed repository when you deploy it, not before, because the earlier release rejects the new names:
+
+1. Rename `github_issue_create` to [`work_item_create`](../reference/repository-configuration.md#outcome-guidance-and-published-output), and `github_issue_description_update` to `work_item_description_update`; their members stay.
+   One of them means less than before: with `redact: false`, only the Work Item holds the agent's text as written, and the Issue never gets the deployment's credentials.
+   A Definition that still has a former name is invalid, with the same effect as a removed placeholder; the error calls the former name an `unknown member`.
+2. Change the instructions of your own Dispatcher Profile and Stages: agents read Work Items by names such as `W-12` instead of an Issue number.
+   `list_work_items` returns `state` instead of `issue_state` and names in `depends_on` instead of keys, and the plans of `get_plan` have the member `work_item` instead of `issue`.
+3. Change the instructions of your own Stages that name the description as the requirement when Omnigrex wrote it: the description of a Started Work Item now has the agent that started it as its author, so name it as the requirement also when an agent or Omnigrex wrote it, as `slice.yaml` does.
+   Nothing reports a Stage that you miss: its agent reads such a description as context.
+4. Copy `planning.yaml`, `planned-development.yaml`, `milestone.yaml`, `slice.yaml`, and `team/dispatcher.md` again or change your own copies, because all of them changed.
+5. Change a comment of your own that points to the linking comment of a created Issue: Omnigrex posts none any more, and the created Issue is a sub-issue instead.
+
+The Issue of a Started Work Item no longer has the binding label of its Workflow, so change a search or an automation of yours that reads it there.
+Both actions change the Work Item in Omnigrex, and its Issue follows a moment later; a failure of GitHub no longer moves the Work Item to Human Handoff.
+
 ### Leftover branches
 
 The references `W-<n>` of an empty database start at `W-1` again, and those of a restored database continue after its last Work Item, so new Work Items get numbers that earlier ones already used.

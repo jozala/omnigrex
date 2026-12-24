@@ -42,6 +42,13 @@ UI-Q17 speaks of the entries that people write in Omnigrex, and UI-Q33 keeps Rev
 What people do on GitHub, such as adding a label, closing the Issue, or commenting, is not posted back there either.
 The kind and the origin of an entry alone decide whether it is mirrored.
 
+## Amendment (2026-12-24)
+A Started Work Item no longer comes from an Issue that is bound and read again: Omnigrex creates the Work Item with its texts first, and its Issue follows ([decision 0106](0106-own-work-items-in-omnigrex.md); UI-Q31).
+So the read after the binding is gone, and with it the unknown author of an edit that came before it.
+The provider alone decides whether a text that an Issue shows is one that Omnigrex wrote there, for an edit event as after a write, because an Issue shows an agent's text rendered ([decision 0093](0093-show-a-stage-output-on-github-through-definition-actions.md)).
+Somebody who saves the Issue without changing such a text therefore adds no revision, and a newer text that waits is still written.
+A Workflow action that writes the same text again does add one ([decision 0106](0106-own-work-items-in-omnigrex.md)).
+
 ## Rationale
 One log of messages and state changes would record state twice, fill prompts with noise, and need filters for mirroring.
 Reading both GitHub and an Omnigrex store would give agents two versions of one discussion.

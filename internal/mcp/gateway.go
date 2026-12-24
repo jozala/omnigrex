@@ -322,13 +322,6 @@ func New(config Config) (*Gateway, error) {
 	}, nil
 }
 
-// MutationOperationTimeout bounds how long one mutation's operation runs:
-// a mutation admitted at some time has finished, or its operation was
-// cancelled, once this much later.
-func (gateway *Gateway) MutationOperationTimeout() time.Duration {
-	return gateway.mutationOperationTimeout
-}
-
 // Register issues a bearer token for exactly the explicit grant. A nil or
 // empty grant, a duplicate, blank, or unknown tool, a missing ledger, or an
 // expired scope is rejected closed.

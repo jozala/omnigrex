@@ -42,10 +42,6 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	if err != nil || !consumed {
 		return true, err
 	}
-	// The Turn ended, so a create_work_item call of it that left its
-	// Started Work Item unbound is completed at the effect worker's next
-	// run rather than at its next periodic look.
-	coordinator.completion.expedite()
 	if err := coordinator.expedite(ctx, workItem); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the Turn submissions of a consumed Turn result were not expedited; the effect worker retries them",
 			"turn_request", requestID, "work_item", workItem, "error", err)

@@ -43,17 +43,17 @@ type noPorts struct{}
 
 func (noPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
 
-// chain is a slice #2 with two own revisions, P2 current, of which a
-// repository_publish Stage published P1 only, that pins the milestone #1's
+// chain is a slice W-2 with two own revisions, P2 current, of which a
+// repository_publish Stage published P1 only, that pins the milestone W-1's
 // P1. A published P1 beside an unpublished, current P2 is no state the
 // coordinator records (M7-Q68), so the marks show only that each revision
 // carries its own.
 var chain = getplan.Plans{
 	Own: []getplan.Plan{
-		{Issue: "Issue #2", Revision: 2, Commit: "c2", Text: "Slice plan two.", Current: true},
-		{Issue: "Issue #2", Revision: 1, Commit: "c1", Text: "Slice plan one.", Published: true},
+		{WorkItem: "W-2", Revision: 2, Commit: "c2", Text: "Slice plan two.", Current: true},
+		{WorkItem: "W-2", Revision: 1, Commit: "c1", Text: "Slice plan one.", Published: true},
 	},
-	Pinned: []getplan.Plan{{Issue: "Issue #1", Revision: 1, Commit: "m1", Text: "Milestone plan one & <more>."}},
+	Pinned: []getplan.Plan{{WorkItem: "W-1", Revision: 1, Commit: "m1", Text: "Milestone plan one & <more>."}},
 }
 
 func call(t *testing.T, provider fakeProvider, ports mcp.TurnPorts, arguments string) (string, error) {
@@ -101,16 +101,16 @@ func TestExecuteAnswersTheIndexOrOnePlan(t *testing.T) {
 		arguments string
 		want      string
 	}{
-		"the index with the current plan": {chain, `{}`, `{"own_revisions":[{"issue":"Issue #2","revision":"P2","commit":"c2","current":true,"published":false},` +
-			`{"issue":"Issue #2","revision":"P1","commit":"c1","published":true}],"pinned_plans":[{"level":1,"issue":"Issue #1","revision":"P1","commit":"m1"}],` +
-			`"current_plan":{"issue":"Issue #2","revision":"P2","commit":"c2","text":"Slice plan two."}}`},
+		"the index with the current plan": {chain, `{}`, `{"own_revisions":[{"work_item":"W-2","revision":"P2","commit":"c2","current":true,"published":false},` +
+			`{"work_item":"W-2","revision":"P1","commit":"c1","published":true}],"pinned_plans":[{"level":1,"work_item":"W-1","revision":"P1","commit":"m1"}],` +
+			`"current_plan":{"work_item":"W-2","revision":"P2","commit":"c2","text":"Slice plan two."}}`},
 		"a pinned plan by its level": {chain, `{"level":1}`,
-			`{"level":1,"issue":"Issue #1","revision":"P1","commit":"m1","text":"Milestone plan one & <more>."}`},
-		"an own revision": {chain, `{"revision":"P1"}`, `{"issue":"Issue #2","revision":"P1","commit":"c1","text":"Slice plan one.","published":true}`},
+			`{"level":1,"work_item":"W-1","revision":"P1","commit":"m1","text":"Milestone plan one & <more>."}`},
+		"an own revision": {chain, `{"revision":"P1"}`, `{"work_item":"W-2","revision":"P1","commit":"c1","text":"Slice plan one.","published":true}`},
 		"the current own revision": {chain, `{"revision":"P2"}`,
-			`{"issue":"Issue #2","revision":"P2","commit":"c2","text":"Slice plan two.","current":true,"published":false}`},
+			`{"work_item":"W-2","revision":"P2","commit":"c2","text":"Slice plan two.","current":true,"published":false}`},
 		"the index of a Work Item without a plan of its own": {getplan.Plans{Pinned: chain.Pinned}, `{}`,
-			`{"own_revisions":[],"pinned_plans":[{"level":1,"issue":"Issue #1","revision":"P1","commit":"m1"}],"current_plan":null,` +
+			`{"own_revisions":[],"pinned_plans":[{"level":1,"work_item":"W-1","revision":"P1","commit":"m1"}],"current_plan":null,` +
 				`"note":"This Work Item has no plan of its own. Call get_plan with level 1 to read its nearest pinned plan."}`},
 		"the index of a Work Item without plans": {getplan.Plans{}, `{}`,
 			`{"own_revisions":[],"pinned_plans":[],"current_plan":null,"note":"This Work Item has no plan of its own."}`},

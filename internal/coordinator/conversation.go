@@ -132,19 +132,14 @@ func (coordinator *Coordinator) Record(ctx context.Context, workItem string, ent
 }
 
 // EditTexts implements integration.Core: it applies an edit that an event of
-// the Code Host tells (applyIssueTexts), now when the event tells no time.
+// the Code Host tells (applyIssueTexts), now when the event tells no time, and
+// requests a write of what the Issue lacks after that.
 func (coordinator *Coordinator) EditTexts(ctx context.Context, workItem integration.WorkItemReference, texts integration.IssueTexts) error {
 	reference, _, found, err := coordinator.find(ctx, workItem)
 	if err != nil || !found {
 		return err
 	}
-	return coordinator.takeOverTexts(ctx, reference.ID, texts)
-}
-
-// takeOverTexts applies the texts of the Linked Issue to the Work Item id
-// (applyIssueTexts), and requests a write of what the Issue lacks after that.
-func (coordinator *Coordinator) takeOverTexts(ctx context.Context, id string, texts integration.IssueTexts) error {
-	_, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
+	_, err = coordinator.change(ctx, reference.ID, func(item *repository.WorkItem) error {
 		if !coordinator.applyIssueTexts(item, texts, false) {
 			return errUnchanged
 		}
@@ -161,11 +156,6 @@ func (coordinator *Coordinator) perform(ctx context.Context, request integration
 	published, err := coordinator.config.Provider.Act(ctx, request)
 	if err != nil {
 		return err
-	}
-	if published.Texts != nil {
-		if err := coordinator.takeOverTexts(ctx, request.WorkItem.ID, *published.Texts); err != nil {
-			return err
-		}
 	}
 	return coordinator.recordPosted(ctx, request.WorkItem.ID, request.Key, published.Message, published.ChangeProposal)
 }

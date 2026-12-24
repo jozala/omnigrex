@@ -29,6 +29,12 @@ A provider that needs more configuration of an action adds members without chang
 `github_issue_description_update` and `github_issue_create` share one mechanism for optional text, the context form's `TextOptional`, with one rule that an action must write something.
 This qualifies decision 0093's idempotent creation across retries: a lost response creates no second Issue, but deleting or transferring the created Issue, or removing its marker, before a retry can lead to a second one, and so can a coordinator clock more than an hour ahead of GitHub's, since a retry looks back only to the first try less one hour.
 
+## Amendment (2026-12-24)
+`work_item_create` and `work_item_description_update`, which replace the two actions named here, are kinds of the core, so the core reads the title prefix and the labels itself ([decision 0106](0106-own-work-items-in-omnigrex.md)).
+A provider's action kinds keep their own options as decided.
+No action creates an Issue any more, so an effect no longer records when it was first tried, and a request no longer carries its try.
+Mirroring looks for an Issue whose creation response was lost among those created since the Issue was asked for, less one hour, and the consequences named here for a deleted Issue, a removed marker, and a clock ahead of GitHub's stay.
+
 ## Links
 - [M6 plan](../plans/omnigrex-2.0-m6-planner.md), section 3.4 and slice P5.
 - [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md).

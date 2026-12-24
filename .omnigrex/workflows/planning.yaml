@@ -1,10 +1,10 @@
-# The planning Workflow: planning that creates a new Issue (M6-Q16).
+# The planning Workflow: planning that creates a new Work Item (M6-Q16).
 #
 # A Planner investigates the Issue and writes an implementation plan. The
-# plan becomes a new Issue, with this Issue's title, the plan as its body,
-# and a "Planned in #N" line, and Omnigrex comments here with a link to it,
-# so the two Issues link both ways. Then the Attempt ends; this Issue stays
-# open.
+# plan becomes a new Work Item with an Issue of its own, a sub-issue of this
+# one, with this Issue's title, the plan as its description, and a "Planned
+# in #N" line, so the two Issues link both ways. Then the Attempt ends; this
+# Issue stays open.
 #
 # Adding the label omnigrex:workflow:planning to an Issue starts it. The
 # Stage runs the Agent Profile named planner of .omnigrex/team/. Nothing
@@ -15,7 +15,7 @@
 # docs/repository-owners/new-issue-planning.md explains how to adopt and
 # change it.
 #
-#   planning --planned--> new Issue, COMPLETED
+#   planning --planned--> new Work Item, COMPLETED
 #
 # The planning Stage can ask the humans of the Issue a question or declare
 # itself blocked, and a stuck Work Item moves to Human Handoff.
@@ -30,8 +30,8 @@ stages:
     profile: planner
     instructions: >-
       Investigate the Issue and write an implementation plan for it.
-      The plan becomes the body of a new Issue, which a Developer implements
-      later without this Issue, so state every requirement it needs.
+      The plan becomes the description of a new Issue, which a Developer
+      implements later without this Issue, so state every requirement it needs.
     inputs: [work_item]
     status: {github_label: omnigrex:planning}
     triggers:
@@ -45,10 +45,10 @@ stages:
           # Add title_prefix: and labels: to mark the new Issue; a binding
           # label omnigrex:workflow:<name> is refused, since only a human
           # starts its Workflow.
-          - github_issue_create: {include_agent_output: true}
+          - work_item_create: {include_agent_output: true}
           - github_comment: >-
               To implement the plan, add the label omnigrex:workflow:development
-              to the new Issue that the comment above links.
+              to the new Issue, a sub-issue of this one.
       needs_input:
         kind: needs_human_input
         description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
