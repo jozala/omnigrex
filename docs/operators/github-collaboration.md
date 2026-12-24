@@ -57,5 +57,6 @@ An edit of a text does not change that.
 What people do from then on does:
 
 - Closing or reopening the Issue closes or reopens the Work Item, by the state that the Issue has then.
-- A binding label, `omnigrex:run`, or another trigger that starts work, on the open Issue of a closed Work Item, reopens the Work Item with it; on a closed Issue it starts nothing, as always.
+- A label or command that starts an Attempt, such as a binding label or `omnigrex:run`, reopens a closed Work Item whose Issue is open, and starts no Attempt on a closed Issue.
+- An Attempt that is still active goes on whatever the Issue shows, so a label or command that starts another of its Stages, an answer, or a comment counts on a closed Issue too.
 - Closing or reopening the Work Item in Omnigrex, or its closing after a merge, does the same to the Issue.

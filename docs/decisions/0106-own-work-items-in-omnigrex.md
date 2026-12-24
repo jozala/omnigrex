@@ -74,11 +74,15 @@ Nothing is caught up when it is on again: what waited to be mirrored is retired 
 The next edit of a text in Omnigrex writes the title and the description to the Issue, and the Work Item takes over a text that only the Issue changed meanwhile, by an unknown author.
 An edit on the Issue tells Omnigrex only the text that was edited, so another one that was missed stays unknown until Omnigrex writes.
 When both sides changed the same text meanwhile, the last write wins as always, so the Work Item's text can lose and stay in its history.
-A Work Item and an Issue of which only one was closed or reopened are left apart: Omnigrex records from the webhooks that they differ, without reading the Issue, apart from a closing or reopening in Omnigrex that waits to be written.
-That record asks for no write, an edit of a text leaves it, and neither a merge Stage nor a state that was deferred takes the difference for a new closing.
-A person's act on the Issue takes the state that the Issue has then: closing or reopening it applies to the Work Item, and a binding label, `omnigrex:run`, or another trigger that starts work, on an open Issue, reopens a closed Work Item with that start.
+A Work Item and an Issue of which only one was closed or reopened are left apart, which Omnigrex records without reading the Issue, from the webhooks and from what people close and reopen in Omnigrex meanwhile.
+This is another record than that of a state which waits to be written: it asks for no write, an edit of a text leaves it, and neither a merge Stage nor a state that was deferred takes the difference for a new closing.
+A state that still waited to be written, or was given up, when it was turned off becomes left apart too, and is never written by itself.
+A person's closing or reopening of the Issue then applies the state that the Issue has at that moment to the Work Item.
+What starts an Attempt on the Issue, such as a binding label or `omnigrex:run`, goes by that state too: on an open Issue it reopens a closed Work Item, and on a closed one it starts none.
+An Attempt that is active goes on whatever the Issue shows, so what a permitted person asks of it on a closed Issue counts, as an answer there does.
 Closing or reopening the Work Item in Omnigrex, and the closing after a merge, write the state to the Issue as always.
 A missed webhook leaves that record wrong until one of these acts, so a merge Stage may end a Work Item for a closing that Omnigrex never heard of (accepted, UI-Q42).
+So does a state that waited when it was turned off although the Issue had it already, such as after a closing and a reopening while GitHub failed (accepted, UI-Q42).
 A Turn that was requested before the switch keeps the Issue that its request names, so its pull request may still close that Issue with `Closes #N`, and its recovery finds what it did.
 A Workflow with `close_on_merge: false` that starts while it is off leaves an older `Closes #N` in the pull request, so a merge after it is on again closes the Issue and the Work Item (accepted, UI-Q42).
 
