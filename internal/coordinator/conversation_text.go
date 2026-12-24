@@ -310,7 +310,7 @@ func renderConversation(text *strings.Builder, entries []said) {
 		used += utf8.RuneCountInString(quoted(entries[first]))
 	}
 	cut := first > 0 && !slices.ContainsFunc(entries[first:], func(entry said) bool {
-		return entry.read == "" && hasText(entry.Entry)
+		return hasText(entry.Entry) && quoted(entry) != ""
 	})
 	if cut {
 		first--

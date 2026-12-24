@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -26,6 +27,12 @@ type reviewedProvider struct {
 type reviewedReads struct {
 	integration.Reads
 	proposal integration.ChangeProposal
+	// fail is the error of reading the Work Item's branch.
+	fail error
+}
+
+func (reads reviewedReads) Branch(context.Context) (integration.Branch, error) {
+	return integration.Branch{}, reads.fail
 }
 
 func (provider *reviewedProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
@@ -202,6 +209,19 @@ func TestACoreReviewJudgesNoReplacedChangeProposal(t *testing.T) {
 	}
 }
 
+// While the Code Host cannot tell whether a Work Item without an association
+// has a Change Proposal, a Review is an error and records nothing, instead of a
+// Review that judged none (UI-Q41).
+func TestACoreReviewNeedsToKnowItsChangeProposal(t *testing.T) {
+	coordinator, conversation, reference := conversing(t)
+	coordinator.config.Provider = &reviewedProvider{reviewed: reviewedReads{fail: errStore}}
+	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "carol", ExternalID: "7"}
+	_, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewApproved, nil)
+	if entries, listErr := conversation.List(t.Context(), reference.ID); !errors.Is(err, errStore) || listErr != nil || len(entries) != 0 {
+		t.Errorf("SubmitReview() = %v with the entries %+v (%v), want the failure of the read and none", err, entries, listErr)
+	}
+}
+
 // A Review with an inline comment on impossible lines is refused as invalid,
 // and nothing of it is recorded.
 func TestACoreReviewOfImpossibleLinesIsInvalid(t *testing.T) {
@@ -291,6 +311,45 @@ func TestTheConversationQuotesReviewsWithTheirComments(t *testing.T) {
 	renderConversation(&text, []said{entry})
 	if !strings.Contains(text.String(), "was truncated to its first 16000 characters; read it whole with list_conversation") {
 		t.Errorf("the conversation of a long comment does not say that it was cut: %d characters", len(text.String()))
+	}
+}
+
+// A Review that quotes nothing, such as a bare approval, does not count as the
+// newest text, so a very long message before it is cut and not left out.
+func TestABareApprovalLeavesTheLongTextBeforeItInThePrompt(t *testing.T) {
+	message := said{did: "wrote", text: strings.Repeat("ż", MaxConversationText+1), Entry: repository.Entry{Kind: repository.EntryMessage, Author: conversationAuthor}}
+	approval := said{did: "gave a Review with the verdict approved at commit c1", Entry: repository.Entry{
+		Kind: repository.EntryReview, Author: conversationAuthor, ChangeProposal: 8, Review: &repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"},
+	}}
+	var text strings.Builder
+	renderConversation(&text, []said{message, approval})
+	if want := "  - alice (human) wrote: \"" + strings.Repeat("ż", MaxConversationText) + "\"\n" +
+		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"\"\n" +
+		"  The text of the first entry here was truncated to its first 16000 characters; read it whole with list_conversation.\n"; text.String() != want {
+		t.Errorf("the conversation ends %q, want the start of the message, and the approval", text.String()[max(0, text.Len()-400):])
+	}
+}
+
+// The resume context has the Reviews that people gave since the Human Handoff,
+// also a bare verdict, and none of an agent or from before.
+func TestTheResumeContextHasTheReviewsOfPeople(t *testing.T) {
+	since := conversationStart
+	review := func(author repository.Person, after time.Duration, text string) said {
+		return said{did: "gave a Review with the verdict approved at commit c1", text: text, Entry: repository.Entry{
+			Kind: repository.EntryReview, Author: author, At: since.Add(after), Text: text, ChangeProposal: 8, Review: &repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"},
+		}}
+	}
+	got := resumeContext([]said{
+		review(conversationAuthor, -time.Minute, "Too early."),
+		review(repository.Person{Kind: repository.PersonAgent, Name: "reviewer"}, time.Minute, "An agent's."),
+		review(conversationAuthor, time.Minute, "Go on."),
+		review(conversationAuthor, 2*time.Minute, ""),
+	}, since, "the Human Handoff")
+	want := "Since the Human Handoff, humans wrote in the Work Item's conversation, oldest first:\n" +
+		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"Go on.\"\n" +
+		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"\"\n"
+	if got != want {
+		t.Errorf("resumeContext() = %s\nwant %s", got, want)
 	}
 }
 
