@@ -540,3 +540,84 @@ test('the activity stays on its lines beside the cost, and the table within the 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });
+
+// Another system has wider fonts, and a person may have larger ones, so nothing may just fit.
+test('no page scrolls sideways with a larger font and long names, on either side of where the tables become cards', async ({
+  page,
+  events,
+}) => {
+  const tokens = {
+    input_tokens: 12_345_678,
+    output_tokens: 1_234_567,
+    cache_read_tokens: 123_456_789,
+    cache_write_tokens: 7,
+  };
+  const models = [
+    { model: 'openai/gpt-6.1-sol', ...tokens, cost: '1234.5' },
+    { model: 'local/small', ...tokens },
+  ];
+  const usage: Schemas['Usage'] = { ...tokens, cost: '1234.5', models };
+  const usual: Schemas['WorkItem'] = {
+    ...greeting,
+    title: 'Say goodbye to first-time contributors when their change is merged',
+    state: 'waiting_for_input',
+    change_proposal: { name: 'Pull Request #1234', url: 'https://code.example/1234' },
+    ci_outcome: 'timed_out',
+    started_at: '2026-01-01T09:00:00Z',
+    usage,
+  };
+  const long = {
+    ...usual,
+    repository: 'some-organisation/documentation_and_websites',
+    workflow: 'delivery-with-planning',
+    active_stage: 'thorough_review',
+  };
+  const runs = (item: Schemas['WorkItem'], tool: string) =>
+    events.runs({
+      work_item: item.reference,
+      stage: item.active_stage ?? '',
+      tool: { name: tool, status: 'succeeded' },
+      steps_used: 117,
+      step_limit: 400,
+    });
+  const round: Schemas['TimelineEntry'] = {
+    kind: 'outcome',
+    at,
+    stage: 'thorough_review',
+    outcome: 'noted',
+    text: 'Read.',
+  };
+  const larger = (size: string) =>
+    page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, size);
+  runs(usual, 'bash');
+  await answer(page, { workItems: [usual] });
+  await page.setViewportSize({ width: 1152, height: 900 });
+  await page.goto('/');
+  await expect(page.getByText('117 of 400 steps')).toBeVisible();
+  // Usual names need no scrolling in the table either.
+  await larger('110%');
+  const table = page.locator('.table');
+  expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
+
+  runs(long, 'omnigrex_request_clarification');
+  await answer(page, {
+    workItems: [long],
+    inbox: [{ work_item: long, needed: [round] }],
+    pages: [{ ...pageOf(long), stage_usage: [{ stage: 'thorough_review', usage }] }],
+    usage: [
+      { repository: long.repository, usage, work_items: [{ reference: long.reference, title: long.title, usage }] },
+    ],
+  });
+  for (const path of ['/', '/usage', '/work-items/W-3', '/inbox']) {
+    await page.goto(path);
+    await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
+    await larger('120%');
+    for (const width of [390, 1151, 1152, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(wide, `${path} at ${width}`).toBeLessThanOrEqual(width);
+    }
+  }
+});

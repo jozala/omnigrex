@@ -158,6 +158,11 @@ button:disabled {
   background: var(--surface);
 }
 
+/* The words of a long name or of a wide font can need more than the page has. Then the table scrolls, and not the page. */
+.table {
+  overflow-x: auto;
+}
+
 .work-items {
   width: 100%;
   border: 1px solid var(--line);
@@ -177,7 +182,6 @@ button:disabled {
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .work-items tbody :is(th, td) {
@@ -199,6 +203,11 @@ button:disabled {
 .state,
 time {
   white-space: nowrap;
+}
+
+/* The table has nine columns, which need every break between words in a wide font. */
+.work-items :is(.state, time) {
+  white-space: normal;
 }
 
 .figure {
