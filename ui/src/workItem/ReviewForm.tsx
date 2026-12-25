@@ -32,6 +32,9 @@ type Draft = {
 
 const empty: Draft = { text: '', comments: [] };
 
+/** What the person wrote, which is the same when the page only learned of another commit. */
+const written = ({ verdict, text, comments }: Draft) => JSON.stringify([verdict, text, comments]);
+
 type Props = {
   reference: string;
   /** Whether the Work Item is closed, so that nobody works on what a Review says. */
@@ -106,7 +109,9 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
     const refused = decided.status === 'refused' ? actions : undefined;
     // What was written since the click was not sent.
     setDraft((now) =>
-      decided.status === 'accepted' && now === draft ? empty : { ...now, commit, refused, offered: undefined },
+      decided.status === 'accepted' && written(now) === written(draft)
+        ? empty
+        : { ...now, commit, refused, offered: undefined },
     );
     if (decided.status !== 'failed') {
       readAgain();
@@ -129,7 +134,11 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
             <Words text={unknown} />
           </p>
         ) : (
-          <Judged judged={draft === empty ? commit : draft.commit} commit={(draft.offered ?? { commit }).commit} />
+          <Judged
+            judged={draft === empty ? commit : draft.commit}
+            commit={(draft.offered ?? { commit }).commit}
+            offered={draft.offered !== undefined}
+          />
         )}
         {closed && (
           <p className="meaning reason">
@@ -239,36 +248,43 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
   );
 }
 
-/** Which commit the Review judges, and what the Change Proposal has now, if that is something else. */
-function Judged({ judged, commit }: { judged?: string; commit?: string }) {
-  if (judged === undefined) {
-    return (
-      <p className="meaning">
-        {commit === undefined ? (
-          'There is no Change Proposal now, so this Review stands in the timeline alone.'
-        ) : (
-          <>
-            Of no commit, since you saw no Change Proposal. There is one now, at <Commit commit={commit} />.
-          </>
-        )}
-      </p>
-    );
-  }
-  return (
-    <p className="meaning">
-      Of the commit <Commit commit={judged} />
-      {judged !== commit && (
-        <strong>
-          , the one that you saw.{' '}
-          {commit === undefined ? (
-            'There is no Change Proposal now.'
-          ) : (
+/**
+ * Which commit the Review judges, and what the Change Proposal has now, if that is something else. Once the button offers
+ * that, a screen reader says it, too.
+ */
+function Judged({ judged, commit, offered }: { judged?: string; commit?: string; offered: boolean }) {
+  const now = judged !== commit && (
+    <strong>
+      {commit === undefined ? (
+        'There is no Change Proposal now.'
+      ) : (
+        <>
+          The Change Proposal is at <Commit commit={commit} />
+          {judged && (
             <>
-              The Change Proposal is at <Commit commit={commit} />, which is newer than <Commit commit={judged} />.
+              , which is newer than <Commit commit={judged} />
             </>
           )}
-        </strong>
+          .
+        </>
       )}
+    </strong>
+  );
+  return (
+    <p className="meaning">
+      {judged ? (
+        <>
+          Of the commit <Commit commit={judged} />
+          {now && ', the one that you saw.'}
+        </>
+      ) : now ? (
+        'Of no commit, since you saw no Change Proposal.'
+      ) : (
+        'There is no Change Proposal now, so this Review stands in the timeline alone.'
+      )}{' '}
+      {!offered && now}
+      {/* A screen reader tells what comes into a region that is there already. */}
+      <span aria-live="polite">{offered && now}</span>
     </p>
   );
 }

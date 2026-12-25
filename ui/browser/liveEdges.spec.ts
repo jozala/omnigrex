@@ -299,8 +299,13 @@ for (const { when, knows } of [
       events.changed('W-3');
       await expect(form).toContainText('at bbbbbbbbbbbb');
     }
+    // A screen reader tells what comes into a region that is there already.
+    const told = form.locator('[aria-live=polite]');
+    await expect(told).toHaveCount(1);
+    await expect(told).toBeEmpty();
     await form.getByRole('button', { name: 'Submit the Review', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText(refusal);
+    await expect(told).toContainText('The Change Proposal is at bbbbbbbbbbbb');
     const offered = form.getByRole('button', { name: 'Submit the Review of bbbbbbbbbbbb' });
     await expect(offered).toBeVisible();
     await expect(form).toContainText('Of the commit aaaaaaaaaaaa, the one that you saw.');
@@ -322,6 +327,61 @@ for (const { when, knows } of [
     expect(commitsOf(writes)).toEqual([first, second]);
   });
 }
+
+test('a Review that is accepted leaves the form, also when the page learns of a new commit meanwhile', async ({
+  page,
+}) => {
+  await showsCommit(page, first, 'develop');
+  const read = Promise.withResolvers<void>();
+  const accepted = Promise.withResolvers<void>();
+  const writes = await decides(page, 'W-3/reviews', async (write) => {
+    if (write > 1) {
+      await accepted.promise;
+      return byAnn;
+    }
+    await showsCommit(page, second, 'develop');
+    await page.route('**/api/work-items/W-3/actions', async (route) => {
+      await read.promise;
+      await route.fallback();
+    });
+    return { accepted: false, reason: 'Omnigrex is busy.' };
+  });
+  await page.goto('/work-items/W-3');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await form.getByRole('textbox', { name: 'Text' }).fill('Well done.');
+  const submit = form.getByRole('button', { name: 'Submit the Review', exact: true });
+  await submit.click();
+  await expect(page.getByRole('alert')).toContainText('Omnigrex is busy.');
+  await submit.click();
+  await expect.poll(() => writes.length).toBe(2);
+  read.resolve();
+  await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
+  accepted.resolve();
+  await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
+  await expect(form.getByRole('radio', { name: 'Approve' })).not.toBeChecked();
+});
+
+test('a Review is offered for no other commit while nobody can tell the commit', async ({ page, events }) => {
+  await showsCommit(page, first, 'develop');
+  const unknown = { actions: [], review_unavailable: 'the Code Host cannot be reached now. Try again later.' };
+  await decides(page, 'W-3/reviews', async () => {
+    await answer(page, { pages: [pageOf(greeting)], actions: { 'W-3': unknown } });
+    return { accepted: false, reason: unknown.review_unavailable };
+  });
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await form.getByRole('button', { name: 'Submit the Review' }).click();
+  await expect(form.locator('.meaning.reason')).toContainText(unknown.review_unavailable);
+  await expect(form.getByRole('button', { name: 'Submit the Review', exact: true })).toBeVisible();
+
+  await showsCommit(page, second, 'review');
+  events.changed('W-3');
+  await expect(form.getByRole('button', { name: 'Submit the Review of bbbbbbbbbbbb' })).toBeVisible();
+});
 
 test('a Review of a Change Proposal that is gone stands alone only when the person says so', async ({ page }) => {
   await showsCommit(page, first, 'develop');
@@ -538,5 +598,88 @@ test('the activity stays on its lines beside the cost, and the table within the 
       expect((await part.boundingBox())?.height).toBeLessThan(30);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
+// Another system has wider fonts, and a person may have larger ones, so nothing may just fit.
+test('no page scrolls sideways with a wide font and long names, on either side of where the tables become cards', async ({
+  page,
+  events,
+}) => {
+  const tokens = {
+    input_tokens: 12_345_678,
+    output_tokens: 1_234_567,
+    cache_read_tokens: 123_456_789,
+    cache_write_tokens: 7,
+  };
+  const models = [
+    { model: 'openai/gpt-6.1-sol', ...tokens, cost: '1234.5' },
+    { model: 'local/small', ...tokens },
+  ];
+  const usage: Schemas['Usage'] = { ...tokens, cost: '1234.5', models };
+  const usual: Schemas['WorkItem'] = {
+    ...greeting,
+    title: 'Say goodbye to first-time contributors when their change is merged',
+    state: 'waiting_for_input',
+    change_proposal: { name: 'Pull Request #1234', url: 'https://code.example/1234' },
+    ci_outcome: 'timed_out',
+    started_at: '2026-01-01T09:00:00Z',
+    usage,
+  };
+  const long = {
+    ...usual,
+    repository: 'some-organisation/documentation_and_websites',
+    workflow: 'delivery-with-planning',
+    active_stage: 'thorough_review',
+  };
+  const runs = (item: Schemas['WorkItem'], tool: string) =>
+    events.runs({
+      work_item: item.reference,
+      stage: item.active_stage ?? '',
+      tool: { name: tool, status: 'succeeded' },
+      steps_used: 117,
+      step_limit: 400,
+    });
+  const round: Schemas['TimelineEntry'] = {
+    kind: 'outcome',
+    at,
+    stage: 'thorough_review',
+    outcome: 'noted',
+    text: 'Read.',
+  };
+  // Verdana is as wide as the font of many Linux systems, which have it in place of Verdana.
+  const wide = (size: string) =>
+    page.evaluate((size) => {
+      document.body.style.fontFamily = 'Verdana, sans-serif';
+      document.documentElement.style.fontSize = size;
+    }, size);
+  runs(usual, 'bash');
+  await answer(page, { workItems: [usual] });
+  await page.setViewportSize({ width: 1152, height: 900 });
+  await page.goto('/');
+  await expect(page.getByText('117 of 400 steps')).toBeVisible();
+  // Usual names need no scrolling in the table either.
+  await wide('100%');
+  const table = page.locator('.table');
+  expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
+
+  runs(long, 'omnigrex_request_clarification');
+  await answer(page, {
+    workItems: [long],
+    inbox: [{ work_item: long, needed: [round] }],
+    pages: [{ ...pageOf(long), stage_usage: [{ stage: 'thorough_review', usage }] }],
+    usage: [
+      { repository: long.repository, usage, work_items: [{ reference: long.reference, title: long.title, usage }] },
+    ],
+  });
+  for (const path of ['/', '/usage', '/work-items/W-3', '/inbox']) {
+    await page.goto(path);
+    await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
+    await wide('120%');
+    for (const width of [320, 390, 1151, 1152, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const needed = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
+    }
   }
 });

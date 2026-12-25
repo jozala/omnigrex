@@ -35,22 +35,24 @@ function Repositories({ repositories }: { repositories: RepositoryUsage[] }) {
   return (
     <section className="wide" aria-labelledby="repositories">
       <h2 id="repositories">Repositories</h2>
-      <table className="work-items">
-        <thead>
-          <tr>
-            <th scope="col">Repository</th>
-            <UsageHeaders />
-          </tr>
-        </thead>
-        <tbody>
-          {repositories.map(({ repository, usage }) => (
-            <tr key={repository}>
-              <th scope="row">{repository}</th>
-              <UsageCells usage={usage} />
+      <div className="table">
+        <table className="work-items">
+          <thead>
+            <tr>
+              <th scope="col">Repository</th>
+              <UsageHeaders />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {repositories.map(({ repository, usage }) => (
+              <tr key={repository}>
+                <th scope="row">{repository}</th>
+                <UsageCells usage={usage} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
@@ -59,28 +61,30 @@ function WorkItems({ repositories }: { repositories: RepositoryUsage[] }) {
   return (
     <section className="wide" aria-labelledby="work-items">
       <h2 id="work-items">Work Items</h2>
-      <table className="work-items">
-        <thead>
-          <tr>
-            <th scope="col">Work Item</th>
-            <th scope="col">Repository</th>
-            <UsageHeaders />
-          </tr>
-        </thead>
-        <tbody>
-          {repositories.flatMap(({ repository, work_items }) =>
-            work_items.map(({ reference, title, usage }) => (
-              <tr key={reference}>
-                <th scope="row">
-                  <span className="reference">{reference}</span> <a href={`/work-items/${reference}`}>{title}</a>
-                </th>
-                <td data-label="Repository">{repository}</td>
-                <UsageCells usage={usage} />
-              </tr>
-            )),
-          )}
-        </tbody>
-      </table>
+      <div className="table">
+        <table className="work-items">
+          <thead>
+            <tr>
+              <th scope="col">Work Item</th>
+              <th scope="col">Repository</th>
+              <UsageHeaders />
+            </tr>
+          </thead>
+          <tbody>
+            {repositories.flatMap(({ repository, work_items }) =>
+              work_items.map(({ reference, title, usage }) => (
+                <tr key={reference}>
+                  <th scope="row">
+                    <span className="reference">{reference}</span> <a href={`/work-items/${reference}`}>{title}</a>
+                  </th>
+                  <td data-label="Repository">{repository}</td>
+                  <UsageCells usage={usage} />
+                </tr>
+              )),
+            )}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
