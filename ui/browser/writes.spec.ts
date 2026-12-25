@@ -505,7 +505,7 @@ test('after the merge a Review says that nobody reads it, and nothing of reopeni
 
 test('the merge is told once for all actions that it hinders, and each button refers to it', async ({ page }) => {
   const reason =
-    'the Change Proposal of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item.';
+    'the Change Proposal of the Work Item was merged, so no agent works on it again. Further work needs a new Work Item.';
   const actions: Schemas['Action'][] = [
     { ...polish, admissible: false, reason, merged: true },
     { ...polish, name: 'check', admissible: false, reason, merged: true },
@@ -517,7 +517,7 @@ test('the merge is told once for all actions that it hinders, and each button re
   await page.goto('/work-items/W-1');
   const section = page.getByRole('region', { name: 'What you can do' });
   await expect(section.getByText('The Change Proposal was merged')).toHaveCount(1);
-  await expect(section).not.toContainText('no Stage works on it again');
+  await expect(section).not.toContainText('no agent works on it again');
   for (const name of ['polish', 'check']) {
     const button = section.getByRole('button', { name });
     await expect(button).toBeDisabled();
@@ -528,6 +528,52 @@ test('the merge is told once for all actions that it hinders, and each button re
   await expect(section.getByRole('button', { name: 'merge' })).toHaveAccessibleDescription(
     /the Work Item has no Change Proposal\.$/,
   );
+});
+
+test('after the merge nothing that waits is said to start behind a question, or to be resumed', async ({ page }) => {
+  const [note, commit] = ['the Stage `polish` would wait for the Stage `fix`.', 'a'.repeat(40)];
+  const list: Schemas['ActionList'] = {
+    actions: [{ ...polish, note }],
+    review_commit: commit,
+    review_starts: [{ verdict: 'approved', stage: 'polish', note }],
+  };
+  const main = page.getByRole('main');
+  for (const [state, says] of [
+    ['waiting_for_input', 'This waits for the Stage fix, which waits for an answer, and after the merge no answer'],
+    ['running', 'The Stage fix has not ended yet, so this starts after it'],
+  ] as const) {
+    const { work_item, ...rest } = page1(state);
+    const merged = { ...rest, work_item: { ...work_item, merged: true } };
+    await answer(page, { pages: [merged], actions: { 'W-1': list } });
+    await answerWrites(page, { ...accepted, waits_for: 'fix' }, { ...accepted, waits_for: 'fix' });
+    await page.goto('/work-items/W-1');
+    await page.getByRole('button', { name: 'polish' }).click();
+    await expect(page.getByRole('status')).toContainText(says);
+    await page.getByRole('radio', { name: 'Approve' }).check();
+    await page.getByRole('button', { name: 'Submit the Review' }).click();
+    await expect(page.getByRole('status').filter({ hasText: says })).toHaveCount(2);
+    await expect(main).toContainText('Then do it again if the page offers it.');
+    await expect(main).not.toContainText('resume the work');
+  }
+});
+
+test('an action that goes after the merge says that it is not offered, and not the merge', async ({ page }) => {
+  const shows = (...actions: Schemas['Action'][]) =>
+    answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [...actions, close] } } });
+  const readAgain = () => page.getByRole('button', { name: 'Close' }).click();
+  const optional = { ...polish, input: 'optional' as const };
+  await shows(optional);
+  await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const [text, button] = [page.getByLabel('Text for polish'), page.getByRole('button', { name: 'polish' })];
+  await text.fill('Greet them.');
+  await shows({ ...optional, admissible: false, reason: 'the Change Proposal was merged.', merged: true });
+  await readAgain();
+  await expect(button).toHaveAccessibleDescription(/The Change Proposal was merged/);
+  await text.fill('Greet them by name.');
+  await shows();
+  await readAgain();
+  await expect(button).toHaveAccessibleDescription(/this action is not offered now\.$/);
 });
 
 test('a closed Work Item offers no Review, and one that a person began says that it is closed', async ({ page }) => {

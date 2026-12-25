@@ -93,14 +93,14 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
   ];
   const gone = Object.values(drafts)
     .filter(({ action, text }) => text !== '' && !offered.some((other) => idOf(other) === idOf(action)))
-    .map(({ action }) => ({ ...action, admissible: false, reason: 'this action is not offered now.' }));
+    .map(({ action }) => ({ ...action, admissible: false, merged: false, reason: 'this action is not offered now.' }));
   return (
     <section aria-labelledby="actions" className="actions">
       <h2 id="actions">What you can do</h2>
       {actions.status === 'failed' && (
         <LoadingFailed title="What you can do now is not known" reason={actions.reason} again={readAgain} />
       )}
-      <Decided sending={sending} decision={decision} />
+      <Decided sending={sending} decision={decision} workItem={workItem} />
       {handoff && (
         <div className="handoff">
           {handoff.cause && <p>{handoff.cause}</p>}
@@ -113,7 +113,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
           The Change Proposal was merged, so the disabled actions that give no other reason do not start any more.
         </p>
       )}
-      {moves.some(({ note }) => note) && <p className="meaning">{doAgain}</p>}
+      {moves.some(({ note }) => note) && <p className="meaning">{doAgain(workItem.merged)}</p>}
       {/* One list, so that a form in which somebody writes stays the same one when its action goes. */}
       {[
         ...moves.map(shown),

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, type InboxEntry, type TimelineEntry } from '../api/client';
-import { ChangeProposal, State } from '../facts';
+import { ChangeProposal, needsNoAnswer, State } from '../facts';
 import { useCurrent } from '../live/useCurrent';
 import { Markdown } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
@@ -56,7 +56,7 @@ function Waiting({ entry: { work_item: item, needed } }: { entry: InboxEntry }) 
   const [first] = needed;
   // An entry of the timeline with a reference has an address, such as the round to answer.
   // After the merge a question has no form any more, and nobody has to answer it.
-  const unasked = item.merged && item.state === 'waiting_for_input';
+  const unasked = needsNoAnswer(item);
   const place = first?.reference && !unasked ? `#${first.reference}` : '';
   return (
     <li className="entry">

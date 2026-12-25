@@ -7,12 +7,15 @@ import { states } from './overview/filters';
 
 const outcomes: Record<CIOutcome, string> = { passed: 'Passed', failed: 'Failed', timed_out: 'Timed out' };
 
-/** The state of a Work Item. After the merge, a question that is still there needs no answer any more (UI-Q55). */
-export function State({ of: { state, merged } }: { of: Pick<WorkItem, 'state' | 'merged'> }) {
-  if (merged && state === 'waiting_for_input') {
+/** Whether an agent waits for an answer that does not continue it, since the Change Proposal was merged (UI-Q55). */
+export const needsNoAnswer = ({ state, merged }: Pick<WorkItem, 'state' | 'merged'>) =>
+  merged === true && state === 'waiting_for_input';
+
+export function State({ of }: { of: Pick<WorkItem, 'state' | 'merged'> }) {
+  if (needsNoAnswer(of)) {
     return <span className="state">No answer needed</span>;
   }
-  return <span className={`state ${state}`}>{states[state].label}</span>;
+  return <span className={`state ${of.state}`}>{states[of.state].label}</span>;
 }
 
 export function LastCI({ outcome }: { outcome: CIOutcome }) {

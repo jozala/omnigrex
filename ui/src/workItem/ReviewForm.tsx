@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { doAgain } from '../again';
-import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
+import { type ActionList, api, type Review, type ReviewSubmission, type WorkItem } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
@@ -38,9 +38,7 @@ const empty: Draft = { text: '', comments: [] };
 const written = ({ verdict, text, comments }: Draft) => JSON.stringify([verdict, text, comments]);
 
 type Props = {
-  reference: string;
-  /** Whether the Work Item is closed, so that nobody works on what a Review says. */
-  closed: boolean;
+  workItem: WorkItem;
   /** What is possible now, with the commit that a Review judges, if there is a Change Proposal. */
   actions: Loaded<ActionList>;
   /** Reads the page again. */
@@ -54,7 +52,9 @@ type Props = {
  * Item either, but the one that they began. Each verdict tells what it starts before the person sends it, and the form
  * tells once when no agent reads any Review.
  */
-export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
+export function ReviewForm({ workItem, actions, readAgain }: Props) {
+  // Nobody works on what a Review of a closed Work Item says.
+  const closed = workItem.state === 'closed';
   const {
     review_commit: commit,
     review_unavailable: unavailable,
@@ -78,7 +78,7 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
             <Words text={unknown} />
           </p>
         )}
-        <Decided sending={sending} decision={decision} />
+        <Decided sending={sending} decision={decision} workItem={workItem} />
       </section>
     ) : null;
   }
@@ -109,7 +109,7 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
     };
     const decided = await submit(body, (key) =>
       api.POST('/api/work-items/{reference}/reviews', {
-        params: { path: { reference }, header: { 'Idempotency-Key': key } },
+        params: { path: { reference: workItem.reference }, header: { 'Idempotency-Key': key } },
         body,
       }),
     );
@@ -187,7 +187,7 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
             );
           })}
         </fieldset>
-        {starts?.some(({ note }) => note) && <p className="meaning">{doAgain}</p>}
+        {starts?.some(({ note }) => note) && <p className="meaning">{doAgain(workItem.merged)}</p>}
         {chosen?.reason && !unread && (
           <p className="meaning reason">
             <Words text={chosen.reason} /> An agent that runs later reads the Review.
@@ -255,7 +255,7 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
         >
           Add a comment on a line
         </button>
-        <Decided sending={sending} decision={decision} />
+        <Decided sending={sending} decision={decision} workItem={workItem} />
         <button type="submit">
           Submit the Review
           {draft.offered && (draft.offered.commit ? <> of {draft.offered.commit.slice(0, 12)}</> : ' without a commit')}

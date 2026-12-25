@@ -83,12 +83,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
           {shown.work_item.usage && <WorkItemUsage usage={shown.work_item.usage} stages={shown.stage_usage ?? []} />}
-          <ReviewForm
-            reference={reference}
-            closed={shown.work_item.state === 'closed'}
-            actions={actions}
-            readAgain={readAgain}
-          />
+          <ReviewForm workItem={shown.work_item} actions={actions} readAgain={readAgain} />
           <Timeline
             entries={shown.timeline}
             workItem={reference}
