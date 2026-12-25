@@ -132,7 +132,7 @@ export function NewWorkItem() {
           <Decided sending={sending} decision={decision} />
           {decision?.status === 'failed' && (
             <p>
-              The Work Item may have been created all the same. To send the same again creates no second one. Before you
+              The Work Item may have been created all the same. Sending the same again creates no second one. Before you
               send something else, look for it in the{' '}
               <a href={overview(work)} target="_blank" rel="noopener">
                 overview
