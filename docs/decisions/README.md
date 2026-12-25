@@ -197,6 +197,6 @@ Do not copy an existing ADR into a second record.
 
 - [0111: Serve a REST API and the UI from the orchestrator behind an authentication proxy](0111-serve-the-ui-behind-an-authentication-proxy.md) - Accepted, 2026-12-23; amended 2026-12-25 with the network of the UI, the Docker versions that it needs, what telemetry holds, the hosts of the single-user mode, and the writes.
 
-- [0112: Store model usage per Turn](0112-store-model-usage-per-turn.md) - Accepted, 2026-12-23; amends 0039.
+- [0112: Store model usage per Turn](0112-store-model-usage-per-turn.md) - Accepted, 2026-12-23; amends 0039; amended 2026-12-25 to keep each model call and add them up when somebody reads them.
 
 - [0113: Drop the metric reader's own shutdown cancellation](0113-drop-the-metric-readers-own-shutdown-cancellation.md) - Accepted, 2026-12-23; amends 0104.

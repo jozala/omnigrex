@@ -37,7 +37,24 @@ type AgentEvent struct {
 // consumers do not translate it or maintain a second counter.
 type StepBudgetObservation = stepbudget.Observation
 
+// ModelUsage is what one finished model call used, a summary included, as the
+// agent runtime reports it (UI-Q34, decision 0112). It never holds what was said.
+type ModelUsage struct {
+	// Call identifies the call within its Turn, so that a call that is
+	// observed again counts once.
+	Call string
+	// Model is the model with its provider, as an Agent Profile selects it.
+	Model string
+	// No token is in two of the counts. A call that used none is not observed.
+	InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens uint64
+	// CostUSD is the runtime's estimate in US dollars, exactly as it reports
+	// it, as a decimal number without an exponent, such as 0.0123, or "" for a
+	// model without a price.
+	CostUSD string
+}
+
 type OperationalMetadata struct {
+	ModelUsage            *ModelUsage
 	ToolObservation       *ToolObservation
 	TemporaryFilesystems  []TemporaryFilesystem
 	StepBudget            *StepBudgetObservation
@@ -48,10 +65,6 @@ type OperationalMetadata struct {
 	Status                string
 	FailureClass          string
 	ModeID                string
-	UsedTokens            *uint64
-	ContextSize           *uint64
-	CostAmount            *float64
-	CostCurrency          string
 	AvailableCommandCount *uint64
 	Runtime               json.RawMessage
 }

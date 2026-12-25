@@ -79,6 +79,7 @@ func NewHandler(config Config) http.Handler {
 	mux.HandleFunc("POST /api/work-items/{reference}/close", handler.closeWorkItem)
 	mux.HandleFunc("POST /api/work-items/{reference}/reopen", handler.reopen)
 	mux.HandleFunc("POST /api/work-items/{reference}/reviews", handler.submitReview)
+	mux.HandleFunc("GET /api/usage", handler.usage)
 	mux.HandleFunc("GET /api/", func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusNotFound, "The API has no such path.")
 	})

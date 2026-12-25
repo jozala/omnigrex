@@ -76,6 +76,7 @@ func runListing(t *testing.T, binding Binding) {
 			filter repository.ListFilter
 			want   []int64
 		}{
+			{repository.ListFilter{}, []int64{8, 7, 6, 5, 4, 3, 2, 1}},
 			{repository.ListFilter{Standing: notStarted}, []int64{8, 7, 1}},
 			{repository.ListFilter{Standing: active}, []int64{2}},
 			{repository.ListFilter{Standing: repository.Standing(repository.AttemptCompleted)}, []int64{3}},

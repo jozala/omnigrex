@@ -871,7 +871,7 @@ type launchState struct {
 }
 
 func (application *application) Describe(context.Context) (turnexecution.Description, error) {
-	return turnexecution.Description{Role: string(application.turn.Role), ProviderAuthEntitled: application.turn.ProviderAuthEntitled}, nil
+	return turnexecution.Description{Role: string(application.turn.Role), ProviderAuthEntitled: application.turn.ProviderAuthEntitled, RecordUsage: application.recordUsage}, nil
 }
 
 // Prerequisites resolves the repository of the launch through the provider.

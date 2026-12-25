@@ -1,5 +1,6 @@
 import type { WorkItem } from '../api/client';
 import { ChangeProposal, LastCI, Started, State, useNow } from '../facts';
+import { Cost } from '../usage/figures';
 
 /** The rows of the overview. On a phone each row is a card, whose cells name their column (data-label). */
 export function WorkItemTable({ workItems }: { workItems: WorkItem[] }) {
@@ -16,6 +17,7 @@ export function WorkItemTable({ workItems }: { workItems: WorkItem[] }) {
           <th scope="col">Change Proposal</th>
           <th scope="col">Last CI</th>
           <th scope="col">Started</th>
+          <th scope="col">Estimated cost</th>
         </tr>
       </thead>
       <tbody>
@@ -36,6 +38,13 @@ export function WorkItemTable({ workItems }: { workItems: WorkItem[] }) {
             </td>
             <td data-label="Last CI">{item.ci_outcome && <LastCI outcome={item.ci_outcome} />}</td>
             <td data-label="Started">{item.started_at && <Started at={item.started_at} now={now} />}</td>
+            <td data-label="Estimated cost">
+              {item.usage && (
+                <span>
+                  <Cost usage={item.usage} />
+                </span>
+              )}
+            </td>
           </tr>
         ))}
       </tbody>

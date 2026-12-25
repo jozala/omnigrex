@@ -22,6 +22,7 @@ type Answers = {
   starts: Record<string, Schemas['WorkflowStart'][] | Schemas['Error']>;
   /** What the writes to each path below /api/work-items are answered with. */
   writes: Record<string, (write: Write) => Schemas['ActionResult'] | Schemas['CreationResult'] | Schemas['Error']>;
+  usage: Schemas['RepositoryUsage'][];
 };
 
 /** What a write sent: its idempotency key and its body. */
@@ -62,10 +63,14 @@ export async function answer(
     workflows = {},
     starts = {},
     writes = {},
+    usage = [],
   }: Partial<Answers>,
 ): Promise<Write[]> {
   const made: Write[] = [];
   await page.route('**/api/me', (route) => route.fulfill({ json: me satisfies Schemas['Person'] }));
+  await page.route('**/api/usage', (route) =>
+    route.fulfill({ json: { repositories: usage } satisfies Schemas['UsageByRepository'] }),
+  );
   await page.route('**/api/work-items*', (route) => {
     if (route.request().method() !== 'GET') {
       return route.fallback();

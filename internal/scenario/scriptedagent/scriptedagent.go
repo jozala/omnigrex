@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 )
@@ -49,6 +50,7 @@ const (
 	KindOutlastStop        Kind = "outlast_stop"
 	KindInvoke             Kind = "invoke"
 	KindRead               Kind = "read"
+	KindModelCall          Kind = "model_call"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -58,7 +60,7 @@ const (
 // output a Finish declares with its outcome, "" for none (M6-Q5), and
 // Compose, when set, returns the Finish's outcome, summary, and output when
 // it runs, for a declaration built from what the Turn read. Tool and
-// Arguments are the tool call of an Invoke.
+// Arguments are the tool call of an Invoke. Usage is what a ModelCall used.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
@@ -69,6 +71,7 @@ type Intent struct {
 	Steps                         uint32
 	Tool                          string
 	Arguments                     map[string]any
+	Usage                         agentevent.ModelUsage
 }
 
 // Comment comments body on the Turn's Work Item.
@@ -150,6 +153,12 @@ func Read(tool string, arguments map[string]any) Intent {
 	}
 	return Intent{Kind: KindRead, Tool: tool, Arguments: maps.Clone(arguments)}
 }
+
+// ModelCall is a finished model call that used usage: the agent runtime
+// observes it live, as the Pi adapter does, and the Turn goes on with the
+// intents after it. It binds to no tool call. The same usage twice is a call
+// that is observed again.
+func ModelCall(usage agentevent.ModelUsage) Intent { return Intent{Kind: KindModelCall, Usage: usage} }
 
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
@@ -342,6 +351,10 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 		case KindInvoke, KindRead:
 			if intent.Tool == "" {
 				return errors.New("scriptedagent: an invoke needs a tool")
+			}
+		case KindModelCall:
+			if intent.Usage.Call == "" || intent.Usage.Model == "" {
+				return errors.New("scriptedagent: a model call needs its identity and a model")
 			}
 		case KindOutlastStop:
 			if index != 0 {

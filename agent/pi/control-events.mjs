@@ -1,13 +1,27 @@
+import { randomUUID } from 'node:crypto';
 import { safeDiagnostic } from './provider-diagnostic.mjs';
 
 const nativeNames = new Set(['read', 'edit', 'write', 'bash', 'grep', 'find', 'ls']);
 // Registered wrapper names come from the trusted bootstrap catalog, not model input.
 const safeID = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
 
+// The usage field of the event that finishes a model call: numbers and the
+// model's name, never what was said (decision 0112). The identity is given once,
+// so that the orchestrator counts the call once however often it reads the event.
+// A call that used nothing, such as a rejected request, has no usage.
+function usageOf(provider, model, usage) {
+  const number = value => typeof value === 'number' ? value : undefined;
+  const tokens = { input: number(usage?.input), output: number(usage?.output),
+    cacheRead: number(usage?.cacheRead), cacheWrite: number(usage?.cacheWrite) };
+  if (!Object.values(tokens).some(Boolean)) return {};
+  return { usage: { call: randomUUID(), model: `${provider}/${model}`, ...tokens, cost: number(usage.cost?.total) } };
+}
+
 // Pi's public Session subscription is the projection boundary. Only the
 // RPC consumer sees this view; persistence, extensions and the agent keep the
 // original events. Do not intercept stdout or replace Pi's RPC implementation.
-export function controlEvent(event, mcpTools = []) {
+// sessionModel is the model of the Session, which writes its summaries.
+export function controlEvent(event, mcpTools = [], sessionModel = undefined) {
   switch (event.type) {
     case 'omnigrex_provider_request_failed': {
       const { diagnostic, failureClass } = event;
@@ -22,7 +36,8 @@ export function controlEvent(event, mcpTools = []) {
       return { type: event.type, message: { role: event.message.role } };
     case 'message_end': {
       const { role, stopReason, errorMessage, omnigrexProviderGeneration, omnigrexProviderDiagnostic } = event.message;
-      return { type: event.type, message: { role, stopReason, errorMessage, omnigrexProviderGeneration, omnigrexProviderDiagnostic } };
+      return { type: event.type, message: { role, stopReason, errorMessage, omnigrexProviderGeneration, omnigrexProviderDiagnostic },
+        ...(role === 'assistant' ? usageOf(event.message.provider, event.message.model, event.message.usage) : {}) };
     }
     case 'message_update': {
       const update = event.assistantMessageEvent;
@@ -54,7 +69,9 @@ export function controlEvent(event, mcpTools = []) {
       // summary bodies nor arbitrary provider errors belong on the RPC wire.
       return { type: event.type, reason: event.reason, aborted: event.aborted,
         willRetry: event.willRetry,
-        errorMessage: event.errorMessage ? 'Omnigrex compaction_failed' : undefined };
+        errorMessage: event.errorMessage ? 'Omnigrex compaction_failed' : undefined,
+        // Pi names no model here, and tells no usage of a summary that failed.
+        ...usageOf(sessionModel?.provider, sessionModel?.id, event.result?.usage) };
     default:
       // Required lifecycle/retry fields and unknown future events are never
       // silently discarded. The orchestrator's existing 1 MiB bound fails closed.
@@ -79,7 +96,7 @@ export function controlRuntime(runtime, mcpTools = []) {
           sessions.set(session, new Proxy(session, {
             get(owner, key) {
               if (key === 'subscribe') return listener => {
-                const deliver = event => listener(controlEvent(event, mcpTools));
+                const deliver = event => listener(controlEvent(event, mcpTools, owner.model));
                 const unsubscribe = owner.subscribe(deliver);
                 const unsubscribeFailures = subscribeFailures?.(deliver);
                 return () => { unsubscribe(); unsubscribeFailures?.(); };

@@ -408,6 +408,8 @@ type connection struct {
 	// instructions are the composed instructions that the launch configured.
 	instructions string
 	nextID       int
+	// events is the context of the Agent Events of the live Turn.
+	events agentevent.Context
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
@@ -420,7 +422,9 @@ func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCurs
 	return cursor, nil
 }
 
-func (connection *connection) SetAgentEventContext(agentevent.Context) {}
+func (connection *connection) SetAgentEventContext(events agentevent.Context) {
+	connection.events = events
+}
 
 // Cancel stops the live prompt, as a real backend aborts it: it performs
 // none of its remaining intents, unless its script outlasts the stop
@@ -436,7 +440,7 @@ func (connection *connection) Close() error { return nil }
 
 // Prompt performs the next script of the Turn's Agent Profile and completes,
 // unless the Turn's Runtime Process is stopped while it is live.
-func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
+func (connection *connection) Prompt(ctx context.Context, prompt string, sink agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
 	if err != nil {
@@ -490,6 +494,12 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 			}
 			continue
 		}
+		if intent.Kind == KindModelCall {
+			if err := connection.observe(ctx, sink, intent.Usage); err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: observe a model call: %w", err))
+			}
+			continue
+		}
 		if intent.Compose != nil {
 			// A composed Finish declares what it composes now, after the
 			// intents before it ran.
@@ -509,6 +519,17 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		}
 	}
 	return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
+}
+
+// observe emits the Agent Event of a finished model call that used usage.
+func (connection *connection) observe(ctx context.Context, sink agentevent.Sink, usage agentevent.ModelUsage) error {
+	events := connection.events
+	return sink.Emit(ctx, agentevent.AgentEvent{
+		WorkflowID: events.WorkflowID, RetryOfTurnID: events.RetryOfTurnID, AssignmentID: events.AssignmentID,
+		AgentSessionID: events.AgentSessionID, TurnID: events.TurnID, ExecutionEpoch: events.ExecutionEpoch,
+		ControlRevision: events.ControlRevision, Kind: "model_usage", ObservedAt: time.Now(),
+		Metadata: agentevent.OperationalMetadata{Status: "running", ModelUsage: &usage},
+	})
 }
 
 // cancellation is the reason the live prompt must abort before its next

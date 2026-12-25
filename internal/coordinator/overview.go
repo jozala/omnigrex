@@ -68,6 +68,8 @@ type OverviewItem struct {
 	CIOutcome string
 	// Started is when the latest Attempt started.
 	Started time.Time
+	// Usage is what all its Turns used, or nil when none reported any.
+	Usage *Usage
 }
 
 // Overview returns the Work Items of all repositories that filter leaves, the
@@ -84,20 +86,25 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 	if err != nil {
 		return nil, fmt.Errorf("read the overview: %w", err)
 	}
+	used, err := coordinator.usedBy(ctx, listed)
+	if err != nil {
+		return nil, err
+	}
 	overview := make([]OverviewItem, 0, len(listed))
 	for _, item := range listed {
-		if row := coordinator.overviewItem(standing, item); filter.State == "" || row.State == filter.State {
+		if row := coordinator.overviewItem(standing, item, used[item.Number]); filter.State == "" || row.State == filter.State {
 			overview = append(overview, row)
 		}
 	}
 	return overview, nil
 }
 
-// overviewItem is item, which stands as standing, as the overview shows it.
-func (coordinator *Coordinator) overviewItem(standing repository.Standing, item repository.ListedWorkItem) OverviewItem {
+// overviewItem is item, which stands as standing and used what used says, as the
+// overview shows it.
+func (coordinator *Coordinator) overviewItem(standing repository.Standing, item repository.ListedWorkItem, used []repository.ModelUsage) OverviewItem {
 	row := OverviewItem{
 		Reference: repository.WorkItemName(item.Number), Title: coordinator.redact(item.Title), Repository: item.Repository.Owner + "/" + item.Repository.Name,
-		Workflow: item.Workflow, State: stateOf(standing, item), ActiveStage: item.ActiveStage, Started: item.Started,
+		Workflow: item.Workflow, State: stateOf(standing, item), ActiveStage: item.ActiveStage, Started: item.Started, Usage: sumOf(used),
 	}
 	if len(item.ChangeProposal) != 0 {
 		row.ChangeProposal, row.ChangeProposalURL = coordinator.config.Provider.NameChangeProposal(item.ChangeProposal)

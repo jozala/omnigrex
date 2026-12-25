@@ -27,5 +27,8 @@ export type WorkItemTexts = components['schemas']['WorkItemTexts'];
 export type TextEdit = components['schemas']['TextEdit'];
 export type Mirror = components['schemas']['Mirror'];
 export type MirrorFailure = components['schemas']['MirrorFailure'];
+export type Usage = components['schemas']['Usage'];
+export type StageUsage = components['schemas']['StageUsage'];
+export type RepositoryUsage = components['schemas']['RepositoryUsage'];
 
 export const api = createClient<paths>();

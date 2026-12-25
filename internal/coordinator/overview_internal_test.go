@@ -24,6 +24,11 @@ func (items standingItems) List(_ context.Context, filter repository.ListFilter)
 	return []repository.ListedWorkItem{item}, nil
 }
 
+// noModelCalls has the calls of a deployment whose agents reported none.
+type noModelCalls struct{ repository.ModelCalls }
+
+func (noModelCalls) Sum(context.Context, []int64) ([]repository.ModelUsage, error) { return nil, nil }
+
 // The filter for a state asks for the Work Items that stand so (UI-Q23), and an
 // Attempt that completes, whose Stages all ended, still runs.
 func TestOverviewTellsTheStateOfEachStanding(t *testing.T) {
@@ -36,7 +41,7 @@ func TestOverviewTellsTheStateOfEachStanding(t *testing.T) {
 		repository.StandingDormant:                          {Number: 6},
 		repository.StandingNotStarted:                       {Number: 7},
 	}}
-	coordinator := &Coordinator{config: Config{Repositories: repository.Repositories{WorkItems: items}}}
+	coordinator := &Coordinator{config: Config{Repositories: repository.Repositories{WorkItems: items, ModelCalls: noModelCalls{}}}}
 	for state, reference := range map[WorkItemState]string{
 		"running": "W-1", "human_handoff": "W-2", "completed": "W-3", "cancelled": "W-4", "closed": "W-5", "dormant": "W-6", "not_started": "W-7",
 	} {
@@ -66,7 +71,7 @@ func TestOverviewTellsTheChecksOfTheChangeProposalAlone(t *testing.T) {
 		items := standingItems{listed: map[repository.Standing]repository.ListedWorkItem{repository.Standing(repository.AttemptActive): {
 			Number: 1, ChangeProposal: json.RawMessage("2"), LastChecks: repository.LastChecks{Outcome: "passed", ChangeProposal: json.RawMessage(checked)},
 		}}}
-		coordinator := &Coordinator{config: Config{Provider: unnamedProposals{}, Repositories: repository.Repositories{WorkItems: items}}}
+		coordinator := &Coordinator{config: Config{Provider: unnamedProposals{}, Repositories: repository.Repositories{WorkItems: items, ModelCalls: noModelCalls{}}}}
 		overview, err := coordinator.Overview(t.Context(), OverviewFilter{})
 		if err != nil || len(overview) != 1 || overview[0].CIOutcome != want {
 			t.Errorf("Overview() after checks of Change Proposal %s = (%+v, %v), want the outcome %q", checked, overview, err, want)

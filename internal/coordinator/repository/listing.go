@@ -17,11 +17,11 @@ const (
 	StandingNotStarted Standing = "NOT_STARTED"
 )
 
-// ListFilter narrows a list of Work Items (WorkItems.List) to those that stand
-// as Standing says, and, unless they are "", to those of Repository, as
-// owner/name, to those whose latest Workflow is Workflow, and to those that
-// involve the person in Omnigrex whose ExternalID is Involving: they created it,
-// edited its texts, or an entry of its conversation is theirs (UI-Q22).
+// ListFilter narrows a list of Work Items (WorkItems.List), unless they are "",
+// to those that stand as Standing says, to those of Repository, as owner/name,
+// to those whose latest Workflow is Workflow, and to those that involve the
+// person in Omnigrex whose ExternalID is Involving: they created it, edited its
+// texts, or an entry of its conversation is theirs (UI-Q22).
 type ListFilter struct {
 	Standing             Standing
 	Repository, Workflow string

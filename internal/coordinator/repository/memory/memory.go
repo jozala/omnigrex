@@ -23,7 +23,7 @@ import (
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
 	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, conversations: map[string][]repository.Entry{}, shown: map[string]repository.ShownTexts{}, lanes: map[string][]repository.MirrorJob{}, effects: map[string][]uint64{}, users: map[string]repository.User{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}, Installed: installed{shared}}
+	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}, Installed: installed{shared}, ModelCalls: modelCalls{shared}}
 }
 
 type store struct {
@@ -53,6 +53,8 @@ type store struct {
 	users map[string]repository.User
 	// installed are the repositories that Omnigrex is installed on.
 	installed []repository.CodeRepository
+	// modelCalls are the finished model calls, in the order of their recording.
+	modelCalls []repository.ModelCall
 }
 
 // record numbers the effects of item that the store records for the first

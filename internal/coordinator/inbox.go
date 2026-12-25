@@ -28,7 +28,7 @@ var neededKinds = map[WorkItemState]repository.EntryKind{
 // Inbox returns the Work Items of all repositories that wait for a person, the
 // one that waits longest first, from what Omnigrex recorded alone. Unless
 // involving is "", it returns only those that involve the person in Omnigrex of
-// that ID (repository.ListFilter).
+// that ID (repository.ListFilter). It reads no usage.
 func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]InboxItem, error) {
 	// A Work Item that goes on between two of the lists is in both, and the later
 	// one is right.
@@ -41,7 +41,7 @@ func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]
 			return nil, fmt.Errorf("read the inbox: %w", err)
 		}
 		for _, item := range listed {
-			row := coordinator.overviewItem(standing, item)
+			row := coordinator.overviewItem(standing, item, nil)
 			if _, before := rows[item.ID]; !before {
 				ids = append(ids, item.ID)
 			}
