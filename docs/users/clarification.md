@@ -41,7 +41,8 @@ An instruction is for the agent that works or waits now.
 It reaches a working agent when its current Turn can end, not in the middle of a step, and the agent takes it into account before it finishes its Stage.
 Use **Close** when work has to stop at once.
 
-When no agent would read an instruction, such as after the merge, the button is disabled and the page says why; write a comment instead.
+When no agent would read an instruction, the button is disabled and the page says why.
+Write a comment instead, except after the merge, when no agent reads that either.
 
 ## Correct what you said
 

@@ -964,7 +964,7 @@ The Definition that decides is the one the Attempt runs with, or the latest Atte
 A Pull Request that is closed without a merge closes nothing.
 With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more.
 While its Attempt is active, an action, a Review, a label, or a push still starts a Stage that runs no agent and needs no open Change Proposal: a `repository_publish` Stage publishes the plan, and a `github_merge` Stage takes the merge in and runs the actions of `merged`.
-It starts no agent, whose Turn would only move the work to Human Handoff, and no `github_checks` Stage on the Change Proposal; the reason says that the Change Proposal was merged.
+It starts no agent, whose Turn would only move the work to Human Handoff, and no `github_checks` Stage on the Change Proposal; the reason says that the Change Proposal was merged, on the Issue once per Attempt for the pushes and once for the reviews.
 For an agent Stage that used up its budget, the Stage that [starts in its place](#routing-an-exhausted-budget) decides.
 A question that is still open then needs no answer, although the Attempt still counts as waiting for one, and the Work Item stays in the inbox until a person closes it.
 An outcome of the active Attempt still starts the Stages that its events trigger.

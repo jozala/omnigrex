@@ -71,7 +71,7 @@ Leaving every Work Item open after its merge would fill the overview with finish
 This amends [decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md), where only a dormant Work Item could change its Workflow, and [decision 0077](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md), where only the Issue's closure ended one.
 It also amends [decision 0078](0078-own-workflow-definitions-in-the-repository.md), where a binding lasted until the Workflow ended and another label never switched it, and [decision 0099](0099-merge-change-proposals-through-a-github-merge-stage.md), where `merged` completed the Attempt after its actions and a merge at another head handed off.
 An Idle Attempt is active, so leaving it means closing and reopening the Work Item.
-A Work Item whose Change Proposal was merged starts nothing new, because it has one Change Proposal.
+A Work Item whose Change Proposal was merged starts nothing new, because it has one Change Proposal; [decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) names what a person can still start while its Attempt is active.
 Each Workflow keeps its own Participants ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)).
 
 ## Links
