@@ -3,8 +3,9 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 The planned-development Workflow plans and implements on the same Work Item.
-A Planner investigates it and writes an implementation plan, which replaces its description, and a human authorizes the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
+A Planner investigates it and writes an implementation plan, which replaces its description, and a human authorizes the implementation with the action `implement` or asks for a new plan with `replan`.
 The implementation then runs as in the [development Workflow](development-workflow.md).
+In the UI the two are buttons, and on a Linked Issue they are the commands `/omnigrex implement` and `/omnigrex replan`.
 The [planning guide](../users/planning.md) describes it for the people who work with it.
 To publish the plan as a new Work Item instead, on which a human then starts the development Workflow, [adopt new-Issue planning](new-issue-planning.md).
 
@@ -17,7 +18,8 @@ Copy [`.omnigrex/workflows/planned-development.yaml`](../../.omnigrex/workflows/
 Its binding label is `omnigrex:workflow:planned-development`.
 A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
 
-The Definition declares the development Workflow's labels as its [state indicators](../reference/repository-configuration.md#state-indicators), and two more: `omnigrex:planning`, the status of the `planning` Stage, and `omnigrex:plan-ready`, the indicator of the `idle` state, which shows while the plan waits for a human's command.
+The Definition declares the development Workflow's labels as its [state indicators](../reference/repository-configuration.md#state-indicators), and two more: `omnigrex:planning`, the status of the `planning` Stage, and `omnigrex:plan-ready`, the indicator of the `idle` state, which shows while the plan waits for a human's decision.
+Without a Linked Issue nobody sees these labels, and the UI shows the states Running and Idle instead.
 
 ## Provide the Agent Profiles
 
@@ -29,20 +31,21 @@ The Planner's Profile shapes the plan: this repository's [`.omnigrex/team/planne
 
 | Stage | Runs | Starts when | Budget per Attempt |
 | --- | --- | --- | --- |
-| `planning` | `planner` | The Attempt starts, or a human comments `/omnigrex replan` | 5 |
-| `development` | `developer` | A human comments `/omnigrex implement` | 1 |
+| `planning` | `planner` | The Attempt starts, or a human chooses `replan` | 5 |
+| `development` | `developer` | A human chooses `implement` | 1 |
 | `ci`, `ci_fix`, `review`, `review_fix` | As in the [development Workflow](development-workflow.md#what-the-workflow-does) | As there | As there |
 
 The `planning` Stage's `planned` outcome, of kind `plan_published`, carries the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
-Its first action, `work_item_description_update` with `include_agent_output: true`, replaces the Work Item's description with the plan, and its second, a `github_comment`, says that the plan is in the description and how to continue.
-The outcome neither emits an event nor ends the Attempt, so the Attempt is idle and the Issue shows `omnigrex:plan-ready` until a human comments.
+Its first action, `work_item_description_update` with `include_agent_output: true`, replaces the Work Item's description with the plan, and its second, a `github_comment`, says that the plan is in the description and how to continue on GitHub; a Work Item without a Linked Issue skips it.
+The outcome neither emits an event nor ends the Attempt, so the Attempt is idle until a human chooses.
 The Planner can also ask the humans a question and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
 
-`/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/repository-configuration.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them.
-A command waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
+`/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/repository-configuration.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them there; the buttons of the UI run the same actions for everybody who may sign in.
+An action waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
 Omnigrex does not enforce when a replan may run, so tell your people to replan only before `/omnigrex implement`.
 After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
 `development` may run once per Attempt, so a second `/omnigrex implement` after it started, such as one that follows the continue comment of a late replan, finds its budget used up and moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, interrupting the Stage that runs.
+The button `implement` stays available in the UI meanwhile, so warn your people of that, too.
 The continue comment therefore invites `/omnigrex implement` only while the implementation has not started.
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 

@@ -3,7 +3,7 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 Two Workflow templates deliver a milestone in vertical slices with no human step except where an agent decides that it needs a human.
-In the `milestone` Workflow, a Planner designs the milestone with you, and after your `/omnigrex dispatch` a Dispatcher starts each slice as a Work Item of the `slice` Workflow, which plans, writes acceptance tests, implements, passes CI and two reviews, and merges on its own.
+In the `milestone` Workflow, a Planner designs the milestone with you, and after you choose `dispatch` a Dispatcher starts each slice as a Work Item of the `slice` Workflow, which plans, writes acceptance tests, implements, passes CI and two reviews, and merges on its own.
 When every slice is resolved, the same Planner checks the default branch against the approved design and either accepts the delivery or starts another round of slices for what is missing.
 
 The templates are this repository's own Workflow Definitions, [`.omnigrex/workflows/milestone.yaml`](../../.omnigrex/workflows/milestone.yaml) and [`.omnigrex/workflows/slice.yaml`](../../.omnigrex/workflows/slice.yaml).
@@ -44,18 +44,22 @@ The Dispatcher reads and reports but plans, implements, and reviews nothing, so 
 
 ## Run a milestone
 
-1. Open an Issue that describes the milestone, and add the label `omnigrex:workflow:milestone`.
-2. The Planner grills you with its built-in discovery procedure; answer each question round with `/omnigrex answer`, as [clarification](../users/clarification.md) describes.
+These steps work in the UI and on GitHub: `dispatch` and `redesign` are buttons on the page of the milestone, and the commands `/omnigrex dispatch` and `/omnigrex redesign` on its Issue.
+
+1. Create a Work Item that describes the milestone, and start the Workflow `milestone` on it, or add the label `omnigrex:workflow:milestone` to an Issue.
+2. The Planner grills you with its built-in discovery procedure; answer each question round as [Questions and instructions](../users/clarification.md) describes.
 3. The plan replaces the description and ends with the approved record: every question by its short reference, your answer quoted verbatim, and the clause it settles.
-   Nothing else runs until you comment.
-4. For a new design, write your feedback and comment `/omnigrex redesign`.
-   An edit of the description counts only after a redesign, because `/omnigrex dispatch` publishes the plan as the Planner wrote it.
-   To approve the design, comment `/omnigrex dispatch`; the lines after the command reach the Dispatcher as guidance, such as which slice to start with.
+   Nothing else runs until you choose the next step.
+4. For a new design, choose `redesign` with your feedback.
+   An edit of the description counts only after a redesign, because `dispatch` publishes the plan as the Planner wrote it.
+   To approve the design, choose `dispatch`; the text that you give it reaches the Dispatcher as guidance, such as which slice to start with.
 5. Omnigrex publishes the plan verbatim to `docs/plans/milestone-w-<n>.md` through a Side Pull Request, merges it once the default branch's required checks pass on it, and starts the Dispatcher.
-6. The Dispatcher starts each slice that can start now as a new Work Item, whose Issue follows a moment later, says "Started from #N", and shows as a sub-issue of the milestone, and reports what it started.
+6. The Dispatcher starts each slice that can start now as a new Work Item, and reports what it started.
+   When the milestone has an Issue, each slice gets one, too, a moment later, as a sub-issue that says "Started from #N".
 7. Each slice runs on its own Work Item.
-   When a slice asks a question, answer it on the slice Issue; when a slice stops in a Human Handoff, resolve the cause and add `omnigrex:run` to the slice Issue.
-   To drop a slice, the milestone's author, who opened its Issue, first says so in a comment on it and then closes the slice Issue; anybody else asks the author.
+   When a slice asks a question, answer it on the slice's page or Issue; when a slice stops in a Human Handoff, resolve the cause and resume the slice.
+   The inbox lists both.
+   To drop a slice, the milestone's author, who created it, first says so in a comment on the milestone and then closes the slice; anybody else asks the author.
    The closing wakes the Dispatcher, which reads the comment then, and without the comment the acceptance counts the slice's clauses as gaps.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.
 
