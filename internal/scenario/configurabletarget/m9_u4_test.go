@@ -11,8 +11,8 @@ package configurabletarget_test
 //
 //   - The API lists the declared actions of the Workflow, and resume, close, and
 //     reopen, each with its key, and with the reason when it is not admissible
-//     now. While the Code Host is away, only what needs it cannot be done
-//     (UI-Q41), and the list says so of each action, and what it does not have.
+//     now. While the Code Host cannot be read, only what needs it cannot be done
+//     (UI-Q41), whether it is away or refuses Omnigrex for good, and the list says so of each action, and what it does not have.
 //   - The key of an action belongs to the Work Item as it is seen, also that of
 //     close and reopen, so somebody who acts on a page that is out of date
 //     changes nothing and learns who acted first. Once the Work Item was
@@ -711,15 +711,45 @@ func TestAReviewWithoutAChangeProposalHasNoCommit(t *testing.T) {
 // outageReason is what a person reads of what needs the Code Host while it is away.
 var outageReason = regexp.MustCompile(`(?is)code host cannot be reached now.*try again`)
 
-// While the Code Host is away, only what needs it cannot be done (UI-Q41): the page
+// lastingReason is what a person reads of it while the Code Host answers, but not
+// with what Omnigrex needs: nothing says that trying again helps.
+var lastingReason = regexp.MustCompile(`(?is)code host cannot be read\b`)
+
+// codeHostFailure is a way in which every read of the Code Host fails.
+type codeHostFailure struct {
+	fault fakegithub.Fault
+	// lasts is whether it lasts until somebody acts, such as after the App lost its
+	// installation or a permission, or answers something else than its API does.
+	lasts bool
+}
+
+// says reports whether reason tells a person of the failure.
+func (failure codeHostFailure) says(reason string) bool {
+	if failure.lasts {
+		return lastingReason.MatchString(reason) && !strings.Contains(strings.ToLower(reason), "try again")
+	}
+	return outageReason.MatchString(reason)
+}
+
+// codeHostFailures are the failures by what the Code Host does.
+var codeHostFailures = map[string]codeHostFailure{
+	"is away":               {fault: fakegithub.Fault{Status: http.StatusServiceUnavailable}},
+	"forbids it":            {fault: fakegithub.Fault{Status: http.StatusForbidden, Message: "Resource not accessible by integration"}, lasts: true},
+	"does not find it":      {fault: fakegithub.Fault{Status: http.StatusNotFound, Message: "Not Found"}, lasts: true},
+	"answers no valid JSON": {fault: fakegithub.Fault{Truncated: true}, lasts: true},
+}
+
+// While the Code Host cannot be read, only what needs it cannot be done (UI-Q41), and
+// a repository that is no longer installed keeps its Work Items (M9 plan section 2.5): the page
 // is served, and the list has every action. One that Omnigrex judges alone is as
 // always, and running it succeeds. One that needs the Code Host, such as a resume, or
 // an action whose Stage takes the Change Proposal, is not admissible and says why, and
 // so does the commit that a Review judges. Running it fails and changes nothing, so it
 // works under its key once the Code Host is back. Without an active Attempt the
 // default branch tells which actions the Workflow declares, so the list says that they
-// are missing.
-func TestActionsWhileTheCodeHostIsAway(t *testing.T) {
+// are missing. That holds while the Code Host is away, where a person can try again, and
+// for a failure that lasts until somebody acts.
+func TestActionsWhileTheCodeHostCannotBeRead(t *testing.T) {
 	t.Parallel()
 	const wish = "Mention the licence too."
 	checked := actedWorkflow + `  check:
@@ -774,8 +804,8 @@ func TestActionsWhileTheCodeHostIsAway(t *testing.T) {
 			undeclared: true, succeeds: map[string]string{"reopen": "dormant"},
 		},
 	} {
-		// away brings W-1 into the state, and then takes the Code Host away.
-		away := func(t *testing.T, run *movingRun) (before offer, back func()) {
+		// fail brings W-1 into the state, and then makes the Code Host fail.
+		fail := func(t *testing.T, run *movingRun, failure codeHostFailure) (before offer, back func()) {
 			t.Helper()
 			tc.begin(run)
 			run.inState(tc.state)
@@ -783,95 +813,102 @@ func TestActionsWhileTheCodeHostIsAway(t *testing.T) {
 			if before.Unavailable != "" || before.ReviewUnavailable != "" || (before.ReviewCommit != "") != tc.reviews {
 				t.Errorf("before the outage the API lists %+v, want nothing missing", before)
 			}
-			return before, run.GitHub().InjectOutage(fakegithub.Fault{Status: http.StatusServiceUnavailable})
+			return before, run.GitHub().InjectOutage(failure.fault)
 		}
-		movingScenario(t, "actions-while-the-code-host-is-away "+name, movingFiles(tc.workflow), func(t *testing.T, run *movingRun) {
-			before, back := away(t, run)
-			var want []offeredAction
-			for _, action := range before.Actions {
-				if tc.undeclared && action.Kind == "declared" {
-					continue
-				}
-				if slices.Contains(tc.needs, action.label()) {
-					if !action.Admissible {
-						t.Fatalf("before the outage the API lists %+v, want it admissible", action)
+		for how, failure := range codeHostFailures {
+			movingScenario(t, "actions-while-the-code-host-"+how+" "+name, movingFiles(tc.workflow), func(t *testing.T, run *movingRun) {
+				before, back := fail(t, run, failure)
+				var want []offeredAction
+				for _, action := range before.Actions {
+					if tc.undeclared && action.Kind == "declared" {
+						continue
 					}
-					action.Admissible = false
-				}
-				want = append(want, action)
-			}
-			run.page(tc.state)
-			during := run.offered()
-			got := slices.Clone(during.Actions)
-			for index, action := range got {
-				if slices.Contains(tc.needs, action.label()) {
-					if !outageReason.MatchString(action.Reason) {
-						t.Errorf("the API lists %+v, want the reason that the Code Host cannot be reached now, and to try again (UI-Q41)", action)
+					if slices.Contains(tc.needs, action.label()) {
+						if !action.Admissible {
+							t.Fatalf("before the outage the API lists %+v, want it admissible", action)
+						}
+						action.Admissible = false
 					}
-					got[index].Reason = ""
+					want = append(want, action)
 				}
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("while the Code Host is away the API lists\n%+v\nwant\n%+v\nwhere only what needs the Code Host is not possible (UI-Q41)", got, want)
-			}
-			if (during.Unavailable != "") != tc.undeclared || tc.undeclared && !outageReason.MatchString(during.Unavailable) {
-				t.Errorf("the API says %q of missing declared actions, want why exactly when they are missing: %t", during.Unavailable, tc.undeclared)
-			}
-			if during.ReviewCommit != "" || !outageReason.MatchString(during.ReviewUnavailable) {
-				t.Errorf("the API tells that a Review judges %q, and %q, want no commit and why", during.ReviewCommit, during.ReviewUnavailable)
-			}
+				run.page(tc.state)
+				during := run.offered()
+				got := slices.Clone(during.Actions)
+				for index, action := range got {
+					if slices.Contains(tc.needs, action.label()) {
+						if !failure.says(action.Reason) {
+							t.Errorf("the API lists %+v, want why the Code Host cannot be read, and to try again only if that may help (UI-Q41)", action)
+						}
+						got[index].Reason = ""
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("while the Code Host %s the API lists\n%+v\nwant\n%+v\nwhere only what needs the Code Host is not possible (UI-Q41)", how, got, want)
+				}
+				if (during.Unavailable != "") != tc.undeclared || tc.undeclared && !failure.says(during.Unavailable) {
+					t.Errorf("the API says %q of missing declared actions, want why exactly when they are missing: %t", during.Unavailable, tc.undeclared)
+				}
+				if during.ReviewCommit != "" || !failure.says(during.ReviewUnavailable) {
+					t.Errorf("the API tells that a Review judges %q, and %q, want no commit and why", during.ReviewCommit, during.ReviewUnavailable)
+				}
 
-			fails := func(path, key string, body any) {
-				t.Helper()
-				run.wantNothingFrom("a write that needs the Code Host", func() {
-					run.wantAnswer(http.MethodPost, path, run.sends(path, withKey(actingAnn, key), body), http.StatusServiceUnavailable)
-				})
-			}
-			review := givenReview{Verdict: "commented", Text: wish, Commit: before.ReviewCommit}
-			fails(reviewsPath, "review-1", review)
-			if tc.state == "human_handoff" {
-				fails(actionsPath+"/revisit", "revisit-1", map[string]string{})
-			}
-			bodies := map[string]map[string]string{"resume": {"note": wish}, "check": {"text": wish}}
-			paths := map[string]string{"resume": workItemsPath + "/W-1/resume", "check": actionsPath + "/check"}
-			for _, action := range before.Actions {
-				if slices.Contains(tc.needs, action.label()) {
-					fails(paths[action.label()], action.Key, bodies[action.label()])
+				fails := func(path, key string, body any) {
+					t.Helper()
+					run.wantNothingFrom("a write that needs the Code Host", func() {
+						// Somebody has to act on a lasting failure, so it is no 503.
+						status := http.StatusServiceUnavailable
+						if failure.lasts {
+							status = http.StatusInternalServerError
+						}
+						run.wantAnswer(http.MethodPost, path, run.sends(path, withKey(actingAnn, key), body), status)
+					})
 				}
-			}
+				review := givenReview{Verdict: "commented", Text: wish, Commit: before.ReviewCommit}
+				fails(reviewsPath, "review-1", review)
+				if tc.state == "human_handoff" {
+					fails(actionsPath+"/revisit", "revisit-1", map[string]string{})
+				}
+				bodies := map[string]map[string]string{"resume": {"note": wish}, "check": {"text": wish}}
+				paths := map[string]string{"resume": workItemsPath + "/W-1/resume", "check": actionsPath + "/check"}
+				for _, action := range before.Actions {
+					if slices.Contains(tc.needs, action.label()) {
+						fails(paths[action.label()], action.Key, bodies[action.label()])
+					}
+				}
 
-			back()
-			if after := run.offered(); !reflect.DeepEqual(after, before) {
-				t.Errorf("after the outage the API lists\n%+v\nwant what it listed before\n%+v", after, before)
-			}
-			run.wantAccepted("the Review after the outage", run.writes(actingAnn, reviewsPath, "review-1", review), actingAnn)
-			for _, action := range before.Actions {
-				if slices.Contains(tc.needs, action.label()) {
-					outcome := map[string]string{"resume": "looked", "check": "responded"}[action.label()]
-					run.Script(baseline.Developer, scriptedagent.Finish(outcome, "Done."))
-					run.wantAccepted(action.label()+" after the outage", run.clicks(actingAnn, action, wish), actingAnn)
-					wantSaid(t, run.latestPromptOf(baseline.Developer), wish, ann.Name)
-					run.inState("idle")
-				}
-			}
-		})
-		for label, after := range tc.succeeds {
-			movingScenario(t, label+"-while-the-code-host-is-away "+name, movingFiles(tc.workflow), func(t *testing.T, run *movingRun) {
-				_, back := away(t, run)
-				// The effects, such as the Turn of the Stage, wait for the Code Host.
-				if decided := run.clicks(actingAnn, run.sees(label), wish); !decided.Accepted {
-					t.Fatalf("%s while the Code Host is away = %+v, want it accepted (UI-Q41)", label, decided)
-				}
 				back()
-				if label == "polish" {
-					run.looks()
+				if after := run.offered(); !reflect.DeepEqual(after, before) {
+					t.Errorf("after the outage the API lists\n%+v\nwant what it listed before\n%+v", after, before)
 				}
-				settle(run.Run)
-				run.inState(after)
-				if label == "polish" {
-					wantSaid(t, run.latestPromptOf(baseline.Developer), wish, ann.Name)
+				run.wantAccepted("the Review after the outage", run.writes(actingAnn, reviewsPath, "review-1", review), actingAnn)
+				for _, action := range before.Actions {
+					if slices.Contains(tc.needs, action.label()) {
+						outcome := map[string]string{"resume": "looked", "check": "responded"}[action.label()]
+						run.Script(baseline.Developer, scriptedagent.Finish(outcome, "Done."))
+						run.wantAccepted(action.label()+" after the outage", run.clicks(actingAnn, action, wish), actingAnn)
+						wantSaid(t, run.latestPromptOf(baseline.Developer), wish, ann.Name)
+						run.inState("idle")
+					}
 				}
 			})
+			for label, after := range tc.succeeds {
+				movingScenario(t, label+"-while-the-code-host-"+how+" "+name, movingFiles(tc.workflow), func(t *testing.T, run *movingRun) {
+					_, back := fail(t, run, failure)
+					// The effects, such as the Turn of the Stage, wait for the Code Host.
+					if decided := run.clicks(actingAnn, run.sees(label), wish); !decided.Accepted {
+						t.Fatalf("%s while the Code Host %s = %+v, want it accepted (UI-Q41)", label, how, decided)
+					}
+					back()
+					if label == "polish" {
+						run.looks()
+					}
+					settle(run.Run)
+					run.inState(after)
+					if label == "polish" {
+						wantSaid(t, run.latestPromptOf(baseline.Developer), wish, ann.Name)
+					}
+				})
+			}
 		}
 	}
 }

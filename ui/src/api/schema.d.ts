@@ -84,7 +84,7 @@ export interface paths {
         };
         /**
          * What a person can do now to move the Work Item forward
-         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. One that Omnigrex would refuse now is in the list, too, with the reason. While the Code Host cannot be reached, what needs it is not admissible, and the answer says what is missing.
+         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. One that Omnigrex would refuse now is in the list, too, with the reason. While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
          */
         get: operations["listActions"];
         put?: never;

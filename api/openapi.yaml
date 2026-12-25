@@ -96,7 +96,7 @@ paths:
       description: >-
         The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has.
         One that Omnigrex would refuse now is in the list, too, with the reason.
-        While the Code Host cannot be reached, what needs it is not admissible, and the answer says what is missing.
+        While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
       parameters:
         - $ref: "#/components/parameters/Reference"
       responses:
