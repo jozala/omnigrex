@@ -80,7 +80,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_AGENT_PATH_ENV_ALLOWLIST` | Approved comma-separated repository path-variable names |
 | `OMNIGREX_HTTP_PORT` | Compose published HTTP port/address, default 8080 |
 | `OMNIGREX_HTTP_ADDR` | Binary HTTP listener, default `:8080` |
-| `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, fragment, spaces, or brackets; what a person wrote or did in Omnigrex, mirrored to a Linked Issue, and an Issue that a person asks Omnigrex to create link to the Work Item there, and carry no link while it is unset; leave it unset until the release that brings the UI |
+| `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, fragment, spaces, or brackets; what a person wrote or did in Omnigrex, mirrored to a Linked Issue, and an Issue that a person asks Omnigrex to create link to the Work Item there, and carry no link while it is unset |
 | `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
 | `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
 | `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
@@ -98,7 +98,11 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-So far, the UI shows the overview of the Work Items of all repositories, and people cannot act in it yet.
+So far, the UI shows the overview of the Work Items of all repositories and a page for each of them, and people cannot act in it yet.
+The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
+The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
+The page is as of the time when it was opened; open it again to see what is new.
+It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.
 **Anyone who reaches the listener around the proxy can claim to be anyone, because Omnigrex believes the headers.**
