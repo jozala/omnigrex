@@ -17,6 +17,13 @@ An authentication proxy signs people in and passes their identity in headers, an
 A single-user mode uses a fixed name instead.
 Omnigrex has no permissions of its own: everyone who passes the proxy may do everything.
 
+## Amendment (2026-12-25)
+The implementation settled how the supplied Compose files keep agents away from the listener.
+The orchestrator joins a third network, `ui`, which holds only it and the proxy, and the listener binds to the orchestrator's name there.
+With the Docker backend, agent containers share the network `agent` with the orchestrator and would reach a listener on every interface.
+Docker forwards a published port to one network of a container, so the Compose files choose `ui` for it with `gw_priority`, which raised the required versions to Docker Engine 28 and Docker Compose 2.33.1.
+Traces of the listener hold neither the address nor any header of a request, and its logs name nobody, so nothing about a person leaves Omnigrex with its telemetry.
+
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.
 Pages rendered by Go would avoid a Node toolchain, but Mariusz prefers a REST API with a TypeScript framework.

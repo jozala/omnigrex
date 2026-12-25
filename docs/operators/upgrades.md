@@ -26,7 +26,9 @@ From this release on, Omnigrex owns the Work Items with their conversations, and
 So it needs an empty database, and it changes the names that Workflow Definitions, Agent Profiles, and skills use.
 Deploy the new version and merge the changed files in one step: each version rejects the Definitions of the other one, and a single invalid Definition makes every Workflow of its repository unusable.
 
-1. **Prepare the repositories.**
+1. **Prepare the host and the repositories.**
+   The Compose files of this release need Docker Engine 28 and Docker Compose 2.33.1 or newer, as [the requirements](requirements.md#host-prerequisites) say.
+   Compare yours with `docker version` and `docker compose version`, and update them before step 2: an update of Docker Engine can restart the running installation.
    For every managed repository, prepare a pull request with the [changes to its Definitions, Profiles, and skills](#what-to-change-in-your-definitions-profiles-and-skills), and do not merge it yet.
    When the new Release has another Pi image than your installation, a repository with a [development environment](../repository-owners/development-environments.md) of its own needs an image that is built from the new one: qualify and publish it, and put its new digest into the same pull request, as [Runtime Profile image change](#runtime-profile-image-change) describes.
    Do not provision it yet: steps 2 and 7 do, and a Microsandbox home that you use now is replaced in step 5.

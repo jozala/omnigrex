@@ -4,7 +4,7 @@
 
 ## Install and check
 
-Clone the repository and install mise, Git, and Docker with Compose v2.
+Clone the repository and install mise, Git, and Docker with Compose 2.33.1 or newer.
 The pinned Go and Node toolchains and the dead-code tool are declared in [mise.toml](../../mise.toml).
 
 ```sh

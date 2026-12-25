@@ -485,7 +485,7 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-A later release brings the Omnigrex UI, in which people do what they do on GitHub today: start, answer, run actions, review, resume, and close.
+The Omnigrex UI only shows Work Items so far; in a later release, people do there what they do on GitHub today: start, answer, run actions, review, resume, and close.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
 Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
 

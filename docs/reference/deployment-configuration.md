@@ -84,7 +84,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
 | `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
 | `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
-| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until the release that brings the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
+| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until a later release lets people act in the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
 | `OMNIGREX_DOCKER_AGENT_NETWORK` | Private agent network, must match the selected Compose network |
@@ -98,6 +98,7 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
+So far, the UI shows the overview of the Work Items of all repositories, and people cannot act in it yet.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.
 **Anyone who reaches the listener around the proxy can claim to be anyone, because Omnigrex believes the headers.**
@@ -124,7 +125,8 @@ services:
     ports: ["127.0.0.1:8082:8082"]
 ```
 
-Docker Desktop lets every container reach what the host publishes on its loopback, through `host.docker.internal`, so agents of the Docker backend can reach a published listener there.
+Docker Desktop lets every container reach what the host publishes on its loopback, through `host.docker.internal`, so agents of the Docker backend can reach a published listener there, and such an agent can claim to be anyone.
+With Docker Desktop, run the proxy in a container on the `ui` network instead, and publish no port for the listener.
 
 The API under `/api` serves the UI, follows [its OpenAPI contract](../../api/openapi.yaml), and is unstable: it can change with every release.
 

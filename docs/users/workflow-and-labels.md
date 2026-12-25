@@ -31,7 +31,7 @@ Each new Attempt has fresh budgets, and every agent continues its own Agent Sess
 The operator of your installation can turn GitHub collaboration off.
 Then nothing on an Issue reaches Omnigrex, and labels and `/omnigrex` commands do nothing, also on a pull request: they stay as they are, without an answer.
 Your pushes, reviews, and plain comments on the pull request still count.
-You start Work Items and answer questions [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself) meanwhile, which is possible only from the release that brings its UI; before that release, nobody can start or answer while it is off.
+You start Work Items and answer questions [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself) meanwhile, which its UI does not offer yet: until a later release does, nobody can start or answer while it is off.
 Once the operator turns it on again, what you do from then on counts, and the comments and labels that you added to the Issue before do not: repeat a comment that Omnigrex should know, and remove and add a label that should start something.
 [GitHub collaboration](../operators/github-collaboration.md) has the details.
 

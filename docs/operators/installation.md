@@ -182,7 +182,8 @@ omnigrex.example.com {
 }
 ```
 
-If the proxy is containerized, use the backend's reachable container address instead of the host-level loopback example.
+A proxy that runs in a container joins the Compose network `ui`, `omnigrex-ui` by default, and forwards the webhook to `omnigrex-ui:8080` instead of the loopback address of the example.
+Do not attach it to `backend`, which holds PostgreSQL, or to `agent`.
 Restrict direct HTTP-port access with a host firewall when loopback binding is unavailable.
 Omnigrex does not consume forwarded-client headers or require the proxy to supply them.
 
