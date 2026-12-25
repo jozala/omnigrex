@@ -144,6 +144,7 @@ func TestARepositoryThatTheListLacksIsAskedFor(t *testing.T) {
 		"a gap, and it is there":                {lists: gap, created: ActionResult{Accepted: true}, linked: ActionResult{Accepted: true}},
 		"a gap during an outage":                {lists: gap, failure: outage, created: ActionResult{Accepted: true}, fails: outage},
 		"a gap, and it is refused":              {lists: gap, failure: refused, created: ActionResult{Accepted: true}, fails: refused},
+		"a gap that stays, and it is refused":   {lists: append(slices.Clone(gap), gap...), failure: refused, created: ActionResult{Accepted: true}, fails: refused},
 		"a gap, and it is not installed":        {lists: gap, failure: gone, created: ActionResult{Reason: reason}, linked: ActionResult{Reason: reason}},
 		"a gap since a whole list, and refused": {lists: append(slices.Clone(whole), gap...), failure: refused, page: reason, created: ActionResult{Reason: reason}, linked: ActionResult{Reason: reason}},
 	} {
