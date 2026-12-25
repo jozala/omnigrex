@@ -70,7 +70,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Work Item, and start a Workflow on it and mirror it as asked
-         * @description The Work Item stays when its Workflow cannot be started or it cannot be mirrored; the result tells what did not happen. A repeated key returns the Work Item that it created.
+         * @description The Work Item stays when its Workflow cannot be started or it cannot be mirrored; the result tells what did not happen. The same request with its key again returns the Work Item that it created, and does what did not happen then. Another request with that key creates another Work Item.
          */
         post: operations["createWorkItem"];
         delete?: never;
