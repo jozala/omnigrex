@@ -28,6 +28,9 @@ func (coordinator *Coordinator) redact(text string, secrets ...string) string {
 	return text
 }
 
+// Redacted is text as people may read it, without the deployment's secrets.
+func (coordinator *Coordinator) Redacted(text string) string { return coordinator.redact(text) }
+
 // redactedReview is review without secrets in its inline comments, as redact
 // leaves them out.
 func (coordinator *Coordinator) redactedReview(review repository.Review, secrets ...string) repository.Review {

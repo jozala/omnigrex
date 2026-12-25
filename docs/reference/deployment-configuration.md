@@ -84,7 +84,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
 | `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
 | `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
-| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until a later release lets people act in the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
+| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until a later release lets people start Work Items and answer agents in the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
 | `OMNIGREX_DOCKER_AGENT_NETWORK` | Private agent network, must match the selected Compose network |
@@ -98,12 +98,12 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-So far, the UI shows the overview of the Work Items of all repositories and a page for each of them, and people cannot act in it yet.
+So far, the UI shows the overview of the Work Items of all repositories and a page for each of them, on which people [move the Work Item forward](repository-configuration.md#acting-in-omnigrex-itself); they cannot start one or write to its agents there yet.
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
 Every text there and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
-The database keeps what people wrote, and the summary and the output that an agent declared, with such a credential in them, but the messages and Reviews of agents without it.
+The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
-The page is as of the time when it was opened; open it again to see what is new.
+The page is as of the time when it was opened, or when the person last did something on it; open it again to see what is new.
 It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.

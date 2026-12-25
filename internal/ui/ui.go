@@ -56,6 +56,12 @@ func NewHandler(config Config) http.Handler {
 	mux.HandleFunc("GET /api/work-items", handler.workItems)
 	mux.HandleFunc("GET /api/work-items/{reference}", handler.workItemPage)
 	mux.HandleFunc("GET /api/work-items/{reference}/plan-revisions/{revision}", handler.planRevision)
+	mux.HandleFunc("GET /api/work-items/{reference}/actions", handler.actions)
+	mux.HandleFunc("POST /api/work-items/{reference}/actions/{action}", handler.runAction)
+	mux.HandleFunc("POST /api/work-items/{reference}/resume", handler.resume)
+	mux.HandleFunc("POST /api/work-items/{reference}/close", handler.closeWorkItem)
+	mux.HandleFunc("POST /api/work-items/{reference}/reopen", handler.reopen)
+	mux.HandleFunc("POST /api/work-items/{reference}/reviews", handler.submitReview)
 	mux.HandleFunc("GET /api/", func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusNotFound, "The API has no such path.")
 	})
@@ -109,7 +115,7 @@ func (handler handler) withPerson(next http.Handler) http.Handler {
 		}
 		user, err := handler.coordinator.SeeUser(request.Context(), id, name, email)
 		if err != nil {
-			handler.logger.ErrorContext(request.Context(), "record the person of a UI request", "error", err)
+			handler.logFailed(request, "record the person of a UI request", err)
 			deny(response, http.StatusInternalServerError, "Omnigrex could not read who you are. Try again.")
 			return
 		}

@@ -1,7 +1,7 @@
 # Use Omnigrex through GitHub
 
 Use this guide when your repository is already connected and you want agents to do work in it.
-You work with GitHub Issues, Pull Requests, labels, and comments; [the UI of Omnigrex's own](../reference/deployment-configuration.md#the-ui-listener) only shows Work Items so far, and a later release lets you [act in it](../reference/repository-configuration.md#acting-in-omnigrex-itself).
+You work with GitHub Issues, Pull Requests, labels, and comments; [the UI of Omnigrex's own](../reference/deployment-configuration.md#the-ui-listener) shows Work Items and [moves them forward](../reference/repository-configuration.md#acting-in-omnigrex-itself), and a later release lets you start them and answer agents there.
 You do not need deployment access or provider credentials.
 
 The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow, and the planning guide follows the two planning templates; a repository with its own Workflow Definition may use other Stages and labels.

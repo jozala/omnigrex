@@ -147,10 +147,16 @@ func TestNothingStartsAWorkItemThatNobodyStarted(t *testing.T) {
 
 		actions, err := run.core.Available(t.Context(), "W-1")
 		run.must(err)
-		if len(actions) != 6 || actions[0].Kind != configurabletarget.ActionStart || !actions[0].Admissible {
-			t.Fatalf("the query returns %+v, want the start of the Workflow and the five other built-in actions", actions)
+		if len(actions) != 8 || actions[0].Kind != configurabletarget.ActionStart || !actions[0].Admissible {
+			t.Fatalf("the query returns %+v, want the start of the Workflow and the seven other built-in actions", actions)
 		}
 		for _, action := range actions[1:] {
+			if action.Kind == "close" || action.Kind == "reopen" {
+				if action.Admissible != (action.Kind == "close") {
+					t.Errorf("the query returns %+v, want an open Work Item to be closable and not reopenable", action)
+				}
+				continue
+			}
 			if action.Admissible != (action.Kind == configurabletarget.ActionComment) {
 				t.Errorf("the query returns %+v, want of these a comment alone admissible", action)
 			}

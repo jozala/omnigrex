@@ -1,22 +1,31 @@
-import { useEffect } from 'react';
+import { useEffect, useReducer } from 'react';
 import { api } from '../api/client';
 import { Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
-import { useLoaded } from '../useLoaded';
+import { latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
+import { Actions } from './Actions';
 import { Facts } from './Facts';
 import { PlanRevisions } from './PlanRevisions';
+import { ReviewForm } from './ReviewForm';
 import { Timeline } from './Timeline';
 
-/** One Work Item with all that was said and done about it (UI-Q7). */
+/** One Work Item with all that was said and done about it (UI-Q7), and what a person can do with it (UI-Q10). */
 export function WorkItemPage({ reference }: { reference: string }) {
-  const page = useLoaded(reference, (signal) =>
-    api.GET('/api/work-items/{reference}', { params: { path: { reference } }, signal }),
+  // Every write reads both again.
+  const [version, readAgain] = useReducer((before: number) => before + 1, 0);
+  const params = { path: { reference } };
+  const page = useLoaded(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), version);
+  const actions = useLoaded(
+    reference,
+    (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
+    version,
   );
-  const title = page.status === 'loaded' ? page.data.work_item.title : '';
+  const shown = latest(page);
+  const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const loaded = page.status === 'loaded';
-  // The browser looks for the entry of the address before the page has it, so it has to go there again.
+  const loaded = shown !== undefined && actions.status !== 'loading';
+  // The browser looks for the entry of the address before the page has it and what is above it, so it has to go there again.
   useEffect(() => {
     if (loaded && window.location.hash) {
       window.location.replace(window.location.hash);
@@ -31,20 +40,33 @@ export function WorkItemPage({ reference }: { reference: string }) {
         <span className="reference">{reference}</span> {title}
       </h1>
       {page.status === 'loading' && <p role="status">Loading the Work Item…</p>}
-      {page.status === 'failed' && <LoadingFailed title="The Work Item could not be loaded" reason={page.reason} />}
-      {page.status === 'loaded' && (
+      {page.status === 'failed' && (
+        <LoadingFailed
+          title={shown ? 'The page may be out of date' : 'The Work Item could not be loaded'}
+          reason={page.reason}
+          again={shown && readAgain}
+        />
+      )}
+      {shown && (
         <>
-          <Facts workItem={page.data.work_item} />
+          <Facts workItem={shown.work_item} />
+          <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <section aria-labelledby="description">
             <h2 id="description">Description</h2>
-            {page.data.description ? (
-              <Markdown text={page.data.description} />
+            {shown.description ? (
+              <Markdown text={shown.description} />
             ) : (
               <p className="meaning">There is no description.</p>
             )}
           </section>
-          {page.data.plan_revisions.length > 0 && <PlanRevisions revisions={page.data.plan_revisions} />}
-          <Timeline entries={page.data.timeline} />
+          {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
+          <ReviewForm
+            reference={reference}
+            commit={latest(actions)?.review_commit}
+            unknown={latest(actions)?.review_unavailable}
+            readAgain={readAgain}
+          />
+          <Timeline entries={shown.timeline} />
         </>
       )}
     </>

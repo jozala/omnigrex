@@ -291,26 +291,35 @@ func describedBy(texts []repository.TextRevision) repository.TextRevision {
 // the Review that caused it, which no agent read. The times of the entries do not
 // tell that: the cause has the time of its Human Handoff, and a comment that of
 // another clock.
-func resumeContext(item repository.WorkItem, conversation []said, handoff TurnHandoff) string {
+func resumeContext(item repository.WorkItem, conversation []said, handoff TurnHandoff) (string, error) {
 	since, named := cmp.Or(handoff.Since, handoff.Attempt), handoff.named()
-	cause := item.Attempts[since-1].Handoff.Occurrence
+	first := item.Attempts[since-1].Handoff
+	refused, err := integration.DecodeTriggerInput(json.RawMessage(first.TriggerInput))
+	if err != nil {
+		return "", err
+	}
+	// The entry of a Review on the Code Host has another operation than the
+	// occurrence that brought it, whose input names it.
+	caused := func(entry said) bool {
+		return entry.Operation != "" && (entry.Operation == first.Occurrence || entry.Operation == refused.Review)
+	}
 	var written []said
 	followed := false
 	for _, entry := range conversation {
 		if entry.Kind == repository.EntryHandoff && entry.Attempt == since {
 			followed = true
 		}
-		if (followed || cause != "" && entry.Operation == cause) && kindWords[entry.Author.Kind] == "human" && !entry.Deleted && hasText(entry.Entry) {
+		if (followed || caused(entry)) && kindWords[entry.Author.Kind] == "human" && !entry.Deleted && hasText(entry.Entry) {
 			written = append(written, entry)
 		}
 	}
 	if len(written) == 0 {
-		return fmt.Sprintf("No human wrote in the Work Item's conversation since %s.\n", named)
+		return fmt.Sprintf("No human wrote in the Work Item's conversation since %s.\n", named), nil
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "Since %s, humans wrote in the Work Item's conversation, oldest first:\n", named)
 	renderConversation(&text, written)
-	return text.String()
+	return text.String(), nil
 }
 
 // renderConversation renders the newest of entries, oldest first, whose texts

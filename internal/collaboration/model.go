@@ -392,6 +392,11 @@ func (s *State) Publish(id string, source Source) error {
 	return ErrInvalid
 }
 
+// ChannelOmnigrex is the channel of the input that a person gives in Omnigrex
+// itself, where a button does what a command does elsewhere, so its feedback
+// names no command (UI-Q9).
+const ChannelOmnigrex = "omnigrex"
+
 // Accept validates lifecycle and explicit target only: the intake admits
 // only input from an actor allowed to decide the Work Item (Q16). Free-form
 // content is not interpreted as agreement or as an answer to every question.
@@ -408,6 +413,14 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			s.Receipts = append(s.Receipts, receipt)
 		}
 		return receipt
+	}
+	// inWords is what the feedback says to who wrote a command, or to who used a
+	// button.
+	inWords := func(command, button string) string {
+		if a.Source.Channel == ChannelOmnigrex {
+			return button
+		}
+		return command
 	}
 	if !a.Active {
 		return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
@@ -441,7 +454,8 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.")
+			return reject(inWords("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.",
+				"There are no such questions on this Work Item. Answer the ones that its agent asked last."))
 		}
 		if found.PublicationFailed {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
@@ -466,7 +480,8 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
+			return reject(inWords("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.",
+				"There is no such earlier input on this Work Item. Amend another one, or steer the agent to explain the change."))
 		}
 		roundID, participant = found.RoundID, found.ParticipantID
 		// An amendment of an input whose round retired with an earlier
@@ -475,7 +490,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
 	case "steer":
 		if c.Target != "" {
-			return reject("Rejected: /omnigrex steer does not take a target.")
+			return reject(inWords("Rejected: /omnigrex steer does not take a target.", "Rejected: steering goes to the agent that works now, and names no questions and no earlier input."))
 		}
 		if participant == "" && a.Refusal == "" {
 			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
@@ -490,7 +505,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		return reject(a.Refusal)
 	}
 	if strings.TrimSpace(c.Body) == "" && len(c.Answers) == 0 {
-		return reject("Please add nonempty content after the command.")
+		return reject(inWords("Please add nonempty content after the command.", "Please write a text, which the agent reads."))
 	}
 	if reason := answered.refuses(c); reason != "" {
 		return reject("Rejected: " + reason)

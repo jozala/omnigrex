@@ -1,34 +1,64 @@
 import { useEffect, useState } from 'react';
 
+/** What was loaded. `last` is what was loaded before a later loading failed. */
 export type Loaded<Data> =
-  { status: 'loading' } | { status: 'failed'; reason: string } | { status: 'loaded'; data: Data };
+  { status: 'loading' } | { status: 'failed'; reason: string; last?: Data } | { status: 'loaded'; data: Data };
 
-type Answer<Data> = { data?: Data; error?: { error: string } };
+export type Answer<Data> = { data?: Data; error?: { error: string } };
 
 const unreachable = 'Omnigrex did not answer. It may be stopped, or your sign-in may have ended.';
 
-/** Loads what `load` reads from the API, again whenever `key`, which names it, changes. */
-export function useLoaded<Data>(key: string, load: (signal: AbortSignal) => Promise<Answer<Data>>): Loaded<Data> {
+/** The data that the API answers, or the reason why it has none. */
+export async function dataOf<Data>(answer: Promise<Answer<Data>>): Promise<{ data: Data } | { reason: string }> {
+  try {
+    const { data, error } = await answer;
+    return data === undefined ? { reason: error?.error ?? unreachable } : { data };
+  } catch {
+    // There is no answer, or one that is not of the API, such as the page of a proxy.
+    return { reason: unreachable };
+  }
+}
+
+/**
+ * Loads what `load` reads from the API, again whenever `key`, which names it, changes. It also loads it again when
+ * `version` changes, and leaves what there is until then.
+ */
+export function useLoaded<Data>(
+  key: string,
+  load: (signal: AbortSignal) => Promise<Answer<Data>>,
+  version = 0,
+): Loaded<Data> {
   const [result, setResult] = useState<{ key: string; loaded: Loaded<Data> }>();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: key names what load reads, and load is a new function with every render.
   useEffect(() => {
     const aborter = new AbortController();
-    const settle = (loaded: Loaded<Data>) => {
-      if (!aborter.signal.aborted) {
-        setResult({ key, loaded });
+    dataOf(load(aborter.signal)).then((answer) => {
+      if (aborter.signal.aborted) {
+        return;
       }
-    };
-    load(aborter.signal).then(
-      ({ data, error }) =>
-        settle(
-          data === undefined ? { status: 'failed', reason: error?.error ?? unreachable } : { status: 'loaded', data },
-        ),
-      // There is no answer, or one that is not of the API, such as the page of a proxy.
-      () => settle({ status: 'failed', reason: unreachable }),
-    );
+      setResult((before) => {
+        const last = before?.key === key ? latest(before.loaded) : undefined;
+        return {
+          key,
+          loaded: 'data' in answer ? { status: 'loaded', ...answer } : { status: 'failed', ...answer, last },
+        };
+      });
+    });
     return () => aborter.abort();
-  }, [key]);
+  }, [key, version]);
 
   return result?.key === key ? result.loaded : { status: 'loading' };
+}
+
+/** What was loaded last, also when a later loading failed. */
+export function latest<Data>(loaded: Loaded<Data>): Data | undefined {
+  switch (loaded.status) {
+    case 'loaded':
+      return loaded.data;
+    case 'failed':
+      return loaded.last;
+    default:
+      return undefined;
+  }
 }

@@ -941,7 +941,7 @@
       ],
       "properties": {
         "actor": {
-          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex, whose UI does not offer that yet, needs no role.",
+          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role: everybody whom its authentication proxy lets in can give one.",
           "enum": [
             "write",
             "maintain",
@@ -1027,7 +1027,7 @@
           ]
         },
         "review": {
-          "description": "The verdict of a person's Review of the Change Proposal that activates the Stage, given on GitHub. The Omnigrex UI does not offer Reviews yet.",
+          "description": "The verdict of a person's Review of the Change Proposal that activates the Stage, given on GitHub, or in Omnigrex, where it needs no repository role.",
           "enum": [
             "approved",
             "changes_requested"

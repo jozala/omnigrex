@@ -10,6 +10,8 @@ type Answers = {
   pages: Schemas['WorkItemPage'][];
   /** The texts of the plan revisions of each of the pages, by their references. */
   plans: Record<string, string>;
+  /** The actions of each of the pages, by the references of the Work Items, or the reason why Omnigrex failed to list them. */
+  actions: Record<string, Schemas['ActionList'] | { unreachable: string }>;
 };
 
 const ann: Schemas['Person'] = {
@@ -24,7 +26,7 @@ const active: Schemas['WorkItemState'][] = ['running', 'waiting_for_input', 'idl
 /** Answers the API of page with answers, and filters the Work Items by their state as Omnigrex does. What there is not is not found. */
 export async function answer(
   page: Page,
-  { me = ann, workItems = [], pages = [], plans = {} }: Partial<Answers>,
+  { me = ann, workItems = [], pages = [], plans = {}, actions = {} }: Partial<Answers>,
 ): Promise<void> {
   await page.route('**/api/me', (route) => route.fulfill({ json: me satisfies Schemas['Person'] }));
   await page.route('**/api/work-items*', (route) => {
@@ -46,6 +48,37 @@ export async function answer(
       ? route.fulfill({ status: 404, json: missing(`plan revision ${revision}`) })
       : route.fulfill({ json: { reference: revision, text } satisfies Schemas['PlanText'] });
   });
+  await page.route(/\/api\/work-items\/[^/]+\/actions$/, (route) => {
+    const [reference = ''] = new URL(route.request().url()).pathname.split('/').slice(3);
+    if (!pages.some((candidate) => candidate.work_item.reference === reference)) {
+      return route.fulfill({ status: 404, json: missing(`Work Item ${reference}`) });
+    }
+    const listed = actions[reference] ?? { actions: [] };
+    return 'unreachable' in listed
+      ? route.fulfill({ status: 500, json: { error: listed.unreachable } satisfies Schemas['Error'] })
+      : route.fulfill({ json: listed satisfies Schemas['ActionList'] });
+  });
+}
+
+/** A write as the API got it. */
+export type Write = { path: string; key: string | undefined; body: unknown };
+
+/** Answers the writes of page one after another with results, a string for a Code Host that cannot be reached. Returns the writes, to which it adds each one that comes. One without a result left fails the test. */
+export async function answerWrites(page: Page, ...results: (Schemas['ActionResult'] | string)[]): Promise<Write[]> {
+  const writes: Write[] = [];
+  await page.route(/\/api\/work-items\/[^/]+\/.+$/, (route) => {
+    const request = route.request();
+    const result = request.method() === 'POST' ? results.shift() : undefined;
+    if (result === undefined) {
+      return route.fallback();
+    }
+    const path = decodeURIComponent(new URL(request.url()).pathname);
+    writes.push({ path, key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+    return typeof result === 'string'
+      ? route.fulfill({ status: 503, json: { error: result } satisfies Schemas['Error'] })
+      : route.fulfill({ json: result });
+  });
+  return writes;
 }
 
 function missing(what: string): Schemas['Error'] {

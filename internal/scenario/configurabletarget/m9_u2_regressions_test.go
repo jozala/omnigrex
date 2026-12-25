@@ -10,6 +10,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -208,9 +209,10 @@ func TestTheAPIAnswersNoCredential(t *testing.T) {
 	})
 }
 
-// An action or a Review whose Stage used up its budget moves the Work Item to
-// Human Handoff, and no agent read it. The resumed agent reads its text with what
-// people wrote after it, and nothing from before, whatever the clock tells.
+// An action, a command on the Code Host, or a Review whose Stage used up its budget
+// moves the Work Item to Human Handoff, and no agent read it. The resumed agent
+// reads its text with what people wrote after it, and nothing from before, whatever
+// the clock tells.
 func TestTheResumedAgentReadsWhatCausedTheHumanHandoff(t *testing.T) {
 	t.Parallel()
 	const before, cause, after = "Before the Human Handoff.", "Greet them by name.", "After the Human Handoff."
@@ -224,20 +226,34 @@ func TestTheResumedAgentReadsWhatCausedTheHumanHandoff(t *testing.T) {
 		run.Step()
 	}
 	acts := func(run *pageRun, _, text string) { run.acts(configurabletarget.ActionDeclared, "again", text) }
+	const issue = 1
+	commands := func(run *pageRun, _, text string) {
+		run.Comment(run.bob, issue, "/omnigrex again\n"+text)
+		run.Step()
+	}
 	for name, tc := range map[string]struct {
+		linked  bool
 		profile string
 		reply   scriptedagent.Intent
 		act     func(run *pageRun, key, text string)
 	}{
-		"action": {planner, planned("The plan."), acts},
-		"Review": {baseline.Developer, scriptedagent.Finish("responded", "Shortened."), reviews},
+		"action":  {false, planner, planned("The plan."), acts},
+		"command": {true, planner, planned("The plan."), commands},
+		"Review":  {false, baseline.Developer, scriptedagent.Finish("responded", "Shortened."), reviews},
 	} {
 		for clock, starts := range map[string]func(run *pageRun){"frozen": func(*pageRun) {}, "running": func(run *pageRun) { run.ClockRuns() }} {
 			pageScenario(t, name+" with a "+clock+" clock", map[string]string{".omnigrex/workflows/delivery.yaml": workflow}, func(t *testing.T, run *pageRun) {
 				starts(run)
-				run.create()
 				run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.Finish("published", "Added."))
-				run.acts(configurabletarget.ActionStart, "delivery", "")
+				if tc.linked {
+					if number := run.openIssueAfter(run.GitHub(), 0, unlinkedTitle, unlinkedDescription); number != issue {
+						t.Fatalf("the Issue is #%d, want #%d", number, issue)
+					}
+					run.bind(run.GitHub(), issue, "omnigrex:workflow:delivery")
+				} else {
+					run.create()
+					run.acts(configurabletarget.ActionStart, "delivery", "")
+				}
 				run.Script(tc.profile, tc.reply)
 				tc.act(run, "first", "The first one.")
 				run.acts(configurabletarget.ActionComment, "", before)
@@ -257,4 +273,51 @@ func TestTheResumedAgentReadsWhatCausedTheHumanHandoff(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The Work Item is handed off again before an agent ran, so the agent that is resumed
+// at last reads what caused the first Human Handoff, and all that people wrote since.
+func TestTheResumedAgentReadsWhatCausedTheFirstOfTwoHumanHandoffs(t *testing.T) {
+	t.Parallel()
+	const before, cause, after, second = "Before the Human Handoff.", "Greet them by name.", "After the Human Handoff.", "Greet them twice."
+	workflow := strings.Replace(actedWorkflow, "max_activations_per_attempt: 5", "max_activations_per_attempt: 1", 1)
+	pageScenario(t, "two-human-handoffs", map[string]string{".omnigrex/workflows/delivery.yaml": workflow}, func(t *testing.T, run *pageRun) {
+		run.create()
+		run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.Finish("published", "Added."))
+		run.acts(configurabletarget.ActionStart, "delivery", "")
+		run.Script(planner, planned("The plan."))
+		run.acts(configurabletarget.ActionDeclared, "again", before)
+		run.acts(configurabletarget.ActionDeclared, "again", cause)
+		run.attemptsIn(repository.AttemptHumanHandoff)
+		run.acts(configurabletarget.ActionComment, "", after)
+
+		// The Turn of the resumed Stage waits for its second try when the action
+		// over the budget hands the Work Item off again.
+		hits := run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodGet, Path: "/repos/" + scenario.Owner + "/" + scenario.Repository + "/contents/.omnigrex", Status: http.StatusBadGateway, Times: 1,
+		})
+		for _, action := range []configurabletarget.HumanAction{
+			{Kind: configurabletarget.ActionResume, By: ann, Key: run.keyOf(configurabletarget.ActionResume, "")},
+			{Kind: configurabletarget.ActionDeclared, Name: "again", Text: second, By: ann, Key: "second"},
+		} {
+			if result, err := run.core.Act(t.Context(), "W-1", action); err != nil || !result.Accepted {
+				t.Fatalf("%s = %+v, %v, want it accepted", describedAction(action), result, err)
+			}
+		}
+		settle(run.Run)
+		if turns := len(profilePrompts(run.Run, planner)); hits() != 1 || turns != 1 {
+			t.Fatalf("after %d failed reads the Planner ran %d Turns, want no Turn of the resumed Stage", hits(), turns)
+		}
+		run.attemptsIn(repository.AttemptHumanHandoff, repository.AttemptHumanHandoff)
+		run.Script(planner, planned("The plan."))
+		run.acts(configurabletarget.ActionResume, "", "")
+
+		prompts := profilePrompts(run.Run, planner)
+		_, written, found := strings.Cut(prompts[len(prompts)-1], "\nSince the Human Handoff of Attempt 1, humans wrote in the Work Item's conversation, oldest first:\n")
+		written, _, _ = strings.Cut(written, "\n\n")
+		if !found || strings.Contains(written, before) {
+			t.Fatalf("the resumed agent reads that humans wrote %q, want what caused the first Human Handoff and what followed:\n%s", written, prompts[len(prompts)-1])
+		}
+		wantInOrder(t, "what humans wrote", written, cause, after, second)
+	})
 }

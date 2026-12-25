@@ -89,6 +89,121 @@ paths:
         "401": {$ref: "#/components/responses/Refused"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/actions:
+    get:
+      operationId: listActions
+      summary: What a person can do now to move the Work Item forward
+      description: >-
+        The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has.
+        One that Omnigrex would refuse now is in the list, too, with the reason.
+        While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+      responses:
+        "200":
+          description: The actions of the Work Item as it is now, with the commit that a Review judges.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ActionList"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/actions/{action}:
+    post:
+      operationId: runAction
+      summary: Run an action that the Workflow declares
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - name: action
+          in: path
+          required: true
+          description: The name of the declared action.
+          schema: {type: string}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionInput"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}/resume:
+    post:
+      operationId: resumeWork
+      summary: Resume the work, such as after a Human Handoff
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Resumption"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}/close:
+    post:
+      operationId: closeWorkItem
+      summary: Close the Work Item, which cancels its active Workflow Attempt
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/reopen:
+    post:
+      operationId: reopenWorkItem
+      summary: Reopen the closed Work Item, on which nothing runs until somebody starts it
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/reviews:
+    post:
+      operationId: submitReview
+      summary: Give a Review
+      description: >-
+        A verdict starts the Stage that waits for it.
+        The Review is refused when the Change Proposal is no longer at the commit that the person reviewed.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReviewSubmission"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
 components:
   parameters:
     Reference:
@@ -97,7 +212,36 @@ components:
       required: true
       description: The reference of the Work Item, such as W-12.
       schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        What makes a repeated write act once, of at most 200 bytes.
+        For an action it is the key that listActions gives, so that two people who see the same Work Item act once;
+        any other write has a key of its own for each submission, which a repetition keeps.
+      schema: {type: string, maxLength: 200}
   responses:
+    Decided:
+      description: What Omnigrex decided, which can be a refusal. A repeated key changes nothing and returns who acted first.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ActionResult"}
+    Invalid:
+      description: The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, with a null, or with a body of more than 256 KiB.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    ForeignOrigin:
+      description: The write comes from another origin.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unreachable:
+      description: The Code Host cannot be reached now. Nothing changed, and the request can be sent again with its key.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
     Refused:
       description: The request names no person.
       content:
@@ -328,3 +472,57 @@ components:
         Whether the lines are those of the file before the change or after it.
         start_side is that of start_line, absent when it is the side of line.
       enum: [before, after]
+    ActionList:
+      type: object
+      additionalProperties: false
+      required: [actions]
+      properties:
+        actions:
+          type: array
+          description: The declared actions first, by their Stages, and then resume, close, and reopen.
+          items: {$ref: "#/components/schemas/Action"}
+        review_commit: {type: string, description: "The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none, or when it cannot be read now."}
+        unavailable: {type: string, description: "Why the declared actions are missing from the list now, for a person to read, absent when none is missing."}
+        review_unavailable: {type: string, description: "Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right."}
+    Action:
+      type: object
+      additionalProperties: false
+      required: [kind, admissible, key]
+      properties:
+        kind: {type: string, description: "declared is an action that the Workflow declares.", enum: [declared, resume, close, reopen]}
+        name: {type: string, description: "The name of a declared action, which is the label of its button."}
+        description: {type: string, description: "What a declared action does, as the Workflow says it."}
+        input: {type: string, description: "Whether a declared action takes a text.", enum: [none, optional, required]}
+        admissible: {type: boolean, description: "Whether Omnigrex would accept the action now. One that requires a text is admissible when only the text is missing."}
+        reason: {type: string, description: "Why the action is not admissible, for a person to read, absent for an admissible one."}
+        key: {type: string, description: "The Idempotency-Key of the action for everyone who sees the Work Item as it is now."}
+    ActionResult:
+      type: object
+      additionalProperties: false
+      required: [accepted]
+      properties:
+        accepted: {type: boolean}
+        reason: {type: string, description: "Why it was not accepted, for a person to read, absent when it was."}
+        by: {$ref: "#/components/schemas/Author"}
+        repeated: {type: string, description: "Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.", enum: [by_you, by_somebody_else]}
+    ActionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        text: {type: string, description: "What the person gives the action."}
+    Resumption:
+      type: object
+      additionalProperties: false
+      properties:
+        note: {type: string, description: "What the agent gets in its next Turn when the Work Item was in Human Handoff. Otherwise only a Stage that takes the Work Item as input gets it, as a message of the conversation."}
+    ReviewSubmission:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      properties:
+        verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
+        text: {type: string, description: "What the person says, as Markdown. A Review that does not approve needs a text or a comment."}
+        commit: {type: string, description: "The commit that the person reviewed, as listActions gave it, absent when there was none."}
+        comments:
+          type: array
+          items: {$ref: "#/components/schemas/InlineComment"}

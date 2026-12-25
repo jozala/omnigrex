@@ -1158,9 +1158,12 @@ func TestTheWorkflowThatRanStartsAgainOnlyByAResume(t *testing.T) {
 }
 
 // While GitHub does not answer, the query of the actions of a Work Item whose
-// Attempt runs has what that Attempt offers, and no start, which nothing could
-// admit. Without an ACTIVE Attempt it fails, since the Definitions of the
-// default branch decide what may start (UI-Q41).
+// Attempt runs has what that Attempt offers, since it does not need the default
+// branch. Without an ACTIVE Attempt, the Definitions of the default branch decide
+// what a person may do, so of that the query has what needs none of them. It drops
+// nothing in silence (UI-Q41): in place of the actions that only the default branch
+// knows it has one without a name, with why they are missing. Those are the starts
+// in every state, and without an ACTIVE Attempt also the declared actions.
 func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
 	t.Parallel()
 	for outcome, state := range map[string]repository.AttemptState{"drafted": repository.AttemptActive, "planned": repository.AttemptCompleted} {
@@ -1179,21 +1182,29 @@ func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
 			end := run.GitHub().InjectOutage(down...)
 			defer end()
 			actions, err := run.core.Available(t.Context(), "W-1")
-			if state != repository.AttemptActive {
-				if err == nil {
-					t.Errorf("the actions of W-1 are %+v, want an error", actions)
+			if err != nil {
+				t.Fatalf("the actions of W-1: %v, want what is possible without the default branch", err)
+			}
+			wantOnly := func(kind configurabletarget.ActionKind, name string, admissible bool) {
+				t.Helper()
+				var found []configurabletarget.AvailableAction
+				for _, action := range actions {
+					if action.Kind == kind {
+						found = append(found, action)
+					}
 				}
+				if len(found) != 1 || found[0].Name != name || found[0].Admissible != admissible || !admissible && !outageReason.MatchString(found[0].Reason) {
+					t.Errorf("the actions %s of W-1 are %+v, want only the one with the name %q, admissible: %t, or that the Code Host cannot be reached now", kind, found, name, admissible)
+				}
+			}
+			wantOnly(configurabletarget.ActionStart, "", false)
+			wantOnly("close", "", true)
+			if state == repository.AttemptActive {
+				wantOnly(configurabletarget.ActionDeclared, "replan", true)
 				return
 			}
-			if err != nil {
-				t.Fatalf("the actions of W-1: %v, want those of the running Attempt", err)
-			}
-			replan := slices.IndexFunc(actions, func(action configurabletarget.AvailableAction) bool { return action.Name == "replan" })
-			if replan < 0 || !actions[replan].Admissible || slices.ContainsFunc(actions, func(action configurabletarget.AvailableAction) bool {
-				return action.Kind == configurabletarget.ActionStart
-			}) {
-				t.Errorf("the actions of W-1 are %+v, want an admissible replan and no start", actions)
-			}
+			wantOnly(configurabletarget.ActionDeclared, "", false)
+			wantOnly(configurabletarget.ActionResume, "", false)
 		})
 	}
 }

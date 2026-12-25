@@ -31,8 +31,9 @@ Creating another Profile does not add a new Role.
 
 The operator can [turn GitHub collaboration off](../operators/github-collaboration.md) for the whole installation.
 Your Workflow Definitions stay valid, and their Workflows run, but every `github_label` trigger and indicator and every `github_comment`, `github_label_add`, and `github_label_remove` action in them is skipped.
-So give each Stage that a person starts an [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) trigger beside its `github_label`: from a later release on, people can run the action [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself).
+So give each Stage that a person starts an [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) trigger beside its `github_label`, so that people can run the action [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself).
 Leave out a Stage whose label only a maintainer may use, by its `actor`: an action takes no `actor`, so with one everybody who may act could start the Stage, as [Declared actions](../reference/repository-configuration.md#declared-actions) says.
+The `actor` of a `review` trigger is no such gate either: it counts for reviews on GitHub, and a [Review given in Omnigrex](../reference/repository-configuration.md#reviews) needs no role, so everybody whom the authentication proxy lets in can approve there.
 A `github_push` trigger, a `review` trigger, and the CI, merge, and publish Stages work as before.
 
 ## Planning and implementation consent
