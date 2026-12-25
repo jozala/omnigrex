@@ -27,6 +27,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -179,6 +180,11 @@ func (seam *composedCoordinator) Bind(claimed memory.Execution) (turnexecution.T
 		return application, err
 	}
 	return seam.composition.application(application), nil
+}
+
+// AgentEvents gives the coordinator what the target observes of its Turns.
+func (seam *composedCoordinator) AgentEvents() agentevent.Sink {
+	return seam.composition.coordinator().AgentEvents()
 }
 
 func (seam *composedCoordinator) HandleDelivery(_ context.Context, delivery webhook.Delivery) error {

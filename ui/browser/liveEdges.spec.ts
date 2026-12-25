@@ -137,3 +137,73 @@ test('a person writes on when somebody else takes the action away', async ({ pag
     2, 7,
   ]);
 });
+
+const used = (input: number): Schemas['Usage'] => {
+  const tokens = { input_tokens: input, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, cost: '0.5' };
+  return { ...tokens, models: [{ model: 'openai/gpt-6.1-sol', ...tokens }] };
+};
+const usageOf = (input: number): Schemas['RepositoryUsage'][] => [
+  {
+    repository: 'acme/widgets',
+    usage: used(input),
+    work_items: [{ reference: 'W-3', title: 'Add a farewell', usage: used(input) }],
+  },
+];
+
+test('the usage follows many calls with one read in 30 seconds, and at once when it is shown again', async ({
+  page,
+  events,
+}) => {
+  await page.clock.install();
+  await answer(page, { usage: usageOf(100) });
+  const reads = readsOf(page);
+  await page.goto('/usage');
+  const row = page.getByRole('row').filter({ hasText: 'W-3' });
+  await expect(row).toContainText('100');
+  await expect.poll(events.open).toBe(1);
+  await page.clock.runFor(31_000);
+  await reads.forget();
+
+  for (let second = 1; second <= 60; second++) {
+    await answer(page, { usage: usageOf(1000 + second) });
+    events.changed('W-3');
+    await page.clock.runFor(1000);
+  }
+  await page.clock.runFor(31_000);
+  // The last call is there, too.
+  await expect(row).toContainText('1,060');
+  expect(reads.of('/api/usage')).toBeGreaterThanOrEqual(2);
+  expect(reads.of('/api/usage')).toBeLessThanOrEqual(4);
+
+  const show = (state: string) =>
+    page.evaluate((now) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await show('hidden');
+  await expect.poll(events.open).toBe(0);
+  await answer(page, { usage: usageOf(2000) });
+  await show('visible');
+  await page.clock.runFor(5000);
+  await expect(row).toContainText('2,000');
+});
+
+test('on a phone the activity and the cost are both in the card of the Work Item', async ({ page, events }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  events.runs({
+    work_item: 'W-3',
+    stage: 'develop',
+    tool: { name: 'publish_changes', status: 'running' },
+    steps_used: 1234,
+    step_limit: 2000,
+  });
+  await answer(page, { workItems: [{ ...greeting, usage: used(100) }] });
+  await page.goto('/');
+  const row = page.getByRole('row').filter({ hasText: 'W-3' });
+  await expect(row).toContainText('publish_changes running');
+  await expect(row).toContainText('1234 of 2000 steps');
+  await expect(row.getByText('$0.50')).toBeVisible();
+  const column = async (text: string) => (await row.getByText(text).first().boundingBox())?.x;
+  expect(await column('publish_changes')).toBe(await column('$0.50'));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
