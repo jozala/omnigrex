@@ -254,6 +254,74 @@ func TestAnActionFindsAReopenedChangeProposalOpen(t *testing.T) {
 	})
 }
 
+// A Review and a label on a reopened Change Proposal that no work has any more give
+// it back to the work as an open one, though no event told W-1 of the reopening.
+func TestATriggerOnAReopenedChangeProposalFindsItOpen(t *testing.T) {
+	t.Parallel()
+	files := proposing()
+	files[".omnigrex/workflows/proposal.yaml"] += `      noted:
+        kind: done
+  polish:
+    profile: developer
+    instructions: Polish the Change Proposal.
+    inputs: [work_item]
+    triggers:
+      - review: changes_requested
+      - github_label: ` + polishActionLabel + `
+        on: change_proposal
+    outcomes:
+      fine:
+        kind: done
+        ends_attempt: true
+`
+	for name, triggers := range map[string]func(run *uiRun, number int){
+		"a Review in Omnigrex": func(run *uiRun, _ int) {
+			_, err := run.observed.SubmitReview(run.t.Context(), "W-1", configurabletarget.ReviewSubmission{Person: ann, Key: "review-1", Verdict: configurabletarget.VerdictChangesRequested, Text: "Shorten it."})
+			run.must(err)
+		},
+		"a label on GitHub": func(run *uiRun, number int) { run.AddLabel(run.bob, number, polishActionLabel) },
+	} {
+		uiScenario(t, "a-trigger-on-a-reopened-change-proposal/"+name, files, func(t *testing.T, run *uiRun) {
+			run.creates(ann, "a farewell")
+			// Omnigrex ignores a label for a Work Item without an Issue.
+			run.must(run.core.LinkIssue(t.Context(), ann, "W-1", run.openIssueAfter(run.GitHub(), 0, "a farewell", "Please.")))
+			run.Step()
+			run.starts(ann, "W-1", "proposal", publishesFarewell()...)
+			number := run.pullRequestsOf(run.GitHub(), scenario.Repository)[0].Number
+			run.ClosePullRequest(run.bob, number)
+			run.Step()
+			run.resumes("resume-1", scriptedagent.Finish("noted", "What now?"))
+			run.ReopenPullRequest(run.bob, number)
+			run.Step()
+			if item := run.item(1); len(item.ChangeProposal) != 0 || item.ChangeProposalEnd.State != "closed" {
+				t.Fatalf("W-1 has the Change Proposal %s with the end %+v, want none, and the closed one as ended", item.ChangeProposal, item.ChangeProposalEnd)
+			}
+			run.Script(baseline.Developer, scriptedagent.Finish("fine", "It is fine as it is."))
+			triggers(run, number)
+			run.Step()
+			run.wantInbox("after the work completed with it again", "", "W-1")
+		})
+	}
+}
+
+// A Change Proposal that was closed while its agent works is no outcome of the
+// Stage, and stays recorded as closed.
+func TestAClosedChangeProposalIsNotDeclaredOpen(t *testing.T) {
+	t.Parallel()
+	uiScenario(t, "a-closed-change-proposal-is-not-declared-open", proposing(), func(t *testing.T, run *uiRun) {
+		run.starts(ann, run.creates(ann, "a farewell"), "proposal", scriptedagent.OpenChangeProposal("a farewell", "Implements it."),
+			scriptedagent.Declare("blocked", "Wait."), scriptedagent.Finish("blocked", "Wait."))
+		number := run.pullRequestsOf(run.GitHub(), scenario.Repository)[0].Number
+		run.resumes("resume-1", scriptedagent.PublishChanges("Say goodbye."), scriptedagent.Hook(func(ctx context.Context) error {
+			if err := run.GitHub().ClosePullRequest(run.bob, number); err != nil {
+				return err
+			}
+			return run.StepOthers(ctx)
+		}), scriptedagent.Declare("published", "Changed it."), scriptedagent.Finish("fine", "Somebody closed it."))
+		run.wantInbox("after the work completed", "closed")
+	})
+}
+
 // polishes runs the action polish on the Work Item reference as Ann, and plays
 // intents as the Developer's Turn.
 func (run *uiRun) polishes(reference string, intents ...scriptedagent.Intent) {
@@ -287,6 +355,23 @@ func TestAMergeOfAStageNeedsNoEvent(t *testing.T) {
 			t.Fatalf("Pull Request = %+v, and W-1 is closed: %t, want it merged and W-1 open", pull, run.item(1).Closed)
 		}
 		mirrored.wantInbox("after the merge", "merged")
+	})
+}
+
+// A merge Stage that merged nothing ends no Change Proposal.
+func TestAConflictOfAMergeStageEndsNoChangeProposal(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{".omnigrex/workflows/x.yaml": mergingDefinition(staysOpen, mergedEnds)}
+	uiScenario(t, "a-conflict-ends-no-change-proposal", files, func(t *testing.T, mirrored *uiRun) {
+		run := &lifecycleRun{mirrored.mirrorRun}
+		run.create(false)
+		run.proposes("published")
+		run.approves(scriptedagent.Hook(func(context.Context) error { return run.GitHub().SetMergeability(run.proposal(), "dirty") }))
+		run.start("x", ann)
+		if outcomes := outcomesOf(run.item(1).Attempts[0], "merge"); !slices.Equal(outcomes, []string{"conflicted"}) {
+			t.Fatalf("the outcomes of the merge Stage are %q, want conflicted", outcomes)
+		}
+		mirrored.wantInbox("after the conflict", "", "W-1")
 	})
 }
 

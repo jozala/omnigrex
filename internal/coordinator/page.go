@@ -120,7 +120,9 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	timeline := coordinator.timeline(item, conversation)
 	steering, err := coordinator.tellRefusals(ctx, item, timeline)
 	if err != nil {
-		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
+		// What was said and done is worth reading without them, and a write is
+		// still judged by itself.
+		coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what human input is refused", "work_item", item.ID, "error", err)
 	}
 	return WorkItemPage{
 		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),

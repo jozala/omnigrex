@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -18,17 +19,34 @@ func (movingItems) Needs(context.Context, []string) (map[string][]repository.Nee
 }
 
 // A Work Item that goes on while the inbox is read is in it once, as it was read
-// last.
+// last, or not at all when it needs nobody any more.
 func TestTheInboxListsAWorkItemThatGoesOnOnce(t *testing.T) {
 	proposal := json.RawMessage(`"1"`)
-	items := movingItems{standingItems{listed: map[repository.Standing]repository.ListedWorkItem{
-		repository.Standing(repository.AttemptActive):    {ID: "work-item-1", Number: 1, ChangeProposal: proposal},
-		repository.Standing(repository.AttemptCompleted): {ID: "work-item-1", Number: 1, ChangeProposal: proposal},
-	}}}
-	coordinator := &Coordinator{config: Config{Provider: unnamedProposals{}, Repositories: repository.Repositories{WorkItems: items}}}
-	inbox, err := coordinator.Inbox(t.Context(), "")
-	if err != nil || len(inbox) != 1 || inbox[0].WorkItem.State != StateCompleted {
-		t.Errorf("Inbox() = (%+v, %v), want W-1 once, completed", inbox, err)
+	for _, ended := range []bool{false, true} {
+		active := repository.ListedWorkItem{ID: "work-item-1", Number: 1, ChangeProposal: proposal}
+		completed := active
+		if ended {
+			completed.ChangeProposalEnd.ChangeProposal = proposal
+		}
+		items := movingItems{standingItems{listed: map[repository.Standing]repository.ListedWorkItem{
+			repository.Standing(repository.AttemptActive): active, repository.Standing(repository.AttemptCompleted): completed,
+		}}}
+		coordinator := &Coordinator{config: Config{Provider: unnamedProposals{}, Repositories: repository.Repositories{WorkItems: items}}}
+		inbox, err := coordinator.Inbox(t.Context(), "")
+		if once := len(inbox) == 1 && inbox[0].WorkItem.State == StateCompleted; err != nil || once == ended || ended && len(inbox) != 0 {
+			t.Errorf("Inbox() = (%+v, %v), want W-1 once, completed, unless its Change Proposal ended: %t", inbox, err, ended)
+		}
+	}
+}
+
+// The page of a Work Item whose Definition cannot be restored shows the work, and
+// the log tells why it says nothing of refusals.
+func TestThePageNeedsNoDefinition(t *testing.T) {
+	run := mirroringOf(t, false)
+	run.start()
+	page, err := run.Page(t.Context(), "W-1")
+	if err != nil || page.WorkItem.State == "" || page.SteeringRefusal != "" || !strings.Contains(run.log.String(), "level=WARN") {
+		t.Errorf("Page() = (%+v, %v) with the log %q, want the work without refusals and a warning", page, err, run.log.String())
 	}
 }
 

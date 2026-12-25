@@ -30,11 +30,10 @@ var neededKinds = map[WorkItemState]repository.EntryKind{
 // involving is "", it returns only those that involve the person in Omnigrex of
 // that ID (repository.ListFilter).
 func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]InboxItem, error) {
-	var rows []OverviewItem
-	var ids []string
 	// A Work Item that goes on between two of the lists is in both, and the later
 	// one is right.
-	listedAt := map[string]int{}
+	rows := map[string]OverviewItem{}
+	var ids []string
 	for _, attempt := range []repository.AttemptState{repository.AttemptActive, repository.AttemptHumanHandoff, repository.AttemptCompleted} {
 		standing := repository.Standing(attempt)
 		listed, err := coordinator.config.Repositories.WorkItems.List(ctx, repository.ListFilter{Standing: standing, Involving: involving})
@@ -43,24 +42,24 @@ func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]
 		}
 		for _, item := range listed {
 			row := coordinator.overviewItem(standing, item)
-			if neededKinds[row.State] == "" || row.State == StateCompleted && !coordinator.changeProposalOpen(item) {
-				continue
+			if _, before := rows[item.ID]; !before {
+				ids = append(ids, item.ID)
 			}
-			if index, listed := listedAt[item.ID]; listed {
-				rows[index] = row
-				continue
+			if row.State == StateCompleted && !coordinator.changeProposalOpen(item) {
+				row.State = ""
 			}
-			listedAt[item.ID] = len(rows)
-			rows, ids = append(rows, row), append(ids, item.ID)
+			rows[item.ID] = row
 		}
 	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return neededKinds[rows[id].State] == "" })
 	needs, err := coordinator.config.Repositories.WorkItems.Needs(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read the inbox: %w", err)
 	}
-	inbox := make([]InboxItem, 0, len(rows))
-	for index, row := range rows {
-		needed := coordinator.needed(neededKinds[row.State], needs[ids[index]])
+	inbox := make([]InboxItem, 0, len(ids))
+	for _, id := range ids {
+		row := rows[id]
+		needed := coordinator.needed(neededKinds[row.State], needs[id])
 		// Somebody answered what it waits for, and only its next Turn is missing.
 		if row.State == StateWaitingForInput && len(needed) == 0 {
 			continue
