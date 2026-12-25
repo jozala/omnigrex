@@ -190,6 +190,55 @@ test('an unanswered action keeps its key also when another one is done meanwhile
   expect(polishes.map(({ key }) => key)).toEqual(['polish-1', 'polish-1']);
 });
 
+test('a Review stays of the commit that the person saw until Omnigrex refused it', async ({ page, events }) => {
+  const [first, second, third] = ['a', 'b', 'c'].map((digit) => digit.repeat(40)) as [string, string, string];
+  const shows = (commit: string, stage: string) =>
+    answer(page, {
+      pages: [pageOf({ ...greeting, active_stage: stage })],
+      actions: { 'W-3': { actions: [], review_commit: commit } },
+    });
+  await shows(first, 'develop');
+  const refusal = 'the Change Proposal is at another commit by now than the one that you reviewed.';
+  const by: Schemas['Author'] = { kind: 'user', name: 'Ann Nowak' };
+  const writes = await decides(page, 'W-3/reviews', async (write) => {
+    if (write === 1) {
+      return { accepted: false, reason: refusal };
+    }
+    return write === 2 ? 'lost' : { accepted: true, by };
+  });
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await form.getByRole('button', { name: /Add a comment/ }).click();
+  await form.getByRole('textbox', { name: 'File' }).fill('docs/greeting.md');
+  await form.getByLabel('Line').fill('12');
+  await form.getByRole('textbox', { name: 'Comment' }).fill('Say this in one sentence.');
+  const submit = form.getByRole('button', { name: 'Submit the Review' });
+  const commits = () => writes.map(({ body }) => (body as Schemas['ReviewSubmission']).commit);
+
+  await shows(second, 'review');
+  events.changed('W-3');
+  await expect(form).toContainText('Of the commit aaaaaaaaaaaa, the one from when you began.');
+  await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
+  await submit.click();
+  await expect(page.getByRole('alert')).toContainText(refusal);
+  await expect(form).toContainText('Of the commit bbbbbbbbbbbb');
+  await expect(form).not.toContainText('newer');
+  await expect(form.getByRole('textbox', { name: 'Comment' })).toHaveValue('Say this in one sentence.');
+
+  // From then on it is of the commit that the refusal showed, also when its answer is lost.
+  await shows(third, 'polish');
+  events.changed('W-3');
+  await expect(form).toContainText('at cccccccccccc, which is newer than bbbbbbbbbbbb');
+  await submit.click();
+  await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
+  await submit.click();
+  await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  expect(commits()).toEqual([first, second, second]);
+  expect(writes[2]?.key).toBe(writes[1]?.key);
+});
+
 test('the line about a question leads to it', async ({ page }) => {
   const round = (reference: string, open?: boolean): Schemas['TimelineEntry'] => ({
     kind: 'question_round',

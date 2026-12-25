@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { api, type Review, type ReviewSubmission } from '../api/client';
+import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
+import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
 
 const verdicts: [Review['verdict'], string][] = [
@@ -14,26 +15,35 @@ const verdicts: [Review['verdict'], string][] = [
 /** A comment as it is written. `id` tells it from the others. */
 type LineComment = { id: number; path: string; line: string; text: string };
 
-/** A Review as it is written, and the commit that the page showed when the person began. */
-type Draft = { verdict?: Review['verdict']; text: string; comments: LineComment[]; began?: string };
+/**
+ * A Review as it is written, and the commit that it judges: the one that the page showed when the person began, or none
+ * without a Change Proposal. `refused` is what the page knew when they sent a Review that Omnigrex refused.
+ */
+type Draft = {
+  verdict?: Review['verdict'];
+  text: string;
+  comments: LineComment[];
+  commit?: string;
+  refused?: Loaded<ActionList>;
+};
 
 const empty: Draft = { text: '', comments: [] };
 
 type Props = {
   reference: string;
-  /** The commit that a Review judges now, if there is a Change Proposal. */
-  commit?: string;
-  /** Why nobody can tell which commit that is. */
-  unknown?: string;
+  /** What is possible now, with the commit that a Review judges, if there is a Change Proposal. */
+  actions: Loaded<ActionList>;
   /** Reads the page again. */
   readAgain: () => void;
 };
 
 /**
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
- * person began stays when the Change Proposal goes.
+ * person began stays when the Change Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex
+ * refuses it, the form says why and names the new one, and the person decides.
  */
-export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
+export function ReviewForm({ reference, actions, readAgain }: Props) {
+  const { review_commit: commit, review_unavailable: unknown } = latest(actions) ?? {};
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
   if (draft === empty && (unknown || commit === undefined)) {
@@ -50,10 +60,12 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
       </section>
     ) : null;
   }
-  // The person saw no other commit than the one from when they began.
-  const judged = unknown ? draft.began : commit;
+  if (draft.refused && draft.refused !== actions && actions.status === 'loaded' && !unknown) {
+    // The person read why, and sees the commit of now.
+    setDraft({ ...draft, commit, refused: undefined });
+  }
   const change = (changed: Partial<Draft>) =>
-    setDraft((before) => ({ ...before, began: before === empty ? commit : before.began, ...changed }));
+    setDraft((before) => ({ ...before, commit: before === empty ? commit : before.commit, ...changed }));
   const changeComment = (id: number, changed: Partial<LineComment>) =>
     change({ comments: draft.comments.map((comment) => (comment.id === id ? { ...comment, ...changed } : comment)) });
 
@@ -65,7 +77,7 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
     const body: ReviewSubmission = {
       verdict,
       text,
-      ...(judged && { commit: judged }),
+      ...(draft.commit && { commit: draft.commit }),
       comments: comments.map(({ path, line, text }) => {
         return { path: path.trim(), start_line: Number(line), line: Number(line), side: 'after', text };
       }),
@@ -79,6 +91,8 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
     if (decided?.status === 'accepted') {
       // What was written since the click was not sent.
       setDraft((now) => (now === draft ? empty : now));
+    } else if (decided?.status === 'refused') {
+      setDraft((now) => ({ ...now, refused: actions }));
     }
     if (decided && decided.status !== 'failed') {
       readAgain();
@@ -100,17 +114,8 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
           <p className="meaning reason">
             <Words text={unknown} />
           </p>
-        ) : commit ? (
-          <p className="meaning">
-            Of the commit <Commit commit={commit} />
-            {draft !== empty && draft.began !== commit && (
-              <strong>
-                , which is newer than <Commit commit={draft.began} />, the one from when you began
-              </strong>
-            )}
-          </p>
         ) : (
-          <p className="meaning">There is no Change Proposal now, so this Review stands in the timeline alone.</p>
+          <Judged judged={draft === empty ? commit : draft.commit} commit={commit} />
         )}
         <fieldset className="verdicts">
           <legend>Verdict</legend>
@@ -196,6 +201,40 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
   );
 }
 
-function Commit({ commit }: { commit?: string }) {
-  return commit ? <code title={commit}>{commit.slice(0, 12)}</code> : 'none';
+/** Which commit the Review judges, and what the Change Proposal has now, if that is something else. */
+function Judged({ judged, commit }: { judged?: string; commit?: string }) {
+  if (judged === undefined) {
+    return (
+      <p className="meaning">
+        {commit === undefined ? (
+          'There is no Change Proposal now, so this Review stands in the timeline alone.'
+        ) : (
+          <>
+            Of no commit, since you began without a Change Proposal. There is one now, at <Commit commit={commit} />.
+          </>
+        )}
+      </p>
+    );
+  }
+  return (
+    <p className="meaning">
+      Of the commit <Commit commit={judged} />
+      {judged !== commit && (
+        <strong>
+          , the one from when you began.{' '}
+          {commit === undefined ? (
+            'There is no Change Proposal now.'
+          ) : (
+            <>
+              The Change Proposal is at <Commit commit={commit} />, which is newer than <Commit commit={judged} />.
+            </>
+          )}
+        </strong>
+      )}
+    </p>
+  );
+}
+
+function Commit({ commit }: { commit: string }) {
+  return <code title={commit}>{commit.slice(0, 12)}</code>;
 }
