@@ -14,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -644,6 +645,92 @@ func TestAWriteTellsNoSecret(t *testing.T) {
 		for _, record := range run.observed.CoordinatorLogs() {
 			if line := fmt.Sprint(record); strings.Contains(line, key) {
 				t.Errorf("the log tells the key of a write: %s", line)
+			}
+		}
+	})
+}
+
+// action is the write by person of the action kind that the API lists for W-1 now.
+func (run *uiRun) action(person configurabletarget.Person, kind string) writing {
+	run.t.Helper()
+	var listed struct {
+		Actions []struct {
+			Kind, Reason, Key string
+			Admissible        bool
+		} `json:"actions"`
+	}
+	run.read(proxied, workItemsPath+"/W-1/actions", signedIn(person), &listed)
+	for _, action := range listed.Actions {
+		if action.Kind == kind {
+			if !action.Admissible {
+				run.t.Errorf("%s is not possible because %q", kind, action.Reason)
+			}
+			return written(person, kind, action.Key, map[string]string{})
+		}
+	}
+	run.t.Fatalf("the API lists %+v, want %s among them", listed.Actions, kind)
+	return writing{}
+}
+
+// What people do with the actions of a Work Item meets what they write to its agents:
+// closing it takes an open question round out of the inbox and refuses its answer, but
+// no comment, and whoever moved the Work Item is involved in it from then on.
+func TestMovingAWorkItemMeetsItsInboxAndItsAnswers(t *testing.T) {
+	t.Parallel()
+	uiScenario(t, "moving-a-work-item-meets-its-inbox-and-its-answers", inboxFiles(), func(t *testing.T, run *uiRun) {
+		run.starts(ann, run.creates(ann, unlinkedTitle), "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		wantInvolved := func(when string, want bool) {
+			t.Helper()
+			if _, involved := run.inboxOf(carl, "?involving_me=true")["W-1"]; involved != want {
+				t.Errorf("%s the inbox of what involves Carl has W-1: %t, want %t", when, involved, want)
+			}
+		}
+		wantInvolved("before he did something,", false)
+		run.accepts(run.action(carl, "close"), carl)
+		run.Step()
+		if inbox := run.inInbox(); len(inbox) != 0 {
+			t.Errorf("the inbox lists %q once W-1 is closed, want nothing", inbox)
+		}
+		if run.asked("W-1")["R1"] {
+			t.Error("R1 is open though the Work Item is closed")
+		}
+		run.refuses(written(ann, toAnswer, "answer-1", answersText("a.txt")))
+		run.accepts(written(ann, toComment, "comment-1", map[string]string{"text": "Greet them warmly."}), ann)
+
+		run.accepts(run.action(carl, "reopen"), carl)
+		run.Step()
+		run.Script(baseline.Developer, askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked again."))
+		run.accepts(run.action(carl, "resume"), carl)
+		run.Step()
+		if prompt := run.wantTurns(2); !strings.Contains(prompt, "Greet them warmly.") {
+			t.Errorf("the agent does not get the comment that Ann wrote while W-1 was closed:\n%s", prompt)
+		}
+		wantInvolved("after he moved W-1,", true)
+	})
+}
+
+// While GitHub cannot be read, the inbox is served, and people answer, comment, amend,
+// and give instructions, which the agent reads once GitHub is back (UI-Q41).
+func TestPeopleWriteToAgentsWhileTheCodeHostIsAway(t *testing.T) {
+	t.Parallel()
+	uiScenario(t, "people-write-to-agents-while-the-code-host-is-away", inboxFiles(), func(t *testing.T, run *uiRun) {
+		run.starts(ann, run.creates(ann, unlinkedTitle), "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		back := run.GitHub().InjectOutage(fakegithub.Fault{Status: http.StatusServiceUnavailable})
+		if inbox := run.inInbox(); !slices.Equal(inbox, []string{"W-1"}) {
+			t.Errorf("the inbox lists %q, want W-1", inbox)
+		}
+		texts := []string{"a.txt", "Greet them warmly.", "Call it c.txt.", "Be brief."}
+		run.accepts(written(ann, toAnswer, "answer-1", answersText(texts[0])), ann)
+		run.accepts(written(ann, toComment, "comment-1", map[string]string{"text": texts[1]}), ann)
+		run.accepts(written(ann, toAmend, "amend-1", map[string]string{"target": "A1", "text": texts[2]}), ann)
+		run.accepts(written(ann, toSteer, "steer-1", map[string]string{"text": texts[3]}), ann)
+		back()
+		run.Script(baseline.Developer, scriptedagent.AssessInputUnresolved("Read it."), scriptedagent.Finish("noted", "Noted."))
+		run.Step()
+		prompt := run.wantTurns(2)
+		for _, text := range texts {
+			if !strings.Contains(prompt, text) {
+				t.Errorf("the agent does not get %q:\n%s", text, prompt)
 			}
 		}
 	})
