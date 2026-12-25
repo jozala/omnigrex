@@ -19,7 +19,7 @@ A repository with its own Workflow Definitions can have other actions and labels
 | Choose the next step of a Workflow | The button of the action, such as **implement** | `/omnigrex implement` |
 | Resume, or start again after completion | **Resume** | Add `omnigrex:run` |
 | End the work, or undo that | **Close**, **Reopen** | Close or reopen the Issue |
-| Give a Review | **Give a Review** | A review on the Pull Request |
+| Give a Review | **Give a Review**, which GitHub [does not count as an approval](omnigrex-ui.md#the-page-of-a-work-item) | A review on the Pull Request |
 | Merge | - | Merge the Pull Request |
 
 ## Write a command
