@@ -38,7 +38,6 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/ui"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -505,9 +504,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 			return server.RunHandler(ctx, settings.MCPAddr, settings.ShutdownTimeout, logger, "mcp", toolGateway)
 		},
 		func(ctx context.Context) error {
-			return serveUI(ctx, settings, logger, ui.NewHandler(ui.Config{
-				Coordinator: configurable, Identity: uiIdentity(settings), URL: settings.UIURL, Application: ui.EmbeddedApplication(), Logger: logger,
-			}))
+			return serveUI(ctx, settings, logger, uiHandler(settings, configurable, logger))
 		},
 		webhookProcessor.Run,
 		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {

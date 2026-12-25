@@ -14,10 +14,14 @@ type message struct {
 	Text string `json:"text"`
 }
 
+func (message) required() []string { return []string{"text"} }
+
 type amendment struct {
 	Target string `json:"target"`
 	Text   string `json:"text"`
 }
+
+func (amendment) required() []string { return []string{"target", "text"} }
 
 // roundAnswer names the questions and options as the page shows them. One whose
 // ID holds a credential of the deployment is shown without it, so it cannot be
@@ -26,6 +30,8 @@ type roundAnswer struct {
 	Target  string           `json:"target"`
 	Answers []questionAnswer `json:"answers"`
 }
+
+func (roundAnswer) required() []string { return []string{"target", "answers"} }
 
 // comment answers writeComment.
 func (handler handler) comment(response http.ResponseWriter, request *http.Request) {

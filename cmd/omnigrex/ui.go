@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/server"
 	"github.com/jozala/omnigrex/internal/ui"
 )
@@ -16,6 +17,13 @@ func uiIdentity(settings config.Config) ui.Identity {
 		UserHeader: settings.UIUserHeader, NameHeader: settings.UINameHeader, EmailHeader: settings.UIEmailHeader,
 		SingleUser: settings.UISingleUser,
 	}
+}
+
+// uiHandler is the UI and its API over core, as settings say.
+func uiHandler(settings config.Config, core *coordinator.Coordinator, logger *slog.Logger) http.Handler {
+	return ui.NewHandler(ui.Config{
+		Coordinator: core, Identity: uiIdentity(settings), URL: settings.UIURL, Application: ui.EmbeddedApplication(), Logger: logger,
+	})
 }
 
 // serveUI serves handler, the UI and its API, on a listener of its own at

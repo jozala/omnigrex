@@ -66,7 +66,7 @@ func (handler handler) write(response http.ResponseWriter, request *http.Request
 
 // readBody reads the JSON of request into body, and returns why it is not one value
 // with only what body has, or "". The API has no null, which Go would take for a
-// field that is absent.
+// field that is absent. A body with a method required has the fields that it names.
 func readBody(response http.ResponseWriter, request *http.Request, body any) string {
 	sent, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maxBody))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
@@ -97,6 +97,17 @@ func readBody(response http.ResponseWriter, request *http.Request, body any) str
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return invalid + ": something follows it."
+	}
+	if asking, asks := body.(interface{ required() []string }); asks {
+		members := map[string]json.RawMessage{}
+		if err := json.Unmarshal(sent, &members); err != nil {
+			return invalid + "."
+		}
+		for _, name := range asking.required() {
+			if members[name] == nil {
+				return invalid + ": it has no " + name + "."
+			}
+		}
 	}
 	return ""
 }
