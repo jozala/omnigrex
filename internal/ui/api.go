@@ -66,29 +66,23 @@ func (handler handler) workItems(response http.ResponseWriter, request *http.Req
 	}
 	list := workItemList{WorkItems: make([]workItem, 0, len(items))}
 	for _, item := range items {
-		row := workItem{
-			Reference: item.Reference, Title: item.Title, Repository: item.Repository, Workflow: item.Workflow, State: item.State,
-			ActiveStage: item.ActiveStage, CIOutcome: item.CIOutcome,
-		}
-		if !item.Started.IsZero() {
-			row.StartedAt = item.Started.UTC()
-		}
-		if item.ChangeProposal != "" {
-			row.ChangeProposal = &changeProposal{Name: item.ChangeProposal, URL: item.ChangeProposalURL}
-		}
-		list.WorkItems = append(list.WorkItems, row)
+		list.WorkItems = append(list.WorkItems, workItemOf(item))
 	}
 	answer(response, http.StatusOK, list)
 }
 
-// workItemPage answers getWorkItem.
-func (handler handler) workItemPage(response http.ResponseWriter, _ *http.Request) {
-	refuse(response, http.StatusNotImplemented, "Omnigrex cannot show a Work Item yet.")
-}
-
-// planRevision answers getPlanRevision.
-func (handler handler) planRevision(response http.ResponseWriter, _ *http.Request) {
-	refuse(response, http.StatusNotImplemented, "Omnigrex cannot show a plan revision yet.")
+func workItemOf(item coordinator.OverviewItem) workItem {
+	row := workItem{
+		Reference: item.Reference, Title: item.Title, Repository: item.Repository, Workflow: item.Workflow, State: item.State,
+		ActiveStage: item.ActiveStage, CIOutcome: item.CIOutcome,
+	}
+	if !item.Started.IsZero() {
+		row.StartedAt = item.Started.UTC()
+	}
+	if item.ChangeProposal != "" {
+		row.ChangeProposal = &changeProposal{Name: item.ChangeProposal, URL: item.ChangeProposalURL}
+	}
+	return row
 }
 
 // storable tells whether text is one that PostgreSQL can compare with a stored

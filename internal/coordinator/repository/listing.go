@@ -1,7 +1,9 @@
 package repository
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -46,3 +48,44 @@ type ListedWorkItem struct {
 // ChecksOutcomes are what an evaluation of checks can come to. They tell it from
 // the other evaluated Stage on the head of a Change Proposal, which merges it.
 var ChecksOutcomes = []string{"passed", "failed", "timed_out"}
+
+// StandingOf is where item stands.
+func StandingOf(item WorkItem) Standing {
+	switch {
+	case item.Closed:
+		return StandingClosed
+	case item.Dormant:
+		return StandingDormant
+	case len(item.Attempts) == 0:
+		return StandingNotStarted
+	}
+	return Standing(item.Attempts[len(item.Attempts)-1].State)
+}
+
+// Listed is what a list tells of item.
+func Listed(item WorkItem) ListedWorkItem {
+	row := ListedWorkItem{
+		Number: item.Number, Repository: item.Repository, Title: item.Texts[len(item.Texts)-1].Title, Workflow: item.Workflow,
+		ChangeProposal: bytes.Clone(item.ChangeProposal),
+		LastChecks:     LastChecks{Outcome: item.LastChecks.Outcome, ChangeProposal: bytes.Clone(item.LastChecks.ChangeProposal)},
+	}
+	if len(item.Attempts) != 0 {
+		row.Started = item.Attempts[len(item.Attempts)-1].Started
+	}
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return row
+	}
+	row.Completing = slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+		return effect.Attempt == attempt.Number && effect.Kind == EffectKindCompleteAttempt && effect.State == EffectPending
+	})
+	for _, state := range []ActivationState{ActivationActive, ActivationPending} {
+		index := slices.IndexFunc(attempt.Activations, func(activation Activation) bool { return activation.State == state })
+		if index >= 0 {
+			row.ActiveStage = attempt.Activations[index].Stage
+			_, row.WaitsForInput = item.Waiting(attempt.Activations[index].ID)
+			break
+		}
+	}
+	return row
+}

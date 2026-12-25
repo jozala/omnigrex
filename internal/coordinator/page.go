@@ -1,0 +1,245 @@
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// ErrNoWorkItem and ErrNoPlanRevision report a reference that names no Work
+// Item, or no plan revision of it.
+var (
+	ErrNoWorkItem     = errors.New("no such Work Item")
+	ErrNoPlanRevision = errors.New("no such plan revision")
+)
+
+// WorkItemPage is what a person sees of one Work Item (UI-Q7).
+type WorkItemPage struct {
+	WorkItem    OverviewItem
+	Description string
+	// Timeline is the conversation and the state changes in one list by time.
+	Timeline []TimelineEntry
+	// PlanRevisions are the plan revisions, from P1 on.
+	PlanRevisions []PlanRevision
+}
+
+// PlanRevision is a plan revision without its text, such as P1, with whether a
+// Stage published it.
+type PlanRevision struct {
+	Reference string
+	WrittenAt time.Time
+	Published bool
+}
+
+// TimelineKind is the kind of an entry of the timeline.
+type TimelineKind string
+
+const (
+	TimelineMessage       TimelineKind = "message"
+	TimelineAnswer        TimelineKind = "answer"
+	TimelineAmendment     TimelineKind = "amendment"
+	TimelineSteering      TimelineKind = "steering"
+	TimelineHumanAction   TimelineKind = "human_action"
+	TimelineQuestionRound TimelineKind = "question_round"
+	TimelineOutcome       TimelineKind = "outcome"
+	TimelineStageOutput   TimelineKind = "stage_output"
+	TimelineHumanHandoff  TimelineKind = "human_handoff"
+	TimelineRefusal       TimelineKind = "refusal"
+	TimelineReview        TimelineKind = "review"
+
+	// The state changes. The entry of a Human Handoff is the end of its Attempt.
+	TimelineAttemptStarted   TimelineKind = "attempt_started"
+	TimelineAttemptCompleted TimelineKind = "attempt_completed"
+	TimelineAttemptCancelled TimelineKind = "attempt_cancelled"
+	TimelineStageStarted     TimelineKind = "stage_started"
+	TimelineStageEnded       TimelineKind = "stage_ended"
+)
+
+// timelineKinds are the kinds of the entries of the conversation.
+var timelineKinds = map[repository.EntryKind]TimelineKind{
+	repository.EntryMessage: TimelineMessage, repository.EntryAnswer: TimelineAnswer, repository.EntryAmendment: TimelineAmendment,
+	repository.EntrySteering: TimelineSteering, repository.EntryHumanAction: TimelineHumanAction, repository.EntryQuestions: TimelineQuestionRound,
+	repository.EntryOutcome: TimelineOutcome, repository.EntryStageOutput: TimelineStageOutput, repository.EntryHandoff: TimelineHumanHandoff,
+	repository.EntryRefusal: TimelineRefusal, repository.EntryReview: TimelineReview,
+}
+
+// TimelineEntry is an entry of the conversation, which has an Author, or a state
+// change, which has the zero one. Its texts hold no credential of the
+// deployment, as those that agents read. What the entry does not have is zero.
+type TimelineEntry struct {
+	Kind   TimelineKind
+	At     time.Time
+	Author repository.Person
+	// Text is what the entry says now. A plan revision has none, but its
+	// reference, such as P1, in PlanRevision.
+	Text string
+	// URL links to the entry on the Code Host, where it was Edited or Deleted.
+	URL             string
+	Edited, Deleted bool
+	// Attempt is the Attempt that started or ended, and Stage the Stage that
+	// did, or that declared Outcome.
+	Attempt        int
+	Stage, Outcome string
+	PlanRevision   string
+	// Cause is why the Attempt ended in Human Handoff, for a person to read.
+	Cause string
+	// Reference is that of a question round or a human input, and Target that of
+	// the round or the input which it answers or amends.
+	Reference, Target string
+	Questions         []collaboration.Question
+	// Answers are answers to single questions, in place of a Text.
+	Answers []collaboration.QuestionAnswer
+	Review  *repository.Review
+}
+
+// Page returns the page of the Work Item that reference names, or ErrNoWorkItem.
+func (coordinator *Coordinator) Page(ctx context.Context, reference string) (WorkItemPage, error) {
+	id, err := coordinator.referenced(ctx, reference)
+	if err != nil {
+		return WorkItemPage{}, err
+	}
+	item, conversation, err := coordinator.conversation(ctx, id)
+	if err != nil {
+		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
+	}
+	page := WorkItemPage{
+		WorkItem:    coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
+		Description: item.Texts[len(item.Texts)-1].Description,
+		Timeline:    coordinator.timeline(item, conversation),
+	}
+	published := publishedRevisions(item)
+	for _, entry := range conversation {
+		if revision := entry.declared.PlanRevision; revision != 0 && entry.Kind == repository.EntryStageOutput {
+			page.PlanRevisions = append(page.PlanRevisions, PlanRevision{Reference: planName(revision), WrittenAt: entry.At, Published: published[revision]})
+		}
+	}
+	return page, nil
+}
+
+// PlanText returns the whole text of the plan revision, such as P1, of the Work
+// Item that reference names, without the credentials of the deployment, or
+// ErrNoWorkItem or ErrNoPlanRevision.
+func (coordinator *Coordinator) PlanText(ctx context.Context, reference, revision string) (string, error) {
+	id, err := coordinator.referenced(ctx, reference)
+	if err != nil {
+		return "", err
+	}
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", reference, err)
+	}
+	for _, activation := range planRevisions(item) {
+		if planName(activation.PlanRevision) == revision {
+			return coordinator.planOf(reference, activation, nil).Text, nil
+		}
+	}
+	return "", ErrNoPlanRevision
+}
+
+// referenced is the ID of the Work Item that reference names, or ErrNoWorkItem.
+func (coordinator *Coordinator) referenced(ctx context.Context, reference string) (string, error) {
+	number, valid := repository.WorkItemNumber(reference)
+	if !valid {
+		return "", ErrNoWorkItem
+	}
+	id, err := coordinator.config.Repositories.WorkItems.Numbered(ctx, number)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", ErrNoWorkItem
+	}
+	if err != nil {
+		return "", fmt.Errorf("find %s: %w", reference, err)
+	}
+	return id, nil
+}
+
+// planName is the reference of a plan revision.
+func planName(revision int) string { return fmt.Sprintf("P%d", revision) }
+
+// timeline merges the conversation of item with the starts and ends of its
+// Attempts and Stages, by time.
+//
+// Omnigrex records the end of a Stage, the start of the next one, and the end of
+// the Attempt at one moment, and what a Stage says may share it. So the entries
+// are first put in the order in which one leads to the other, which those of the
+// same time keep: what no Stage said, and then each Attempt with its Stages and
+// what each of them said in between. A start or an end whose time was not
+// recorded has no entry, and nor has a Stage that never started.
+func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation []said) []TimelineEntry {
+	stages := map[string]string{}
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			stages[activation.ID] = activation.Stage
+		}
+	}
+	var timeline []TimelineEntry
+	saidBy, handoffs := map[string][]TimelineEntry{}, map[int]TimelineEntry{}
+	for _, spoken := range conversation {
+		entry := coordinator.timelineEntry(item, spoken, stages[spoken.Activation])
+		switch {
+		case spoken.Kind == repository.EntryHandoff:
+			handoffs[spoken.Attempt] = entry
+		case stages[spoken.Activation] != "":
+			saidBy[spoken.Activation] = append(saidBy[spoken.Activation], entry)
+		default:
+			timeline = append(timeline, entry)
+		}
+	}
+	changed := func(entry TimelineEntry) {
+		if !entry.At.IsZero() {
+			timeline = append(timeline, entry)
+		}
+	}
+	for _, attempt := range item.Attempts {
+		changed(TimelineEntry{Kind: TimelineAttemptStarted, At: attempt.Started, Attempt: attempt.Number})
+		for _, activation := range attempt.Activations {
+			changed(TimelineEntry{Kind: TimelineStageStarted, At: activation.Started, Stage: activation.Stage})
+			timeline = append(timeline, saidBy[activation.ID]...)
+			if !activation.Started.IsZero() {
+				changed(TimelineEntry{Kind: TimelineStageEnded, At: activation.Ended, Stage: activation.Stage})
+			}
+		}
+		ended := TimelineAttemptCompleted
+		if attempt.State == repository.AttemptCancelled {
+			ended = TimelineAttemptCancelled
+		}
+		changed(TimelineEntry{Kind: ended, At: attempt.Ended, Attempt: attempt.Number})
+		changed(handoffs[attempt.Number])
+	}
+	for index := range timeline {
+		// The state changes are recorded to the microsecond.
+		timeline[index].At = timeline[index].At.Truncate(time.Microsecond)
+	}
+	slices.SortStableFunc(timeline, func(left, right TimelineEntry) int { return left.At.Compare(right.At) })
+	return timeline
+}
+
+// timelineEntry is spoken, which stage said if any did, as the timeline shows it.
+func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken said, stage string) TimelineEntry {
+	entry := TimelineEntry{
+		Kind: timelineKinds[spoken.Kind], At: spoken.At, Author: spoken.Author, Text: spoken.text, URL: spoken.URL,
+		Edited: spoken.Edited, Deleted: spoken.Deleted, Review: spoken.Review,
+	}
+	switch spoken.Kind {
+	case repository.EntryAnswer, repository.EntryAmendment, repository.EntrySteering:
+		entry.Reference, entry.Target = spoken.input.Reference, spoken.target
+		if len(spoken.input.Answers) != 0 && !spoken.Edited && !spoken.Deleted {
+			entry.Text, entry.Answers = "", spoken.input.Answers
+		}
+	case repository.EntryQuestions:
+		entry.Text, entry.Reference, entry.Questions = spoken.round.Introduction, spoken.round.Reference, spoken.round.Questions
+	case repository.EntryOutcome, repository.EntryStageOutput:
+		entry.Stage, entry.Outcome = stage, spoken.declared.Outcome
+		if spoken.Kind == repository.EntryStageOutput && spoken.declared.PlanRevision != 0 {
+			entry.Text, entry.PlanRevision = "", planName(spoken.declared.PlanRevision)
+		}
+	case repository.EntryHandoff:
+		attempt := item.Attempts[spoken.Attempt-1]
+		entry.Attempt, entry.Cause, entry.Text = spoken.Attempt, attempt.Handoff.Cause.Explained(), coordinator.redactedHandoffDetail(attempt)
+	}
+	return entry
+}

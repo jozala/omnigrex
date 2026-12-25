@@ -86,34 +86,45 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 	}
 	overview := make([]OverviewItem, 0, len(listed))
 	for _, item := range listed {
-		state := filter.State
-		if standing == repository.Standing(repository.AttemptActive) {
-			switch {
-			case item.WaitsForInput:
-				state = StateWaitingForInput
-			case item.ActiveStage != "" || item.Completing:
-				state = StateRunning
-			default:
-				state = StateIdle
-			}
-			if filter.State != "" && state != filter.State {
-				continue
-			}
+		if row := coordinator.overviewItem(standing, item); filter.State == "" || row.State == filter.State {
+			overview = append(overview, row)
 		}
-		row := OverviewItem{
-			Reference: repository.WorkItemName(item.Number), Title: item.Title, Repository: item.Repository.Owner + "/" + item.Repository.Name,
-			Workflow: item.Workflow, State: state, ActiveStage: item.ActiveStage, Started: item.Started,
-		}
-		if len(item.ChangeProposal) != 0 {
-			row.ChangeProposal, row.ChangeProposalURL = coordinator.config.Provider.NameChangeProposal(item.ChangeProposal)
-			// The last checks may be those of a Change Proposal that this one replaced.
-			if coordinator.config.Provider.SameChangeProposal(item.LastChecks.ChangeProposal, item.ChangeProposal) {
-				row.CIOutcome = item.LastChecks.Outcome
-			}
-		}
-		overview = append(overview, row)
 	}
 	return overview, nil
+}
+
+// overviewItem is item, which stands as standing, as the overview shows it.
+func (coordinator *Coordinator) overviewItem(standing repository.Standing, item repository.ListedWorkItem) OverviewItem {
+	row := OverviewItem{
+		Reference: repository.WorkItemName(item.Number), Title: item.Title, Repository: item.Repository.Owner + "/" + item.Repository.Name,
+		Workflow: item.Workflow, State: stateOf(standing, item), ActiveStage: item.ActiveStage, Started: item.Started,
+	}
+	if len(item.ChangeProposal) != 0 {
+		row.ChangeProposal, row.ChangeProposalURL = coordinator.config.Provider.NameChangeProposal(item.ChangeProposal)
+		// The last checks may be those of a Change Proposal that this one replaced.
+		if coordinator.config.Provider.SameChangeProposal(item.LastChecks.ChangeProposal, item.ChangeProposal) {
+			row.CIOutcome = item.LastChecks.Outcome
+		}
+	}
+	return row
+}
+
+func stateOf(standing repository.Standing, item repository.ListedWorkItem) WorkItemState {
+	if standing == repository.Standing(repository.AttemptActive) {
+		switch {
+		case item.WaitsForInput:
+			return StateWaitingForInput
+		case item.ActiveStage != "" || item.Completing:
+			return StateRunning
+		}
+		return StateIdle
+	}
+	for state, candidate := range standings {
+		if candidate == standing {
+			return state
+		}
+	}
+	return ""
 }
 
 // SeeUser returns the record of the person of the ID id at the authentication

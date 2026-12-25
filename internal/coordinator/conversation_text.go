@@ -32,6 +32,13 @@ type said struct {
 	// text is the whole text, and read what a prompt says instead of a text
 	// that it leaves to a tool, or "".
 	text, read string
+	// round, input, and declared are the record that the entry references: the
+	// question round, the human input, whose target is the reference of what it
+	// answers or amends, or the declaration.
+	round    collaboration.Round
+	input    collaboration.Input
+	target   string
+	declared repository.Declaration
 }
 
 // kindWords are the kinds of an author as a prompt names them (decision
@@ -76,9 +83,10 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 				return repository.WorkItem{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no input %s", item.ID, entry.Input)
 			}
 			input := state.Inputs[index]
+			spoken.input, spoken.target = input, targetReference(state, input)
 			spoken.did = "gave the instruction " + input.Reference
 			if entry.Kind != repository.EntrySteering {
-				spoken.did = fmt.Sprintf("gave the %s %s to %s", strings.ToLower(string(entry.Kind)), input.Reference, targetReference(state, input))
+				spoken.did = fmt.Sprintf("gave the %s %s to %s", strings.ToLower(string(entry.Kind)), input.Reference, spoken.target)
 			}
 			// An edited comment holds its own text, and a deleted one none.
 			if !entry.Edited && !entry.Deleted {
@@ -93,13 +101,14 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 			if index < 0 {
 				return repository.WorkItem{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no question round %s", item.ID, entry.Round)
 			}
-			spoken.did, spoken.text = "asked "+state.Rounds[index].Reference, questionsText(state.Rounds[index])
+			spoken.round = state.Rounds[index]
+			spoken.did, spoken.text = "asked "+spoken.round.Reference, questionsText(spoken.round)
 		case repository.EntryOutcome, repository.EntryStageOutput:
 			declared, found := item.Declaration(entry.Operation)
 			if !found {
 				return repository.WorkItem{}, nil, fmt.Errorf("the Work Item %s holds no declaration %s", item.ID, entry.Operation)
 			}
-			spoken.did = "declared the outcome " + declared.Outcome
+			spoken.declared, spoken.did = declared, "declared the outcome "+declared.Outcome
 			if entry.Kind == repository.EntryOutcome {
 				// A Stage takes the summary of the declaration that started it
 				// through its event input, so the prompt only names the outcome.

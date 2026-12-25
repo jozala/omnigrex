@@ -294,12 +294,27 @@ const (
 	HandoffPublishTimedOut HandoffCause = "PUBLISH_TIMED_OUT"
 )
 
-var handoffCauses = []HandoffCause{
-	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
-	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
-	HandoffPublishRefused, HandoffPublishTimedOut,
+// handoffCauses are the causes, each as a person reads it.
+var handoffCauses = map[HandoffCause]string{
+	HandoffLimitExhausted:        "A Stage ran as often as its limit allows.",
+	HandoffEffectFailed:          "An action of the Workflow failed for good.",
+	HandoffNoOutcome:             "The agent ended its work without declaring an outcome.",
+	HandoffStepBudgetExhausted:   "The agent used up its steps before it declared an outcome.",
+	HandoffPromptFailed:          "The prompt of the agent failed or reached a limit.",
+	HandoffTurnFailed:            "The run of the agent failed.",
+	HandoffMutationsUnreconciled: "Omnigrex cannot tell which changes of the agent took effect.",
+	HandoffBlocked:               "The agent is blocked and needs a person.",
+	HandoffChecksTimedOut:        "The checks did not finish in time.",
+	HandoffChangeProposalChanged: "The Change Proposal was changed, closed, or merged meanwhile.",
+	HandoffChecksUnreadable:      "Omnigrex cannot read the checks.",
+	HandoffMergeRefused:          "The Change Proposal cannot be merged.",
+	HandoffMergeTimedOut:         "The Change Proposal could not be merged in time.",
+	HandoffPublishRefused:        "The plan cannot be published.",
+	HandoffPublishTimedOut:       "The plan could not be published in time.",
 }
+
+// Explained is the cause as a person reads it.
+func (cause HandoffCause) Explained() string { return handoffCauses[cause] }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
 const MaxHandoffDetail = 4000
@@ -1609,7 +1624,7 @@ func validateHandoffs(next WorkItem) error {
 		if handoff == nil {
 			continue
 		}
-		if !slices.Contains(handoffCauses, handoff.Cause) {
+		if handoff.Cause.Explained() == "" {
 			return invalid("unknown Handoff cause")
 		}
 		if !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Activation }) {
