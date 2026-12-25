@@ -238,6 +238,16 @@ var ErrInvalidTrigger = errors.New("invalid trigger")
 // longer act on. Act reports such a failure as ErrPermanent.
 var ErrPermanent = errors.New("the provider failure is permanent")
 
+// Unreachable reports whether err is that the Code Host cannot be reached now,
+// such as during an outage or within a rate limit, so that the same request may
+// succeed later. A provider marks such a failure with a method Transient that
+// returns true. A rejected credential, a missing permission, and an answer that
+// makes no sense last until somebody acts, and are none.
+func Unreachable(err error) bool {
+	var transient interface{ Transient() bool }
+	return errors.As(err, &transient) && transient.Transient()
+}
+
 // ActionConsume is the kind of the consumption request (ActionRequest): the
 // core asks its provider to consume the trigger of the request's delivery,
 // which the core accepted, so that the occurrence fires again when it
