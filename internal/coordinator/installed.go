@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -16,9 +17,9 @@ var ErrNoRepository = errors.New("no such installed repository")
 
 // FindRepositories lists the repositories that Omnigrex is installed on, and
 // stores that list in place of the last one (UI-Q4). It runs when Omnigrex
-// starts, again and again while it runs, and when the Code Host tells of a
-// change: whatever an event says, and whatever was missed, the whole list is
-// read, so it is right after each run. When that fails, the last list stays, and
+// starts, again and again while it runs (FindRepositoriesAgain), and when the Code
+// Host tells of a change: whatever an event says, and whatever was missed, the whole
+// list is read, so it is right after each run. When that fails, the last list stays, and
 // so does the part of it that could not be read alone. An outage of a part is a
 // failure, too, after which the list is worth reading again soon. A part that fails
 // for another reason waits for somebody to act, so it is logged.
@@ -29,8 +30,30 @@ func (coordinator *Coordinator) FindRepositories(ctx context.Context) error {
 	return coordinator.findRepositories(ctx)
 }
 
+// FindRepositoriesAgain is FindRepositories once interval has passed since the list was
+// read, or at once when the last reading failed, whoever caused it, and does nothing
+// otherwise. So a worker that calls it often repeats also the reading that failed for a
+// person.
+func (coordinator *Coordinator) FindRepositoriesAgain(ctx context.Context, interval time.Duration) error {
+	coordinator.finding.Lock()
+	defer coordinator.finding.Unlock()
+	if !coordinator.foundAt.IsZero() && coordinator.config.Now().Sub(coordinator.foundAt) < interval {
+		return nil
+	}
+	return coordinator.findRepositories(ctx)
+}
+
 // findRepositories is FindRepositories while finding is held.
 func (coordinator *Coordinator) findRepositories(ctx context.Context) error {
+	coordinator.foundAt = time.Time{}
+	if err := coordinator.readRepositories(ctx); err != nil {
+		return err
+	}
+	coordinator.foundAt = coordinator.config.Now()
+	return nil
+}
+
+func (coordinator *Coordinator) readRepositories(ctx context.Context) error {
 	last, err := coordinator.config.Repositories.Installed.List(ctx)
 	if err != nil {
 		return fmt.Errorf("read the repositories that Omnigrex was installed on: %w", err)

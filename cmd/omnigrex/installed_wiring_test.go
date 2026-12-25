@@ -22,7 +22,7 @@ func TestRunFindsTheInstalledRepositories(t *testing.T) {
 		case *ast.CallExpr:
 			if function, ok := node.Fun.(*ast.Ident); ok && function.Name == "consumeResults" && len(node.Args) != 0 {
 				ast.Inspect(node.Args[0], func(called ast.Node) bool {
-					if call, ok := called.(*ast.CallExpr); ok && isSelector(call.Fun, "configurable", "FindRepositories") {
+					if call, ok := called.(*ast.CallExpr); ok && isSelector(call.Fun, "configurable", "FindRepositoriesAgain") {
 						workers++
 					}
 					return true
@@ -36,6 +36,6 @@ func TestRunFindsTheInstalledRepositories(t *testing.T) {
 		return true
 	})
 	if workers != 1 || lists != 1 {
-		t.Errorf("run starts %d workers of configurable.FindRepositories and gives the provider the Developer App's repositories %d times, want one of each", workers, lists)
+		t.Errorf("run starts %d workers of configurable.FindRepositoriesAgain and gives the provider the Developer App's repositories %d times, want one of each", workers, lists)
 	}
 }

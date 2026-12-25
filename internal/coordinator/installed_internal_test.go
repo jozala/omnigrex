@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -371,5 +372,38 @@ func TestAWrongListIsReadAgainOnce(t *testing.T) {
 	run.reached(t.Context(), run.reference)
 	if provider.lists != 1 {
 		t.Errorf("two requests at once read the list %d times, want once", provider.lists)
+	}
+}
+
+// The worker reads the list again every hour, and within a minute after any reading
+// failed, also one that a page caused (decision 0106).
+func TestTheListIsReadAgainSoonAfterAnyReadingFailed(t *testing.T) {
+	run := mirroringOf(t, false)
+	provider := run.listing()
+	provider.found.Repositories = []repository.CodeRepository{other}
+	// The worker asks each minute, and reports whether that read the list.
+	reads := func() bool {
+		provider.lists = 0
+		run.now = run.now.Add(time.Minute)
+		if err := run.FindRepositoriesAgain(t.Context(), time.Hour); !errors.Is(err, provider.err) {
+			t.Fatalf("FindRepositoriesAgain() = %v, want the failure %v", err, provider.err)
+		}
+		return provider.lists != 0
+	}
+	if !reads() || reads() {
+		t.Error("the list is not read exactly once at the start")
+	}
+	provider.err = errOutage
+	run.reached(t.Context(), run.reference)
+	if !reads() || !reads() {
+		t.Error("the list is not read each minute after a page could not read it")
+	}
+	provider.err = nil
+	if !reads() || reads() {
+		t.Error("the list is not left alone once it was read")
+	}
+	run.now = run.now.Add(58 * time.Minute)
+	if !reads() {
+		t.Error("the list is not read again after an hour")
 	}
 }
