@@ -6,10 +6,13 @@ import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
 import './starting.css';
 
-/** What a person writes, and the texts that they started from or saved last. */
-type Draft = { from: WorkItemTexts; texts: WorkItemTexts };
+/**
+ * What a person writes, and the texts that they started from or saved last. A text is missing there after a save of it
+ * without an answer, since nobody knows whether Omnigrex took it.
+ */
+type Draft = { from: Partial<WorkItemTexts>; texts: WorkItemTexts };
 
-/** What the person changed. The rest is left out, so that saving takes back nothing that somebody else changed meanwhile. */
+/** What the person changed, or may have changed without an answer. The rest is left out, so that saving takes back nothing that somebody else changed meanwhile. */
 function editOf({ from, texts }: Draft): TextEdit | undefined {
   if (texts.description === from.description) {
     return texts.title === from.title ? undefined : { title: texts.title };
@@ -43,6 +46,12 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
       // What the person changed while the texts were on their way is still to be saved.
       setDraft((now) => (now === saved ? undefined : now && { ...now, from: saved.texts }));
       readAgain();
+    } else if (decided?.status === 'failed') {
+      const from = { ...saved.from };
+      for (const sent of Object.keys(body) as (keyof WorkItemTexts)[]) {
+        delete from[sent];
+      }
+      setDraft((now) => now && { ...now, from });
     }
   }
 

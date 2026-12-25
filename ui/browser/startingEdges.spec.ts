@@ -172,6 +172,33 @@ test('a Work Item that may have been created is in one of the lists to look at, 
   await expect(page.getByRole('link', { name: 'Add a greeting' })).toBeVisible();
 });
 
+test('an edit that is taken back after its answer was lost is saved', async ({ page }) => {
+  const pages = [greeting];
+  let lost = true;
+  const writes = await answer(page, {
+    pages,
+    writes: {
+      '/api/work-items/W-5/texts': ({ body }) => {
+        const { title = greeting.work_item.title } = body as Schemas['WorkItemTexts'];
+        pages[0] = { ...greeting, work_item: { ...greeting.work_item, title } };
+        return lost ? { error: 'Omnigrex could not do this. Try again.' } : { accepted: true, by: ann };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const title = page.getByRole('textbox', { name: 'Title' });
+  await title.fill('Say hello');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('alert')).toContainText('Omnigrex could not do this.');
+  lost = false;
+  await title.fill('Add a greeting');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(title).toHaveCount(0);
+  // The description was never sent, so it is still left out.
+  expect(writes.map(({ body }) => body)).toEqual([{ title: 'Say hello' }, { title: 'Add a greeting' }]);
+});
+
 test('an edit that is not saved stays when the state of the Work Item changes', async ({ page }) => {
   const pages = [greeting];
   await answer(page, {
