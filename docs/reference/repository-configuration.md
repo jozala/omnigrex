@@ -509,6 +509,7 @@ With GitHub collaboration [off](../operators/github-collaboration.md), the UI of
 
 Each declared action has a button with its name and its description, and a field for the text that it takes.
 One that is not possible now is disabled and says why.
+One whose Stage used up its [budget](#the-activation-queue) stays possible, and says beside the button whether it hands the work off or [starts another Stage](#routing-an-exhausted-budget), and which running Stage it stops.
 After a Human Handoff the page shows why the work stopped, and beside that Resume, which takes an optional note for the agent.
 Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
 When two people see the same Work Item and use the same one of these buttons, start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
