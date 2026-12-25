@@ -142,7 +142,7 @@ func TestAFailureTellsWhatGitHubAnswered(t *testing.T) {
 		permanent bool
 	}{
 		{name: "a Pull Request", try: read(2), want: "#2 is a Pull Request"},
-		{name: "a missing Issue", try: read(3), want: "read Issue #3: GitHub operation failed: GitHub answered 404 Not Found"},
+		{name: "a missing Issue", try: read(3), want: "Issue #3 does not exist in acme/widgets"},
 		{name: "an outage", fault: &fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/issues/1", Status: http.StatusServiceUnavailable},
 			try: read(1), want: "GitHub answered 503 Service Unavailable"},
 		{name: "a locked Issue", fault: &fakegithub.Fault{Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/comments", Status: http.StatusForbidden},

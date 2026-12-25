@@ -156,7 +156,7 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		minted, err := client.CreateInstallationToken(ctx, run.GitHub().AppJWT(slug), app.InstallationID, repositoryID)
 		return minted.Token, err
 	}
-	installed := func(ctx context.Context) ([]githubapi.InstallationRepository, error) {
+	installed := func(ctx context.Context) (githubapi.InstalledRepositories, error) {
 		return client.InstalledRepositories(ctx, run.GitHub().AppJWT(scenario.DeveloperApp))
 	}
 	catalog, err := configurabletarget.Policies()

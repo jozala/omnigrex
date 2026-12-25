@@ -84,7 +84,7 @@ func (coordinator *Coordinator) submittedWorkItem(ctx context.Context, wanted Ne
 	}
 	in, err := coordinator.installedRepository(ctx, wanted.Repository)
 	if errors.Is(err, ErrNoRepository) {
-		return repository.WorkItem{}, false, refusal("Omnigrex is not installed on the repository %s.", wanted.Repository)
+		return repository.WorkItem{}, false, notInstalledOn(wanted.Repository)
 	}
 	if err != nil {
 		return repository.WorkItem{}, false, err
@@ -168,11 +168,11 @@ func (coordinator *Coordinator) WorkflowStarts(ctx context.Context, workItem str
 	}
 	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err != nil {
-		return WorkflowStarts{}, err
+		return coordinator.withoutStarts(ctx, item.ID, err)
 	}
 	set, unreadable, err := coordinator.loadDefinitions(ctx, reads)
 	if err != nil {
-		return WorkflowStarts{}, err
+		return coordinator.withoutStarts(ctx, item.ID, err)
 	}
 	offered := WorkflowStarts{Unreadable: coordinator.redact(unreadable)}
 	for _, name := range set.Names() {
@@ -195,6 +195,14 @@ func (coordinator *Coordinator) WorkflowStarts(ctx context.Context, workItem str
 		offered.Starts = append(offered.Starts, start)
 	}
 	return offered, nil
+}
+
+// withoutStarts are the starts of a Work Item whose Workflows cannot be read
+// because of err: none, for the reason that Omnigrex is not installed on its
+// repository, or else the failure (unlessInstalled).
+func (coordinator *Coordinator) withoutStarts(ctx context.Context, workItem string, err error) (WorkflowStarts, error) {
+	refused, err := resultOf(ActionResult{}, coordinator.unlessInstalled(ctx, workItem, err))
+	return WorkflowStarts{Unreadable: refused.Reason}, err
 }
 
 // loadDefinitions loads the Definitions of the current default branch, or tells

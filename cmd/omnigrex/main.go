@@ -528,7 +528,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "mirror to the Linked Issue", "error", err)
 		}),
 		consumeResults(func(ctx context.Context) (bool, error) { return false, configurable.FindRepositories(ctx) }, repositoryListInterval, repositoryListRetry, func(err error) {
-			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "find the installed repositories; the last list stays", "error", err)
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "find the installed repositories; what could not be listed stays as it was", "error", err)
 		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,
@@ -737,10 +737,10 @@ func (github *configuredGitHub) roleCredentials(developer, reviewer *githubapi.R
 
 // installedRepositories lists the repositories that the Developer App is
 // installed on.
-func (github *configuredGitHub) installedRepositories(ctx context.Context) ([]githubapi.InstallationRepository, error) {
+func (github *configuredGitHub) installedRepositories(ctx context.Context) (githubapi.InstalledRepositories, error) {
 	appJWT, err := github.developerSigner.AppJWT(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("create the Developer App JWT: %w", err)
+		return githubapi.InstalledRepositories{}, fmt.Errorf("create the Developer App JWT: %w", err)
 	}
 	return github.api.InstalledRepositories(ctx, appJWT)
 }

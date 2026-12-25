@@ -363,6 +363,7 @@ components:
         repositories:
           type: array
           items: {$ref: "#/components/schemas/Repository"}
+        unknown: {type: boolean, description: "Whether Omnigrex could not read yet where it is installed, so that an empty list tells nothing, absent when it did."}
         mirror_kind: {type: string, description: "What the provider calls that which can mirror a Work Item, for a label, absent when Work Items are not mirrored."}
     Repository:
       type: object

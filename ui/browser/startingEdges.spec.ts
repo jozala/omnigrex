@@ -41,6 +41,18 @@ test('without a repository nothing can be created', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Create Work Item' })).toHaveCount(0);
 });
 
+test('repositories that Omnigrex could not list yet are not none', async ({ page }) => {
+  const repositories: Schemas['RepositoryList'] = { repositories: [], unknown: true };
+  await answer(page, { repositories });
+  await page.goto('/work-items/new');
+  await expect(page.getByRole('alert')).toContainText('The repositories are not known yet');
+  await expect(page.getByText('Omnigrex is not installed on any repository yet.')).toHaveCount(0);
+  delete repositories.unknown;
+  repositories.repositories.push({ name: 'acme/widgets' });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('combobox', { name: 'Repository' })).toContainText('acme/widgets');
+});
+
 test('Workflows that Omnigrex cannot run are not offered, and the reason shows', async ({ page }) => {
   await answer(page, { repositories: { repositories: [{ name: 'acme/widgets' }] }, pages: [greeting] });
   const unreadable = 'delivery.yaml has no stages.';

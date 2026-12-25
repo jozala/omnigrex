@@ -1176,10 +1176,15 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 		"a link beside another": {true, func(run *mirroringRun) (ActionResult, error) {
 			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
 		}, "W-1 is linked to Issue #7 already"},
-		"a link that is not read": {false, func(run *mirroringRun) (ActionResult, error) {
+		"a link that cannot be": {false, func(run *mirroringRun) (ActionResult, error) {
+			run.provider.fail = func(string) error { return fmt.Errorf("read it: %w", integration.Unlinkable("Issue #9 is closed")) }
+			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
+		}, "Issue #9 is closed."},
+		"a link where Omnigrex is not installed": {false, func(run *mirroringRun) (ActionResult, error) {
+			run.must(run.config.Repositories.Installed.Replace(t.Context(), []repository.CodeRepository{{ID: 4, Owner: "fake", Name: "other"}}))
 			run.provider.fail = func(string) error { return errOutage }
 			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
-		}, errOutage.Error()},
+		}, "Omnigrex is not installed on fake/home."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := mirroringOf(t, test.linked)

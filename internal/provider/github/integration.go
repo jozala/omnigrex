@@ -117,7 +117,7 @@ type Config struct {
 	Credential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
 	// Installed lists the repositories that the Developer App is installed on,
 	// over all its installations.
-	Installed func(ctx context.Context) ([]githubapi.InstallationRepository, error)
+	Installed func(ctx context.Context) (githubapi.InstalledRepositories, error)
 	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
 	// particular order. Their events never trigger (Q16). They are
 	// required: GitHub may report an App as a collaborator with write
@@ -177,17 +177,26 @@ func New(config Config) (*Integration, error) {
 func (provider *Integration) DefinitionProvider() definition.Provider { return Provider() }
 
 // InstalledRepositories implements integration.Provider: the repositories in
-// the installations of the Developer App.
-func (provider *Integration) InstalledRepositories(ctx context.Context) ([]Repository, error) {
-	listed, err := provider.config.Installed(ctx)
+// the installations of the Developer App. An installation serves the repositories
+// of one account, so those of an account whose installation fails stay.
+func (provider *Integration) InstalledRepositories(ctx context.Context, last []Repository) (integration.InstalledRepositories, error) {
+	installed, err := provider.config.Installed(ctx)
 	if err != nil {
-		return nil, explained(err)
+		return integration.InstalledRepositories{}, explained(err)
 	}
-	repositories := make([]Repository, 0, len(listed))
-	for _, installed := range listed {
-		repositories = append(repositories, Repository(installed))
+	var found integration.InstalledRepositories
+	for _, listed := range installed.Repositories {
+		found.Repositories = append(found.Repositories, Repository(listed))
 	}
-	return repositories, nil
+	for _, unread := range installed.Unread {
+		found.Unread = errors.Join(found.Unread, explained(unread.Err))
+		for _, stored := range last {
+			if strings.EqualFold(stored.Owner, unread.Account) && !slices.ContainsFunc(found.Repositories, func(listed Repository) bool { return listed.ID == stored.ID }) {
+				found.Repositories = append(found.Repositories, stored)
+			}
+		}
+	}
+	return found, nil
 }
 
 // credential returns the Developer App's credential of a repository.

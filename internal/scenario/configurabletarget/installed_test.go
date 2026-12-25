@@ -2,6 +2,7 @@ package configurabletarget_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -20,5 +21,85 @@ func TestTheKnownRepositoriesStayWhileGitHubIsDown(t *testing.T) {
 		end()
 		run.restarts()
 		run.wantOffered("after the next list", gadgetsName, widgetsName)
+	})
+}
+
+// An empty list says that Omnigrex is installed nowhere only when it was read
+// (UI-Q4).
+func TestAnEmptyListIsKnownOnceItWasRead(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "installed-repository-offered/installed nowhere", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		run.GitHub().ChangeInstallation(fakegithub.InstallationDeleted)
+		run.Step()
+		wantUnknown := func(when string, want bool) {
+			t.Helper()
+			var list struct {
+				Repositories []any `json:"repositories"`
+				Unknown      bool  `json:"unknown"`
+			}
+			if run.read(proxied, repositoriesPath, annSigned, &list) && (len(list.Repositories) != 0 || list.Unknown != want) {
+				t.Errorf("%s the repositories are %+v, want none, unknown: %t", when, list, want)
+			}
+		}
+		wantUnknown("after the uninstallation", false)
+		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: "/installation/repositories", Status: http.StatusServiceUnavailable})
+		run.GitHub().ChangeInstallation(fakegithub.InstallationCreated)
+		run.GitHub().LoseDeliveries()
+		run.restarts()
+		wantUnknown("after a start while GitHub is down", true)
+		end()
+		run.restarts()
+		run.wantOffered("after the next list", widgetsName)
+	})
+}
+
+// A Work Item stays when Omnigrex is uninstalled from its repository, and its page
+// says that nothing can be started or linked for that reason (UI-Q4, Q12).
+func TestAWorkItemOfAnUninstalledRepositoryTellsSo(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "installed-repository-offered/uninstalled from a Work Item's", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		second := run.AddRepository(gadgets, run.files)
+		run.restarts()
+		item := greeting
+		item.Repository = gadgetsName
+		run.creates(item, "W-1")
+		second.SetRepositoryInstalled(false)
+		run.Step()
+
+		const reason = "Omnigrex is not installed on " + gadgetsName + "."
+		var list struct {
+			Workflows  []any  `json:"workflows"`
+			Unreadable string `json:"unreadable"`
+		}
+		if run.read(proxied, workItemsPath+"/W-1/workflows", annSigned, &list); len(list.Workflows) != 0 || list.Unreadable != reason {
+			t.Errorf("W-1 offers %+v, want no Workflow because %q", list, reason)
+		}
+		for path, body := range map[string]any{"/start": map[string]string{"workflow": "x"}, "/mirror/link": map[string]int{"number": 1}} {
+			if refused := run.acted("W-1", path, body); refused.Accepted || refused.Reason != reason {
+				t.Errorf("%s = %+v, want it refused because %q", path, refused, reason)
+			}
+		}
+	})
+}
+
+// An Issue that does not exist is refused in plain words. A missing permission is
+// no refusal, and what GitHub said of it is only in the log (decision 0111).
+func TestALinkThatFailsForGoodIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "ui-born-work-item-gets-issue/without a permission", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		run.creates(greeting, "W-1")
+		if missing := run.acted("W-1", "/mirror/link", map[string]int{"number": 99}); missing.Reason != "Issue #99 does not exist in "+widgetsName+"." {
+			t.Errorf("linking an Issue that does not exist = %+v, want why in plain words", missing)
+		}
+		existing := run.OpenIssue(run.bob, "Greeting?", "We never greet anyone.")
+		run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: issuePathOf(existing), Status: http.StatusForbidden, Message: "Resource not accessible by integration"})
+		link := workItemsPath + "/W-1/mirror/link"
+		failed := run.post(link, "a", annSigned, map[string]int{"number": existing})
+		run.wantStatus("linking without the permission", http.MethodPost, link, failed, http.StatusInternalServerError)
+		if strings.Contains(failed.Body.String(), "integration") {
+			t.Errorf("the failure says %s, want nothing of GitHub's", failed.Body)
+		}
 	})
 }

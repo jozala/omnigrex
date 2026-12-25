@@ -274,6 +274,8 @@ export interface components {
         CIOutcome: "passed" | "failed" | "timed_out";
         RepositoryList: {
             repositories: components["schemas"]["Repository"][];
+            /** @description Whether Omnigrex could not read yet where it is installed, so that an empty list tells nothing, absent when it did. */
+            unknown?: boolean;
             /** @description What the provider calls that which can mirror a Work Item, for a label, absent when Work Items are not mirrored. */
             mirror_kind?: string;
         };

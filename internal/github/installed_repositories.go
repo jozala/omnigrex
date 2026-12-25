@@ -7,32 +7,51 @@ import (
 	"time"
 )
 
+// InstalledRepositories are the repositories that a GitHub App is installed on.
+// Unread are the installations whose repositories could not be listed.
+type InstalledRepositories struct {
+	Repositories []InstallationRepository
+	Unread       []UnreadInstallation
+}
+
+// UnreadInstallation is the installation on Account, the login of an owner, whose
+// repositories could not be listed because of Err.
+type UnreadInstallation struct {
+	Account string
+	Err     error
+}
+
 // InstalledRepositories lists the repositories that the App of appJWT is
 // installed on, over all its installations. One that its owner suspended serves
 // the App nothing, so its repositories are left out.
-func (client *APIClient) InstalledRepositories(ctx context.Context, appJWT string) ([]InstallationRepository, error) {
+func (client *APIClient) InstalledRepositories(ctx context.Context, appJWT string) (InstalledRepositories, error) {
 	type installation struct {
-		ID          int64      `json:"id"`
+		ID      int64 `json:"id"`
+		Account struct {
+			Login string `json:"login"`
+		} `json:"account"`
 		SuspendedAt *time.Time `json:"suspended_at"`
 	}
 	var installations []installation
 	if err := getPages(ctx, client, "/app/installations?per_page=100", appJWT, func(page []installation) {
 		installations = append(installations, page...)
 	}); err != nil {
-		return nil, fmt.Errorf("list the installations of the GitHub App: %w", err)
+		return InstalledRepositories{}, fmt.Errorf("list the installations of the GitHub App: %w", err)
 	}
-	var repositories []InstallationRepository
+	var installed InstalledRepositories
 	for _, installation := range installations {
 		if installation.SuspendedAt != nil {
 			continue
 		}
 		reached, err := client.installationRepositories(ctx, appJWT, installation.ID)
 		if err != nil {
-			return nil, fmt.Errorf("list the repositories of the GitHub App installation %d: %w", installation.ID, err)
+			err = fmt.Errorf("list the repositories of the GitHub App installation %d: %w", installation.ID, err)
+			installed.Unread = append(installed.Unread, UnreadInstallation{Account: installation.Account.Login, Err: err})
+			continue
 		}
-		repositories = append(repositories, reached...)
+		installed.Repositories = append(installed.Repositories, reached...)
 	}
-	return repositories, nil
+	return installed, nil
 }
 
 // installationRepositories lists the repositories of one installation with a

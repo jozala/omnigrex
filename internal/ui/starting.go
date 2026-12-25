@@ -16,6 +16,7 @@ import (
 
 type repositoryList struct {
 	Repositories []named `json:"repositories"`
+	Unknown      bool    `json:"unknown,omitempty"`
 	MirrorKind   string  `json:"mirror_kind,omitempty"`
 }
 
@@ -81,12 +82,12 @@ func namesOf(names []string) []named {
 
 // repositories answers listRepositories.
 func (handler handler) repositories(response http.ResponseWriter, request *http.Request) {
-	names, err := handler.coordinator.InstalledRepositories(request.Context())
+	names, known, err := handler.coordinator.InstalledRepositories(request.Context())
 	if err != nil {
 		handler.refuseFailed(response, request, "read the repositories", err)
 		return
 	}
-	answer(response, http.StatusOK, repositoryList{Repositories: namesOf(names), MirrorKind: handler.coordinator.MirrorKind()})
+	answer(response, http.StatusOK, repositoryList{Repositories: namesOf(names), Unknown: !known, MirrorKind: handler.coordinator.MirrorKind()})
 }
 
 // workflows answers listWorkflows.

@@ -74,7 +74,9 @@ func completeConfig(t *testing.T) githubprovider.Config {
 	}
 	return githubprovider.Config{
 		GitHub: client, Credential: credential,
-		Installed:      func(context.Context) ([]githubapi.InstallationRepository, error) { return nil, nil },
+		Installed: func(context.Context) (githubapi.InstalledRepositories, error) {
+			return githubapi.InstalledRepositories{}, nil
+		},
 		Apps:           func(context.Context) ([]string, error) { return []string{"developer[bot]", "reviewer[bot]"}, nil },
 		DeveloperLogin: login("developer[bot]"),
 		Deliveries:     noDeliveries{}, RemoteBase: remote,

@@ -51,12 +51,20 @@ export function NewWorkItem() {
       {offered.status === 'failed' && (
         <LoadingFailed title="The repositories could not be loaded" reason={offered.reason} />
       )}
-      {offered.status === 'loaded' && !created && offered.data.repositories.length === 0 && (
-        <Notice
-          title="There is no repository to work in"
-          text="Omnigrex is not installed on any repository yet. Whoever runs it can install its app on the code host."
-        />
-      )}
+      {offered.status === 'loaded' &&
+        !created &&
+        offered.data.repositories.length === 0 &&
+        (offered.data.unknown ? (
+          <LoadingFailed
+            title="The repositories are not known yet"
+            reason="Omnigrex could not read from the code host yet where it is installed. It keeps trying."
+          />
+        ) : (
+          <Notice
+            title="There is no repository to work in"
+            text="Omnigrex is not installed on any repository yet. Whoever runs it can install its app on the code host."
+          />
+        ))}
       {offered.status === 'loaded' && !created && offered.data.repositories.length > 0 && (
         <form
           className="starting"

@@ -119,9 +119,14 @@ func (coordinator *Coordinator) ResumeWork(ctx context.Context, workItem string,
 }
 
 // StartWorkflow starts workflow on the Work Item, as its binding label on the
-// Linked Issue does (UI-Q28, Q29).
+// Linked Issue does (UI-Q28, Q29). It is refused in a repository that Omnigrex is
+// not installed on any more.
 func (coordinator *Coordinator) StartWorkflow(ctx context.Context, workItem, workflow string, submission Submission) (ActionResult, error) {
-	return coordinator.move(ctx, workItem, startOf(workflow), submission, humanEvent{kind: triggerBinding, value: workflow})
+	result, err := coordinator.move(ctx, workItem, startOf(workflow), submission, humanEvent{kind: triggerBinding, value: workflow})
+	if err != nil {
+		return resultOf(ActionResult{}, coordinator.unlessInstalled(ctx, workItem, err))
+	}
+	return result, nil
 }
 
 func startOf(workflow string) string { return ActionStart + ":" + workflow }

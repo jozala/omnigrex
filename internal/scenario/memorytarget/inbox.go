@@ -78,7 +78,7 @@ func (apps appCredentials) token(ctx context.Context, slug string, repositoryID 
 	return minted.Token, nil
 }
 
-func (apps appCredentials) installed(ctx context.Context) ([]githubapi.InstallationRepository, error) {
+func (apps appCredentials) installed(ctx context.Context) (githubapi.InstalledRepositories, error) {
 	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp))
 }
 

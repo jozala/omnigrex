@@ -248,6 +248,12 @@ func Unreachable(err error) bool {
 	return errors.As(err, &transient) && transient.Transient()
 }
 
+// Unlinkable is the error that an Issue cannot be linked to a Work Item, as the
+// reason for a person to read, without a full stop.
+type Unlinkable string
+
+func (reason Unlinkable) Error() string { return string(reason) }
+
 // ActionConsume is the kind of the consumption request (ActionRequest): the
 // core asks its provider to consume the trigger of the request's delivery,
 // which the core accepted, so that the occurrence fires again when it
@@ -684,6 +690,13 @@ type Handoff struct {
 	Detail string
 }
 
+// InstalledRepositories are the repositories that Omnigrex is installed on.
+// Unread is why a part of them is as it was in the last list, or nil.
+type InstalledRepositories struct {
+	Repositories []repository.CodeRepository
+	Unread       error
+}
+
 // Provider is the integration provider of the core's Work Items.
 type Provider interface {
 	// DefinitionProvider is the provider as the Definition loader
@@ -711,8 +724,9 @@ type Provider interface {
 	// Present presents a Work Item's current states.
 	Present(ctx context.Context, presentation Presentation) error
 	// InstalledRepositories lists every repository that Omnigrex is installed
-	// on now (UI-Q4).
-	InstalledRepositories(ctx context.Context) ([]repository.CodeRepository, error)
+	// on now (UI-Q4). last is the list before, of which it keeps what belongs
+	// to a part that it cannot read.
+	InstalledRepositories(ctx context.Context, last []repository.CodeRepository) (InstalledRepositories, error)
 	// Reads opens the reads of a Work Item's subject, while the core
 	// applies the trigger of delivery, or for any other work if delivery
 	// is "": a provider may reuse what it resolved for that delivery.
@@ -802,9 +816,8 @@ type Provider interface {
 	// failure.
 	NestIssue(ctx context.Context, workItem WorkItemReference, parent repository.LinkedIssue) error
 	// ReadIssue reads the open Issue of number in the repository with its
-	// comments, to link it to a Work Item (UI-Q16). An Issue that cannot be
-	// linked, such as a closed one or a Change Proposal, is an error that says
-	// why.
+	// comments, to link it to a Work Item (UI-Q16). One that cannot be linked,
+	// such as a closed one or a Change Proposal, is Unlinkable.
 	ReadIssue(ctx context.Context, repository repository.CodeRepository, number int64) (ExistingIssue, error)
 	// Quotable is text as a description quotes it, which is safe by itself:
 	// wherever a provider publishes the description, it mentions nobody and

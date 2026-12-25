@@ -654,7 +654,7 @@ func TestWhichIssuesCanBeLinked(t *testing.T) {
 		reason string
 	}{
 		"an open Issue":  {number: 3},
-		"a closed Issue": {change: func(issue *githubapi.Issue) { issue.State = "closed" }, number: 3, reason: "the Issue #3 is closed"},
+		"a closed Issue": {change: func(issue *githubapi.Issue) { issue.State = "closed" }, number: 3, reason: "Issue #3 is closed"},
 		"no number":      {number: 0, reason: "positive number"},
 	} {
 		provider, fake := linkedIssue("Hello", "")
@@ -666,7 +666,7 @@ func TestWhichIssuesCanBeLinked(t *testing.T) {
 		fake.comments[3] = []githubapi.IssueComment{commentBy(human("bob"), "An old comment.")}
 		existing, err := provider.ReadIssue(t.Context(), workItem.Repository, test.number)
 		if test.reason != "" {
-			if err == nil || !strings.Contains(err.Error(), test.reason) {
+			if unlinkable := integration.Unlinkable(""); !errors.As(err, &unlinkable) || !strings.Contains(err.Error(), test.reason) {
 				t.Errorf("%s: ReadIssue() = %v, want a refusal because %q", name, err, test.reason)
 			}
 			continue

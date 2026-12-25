@@ -233,8 +233,9 @@ func (coordinator *Coordinator) linkRefusal(item repository.WorkItem, lanes []re
 // comments that the Issue has become entries, and the mirroring then gives it
 // the title and description of the Work Item. A comment made between reading
 // the Issue and linking it is left out, and a closing then may be missed
-// (UI-Q42). While the Code Host cannot be reached, it fails
-// (integration.Unreachable).
+// (UI-Q42). An Issue that cannot be linked is refused, and so is any in a repository
+// that Omnigrex is not installed on any more. Another failure to read it, such as an
+// outage (integration.Unreachable) or a missing permission, is a failure.
 func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, number int64, submission Submission) (ActionResult, error) {
 	var issue repository.LinkedIssue
 	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
@@ -242,11 +243,11 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 			return "", err
 		}
 		existing, err := coordinator.config.Provider.ReadIssue(ctx, item.Repository, number)
-		if integration.Unreachable(err) {
-			return "", err
+		if unlinkable := integration.Unlinkable(""); errors.As(err, &unlinkable) {
+			return "", refusal("%s.", unlinkable)
 		}
 		if err != nil {
-			return "", refusal("%v.", err)
+			return "", err
 		}
 		issue = existing.Issue
 		item.Issue = issue
@@ -270,5 +271,8 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 	if errors.Is(err, repository.ErrExists) {
 		return ActionResult{Reason: coordinator.config.Provider.NameSubject(issue) + " belongs to another Work Item."}, nil
 	}
-	return result, err
+	if err != nil {
+		return resultOf(ActionResult{}, coordinator.unlessInstalled(ctx, workItem, err))
+	}
+	return result, nil
 }

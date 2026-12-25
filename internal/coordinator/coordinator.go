@@ -31,6 +31,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
@@ -192,6 +193,8 @@ type Coordinator struct {
 	resumptions *resumptionBackoff
 	// finding is held while FindRepositories runs.
 	finding sync.Mutex
+	// found is whether FindRepositories read the whole list since the start.
+	found atomic.Bool
 }
 
 // New validates config and returns the coordinator.

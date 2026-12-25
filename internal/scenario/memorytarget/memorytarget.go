@@ -65,7 +65,7 @@ type Ports struct {
 	// repository with repositoryID, or for all when that is 0.
 	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
 	// Installed lists the repositories that the Developer App is installed on.
-	Installed func(ctx context.Context) ([]githubapi.InstallationRepository, error)
+	Installed func(ctx context.Context) (githubapi.InstalledRepositories, error)
 	// Now is the scenario clock.
 	Now func() time.Time
 	// Deployment is the Run's deployment configuration.

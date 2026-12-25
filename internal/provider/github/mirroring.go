@@ -387,20 +387,28 @@ func (provider *Integration) ReadIssue(ctx context.Context, repository repositor
 
 func (provider *Integration) readIssue(ctx context.Context, repository repository.CodeRepository, number int64) (integration.ExistingIssue, error) {
 	if number <= 0 {
-		return integration.ExistingIssue{}, errors.New("an Issue has a positive number")
+		return integration.ExistingIssue{}, integration.Unlinkable("an Issue has a positive number")
 	}
 	credential, err := provider.credential(ctx, repository)
 	if err != nil {
 		return integration.ExistingIssue{}, err
 	}
 	read, err := provider.config.GitHub.GetIssue(ctx, credential, repository.Owner, repository.Name, int(number))
+	var apiError *githubapi.APIError
+	unlinkable := func(format string, arguments ...any) (integration.ExistingIssue, error) {
+		return integration.ExistingIssue{}, integration.Unlinkable(fmt.Sprintf(format, arguments...))
+	}
 	switch {
 	case errors.Is(err, githubapi.ErrPullRequest):
-		return integration.ExistingIssue{}, fmt.Errorf("#%d is a Pull Request", number)
+		return unlinkable("#%d is a Pull Request", number)
+	case errors.Is(err, githubapi.ErrOtherResource):
+		return unlinkable("Issue #%d is not in %s any more", number, repository.FullName())
+	case errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone):
+		return unlinkable("Issue #%d does not exist in %s", number, repository.FullName())
 	case err != nil:
 		return integration.ExistingIssue{}, fmt.Errorf("read Issue #%d: %w", number, err)
 	case read.State != "open":
-		return integration.ExistingIssue{}, fmt.Errorf("the Issue #%d is closed", number)
+		return unlinkable("Issue #%d is closed", number)
 	}
 	issue := Issue{ID: read.ID, Number: number}
 	comments, err := (&reads{provider: provider, credential: credential, subject: integration.WorkItemReference{Repository: repository, Issue: issue}}).Comments(ctx)

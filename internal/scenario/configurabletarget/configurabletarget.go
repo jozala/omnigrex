@@ -159,7 +159,7 @@ func Compose(composition Composition) (Composed, error) {
 
 // Installed lists the repositories that the Developer App is installed on
 // (githubprovider.Config.Installed).
-type Installed = func(ctx context.Context) ([]githubapi.InstallationRepository, error)
+type Installed = func(ctx context.Context) (githubapi.InstalledRepositories, error)
 
 // ProviderConfig is the GitHub provider's configuration of a target: the
 // GitHub API client, the installation credentials that credential mints for
