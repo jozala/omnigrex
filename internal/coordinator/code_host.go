@@ -35,7 +35,7 @@ func (coordinator *Coordinator) readsWhenNeeded(ctx context.Context, item reposi
 func (coordinator *Coordinator) readsForPerson(ctx context.Context, subject integration.WorkItemReference) integration.Reads {
 	reads := coordinator.readsOf(ctx, subject)
 	reads.explain = func(err error) error { return coordinator.unlessInstalled(ctx, subject.Repository, err) }
-	reads.reached = func() { coordinator.reached(ctx, subject.Repository) }
+	reads.reached = func() { coordinator.reached(ctx, subject) }
 	return reads
 }
 

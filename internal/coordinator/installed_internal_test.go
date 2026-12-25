@@ -221,7 +221,7 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	provider.found.Repositories = []repository.CodeRepository{home, other}
 	left, leave := context.WithCancel(t.Context())
 	leave()
-	run.reached(left, home)
+	run.reached(left, run.reference)
 	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
 		t.Errorf("after a read of a person who left the list is %q, %v, want it read again", names, err)
 	}

@@ -288,7 +288,7 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 		if refused := errors.As(err, &unlinkable); err != nil && !refused {
 			return "", codeHostFailure{coordinator.unlessInstalled(ctx, item.Repository, err)}
 		}
-		coordinator.reached(ctx, item.Repository)
+		coordinator.reached(ctx, coordinator.referenceOf(*item))
 		if unlinkable != "" {
 			return "", refusal("%s.", unlinkable)
 		}

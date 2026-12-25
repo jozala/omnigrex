@@ -241,7 +241,7 @@ func mirroringOf(t *testing.T, linked bool) *mirroringRun {
 		run.provider.issue = linkedIssue{texts.Title, texts.Description, conversationStart}
 	}
 	repositories := repositorymemory.New()
-	run.Coordinator = &Coordinator{config: Config{
+	run.Coordinator = &Coordinator{activity: newActivity(repositories), config: Config{
 		Repositories: repositories, Provider: run.provider, Roles: role.BuiltinCatalog(), Now: func() time.Time { return run.now },
 		Logger: slog.New(slog.NewTextHandler(&run.log, nil)),
 		Redact: func(text string) string { return strings.ReplaceAll(text, mirroredSecret, "[REDACTED]") },
