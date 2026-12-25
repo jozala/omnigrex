@@ -50,7 +50,10 @@ The Source Work Item hears of `merged` first, then of the end of an Attempt that
 ## Amendment (2026-12-25, the end of a Change Proposal)
 A Work Item records that its Change Proposal was merged or closed, from the event of the pull request, whether or not the Workflow closes the Work Item after a merge, and a reopening takes the record back.
 The Inbox needs it to tell a completed Work Item whose Change Proposal is still open, and asks the Code Host nothing.
-When that event is lost, or the pull request ended before Omnigrex recorded this, a completed Work Item stays in the Inbox until a later event of the pull request or until somebody closes the Work Item (accepted, UI-Q42).
+The `merged` outcome of a merge Stage records the end, too, so that one needs no event.
+When the event of the end is lost, or the pull request ended before Omnigrex recorded this, a completed Work Item stays in the Inbox, for a closed pull request until a later event of it or until somebody closes the Work Item, and for a merged one, of which no later event comes, until somebody closes the Work Item (accepted, UI-Q42).
+The other way around, a completed Work Item whose pull request is open is missing in the Inbox when the event of a reopening is lost, or when an older closing is processed after it, because GitHub's events carry no order that Omnigrex records (accepted, UI-Q42).
+Work that goes on with the pull request heals that: Omnigrex takes the record back whenever it reads as open the pull request with which an Attempt starts, an action runs, or an outcome is declared.
 
 ## Rationale
 Running Workflows in parallel on one Work Item was rejected, because they would share one Change Proposal and one queue; parallel work uses separate Work Items.

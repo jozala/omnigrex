@@ -492,11 +492,16 @@ Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on Git
 
 An open question round has its form where it stands in the timeline, with a button for each option and a field for words of your own.
 One submission answers the round: before it leaves a question out, the page names the unanswered ones and asks, and the agent then learns that they are open.
+It needs an answer to at least one question.
 A comment is accepted in every state, and an agent reads it when its next work starts.
-An instruction and an amendment, which do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do, are refused when no agent would read them.
+An instruction and an amendment do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do.
+While no agent would read them, the page disables their buttons and says why.
+An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
+When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
+Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
 
 Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
-What Omnigrex refuses changes nothing, and the page says why.
+What Omnigrex refuses changes nothing, and the page says why and shows the Work Item as it is then.
 The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
 With a [Linked Issue](#mirroring-to-the-linked-issue), all of it appears there under the person's name.
 
