@@ -1,5 +1,10 @@
 section > button {
   justify-self: start;
+  min-height: 2.75rem;
+}
+
+.writing select {
+  min-height: 2.75rem;
 }
 
 .page-title {
