@@ -809,12 +809,9 @@ func (coordinator *Coordinator) governing(ctx context.Context, reads integration
 // defaultBranch loads the Definition of workflow at the current default
 // branch, or tells why that branch cannot run it.
 func (coordinator *Coordinator) defaultBranch(ctx context.Context, reads integration.Reads, workflow string) (governing, error) {
-	set, err := coordinator.definitions.Load(ctx, reads)
-	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return governing{refused: definition.LoadFailure(err)}, nil
-	}
-	if err != nil {
-		return governing{}, fmt.Errorf("load the Workflow Definitions: %w", err)
+	set, refused, err := coordinator.loadDefinitions(ctx, reads)
+	if err != nil || refused != "" {
+		return governing{refused: refused}, err
 	}
 	loaded, found := set.Definition(workflow)
 	if !found {

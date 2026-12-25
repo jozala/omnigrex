@@ -576,3 +576,17 @@ func (issue issueOf) handoffNotice(ctx context.Context, entry integration.Mirror
 	}
 	return notice, err
 }
+
+// MirroringAdvice implements integration.Provider.
+func (*Integration) MirroringAdvice(lane repository.MirrorLane, linked bool) string {
+	switch {
+	case lane == repository.MirrorReviews:
+		return "Check that the Pull Request is not locked, and that the Omnigrex Developer App may write Issues and Pull requests in the repository. What was not posted stays only in Omnigrex, and the next Review is posted again."
+	case lane == repository.MirrorConversation:
+		return "Check that the Issue still exists and is not locked, and that the Omnigrex Developer App may write Issues in the repository. What was not posted stays only in Omnigrex, and the next entry is posted again."
+	case linked:
+		return "Check that the Issue still exists, and that the Omnigrex Developer App may write Issues in the repository. Then change the title or the description here, which writes them to the Issue again."
+	default:
+		return "Check that the repository has Issues turned on, and that the Omnigrex Developer App may write them. Then create the Issue again here."
+	}
+}

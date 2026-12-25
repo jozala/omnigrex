@@ -55,23 +55,42 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, titl
 			by = item.Texts[index].Author
 			return errUnchanged
 		}
+		if err := coordinator.checkTitle(title); err != nil {
+			return err
+		}
 		latest := item.Texts[len(item.Texts)-1]
-		switch {
-		case title == "" || utf8.RuneCountInString(title) > MaxTitle || strings.ContainsAny(title, "\x00\r\n"):
-			return refusal("a title has 1 to %d characters on one line.", MaxTitle)
-		case !coordinator.config.Provider.ShowsTitle(title):
-			return refusal("nothing of the title is left without Omnigrex's own marks and control characters.")
-		case latest.Title == title && latest.Description == description:
+		if latest.Title == title && latest.Description == description {
 			return errUnchanged
+		}
 		// A description from the Code Host may be longer, and a new title keeps it.
-		case latest.Description != description && (len(description) > MaxDescription || strings.ContainsRune(description, 0)):
-			return refusal("a description has at most %d bytes, without NUL characters.", MaxDescription)
+		if latest.Description != description {
+			if err := checkDescription(description); err != nil {
+				return err
+			}
 		}
 		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: by, At: coordinator.config.Now(), Operation: operation})
 		coordinator.requestIssueWrite(item)
 		return nil
 	})
 	return resultOf(by, err)
+}
+
+// checkTitle refuses a title that no Work Item can have when a person writes it.
+func (coordinator *Coordinator) checkTitle(title string) error {
+	if title == "" || utf8.RuneCountInString(title) > MaxTitle || strings.ContainsAny(title, "\x00\r\n") {
+		return refusal("a title has 1 to %d characters on one line.", MaxTitle)
+	}
+	if !coordinator.config.Provider.ShowsTitle(title) {
+		return refusal("nothing of the title is left without Omnigrex's own marks and control characters.")
+	}
+	return nil
+}
+
+func checkDescription(description string) error {
+	if len(description) > MaxDescription || strings.ContainsRune(description, 0) {
+		return refusal("a description has at most %d bytes, without NUL characters.", MaxDescription)
+	}
+	return nil
 }
 
 // resultOf is the result of an operation that by did, or that failed with err.
@@ -197,10 +216,8 @@ func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.
 	if err != nil {
 		return err
 	}
-	for _, lane := range lanes {
-		if lane.Lane == repository.MirrorIssue && lane.Handled < item.Mirror.Changes {
-			return refusal("an Issue for %s is being created already.", name)
-		}
+	if creatingIssue(item, lanes) {
+		return refusal("an Issue for %s is being created already.", name)
 	}
 	return nil
 }

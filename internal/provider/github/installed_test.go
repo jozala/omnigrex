@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/gitremote"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
@@ -49,5 +51,23 @@ func TestAChangeOfTheInstallationsListsTheRepositoriesAgain(t *testing.T) {
 	core.fails = nil
 	if err := complete(); err != nil || inbox.completed != 1 || core.found != 2 {
 		t.Errorf("Complete() = %v after %d lists with %d completed deliveries, want one after the second list", err, core.found, inbox.completed)
+	}
+}
+
+// The link to a Linked Issue is on the GitHub whose repositories Omnigrex clones,
+// also when that is a GitHub Enterprise Server.
+func TestTheLinkOfAnIssueIsOnTheConfiguredGitHub(t *testing.T) {
+	config := completeConfig(t)
+	remote, err := gitremote.ParseBaseURL("https://github.corp.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.RemoteBase = remote
+	provider, err := githubprovider.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := provider.SubjectURL(repository.CodeRepository{ID: 7, Owner: "acme", Name: "widgets"}, repository.LinkedIssue{ID: 40, Number: 4}), "https://github.corp.example/acme/widgets/issues/4"; got != want {
+		t.Errorf("SubjectURL() = %q, want %q", got, want)
 	}
 }

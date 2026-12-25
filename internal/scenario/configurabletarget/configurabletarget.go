@@ -166,9 +166,9 @@ type Installed = func(ctx context.Context) ([]githubapi.InstallationRepository, 
 // the Developer App, the repositories that installed lists as those of that App,
 // the Apps' bot logins, and the deliveries the intake completes.
 func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string, repositoryID int64) (string, error), installed Installed, deliveries githubprovider.Deliveries) githubprovider.Config {
-	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
-	// from it.
-	remote, err := gitremote.ParseBaseURL("https://github.test")
+	// The fake GitHub's Git remote base, below which its pages are, too; a
+	// scenario's checkouts never fetch from it.
+	remote, err := gitremote.ParseBaseURL("https://github.com")
 	if err != nil {
 		panic(err)
 	}

@@ -200,6 +200,16 @@ func (*mirroringProvider) NameSubject(issue repository.LinkedIssue) string {
 	return fmt.Sprintf("Issue #%d", issue.Number)
 }
 
+func (*mirroringProvider) SubjectKind() string { return "Issue" }
+
+func (*mirroringProvider) SubjectURL(repository.CodeRepository, repository.LinkedIssue) string {
+	return "https://example.com/7"
+}
+
+func (*mirroringProvider) MirroringAdvice(lane repository.MirrorLane, linked bool) string {
+	return fmt.Sprintf("%s linked %t", lane, linked)
+}
+
 // mirroringRun is a Coordinator with one Work Item that nobody started, whose
 // clock the test moves.
 type mirroringRun struct {

@@ -823,6 +823,15 @@ type Provider interface {
 	ShowsTitle(title string) bool
 	// NameSubject names the Linked Issue of a Work Item, such as Issue #12.
 	NameSubject(issue repository.LinkedIssue) string
+	// SubjectKind is what the provider calls a Linked Issue, such as Issue, for
+	// people to read.
+	SubjectKind() string
+	// SubjectURL is the link to the Linked Issue of a Work Item in the
+	// repository, without a read.
+	SubjectURL(repository repository.CodeRepository, issue repository.LinkedIssue) string
+	// MirroringAdvice tells a person what they can do when lane gave something
+	// up, for a Work Item that has a Linked Issue if linked (UI-Q41).
+	MirroringAdvice(lane repository.MirrorLane, linked bool) string
 	// NameChangeProposal names the Change Proposal of a stored reference, such
 	// as Pull Request #7, and gives the link to it, both without a read, or two
 	// empty texts for a reference that has no link.

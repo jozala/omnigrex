@@ -26,6 +26,11 @@ type WorkItemPage struct {
 	Timeline []TimelineEntry
 	// PlanRevisions are the plan revisions, from P1 on.
 	PlanRevisions []PlanRevision
+	// Mirror is the Linked Issue that the Work Item has or could have, or nil
+	// while GitHub collaboration is off, and MirrorFailures are the parts of the
+	// mirroring that do not work.
+	Mirror         *PageMirror
+	MirrorFailures []MirrorFailure
 }
 
 // PlanRevision is a plan revision without its text, such as P1, with whether a
@@ -107,7 +112,12 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
+	mirror, failures, err := coordinator.mirroringOf(ctx, item)
+	if err != nil {
+		return WorkItemPage{}, fmt.Errorf("read the mirroring of %s: %w", reference, err)
+	}
 	return WorkItemPage{
+		Mirror: mirror, MirrorFailures: failures,
 		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
 		Description:   coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:      coordinator.timeline(item, conversation),
