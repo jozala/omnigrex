@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,8 +39,8 @@ var (
 	other = repository.CodeRepository{ID: 4, Owner: "fake", Name: "other"}
 )
 
-func (provider *listingProvider) InstalledRepositories(context.Context, []repository.CodeRepository) (integration.InstalledRepositories, error) {
-	return provider.found, provider.err
+func (provider *listingProvider) InstalledRepositories(ctx context.Context, _ []repository.CodeRepository) (integration.InstalledRepositories, error) {
+	return provider.found, cmp.Or(provider.err, ctx.Err())
 }
 
 // transient is a failure of an outage (integration.Unreachable).
@@ -213,6 +214,16 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	}
 	if got := reason(); got != "" {
 		t.Errorf("after the read the page says %q, want nothing against an Issue", got)
+	}
+
+	provider.err = nil
+	run.must(run.FindRepositories(t.Context()))
+	provider.found.Repositories = []repository.CodeRepository{home, other}
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	run.reached(left, home)
+	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
+		t.Errorf("after a read of a person who left the list is %q, %v, want it read again", names, err)
 	}
 }
 

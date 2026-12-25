@@ -190,7 +190,8 @@ func (coordinator *Coordinator) reached(ctx context.Context, in repository.CodeR
 	}
 	gaps := append(slices.Clone(*coordinator.gaps.Load()), integration.UnreadRepositories{Owner: in.Owner, Err: errors.New("the last list lacks a repository that Omnigrex is installed on")})
 	coordinator.gaps.Store(&gaps)
-	if err := coordinator.findRepositories(ctx); err != nil {
+	// The list is everybody's, so it is read also when the person leaves meanwhile.
+	if err := coordinator.findRepositories(context.WithoutCancel(ctx)); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the list of the repositories that Omnigrex is installed on lacks one, and cannot be read again now", "repository", in.FullName(), "error", err)
 	}
 }
