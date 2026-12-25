@@ -721,6 +721,10 @@ main > .markdown {
     display: none;
   }
 
+  .work-items .activity {
+    grid-column: 2;
+  }
+
   .work-items td::before {
     content: attr(data-label);
     color: var(--muted);
