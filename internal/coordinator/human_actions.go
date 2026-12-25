@@ -100,7 +100,8 @@ func repeatOf(first, by repository.Person) ActionResult {
 // Name, or an ActionStart without a Workflow, stands for all of them while nobody
 // can tell which there are, and has the Reason. Reason is why it is
 // not Admissible now, as acting would be refused. Stage is the one at which an
-// Admissible ActionResume starts a new Attempt. Key is the idempotency key
+// Admissible ActionResume starts a new Attempt. Warning is what an Admissible one
+// does in place of starting its Stage, which used up its budget. Key is the idempotency key
 // that everyone who sees the Work Item as it is now has for an action that moves
 // the Workflow, and "" for a message.
 type AvailableAction struct {
@@ -111,6 +112,7 @@ type AvailableAction struct {
 	Admissible         bool
 	Reason             string
 	Stage              string
+	Warning            string
 	Key                string
 }
 
@@ -530,10 +532,49 @@ func (coordinator *Coordinator) offered(ctx context.Context, reads integration.R
 		if event.kind == triggerResume {
 			action.Stage = admitted.stage
 		}
+		if admitted.outcome == refused {
+			action.Warning, _ = spentBudget(admitted, event.delivery)
+		}
 	default:
 		action.Reason = admitted.reason
 	}
 	return action, nil
+}
+
+// spentBudget tells what the human trigger of occurrence does, for a person to read,
+// when admitted has that its Stage used up its budget (engine.refuse), and names the
+// Stage of on_limit_exhausted that it starts, or "" for a Human Handoff.
+func spentBudget(admitted admission, occurrence string) (does, handling string) {
+	attempt := admitted.next.Attempts[len(admitted.next.Attempts)-1]
+	stageOf := func(id string) string {
+		for _, activation := range attempt.Activations {
+			if activation.ID == id {
+				return activation.Stage
+			}
+		}
+		return ""
+	}
+	does = fmt.Sprintf("the Stage `%s` used up its runs in this Attempt, so this ", admitted.stage)
+	if attempt.State == repository.AttemptHumanHandoff {
+		if running := stageOf(attempt.Handoff.Interrupted); running != "" {
+			does += fmt.Sprintf("stops the Stage `%s`, which has not ended, and ", running)
+		}
+		return does + "moves the work to Human Handoff.", ""
+	}
+	started := ""
+	for _, event := range admitted.next.Events {
+		if event.Occurrence == occurrence {
+			started = event.Activation
+		}
+	}
+	handling = stageOf(started)
+	does += fmt.Sprintf("starts the Stage `%s` in its place", handling)
+	for _, activation := range attempt.Activations {
+		if activation.State == repository.ActivationActive && activation.ID != started {
+			does += fmt.Sprintf(", once the Stage `%s` has ended", activation.Stage)
+		}
+	}
+	return does + ".", handling
 }
 
 // actionKey is the idempotency key of an action that moves the Workflow of

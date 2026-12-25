@@ -147,6 +147,11 @@ function ActionForm(props: {
       <div id={id}>
         {action.description && <p>{action.description}</p>}
         {children}
+        {action.warning && (
+          <p className="reason warning">
+            <Words text={action.warning} />
+          </p>
+        )}
         {action.reason && (
           <p className="meaning reason">
             <Words text={action.reason} />

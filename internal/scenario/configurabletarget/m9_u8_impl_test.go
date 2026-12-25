@@ -90,7 +90,7 @@ func TestAReviewTellsBeforeWhatItStarts(t *testing.T) {
 		review := givenReview{Verdict: "changes_requested", Text: "Shorten it.", Commit: run.offered().ReviewCommit}
 		run.wantAccepted("the Review", run.writes(actingAnn, reviewsPath, uuid.NewString(), review), actingAnn)
 		run.wantReviewStarts("after the only run of the Stage", nothing("no Stage of the Workflow"),
-			nothing("the Stage `respond` ran as often as the Workflow allows, so a Review that requests changes moves the work to Human Handoff."),
+			nothing("the Stage `respond` used up its runs in this Attempt, so this moves the work to Human Handoff."),
 			nothing("no Stage of the Workflow"))
 	})
 }
@@ -212,6 +212,78 @@ func TestACompletedWorkItemTellsWhatTheMergeDoes(t *testing.T) {
 			if told != tc.told {
 				t.Errorf("the timeline tells of the merge %q, want %q", told, tc.told)
 			}
+		})
+	}
+}
+
+// An action whose Stage used up its budget stays admissible (decision 0108), and the
+// API tells before the click what it does then: it stops the Stage that waits and
+// moves the work to Human Handoff, or it starts the Stage of on_limit_exhausted.
+// Nothing of that is told of an action within its budget, or of one that starts a
+// new Attempt, which has a budget of its own.
+func TestAnActionOverItsBudgetTellsWhatItDoes(t *testing.T) {
+	t.Parallel()
+	limit := func(workflow, instructions string) string {
+		stage := "    instructions: " + instructions + "\n    inputs: [work_item]\n    max_activations_per_attempt: "
+		return v4Replace(t, workflow, stage+"9\n", stage+"1\n")
+	}
+	once := limit(limit(actionsWorkflow, "Polish the greeting."), "Look at the greeting once more.")
+	once = v4Replace(t, once, "        input: required\n    outcomes:\n", "        input: required\n    outcomes:\n      needs_input:\n        kind: needs_human_input\n")
+	routed := v4Replace(t, once, "    instructions: Polish the greeting.\n", "    instructions: Polish the greeting.\n    on_limit_exhausted: [{omnigrex_event: polish.exhausted}]\n")
+	routed = v4Replace(t, routed, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: polish.exhausted\n")
+	for name, tc := range map[string]struct {
+		workflow, idle, waiting string
+		handsOff                bool
+	}{
+		"without on_limit_exhausted": {once,
+			"the Stage `polish` used up its runs in this Attempt, so this moves the work to Human Handoff.",
+			"the Stage `polish` used up its runs in this Attempt, so this stops the Stage `translate`, which has not ended, and moves the work to Human Handoff.", true},
+		"with on_limit_exhausted": {routed,
+			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place.",
+			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `translate` has ended.", false},
+	} {
+		workflow := v4Replace(t, tc.workflow, "  look:\n    profile: developer\n    instructions: Look at the Work Item.\n    inputs: [work_item]\n",
+			"  look:\n    profile: developer\n    instructions: Look at the Work Item.\n    inputs: [work_item]\n    max_activations_per_attempt: 9\n")
+		movingScenario(t, "an-action-over-its-budget-tells-what-it-does "+name, movingFiles(workflow), func(t *testing.T, run *movingRun) {
+			wantWarning := func(when, name, want string) {
+				t.Helper()
+				var listed struct {
+					Actions []struct {
+						Name       string `json:"name"`
+						Admissible bool   `json:"admissible"`
+						Warning    string `json:"warning"`
+					} `json:"actions"`
+				}
+				response := run.request(proxied, nil, http.MethodGet, actionsPath, annSigned)
+				run.wantAnswer(http.MethodGet, actionsPath, response, http.StatusOK)
+				run.must(json.Unmarshal(response.Body.Bytes(), &listed))
+				for _, action := range listed.Actions {
+					if action.Name == name && (!action.Admissible || action.Warning != want) {
+						t.Errorf("%s the API lists %+v, want it admissible with the warning %q", when, action, want)
+					}
+				}
+			}
+			clicks := func(name, text string) {
+				t.Helper()
+				run.wantAccepted(name, run.clicks(actingAnn, run.sees(name), text), actingAnn)
+			}
+			run.begins(scriptedagent.Finish("looked", "Looked at the greeting."))
+			wantWarning("within its budget", "polish", "")
+			for _, name := range []string{"polish", "revisit"} {
+				run.looks()
+				clicks(name, "")
+			}
+			wantWarning("over its budget", "polish", tc.idle)
+			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+			clicks("translate", "Into Polish.")
+			wantWarning("while another Stage waits", "polish", tc.waiting)
+			clicks("polish", "")
+			if !tc.handsOff {
+				run.inState("waiting_for_input")
+				return
+			}
+			run.attemptsIn(repository.AttemptHumanHandoff)
+			wantWarning("in Human Handoff, where it starts a new Attempt", "revisit", "")
 		})
 	}
 }

@@ -395,6 +395,17 @@ test('an action tells what it starts, and which Stage it waits for', async ({ pa
   );
 });
 
+test('an action that would stop running work says so before the click, and stays possible', async ({ page }) => {
+  const warning = 'the Stage `polish` used up its runs in this Attempt, so this moves the work to Human Handoff.';
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [{ ...polish, warning }] } } });
+  await page.goto('/work-items/W-1');
+  const button = page.getByRole('button', { name: 'polish' });
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAccessibleDescription(
+    'the Stage polish used up its runs in this Attempt, so this moves the work to Human Handoff.',
+  );
+});
+
 test('a Review says before it is sent what each verdict starts', async ({ page }) => {
   const nothing = 'no Stage of the Workflow `delivery` starts for a Review that approves.';
   const list: Schemas['ActionList'] = {

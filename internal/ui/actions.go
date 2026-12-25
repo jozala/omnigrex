@@ -30,6 +30,7 @@ type action struct {
 	Admissible  bool   `json:"admissible"`
 	Reason      string `json:"reason,omitempty"`
 	Stage       string `json:"stage,omitempty"`
+	Warning     string `json:"warning,omitempty"`
 	Key         string `json:"key"`
 }
 
@@ -87,7 +88,7 @@ func (handler handler) actionList(request *http.Request) (actionList, error) {
 		list.ReviewStarts = append(list.ReviewStarts, reviewStart{Verdict: start.Verdict, Stage: start.Stage, Reason: handler.coordinator.Redacted(start.Reason)})
 	}
 	for _, offered := range available.Actions {
-		shown := action{Kind: offered.Name, Admissible: offered.Admissible, Reason: handler.coordinator.Redacted(offered.Reason), Stage: offered.Stage, Key: offered.Key}
+		shown := action{Kind: offered.Name, Admissible: offered.Admissible, Reason: handler.coordinator.Redacted(offered.Reason), Stage: offered.Stage, Warning: offered.Warning, Key: offered.Key}
 		switch {
 		case offered.Declared && offered.Name == "":
 			list.Unavailable = shown.Reason

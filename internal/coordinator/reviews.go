@@ -39,9 +39,10 @@ func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration
 	available.ReviewCommit = proposal.Head
 	for _, verdict := range []string{definition.ReviewApproved, definition.ReviewChangesRequested, definition.ReviewCommented} {
 		start := ReviewStart{Verdict: verdict}
-		admitted, err := coordinator.admitJudged(ctx, reads, humanEvent{
+		event := humanEvent{
 			kind: definition.TriggerReview, value: verdict, delivery: actionReview + "-asked:" + verdict, revision: proposal.Head, asked: true,
-		}, item, reference)
+		}
+		admitted, err := coordinator.admitJudged(ctx, reads, event, item, reference)
 		reason, failed := unread(err, "so nobody can tell what a Review starts")
 		switch {
 		case failed && ctx.Err() == nil:
@@ -51,7 +52,10 @@ func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration
 		case admitted.outcome == changed:
 			start.Stage = admitted.stage
 		case admitted.outcome == refused:
-			start.Reason = fmt.Sprintf("the Stage `%s` ran as often as the Workflow allows, so %s moves the work to Human Handoff.", admitted.stage, reviewNames[verdict])
+			does, handling := spentBudget(admitted, event.delivery)
+			if start.Stage = handling; handling == "" {
+				start.Reason = does
+			}
 		default:
 			start.Reason = admitted.reason
 		}

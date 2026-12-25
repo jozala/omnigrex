@@ -702,6 +702,10 @@ main > section.wide {
   border-color: var(--bad);
 }
 
+.warning {
+  color: var(--attention);
+}
+
 /* Omnigrex gives its reasons as the end of a sentence. */
 .reason::first-letter {
   text-transform: uppercase;

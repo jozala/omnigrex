@@ -862,6 +862,8 @@ export interface components {
             reason?: string;
             /** @description The Stage at which an admissible resume starts a new Attempt, absent for every other action. */
             stage?: string;
+            /** @description What an admissible action does in place of starting its Stage, which used up its runs in this Attempt, such as to stop the Stage that runs now, for a person to read, absent when the action starts its Stage. */
+            warning?: string;
             /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
             key: string;
         };
