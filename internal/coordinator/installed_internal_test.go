@@ -221,11 +221,17 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	if got := reason(); got != "Omnigrex is not installed on fake/home." {
 		t.Fatalf("before the read the page says %q, want that Omnigrex is not installed", got)
 	}
+	listener := run.Listen()
+	defer listener.Leave()
 	if _, err := run.readsForPerson(t.Context(), run.reference).DefaultBranchCommit(t.Context()); !errors.Is(err, errNoCommit) {
 		t.Fatalf("the read = %v, want that the repository has no commit", err)
 	}
 	if got := reason(); got != "" {
 		t.Errorf("after the read the page says %q, want nothing against an Issue", got)
+	}
+	// The stored list stays, so nothing else tells the open page.
+	if changed, _, err := listener.Take(t.Context()); err != nil || len(changed) != 1 {
+		t.Errorf("after the read the open pages are told of %q, %v, want the Work Item", changed, err)
 	}
 
 	provider.err = nil

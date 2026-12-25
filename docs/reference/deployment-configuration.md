@@ -146,7 +146,8 @@ Several changes in a short time are one read, and between two reads of its own a
 Each model call that is stored is such a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
 The page "Usage" adds up every call that there ever was, so it reads again at most every 30 seconds, and when its tab is shown again.
 What a person can do is read again only when the state or the active Stage changed, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
-A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it, and the person decides about the new one.
+A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
+After a refusal for any reason, the form says when the Change Proposal is at another commit, and the button to submit the Review names that commit; only a click on it takes the new commit, and the text and the comments on lines stay.
 When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.
 Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory; whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
 
