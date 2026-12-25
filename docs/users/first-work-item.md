@@ -90,13 +90,14 @@ The work goes on where it stopped.
 ## 5. Look at the result
 
 When the Reviewer approved the change, the state becomes **Completed**, and the Work Item is in the inbox because it now waits for you.
+Its page says what is next: a person merges the Pull Request on GitHub, and Omnigrex then closes the Work Item.
 
 1. Follow the link of the **Change Proposal** to read the Pull Request on GitHub.
 2. Look at the changed files, the checks, and the Review.
 
 If something is missing, write a comment that says what, under **Write**, and then choose **Resume**.
 The Developer starts again, reads your comment, and goes on with the same Pull Request; the checks and the Reviewer follow.
-A Review that you give under **Give a Review** goes to the Pull Request under your name and the agents read it, but in the development Workflow it starts no work by itself.
+A Review that you give under **Give a Review** goes to the Pull Request under your name and the agents read it, but in the development Workflow it starts no work by itself, which the form says before you send it.
 
 ## 6. Merge on GitHub
 

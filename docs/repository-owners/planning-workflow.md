@@ -45,7 +45,7 @@ An action waits in the queue while another Stage runs: `/omnigrex implement` dur
 Omnigrex does not enforce when a replan may run, so tell your people to replan only before `/omnigrex implement`.
 After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
 `development` may run once per Attempt, so a second `/omnigrex implement` after it started, such as one that follows the continue comment of a late replan, finds its budget used up and moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, interrupting the Stage that runs.
-The button `implement` stays available in the UI meanwhile, so warn your people of that, too.
+The button `implement` stays available in the UI meanwhile, and the page says beside it what a second time does.
 The continue comment therefore invites `/omnigrex implement` only while the implementation has not started.
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 
@@ -118,9 +118,11 @@ stages:
           - github_comment:
               text: >-
                 The plan is below.
-                If the implementation has not started yet, comment
-                /omnigrex implement to start it.
-                For a new plan, write your feedback and comment /omnigrex replan.
+                If the implementation has not started yet, run the action
+                implement in Omnigrex or, on the Issue, comment /omnigrex
+                implement to start it.
+                For a new plan, write your feedback and run the action replan,
+                or comment /omnigrex replan.
               include_agent_output: true
   development:
     profile: developer

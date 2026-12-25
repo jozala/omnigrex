@@ -49,11 +49,12 @@ From top to bottom:
 - **The facts**: state, Stage, Workflow, repository, Change Proposal, and the last result of the checks.
 - **What you can do**: what is possible now.
   A button that is not possible now says why.
-  - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed.
+  - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed; the page names the Stage at which it starts.
   - A Workflow can have [actions](planning.md) of its own, such as `implement`, each with a description.
   - **Close** ends the work, and stops an agent that works on it.
     It does not ask again.
     **Reopen** undoes the closing, but starts nothing.
+    After a merge nothing starts on the Work Item any more, also when it was reopened, so create a new one for more work.
 - **Start a Workflow**: starts the first one, or another one after the last has ended.
 - **Description**: **Edit** changes the title and the description.
 - **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
@@ -63,6 +64,8 @@ From top to bottom:
 - **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
   The Review is of the commit that the page names.
   Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); agents read it in any case when they next work on the Work Item.
+  The form says beside each verdict which Stage it starts, if any.
+  A closed Work Item offers no Review.
 - **Timeline**: what people and agents said and did, the oldest first.
   Questions are answered here, and **Amend** corrects something that you told an agent.
 - **Write**: a comment or an [instruction](clarification.md#give-an-instruction).

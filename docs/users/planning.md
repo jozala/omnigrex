@@ -37,12 +37,13 @@ The Developer implements the plan in the description and opens a Pull Request, a
 
 **Choose implement only once.**
 The button stays available while the implementation runs, but a second time stops the running work and moves the Work Item to Human Handoff, because the implementation runs once per Attempt.
+The page says so beside the button before you choose it.
 To tell the Developer something, send an [instruction](clarification.md#give-an-instruction) instead.
 
 Replan before you implement, and not after: a replan after the implementation started does not stop the Developer.
 It waits until the running Stage ends, and changes the plan that the later repairs and the review read.
 
-An action that you choose while a Stage runs waits for its end.
+An action that you choose while a Stage runs waits for its end, and the page then says for which Stage it waits.
 So **implement** during planning starts the implementation as soon as the plan is there, without anybody having read it.
 
 ## On GitHub
