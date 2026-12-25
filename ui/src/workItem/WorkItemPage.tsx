@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef } from 'react';
-import { api, type WorkItemPage as Page } from '../api/client';
+import { api, type WorkItemPage as Page, type TimelineEntryKind } from '../api/client';
 import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
@@ -103,7 +103,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
 
 /**
  * Counts up when what a person can do may have changed, which asks the Code Host: once page was read after a write, after
- * the tab was hidden, or with another state or Stage. A message, new texts, or a tool of the agent change nothing of it.
+ * the tab was hidden, or with another standing. A message, new texts, or a tool of the agent change nothing of it.
  * In a hidden tab it stays due until the page is read for somebody who sees it.
  */
 function usePossible(page: Loaded<Page>, version: number): number {
@@ -124,8 +124,7 @@ function usePossible(page: Loaded<Page>, version: number): number {
     if (page.status === 'loading') {
       return;
     }
-    const item = latest(page)?.work_item;
-    const stands = item && `${item.state} ${item.active_stage}`;
+    const stands = standing(latest(page));
     const before = known.current;
     known.current = { version, stands };
     // The first read goes beside that of the page.
@@ -139,4 +138,32 @@ function usePossible(page: Loaded<Page>, version: number): number {
     }
   }, [page]);
   return possible;
+}
+
+/** The entries that change nothing of what a person can do, or only with the state of the Work Item. */
+const saying: TimelineEntryKind[] = [
+  'message',
+  'answer',
+  'amendment',
+  'steering',
+  'question_round',
+  'outcome',
+  'stage_output',
+  'refusal',
+];
+
+/**
+ * What the page shows of that on which the things that a person can do depend. The same Stage may run again in the same state, and then
+ * have no more runs left, so every run counts, and every Review or action, which may have queued one.
+ */
+function standing(page?: Page): string | undefined {
+  return (
+    page &&
+    JSON.stringify([
+      page.work_item.state,
+      page.work_item.active_stage,
+      page.after_merge,
+      page.timeline.filter(({ kind }) => !saying.includes(kind)).length,
+    ])
+  );
 }
