@@ -515,8 +515,8 @@ export interface components {
         DiffSide: "before" | "after";
     };
     responses: {
-        /** @description What Omnigrex decided about the action. */
-        Acted: {
+        /** @description What Omnigrex decided, which can be a refusal. A repeated key changes nothing and returns who acted first. */
+        Decided: {
             headers: {
                 [name: string]: unknown;
             };
@@ -533,8 +533,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The request is a write from another origin. */
-        Forbidden: {
+        /** @description The write comes from another origin. */
+        ForeignOrigin: {
             headers: {
                 [name: string]: unknown;
             };
@@ -736,7 +736,7 @@ export interface operations {
             };
             400: components["responses"]["Invalid"];
             401: components["responses"]["Refused"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForeignOrigin"];
             500: components["responses"]["Failed"];
         };
     };
@@ -813,10 +813,10 @@ export interface operations {
             };
         };
         responses: {
-            200: components["responses"]["Acted"];
+            200: components["responses"]["Decided"];
             400: components["responses"]["Invalid"];
             401: components["responses"]["Refused"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForeignOrigin"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
         };
@@ -867,10 +867,10 @@ export interface operations {
             };
         };
         responses: {
-            200: components["responses"]["Acted"];
+            200: components["responses"]["Decided"];
             400: components["responses"]["Invalid"];
             401: components["responses"]["Refused"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForeignOrigin"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
             503: components["responses"]["Unreachable"];
@@ -891,10 +891,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["Acted"];
+            200: components["responses"]["Decided"];
             400: components["responses"]["Invalid"];
             401: components["responses"]["Refused"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForeignOrigin"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
         };
@@ -918,10 +918,10 @@ export interface operations {
             };
         };
         responses: {
-            200: components["responses"]["Acted"];
+            200: components["responses"]["Decided"];
             400: components["responses"]["Invalid"];
             401: components["responses"]["Refused"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForeignOrigin"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
             503: components["responses"]["Unreachable"];

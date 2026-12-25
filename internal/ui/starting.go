@@ -106,32 +106,6 @@ func (handler handler) workflows(response http.ResponseWriter, request *http.Req
 	}
 }
 
-// submissionOf reads the submission that request makes and its JSON body into
-// body, as handler.write does for a Work Item that there is already, or refuses
-// the request and reports false.
-func submissionOf(response http.ResponseWriter, request *http.Request, body any) (coordinator.Submission, bool) {
-	key := request.Header.Get("Idempotency-Key")
-	if key == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
-		refuse(response, http.StatusBadRequest, fmt.Sprintf("A write needs an Idempotency-Key of at most %d bytes.", coordinator.MaxSubmissionKey))
-		return coordinator.Submission{}, false
-	}
-	if reason := readBody(response, request, body); reason != "" {
-		refuse(response, http.StatusBadRequest, reason)
-		return coordinator.Submission{}, false
-	}
-	user := personOf(request)
-	return coordinator.Submission{By: repository.Person{Kind: repository.PersonOmnigrexUser, Name: user.Name, ExternalID: user.ID}, Key: key}, true
-}
-
-// decided shows what the core decided.
-func (handler handler) decided(result coordinator.ActionResult) actionResult {
-	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated)}
-	if result.By.Name != "" {
-		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
-	}
-	return decided
-}
-
 // createWorkItem answers createWorkItem.
 func (handler handler) createWorkItem(response http.ResponseWriter, request *http.Request) {
 	var wanted newWorkItem

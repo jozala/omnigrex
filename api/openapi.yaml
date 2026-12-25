@@ -80,7 +80,7 @@ paths:
               schema: {$ref: "#/components/schemas/CreationResult"}
         "400": {$ref: "#/components/responses/Invalid"}
         "401": {$ref: "#/components/responses/Refused"}
-        "403": {$ref: "#/components/responses/Forbidden"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
         "500": {$ref: "#/components/responses/Failed"}
     get:
       operationId: listWorkItems
@@ -164,10 +164,10 @@ paths:
           application/json:
             schema: {$ref: "#/components/schemas/WorkItemTexts"}
       responses:
-        "200": {$ref: "#/components/responses/Acted"}
+        "200": {$ref: "#/components/responses/Decided"}
         "400": {$ref: "#/components/responses/Invalid"}
         "401": {$ref: "#/components/responses/Refused"}
-        "403": {$ref: "#/components/responses/Forbidden"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
   /api/work-items/{reference}/workflows:
@@ -201,10 +201,10 @@ paths:
           application/json:
             schema: {$ref: "#/components/schemas/WorkflowToStart"}
       responses:
-        "200": {$ref: "#/components/responses/Acted"}
+        "200": {$ref: "#/components/responses/Decided"}
         "400": {$ref: "#/components/responses/Invalid"}
         "401": {$ref: "#/components/responses/Refused"}
-        "403": {$ref: "#/components/responses/Forbidden"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
         "503": {$ref: "#/components/responses/Unreachable"}
@@ -218,10 +218,10 @@ paths:
         - $ref: "#/components/parameters/Reference"
         - $ref: "#/components/parameters/IdempotencyKey"
       responses:
-        "200": {$ref: "#/components/responses/Acted"}
+        "200": {$ref: "#/components/responses/Decided"}
         "400": {$ref: "#/components/responses/Invalid"}
         "401": {$ref: "#/components/responses/Refused"}
-        "403": {$ref: "#/components/responses/Forbidden"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
   /api/work-items/{reference}/mirror/link:
@@ -239,10 +239,10 @@ paths:
           application/json:
             schema: {$ref: "#/components/schemas/ExistingMirror"}
       responses:
-        "200": {$ref: "#/components/responses/Acted"}
+        "200": {$ref: "#/components/responses/Decided"}
         "400": {$ref: "#/components/responses/Invalid"}
         "401": {$ref: "#/components/responses/Refused"}
-        "403": {$ref: "#/components/responses/Forbidden"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
         "503": {$ref: "#/components/responses/Unreachable"}
@@ -264,8 +264,8 @@ components:
       description: The reference of the Work Item, such as W-12.
       schema: {type: string}
   responses:
-    Acted:
-      description: What Omnigrex decided about the action.
+    Decided:
+      description: What Omnigrex decided, which can be a refusal. A repeated key changes nothing and returns who acted first.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ActionResult"}
@@ -274,8 +274,8 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
-    Forbidden:
-      description: The request is a write from another origin.
+    ForeignOrigin:
+      description: The write comes from another origin.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
