@@ -27,7 +27,7 @@ The build of the UI bundles these npm packages, whose exact versions `ui/package
 - `openapi-fetch` and `openapi-typescript-helpers`, from https://github.com/openapi-ts/openapi-typescript: Copyright (c) 2023 Drew Powers
 
 The following ones render Markdown.
-They are `react-markdown` and `remark-gfm`, with the packages that these depend on.
+They are `react-markdown`, `remark-breaks`, and `remark-gfm`, with the packages that these depend on.
 
 - `@types/debug`, `@types/estree`, `@types/estree-jsx`, `@types/hast`, `@types/mdast`, `@types/ms`, `@types/react`, and `@types/unist`: Copyright (c) Microsoft Corporation.
 - `bail`, `ccount`, `character-entities`, `character-entities-html4`, `character-entities-legacy`, `character-reference-invalid`, `mdast-util-to-string`, `unified`, `unist-util-is`, `unist-util-position`, and `vfile`: Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
@@ -43,6 +43,7 @@ They are `react-markdown` and `remark-gfm`, with the packages that these depend 
 - `html-url-attributes`: Copyright (c) Titus Wormer
 - `inline-style-parser`: Copyright (c) 2012 TJ Holowaychuk <tj@vision-media.ca>
 - `longest-streak` and `trim-lines`: Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
+- `mdast-util-newline-to-break` and `remark-breaks`: Copyright (c) 2017 Titus Wormer <tituswormer@gmail.com>
 - `mdast-util-phrasing`: Copyright (c) 2017 Titus Wormer <tituswormer@gmail.com> and Copyright (c) 2017 Victor Felder <victor@draft.li>
 - `micromark-extension-gfm-footnote`: Copyright (c) 2021 Titus Wormer <tituswormer@gmail.com>
 - `ms`: Copyright (c) 2020 Vercel, Inc.

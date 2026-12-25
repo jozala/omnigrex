@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { api } from '../api/client';
 import { Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
@@ -14,6 +15,13 @@ export function WorkItemPage({ reference }: { reference: string }) {
   );
   const title = page.status === 'loaded' ? page.data.work_item.title : '';
   useTitle(`${reference} ${title}`.trim());
+  const loaded = page.status === 'loaded';
+  // The browser looks for the entry of the address before the page has it, so it has to go there again.
+  useEffect(() => {
+    if (loaded && window.location.hash) {
+      window.location.replace(window.location.hash);
+    }
+  }, [loaded]);
   return (
     <>
       <nav>

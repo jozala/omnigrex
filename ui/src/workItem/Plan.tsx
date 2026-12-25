@@ -16,14 +16,14 @@ export function Plan({ reference, revision }: { reference: string; revision: str
   return (
     <>
       <nav>
-        <a href={`/work-items/${reference}`}>Back to {reference}</a>
+        <a href={`/work-items/${reference}#plan-revisions`}>Back to {reference}</a>
       </nav>
       <h1>
         Plan {revision} of {reference}
       </h1>
       {plan.status === 'loading' && <p role="status">Loading the plan…</p>}
       {plan.status === 'failed' && <LoadingFailed title="The plan could not be loaded" reason={plan.reason} />}
-      {plan.status === 'loaded' && <Markdown text={plan.data.text} under={1} />}
+      {plan.status === 'loaded' && <Markdown text={plan.data.text} under={1} file />}
     </>
   );
 }

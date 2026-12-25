@@ -71,3 +71,38 @@ test('tables are rendered, and headings go below that of their section', async (
   await expect(page.getByRole('heading', { name: 'Colours', level: 3 })).toBeVisible();
   await expect(page.getByRole('row', { name: 'Letters blue' })).toBeVisible();
 });
+
+test('a single line break breaks the line as in a comment, and not in a plan, which is a file', async ({ page }) => {
+  const text = 'One line\nand another.';
+  await answer(page, {
+    pages: [{ work_item: logo, description: text, timeline: [], plan_revisions: [] }],
+    plans: { P1: text },
+  });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByText('One line')).toHaveText(text, { useInnerText: true });
+  await expect(page.locator('.markdown br')).toHaveCount(1);
+  await page.goto('/work-items/W-1?plan=P1');
+  await expect(page.getByText('One line and another.')).toBeVisible();
+  await expect(page.locator('.markdown br')).toHaveCount(0);
+});
+
+test('a footnote and its reference lead to each other, also when two texts name theirs alike', async ({ page }) => {
+  const text = (name: string) => `The ${name}[^1].\n\n[^1]: Note on the ${name}.`;
+  const at = '2026-12-20T09:00:00Z';
+  const timeline: Schemas['TimelineEntry'][] = [
+    { kind: 'message', at, author: { kind: 'user', name: 'Ann Nowak' }, text: text('size') },
+  ];
+  await answer(page, {
+    pages: [{ work_item: logo, description: text('colour'), timeline, plan_revisions: [] }],
+  });
+  await page.goto('/work-items/W-1');
+
+  const entry = page.getByRole('article');
+  await entry.getByRole('link', { name: '1', exact: true }).click();
+  await expect(page.locator(':target')).toContainText('Note on the size.');
+  await entry.getByRole('link', { name: 'Back to reference 1' }).click();
+  await expect(page.locator(':target')).toHaveText('1');
+  await expect(page).toHaveURL(/#/);
+  const ids = await page.evaluate(() => [...document.querySelectorAll('[id]')].map(({ id }) => id));
+  expect(new Set(ids).size, ids.join(' ')).toBe(ids.length);
+});

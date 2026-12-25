@@ -52,11 +52,19 @@ function did(entry: TimelineEntry): ReactNode {
     case 'question_round':
       return `asked ${entry.reference}`;
     case 'answer':
-      return <>answered {target}</>;
+      return (
+        <>
+          answered {target} with {entry.reference}
+        </>
+      );
     case 'amendment':
-      return <>amended {target}</>;
+      return (
+        <>
+          amended {target} with {entry.reference}
+        </>
+      );
     case 'steering':
-      return 'gave an instruction';
+      return `gave the instruction ${entry.reference}`;
     case 'outcome':
       return `declared the outcome ${entry.outcome} in Stage ${entry.stage}`;
     case 'stage_output':

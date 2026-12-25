@@ -22,7 +22,7 @@ export function App() {
 
 /**
  * What the address names: a plan revision, a Work Item, or else the overview. The links between them load the
- * application again, so the browser itself takes care of the history, the focus, and the place on the page.
+ * application again, so the browser itself takes care of the history and the focus.
  */
 function View() {
   const reference = window.location.pathname.match(/^\/work-items\/([^/]+)$/)?.[1];

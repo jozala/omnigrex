@@ -33,7 +33,7 @@ test('each page has its title, and a plan leads back to its Work Item', async ({
   await expect(page.getByRole('heading', { name: 'Colours', level: 2 })).toBeVisible();
 
   await page.getByRole('link', { name: 'Back to W-1' }).click();
-  await expect(page).toHaveURL('/work-items/W-1');
+  await expect(page).toHaveURL('/work-items/W-1#plan-revisions');
   await page.getByRole('link', { name: 'All Work Items' }).click();
   await expect(page).toHaveURL('/');
 });
@@ -46,6 +46,18 @@ test('an answer repeats its question and leads to the round', async ({ page }) =
   await expect(given).toContainText('Which colour?');
   await given.getByRole('link', { name: 'R1' }).click();
   await expect(page.locator(':target')).toContainText('asked R1');
+});
+
+test('an address with an entry leads to it, and the way back from a plan to the plan revisions', async ({ page }) => {
+  const description = Array.from({ length: 100 }, (_, line) => `Line ${line}.`).join('\n\n');
+  await answer(page, { pages: [{ ...planned, description }], plans: { P1: 'The plan.' } });
+  await page.goto('/work-items/W-1#R1');
+  await expect(page.locator(':target')).toContainText('asked R1');
+  await expect(page.locator(':target')).toBeInViewport();
+
+  await page.goto('/work-items/W-1?plan=P1');
+  await page.getByRole('link', { name: 'Back to W-1' }).click();
+  await expect(page.getByRole('heading', { name: 'Plan revisions' })).toBeInViewport();
 });
 
 test('a plan revision that does not exist is not found', async ({ page }) => {
