@@ -24,14 +24,19 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
   }
 
   async function start(workflow: string, key: string) {
-    const decided = await write(key, (key) =>
-      api.POST('/api/work-items/{reference}/start', {
-        params: { path: { reference }, header: { 'Idempotency-Key': key } },
-        body: { workflow },
-      }),
+    const body = { workflow };
+    const decided = await write(
+      key,
+      (key) =>
+        api.POST('/api/work-items/{reference}/start', {
+          params: { path: { reference }, header: { 'Idempotency-Key': key } },
+          body,
+        }),
+      body,
     );
     if (decided?.status === 'accepted') {
-      setChosen('');
+      // Another choice from meanwhile stays.
+      setChosen((now) => (now === workflow ? '' : now));
     }
     if (decided && decided.status !== 'failed') {
       readAgain();

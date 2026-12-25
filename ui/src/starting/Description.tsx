@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, type WorkItemPage, type WorkItemTexts } from '../api/client';
 import { Decided } from '../Decided';
 import { Markdown } from '../Markdown';
+import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
 import './starting.css';
 
@@ -19,7 +20,8 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
       }),
     );
     if (decided?.status === 'accepted') {
-      setTexts(undefined);
+      // What the person changed while the texts were on their way is still to be saved.
+      setTexts((now) => (now === body ? undefined : now));
       readAgain();
     }
   }
@@ -41,7 +43,10 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
               type="text"
               required
               value={texts.title}
-              onChange={(event) => setTexts({ ...texts, title: event.target.value })}
+              onChange={(event) => {
+                notBlank(event);
+                setTexts({ ...texts, title: event.target.value });
+              }}
             />
           </label>
           <label>
@@ -60,7 +65,6 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
               Cancel
             </button>
           </div>
-          <Decided sending={sending} decision={decision} />
         </form>
       ) : (
         <>
@@ -74,6 +78,7 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
           </button>
         </>
       )}
+      <Decided sending={sending} decision={decision} />
     </section>
   );
 }

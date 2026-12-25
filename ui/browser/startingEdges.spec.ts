@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { answer, expect, type Schemas, test } from './api';
 
 // What a person meets on the way to starting work when something is missing (M9 slice U5).
@@ -61,4 +62,95 @@ test('an edit that is cancelled changes nothing', async ({ page }) => {
   await expect(page.getByText('Greet new contributors.')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Add a greeting');
   expect(writes).toEqual([]);
+});
+
+/** Holds the answer to the writes to path until the test lets go. */
+async function hold(page: Page, path: string): Promise<() => void> {
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  await page.route(`**${path}`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  return letGo;
+}
+
+test('what is changed while an edit is on its way stays to be saved', async ({ page }) => {
+  const pages = [greeting];
+  await answer(page, {
+    pages,
+    writes: {
+      '/api/work-items/W-5/texts': ({ body }) => {
+        const { title, description } = body as Schemas['WorkItemTexts'];
+        pages[0] = { ...greeting, work_item: { ...greeting.work_item, title }, description };
+        return { accepted: true, by: ann };
+      },
+    },
+  });
+  const letGo = await hold(page, '/api/work-items/W-5/texts');
+  await page.goto('/work-items/W-5');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const description = page.getByRole('textbox', { name: 'Description' });
+  await page.getByRole('textbox', { name: 'Title' }).fill('Say hello');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Sending')).toBeVisible();
+  await description.fill('Say it in Polish.');
+  letGo();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Say hello');
+  await expect(description).toHaveValue('Say it in Polish.');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(description).toHaveCount(0);
+  await expect(page.getByText('Say it in Polish.')).toBeVisible();
+});
+
+test('a creation that is on its way cannot be changed, and can again when it failed', async ({ page }) => {
+  await answer(page, {
+    repositories: { repositories: [{ name: 'acme/widgets' }] },
+    workflows: { 'acme/widgets': ['delivery'] },
+    writes: { '/api/work-items': () => ({ error: 'Omnigrex could not do this. Try again.' }) },
+  });
+  const letGo = await hold(page, '/api/work-items');
+  await page.goto('/work-items/new');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  const title = page.getByRole('textbox', { name: 'Title' });
+  await title.fill('   ');
+  await page.getByRole('button', { name: 'Create Work Item' }).click();
+  await expect(page.getByText('Sending')).toHaveCount(0);
+  await title.fill('Add a greeting');
+  await title.press('Enter');
+  await expect(page.getByText('Sending')).toBeVisible();
+  await expect(title).not.toBeEditable();
+  await expect(page.getByRole('textbox', { name: 'Description' })).not.toBeEditable();
+  await expect(page.getByRole('combobox', { name: 'Workflow' })).toBeDisabled();
+  letGo();
+  await expect(page.getByRole('alert')).toContainText('Omnigrex could not do this.');
+  await title.fill('Add a greeting in Polish');
+  await expect(title).toHaveValue('Add a greeting in Polish');
+});
+
+test('an edit that is not saved stays when the state of the Work Item changes', async ({ page }) => {
+  const pages = [greeting];
+  await answer(page, {
+    pages,
+    starts: { 'W-5': [{ name: 'delivery', admissible: true, key: 'start:delivery' }] },
+    writes: {
+      '/api/work-items/W-5/start': () => {
+        pages[0] = {
+          ...greeting,
+          work_item: { ...greeting.work_item, title: 'Changed meanwhile', state: 'running', workflow: 'delivery' },
+        };
+        return { accepted: true, by: ann };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('textbox', { name: 'Description' }).fill('Say it in Polish.');
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Changed meanwhile');
+  await expect(page.getByText('Done, by Ann Nowak.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Description' })).toHaveValue('Say it in Polish.');
 });

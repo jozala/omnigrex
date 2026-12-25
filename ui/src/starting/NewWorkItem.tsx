@@ -3,6 +3,7 @@ import { type ActionResult, api, type CreationResult, type NewWorkItem as Wanted
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
+import { notBlank } from '../notBlank';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { useWrites } from '../writes';
@@ -10,7 +11,10 @@ import './starting.css';
 
 const empty = { repository: '', title: '', description: '', workflow: '', mirror: false };
 
-/** The form that creates a Work Item, starts a Workflow on it, and has it mirrored, as the person wants (UI-Q15, Q28). */
+/**
+ * The form that creates a Work Item, starts a Workflow on it, and has it mirrored, as the person wants (UI-Q15, Q28).
+ * Nothing in it can be changed while it is on its way, since the page of the Work Item follows it.
+ */
 export function NewWorkItem() {
   useTitle('New Work Item');
   const offered = useLoaded('repositories', (signal) => api.GET('/api/repositories', { signal }));
@@ -65,6 +69,7 @@ export function NewWorkItem() {
             Repository
             <select
               required
+              disabled={sending}
               value={work.repository}
               onChange={(event) => change({ repository: event.target.value, workflow: '' })}
             >
@@ -79,14 +84,19 @@ export function NewWorkItem() {
             <input
               type="text"
               required
+              readOnly={sending}
               value={work.title}
-              onChange={(event) => change({ title: event.target.value })}
+              onChange={(event) => {
+                notBlank(event);
+                change({ title: event.target.value });
+              }}
             />
           </label>
           <label>
             Description
             <textarea
               rows={10}
+              readOnly={sending}
               value={work.description}
               onChange={(event) => change({ description: event.target.value })}
             />
@@ -94,12 +104,14 @@ export function NewWorkItem() {
           <WorkflowToStart
             repository={work.repository}
             workflow={work.workflow}
+            disabled={sending}
             onChange={(workflow) => change({ workflow })}
           />
           {offered.data.mirror_kind && (
             <label className="check">
               <input
                 type="checkbox"
+                disabled={sending}
                 checked={work.mirror}
                 onChange={(event) => change({ mirror: event.target.checked })}
               />
@@ -118,8 +130,13 @@ export function NewWorkItem() {
 }
 
 /** Offers the Workflows of the repository, once the person chose one. The Work Item can also be created without any. */
-function WorkflowToStart(props: { repository: string; workflow: string; onChange: (workflow: string) => void }) {
-  const { repository, workflow, onChange } = props;
+function WorkflowToStart(props: {
+  repository: string;
+  workflow: string;
+  disabled: boolean;
+  onChange: (workflow: string) => void;
+}) {
+  const { repository, workflow, disabled, onChange } = props;
   const [version, setVersion] = useState(0);
   const offered = useLoaded(
     repository,
@@ -133,7 +150,7 @@ function WorkflowToStart(props: { repository: string; workflow: string; onChange
     <>
       <label>
         Workflow
-        <select value={workflow} onChange={(event) => onChange(event.target.value)}>
+        <select disabled={disabled} value={workflow} onChange={(event) => onChange(event.target.value)}>
           <option value="">Start none now</option>
           {offered.status === 'loaded' && offered.data.workflows.map(({ name }) => <option key={name}>{name}</option>)}
         </select>
