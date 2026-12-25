@@ -17,7 +17,9 @@ type LineComment = { id: number; path: string; line: string; text: string };
 
 /**
  * A Review as it is written, and the commit that it judges: the one that the page showed when the person began, or none
- * without a Change Proposal. `refused` is what the page knew when they sent a Review that Omnigrex refused.
+ * without a Change Proposal. `refused` is what the page knew when they sent a Review that Omnigrex refused. `offered` is
+ * what the Change Proposal had once the page was read after that, if it is another commit. The Review only gets that one
+ * by the button that names it.
  */
 type Draft = {
   verdict?: Review['verdict'];
@@ -25,6 +27,7 @@ type Draft = {
   comments: LineComment[];
   commit?: string;
   refused?: Loaded<ActionList>;
+  offered?: { commit?: string };
 };
 
 const empty: Draft = { text: '', comments: [] };
@@ -40,7 +43,7 @@ type Props = {
 /**
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
  * person began stays when the Change Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex
- * refuses it, the form says why and names the new one, and the person decides.
+ * refuses it, and the button to submit it names the new one, so that the person decides.
  */
 export function ReviewForm({ reference, actions, readAgain }: Props) {
   const { review_commit: commit, review_unavailable: unknown } = latest(actions) ?? {};
@@ -61,8 +64,8 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
     ) : null;
   }
   if (draft.refused && draft.refused !== actions && actions.status === 'loaded' && !unknown) {
-    // The person read why, and sees the commit of now.
-    setDraft({ ...draft, commit, refused: undefined });
+    // Whatever the refusal was about, the person learns of the new commit here. A later one waits for the next refusal.
+    setDraft({ ...draft, refused: undefined, offered: commit === draft.commit ? undefined : { commit } });
   }
   const change = (changed: Partial<Draft>) =>
     setDraft((before) => ({ ...before, commit: before === empty ? commit : before.commit, ...changed }));
@@ -71,13 +74,14 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
 
   async function give() {
     const { verdict, text, comments } = draft;
+    const { commit } = draft.offered ?? draft;
     if (verdict === undefined) {
       return;
     }
     const body: ReviewSubmission = {
       verdict,
       text,
-      ...(draft.commit && { commit: draft.commit }),
+      ...(commit && { commit }),
       comments: comments.map(({ path, line, text }) => {
         return { path: path.trim(), start_line: Number(line), line: Number(line), side: 'after', text };
       }),
@@ -88,13 +92,15 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
         body,
       }),
     );
-    if (decided?.status === 'accepted') {
-      // What was written since the click was not sent.
-      setDraft((now) => (now === draft ? empty : now));
-    } else if (decided?.status === 'refused') {
-      setDraft((now) => ({ ...now, refused: actions }));
+    if (decided === undefined) {
+      return;
     }
-    if (decided && decided.status !== 'failed') {
+    const refused = decided.status === 'refused' ? actions : undefined;
+    // What was written since the click was not sent.
+    setDraft((now) =>
+      decided.status === 'accepted' && now === draft ? empty : { ...now, commit, refused, offered: undefined },
+    );
+    if (decided.status !== 'failed') {
       readAgain();
     }
   }
@@ -115,7 +121,7 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
             <Words text={unknown} />
           </p>
         ) : (
-          <Judged judged={draft === empty ? commit : draft.commit} commit={commit} />
+          <Judged judged={draft === empty ? commit : draft.commit} commit={(draft.offered ?? { commit }).commit} />
         )}
         <fieldset className="verdicts">
           <legend>Verdict</legend>
@@ -195,7 +201,10 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
           Add a comment on a line
         </button>
         <Decided sending={sending} decision={decision} />
-        <button type="submit">Submit the Review</button>
+        <button type="submit">
+          Submit the Review
+          {draft.offered && (draft.offered.commit ? <> of {draft.offered.commit.slice(0, 12)}</> : ' without a commit')}
+        </button>
       </form>
     </section>
   );
@@ -210,7 +219,7 @@ function Judged({ judged, commit }: { judged?: string; commit?: string }) {
           'There is no Change Proposal now, so this Review stands in the timeline alone.'
         ) : (
           <>
-            Of no commit, since you began without a Change Proposal. There is one now, at <Commit commit={commit} />.
+            Of no commit, since you saw no Change Proposal. There is one now, at <Commit commit={commit} />.
           </>
         )}
       </p>
@@ -221,7 +230,7 @@ function Judged({ judged, commit }: { judged?: string; commit?: string }) {
       Of the commit <Commit commit={judged} />
       {judged !== commit && (
         <strong>
-          , the one from when you began.{' '}
+          , the one that you saw.{' '}
           {commit === undefined ? (
             'There is no Change Proposal now.'
           ) : (
