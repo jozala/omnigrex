@@ -101,6 +101,7 @@ func (production Production) Run(ctx context.Context, settings config.Config, re
 		{Name: "effective-agent-profiles", Run: state.checkEffectiveProfiles},
 		{Name: "effective-agent-runtimes", Run: state.checkEffectiveRuntimes},
 		{Name: "mcp-endpoint", Run: state.checkMCPEndpoint},
+		{Name: "ui", Run: state.checkUI},
 	}
 	runner, err := NewRunner(settings.ReadinessTimeout, checks)
 	if err != nil {
@@ -176,6 +177,10 @@ func (state *productionState) checkRuntimeProfile(context.Context) error {
 	state.registry = registry
 	return nil
 }
+
+// checkUI gives a notice of what the settings lack for people to use Omnigrex
+// (UI-Q20, Q43). M9 slice U8 implements it.
+func (state *productionState) checkUI(context.Context) error { return nil }
 
 func (state *productionState) checkOperatorInstructions(context.Context) error {
 	operator, err := agentinstructions.Load(state.settings.AgentInstructionsDir, role.BuiltinPolicyCatalog())
