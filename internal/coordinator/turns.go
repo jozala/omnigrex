@@ -1709,9 +1709,13 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		// (Q20) in the same write, so a later Stage finds it. The
 		// association of the Change Proposal it already records stays
 		// as recorded at publication, with its refs (decision D2).
-		if observed.proposal != nil && len(observed.proposal.Reference) != 0 &&
-			!ports.coordinator.config.Provider.SameChangeProposal(state.item.ChangeProposal, observed.proposal.Reference) {
-			state.item.ChangeProposal = json.RawMessage(observed.proposal.Reference)
+		if observed.proposal != nil && len(observed.proposal.Reference) != 0 {
+			if !ports.coordinator.config.Provider.SameChangeProposal(state.item.ChangeProposal, observed.proposal.Reference) {
+				associate(&state.item, observed.proposal.Reference)
+			}
+			if observed.proposal.Open {
+				state.item.ChangeProposalEnd = repository.ChangeProposalEnd{}
+			}
 		}
 		if _, err := ports.coordinator.config.Repositories.WorkItems.SaveFenced(ctx, state.item, ports.fence); errors.Is(err, repository.ErrStale) {
 			continue

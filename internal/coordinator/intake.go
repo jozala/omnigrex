@@ -3,6 +3,7 @@ package coordinator
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -526,6 +527,10 @@ func (coordinator *Coordinator) applyChangeProposal(ctx context.Context, trigger
 	deferred, closed := false, false
 	saved, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
 		deferred, closed = false, false
+		// Another Change Proposal may have replaced it since the lookup.
+		if !coordinator.config.Provider.SameChangeProposal(item.ChangeProposal, trigger.Associated) {
+			return errUnchanged
+		}
 		unchanged := errUnchanged
 		if recordChangeProposalEnd(item, integration.ChangeProposalState(trigger.Value)) {
 			unchanged = nil
@@ -575,6 +580,16 @@ func recordChangeProposalEnd(item *repository.WorkItem, state integration.Change
 	}
 	item.ChangeProposalEnd = next
 	return true
+}
+
+// associate makes reference the Change Proposal of item. Unless it is that
+// already, it was just read as open, so what became of an earlier one, or of the
+// same one before somebody reopened it, is over.
+func associate(item *repository.WorkItem, reference json.RawMessage) {
+	if !bytes.Equal(item.ChangeProposal, reference) {
+		item.ChangeProposalEnd = repository.ChangeProposalEnd{}
+	}
+	item.ChangeProposal = reference
 }
 
 // logMergeClosed logs that item was closed because its Change Proposal was

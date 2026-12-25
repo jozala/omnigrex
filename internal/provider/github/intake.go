@@ -134,10 +134,10 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 	case event.EventName == "issues" && event.Action == "unlabeled":
 		return intake.presentation(ctx, event)
 	case event.EventName == "pull_request" && (event.Action == "closed" || event.Action == "reopened"):
-		if !identified(event) || event.PullRequest == nil || event.PullRequest.Number <= 0 {
+		if !identified(event) || event.PullRequest == nil || event.PullRequest.ID <= 0 || event.PullRequest.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the %s event of delivery %s lacks its repository or Pull Request identity", event.Action, event.DeliveryID))
 		}
-		associated, err := numberedPullRequest(event.PullRequest.Number)
+		associated, err := EncodePullRequest(PullRequest{ID: event.PullRequest.ID, Number: event.PullRequest.Number})
 		if err != nil {
 			return integration.Trigger{}, false, err
 		}

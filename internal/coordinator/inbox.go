@@ -11,8 +11,7 @@ import (
 
 // InboxItem is a Work Item that waits for a person (UI-Q22). Needed are the
 // entries of its timeline that tell what for: the open question rounds, the
-// Human Handoff, or the last outcome of the idle or completed Attempt. It is
-// empty for the moment in which an answer has not reached the agent yet.
+// Human Handoff, or the last outcome of the idle or completed Attempt.
 type InboxItem struct {
 	WorkItem OverviewItem
 	Needed   []TimelineEntry
@@ -33,6 +32,9 @@ var neededKinds = map[WorkItemState]repository.EntryKind{
 func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]InboxItem, error) {
 	var rows []OverviewItem
 	var ids []string
+	// A Work Item that goes on between two of the lists is in both, and the later
+	// one is right.
+	listedAt := map[string]int{}
 	for _, attempt := range []repository.AttemptState{repository.AttemptActive, repository.AttemptHumanHandoff, repository.AttemptCompleted} {
 		standing := repository.Standing(attempt)
 		listed, err := coordinator.config.Repositories.WorkItems.List(ctx, repository.ListFilter{Standing: standing, Involving: involving})
@@ -41,9 +43,15 @@ func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]
 		}
 		for _, item := range listed {
 			row := coordinator.overviewItem(standing, item)
-			if neededKinds[row.State] != "" && (row.State != StateCompleted || coordinator.changeProposalOpen(item)) {
-				rows, ids = append(rows, row), append(ids, item.ID)
+			if neededKinds[row.State] == "" || row.State == StateCompleted && !coordinator.changeProposalOpen(item) {
+				continue
 			}
+			if index, listed := listedAt[item.ID]; listed {
+				rows[index] = row
+				continue
+			}
+			listedAt[item.ID] = len(rows)
+			rows, ids = append(rows, row), append(ids, item.ID)
 		}
 	}
 	needs, err := coordinator.config.Repositories.WorkItems.Needs(ctx, ids)
@@ -52,7 +60,12 @@ func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]
 	}
 	inbox := make([]InboxItem, 0, len(rows))
 	for index, row := range rows {
-		inbox = append(inbox, InboxItem{WorkItem: row, Needed: coordinator.needed(neededKinds[row.State], needs[ids[index]])})
+		needed := coordinator.needed(neededKinds[row.State], needs[ids[index]])
+		// Somebody answered what it waits for, and only its next Turn is missing.
+		if row.State == StateWaitingForInput && len(needed) == 0 {
+			continue
+		}
+		inbox = append(inbox, InboxItem{WorkItem: row, Needed: needed})
 	}
 	slices.SortStableFunc(inbox, func(left, right InboxItem) int { return left.since().Compare(right.since()) })
 	return inbox, nil

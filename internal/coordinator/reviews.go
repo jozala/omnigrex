@@ -105,6 +105,6 @@ func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEven
 		// Nobody started the Work Item, so no Workflow answers the Review.
 		return admission{}, nil
 	}
-	item.ChangeProposal = reference
+	associate(&item, reference)
 	return coordinator.admit(ctx, reads, event, item, nil)
 }

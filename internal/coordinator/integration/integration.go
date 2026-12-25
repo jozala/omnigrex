@@ -119,7 +119,8 @@ type Trigger struct {
 	ChangeProposal json.RawMessage
 	// Associated holds the members that a Work Item's association with the
 	// Change Proposal has, as for a Comment, or is nil for an occurrence that
-	// names its Work Item without it, such as a push.
+	// names its Work Item without it, such as a push. For a
+	// TriggerChangeProposal they identify it (Provider.SameChangeProposal).
 	Associated json.RawMessage
 	// OnChangeProposal reports that the occurrence of a kind that happens
 	// on the subject or on the Change Proposal (definition.TriggerKind.Target),
