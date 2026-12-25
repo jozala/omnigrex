@@ -61,6 +61,7 @@ These steps work in the UI and on GitHub: `dispatch` and `redesign` are buttons 
    The inbox lists both.
    It also lists the milestone while it waits for its slices, because it is idle then, too.
    When its entry shows an update of the Dispatcher and not a new plan, do nothing: neither `dispatch` nor `redesign` is needed, and the milestone goes on by itself.
+   The exception is a `redesign` whose plan you did not dispatch yet: it still waits for your `dispatch`, also when a later update of the Dispatcher stands in the entry.
    To drop a slice, the milestone's author, who created it, first says so in a comment on the milestone and then closes the slice; anybody else asks the author.
    The closing wakes the Dispatcher, which reads the comment then, and without the comment the acceptance counts the slice's clauses as gaps.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.

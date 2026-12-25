@@ -171,7 +171,13 @@ If your first proxy serves other sites, too, keep it instead, and extend it as [
    Omnigrex shows `displayname` as the name of the person, also on GitHub when it mirrors what they did.
    Keep this directory out of version control.
 
-6. Stop your first proxy, which holds the ports 80 and 443.
+6. Load the images of the new proxy while the first one still runs, in the directory of the new one:
+
+   ```sh
+   docker compose pull
+   ```
+
+7. Stop your first proxy, which holds the ports 80 and 443.
    For Caddy as a service of the host, that is:
 
    ```sh
@@ -181,13 +187,20 @@ If your first proxy serves other sites, too, keep it instead, and extend it as [
    Until the next step is done, GitHub cannot deliver webhooks, and it does not repeat them by itself.
    [Redeliver](installation.md#7-verify-and-hand-over) those that failed.
 
-7. Start the new one, after Omnigrex, whose network it joins:
+8. Start the new one, after Omnigrex, whose network it joins:
 
    ```sh
    docker compose up -d
    ```
 
-8. Give each person their second factor:
+   If it does not come up, stop it and start the first one again, so that webhooks arrive while you look for the cause:
+
+   ```sh
+   docker compose down
+   sudo systemctl enable --now caddy
+   ```
+
+9. Give each person their second factor:
 
    ```sh
    docker compose exec authelia authelia storage user totp generate ann --path /config/ann.png
