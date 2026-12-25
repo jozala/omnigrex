@@ -117,7 +117,8 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // Projection the job that projects its state on the integration (Q19).
 //
 // LastChecks is what the checks of a Change Proposal of the Work Item last came
-// to (UI-Q23).
+// to (UI-Q23), and ChangeProposalEnd tells whether one was merged or closed
+// (UI-Q22).
 //
 // Workflow is the Workflow that its latest Attempt runs, or "" before anybody
 // started one (UI-Q29).
@@ -137,19 +138,20 @@ type WorkItem struct {
 	Mirror     Mirror
 	// IssueLabels are the labels that the Issue created for the Work Item gets
 	// (UI-Q51), or nil. They never change.
-	IssueLabels    []string
-	Workflow       string
-	Revision       int64
-	Closed         bool
-	Dormant        bool
-	Attempts       []Attempt
-	Participants   []Participant
-	ChangeProposal json.RawMessage
-	LastChecks     LastChecks
-	Events         []Event
-	Waits          []Wait
-	Effects        []Effect
-	Projection     Projection
+	IssueLabels       []string
+	Workflow          string
+	Revision          int64
+	Closed            bool
+	Dormant           bool
+	Attempts          []Attempt
+	Participants      []Participant
+	ChangeProposal    json.RawMessage
+	LastChecks        LastChecks
+	ChangeProposalEnd ChangeProposalEnd
+	Events            []Event
+	Waits             []Wait
+	Effects           []Effect
+	Projection        Projection
 	// Entries are the entries that the next Create or Save appends to the
 	// Work Item's conversation in the same write, beside the ones its change
 	// gives (EntriesOf). A stored Work Item never carries any.
@@ -168,6 +170,18 @@ type LastChecks struct {
 	Outcome        string
 	ChangeProposal json.RawMessage
 }
+
+// ChangeProposalEnd tells that a Change Proposal of the Work Item was merged or
+// closed on the Code Host: State is one of ChangeProposalEnds, and ChangeProposal
+// the reference of that Change Proposal, which a later one may have replaced
+// since. The zero value is that no end is known, or that it was reopened.
+type ChangeProposalEnd struct {
+	State          string
+	ChangeProposal json.RawMessage
+}
+
+// ChangeProposalEnds are the ends of a Change Proposal.
+var ChangeProposalEnds = []string{"merged", "closed"}
 
 // AttemptState is the lifecycle state of an Attempt.
 type AttemptState string
@@ -815,6 +829,9 @@ type WorkItems interface {
 	WithChangeProposal(ctx context.Context, repository int64, members json.RawMessage) (string, error)
 	// List returns the Work Items that filter leaves, the newest first.
 	List(ctx context.Context, filter ListFilter) ([]ListedWorkItem, error)
+	// Needs returns the needs of each of workItems, by their IDs, each with
+	// those of one Work Item in the order of its conversation.
+	Needs(ctx context.Context, workItems []string) (map[string][]Need, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
 	// that breaks an invariant of the aggregate is ErrInvalid. Linking an
@@ -1147,6 +1164,7 @@ func (item WorkItem) Clone() WorkItem {
 	item.Entries = slices.Clone(item.Entries)
 	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
 	item.LastChecks.ChangeProposal = bytes.Clone(item.LastChecks.ChangeProposal)
+	item.ChangeProposalEnd.ChangeProposal = bytes.Clone(item.ChangeProposalEnd.ChangeProposal)
 	item.Events = slices.Clone(item.Events)
 	for index := range item.Events {
 		item.Events[index].Payload = bytes.Clone(item.Events[index].Payload)
@@ -1215,6 +1233,10 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if last := next.LastChecks; last.Outcome == "" && len(last.ChangeProposal) != 0 ||
 		last.Outcome != "" && (!slices.Contains(ChecksOutcomes, last.Outcome) || !jsonObject(last.ChangeProposal)) {
 		return invalid("the last checks have an outcome of checks and the Change Proposal that they were for, or neither")
+	}
+	if end := next.ChangeProposalEnd; end.State == "" && len(end.ChangeProposal) != 0 ||
+		end.State != "" && (!slices.Contains(ChangeProposalEnds, end.State) || !jsonObject(end.ChangeProposal)) {
+		return invalid("the end of a Change Proposal says merged or closed and which Change Proposal ended, or neither")
 	}
 	if next.Closed && next.Dormant {
 		return invalid("a Work Item is closed or dormant, never both")

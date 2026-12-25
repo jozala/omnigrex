@@ -347,13 +347,29 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	return r, nil
 }
 
+// Current reports whether r is the current round of its Participant: it was
+// published, no later round superseded it, and its work has not ended.
+func (r Round) Current() bool { return r.Published && r.SupersededBy == "" && !r.Retired }
+
+// OpenRound returns the round id if it is current and has no answer that its
+// agent has yet to read.
+func (s *State) OpenRound(id string) (Round, bool) {
+	index := slices.IndexFunc(s.Rounds, func(round Round) bool { return round.ID == id && round.Current() })
+	if index < 0 || slices.ContainsFunc(s.Inputs, func(input Input) bool {
+		return input.Kind == "answer" && input.RoundID == id && input.Undelivered()
+	}) {
+		return Round{}, false
+	}
+	return s.Rounds[index], true
+}
+
 // current returns the ID of the Participant's current round: its latest
 // published round, which no later round of the Participant superseded. Each
 // Participant has its own current round, so one Participant's round never
 // supersedes another's.
 func (s *State) current(participant string) string {
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" && !r.Retired {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Current() {
 			return r.ID
 		}
 	}

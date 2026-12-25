@@ -137,7 +137,7 @@ func runListing(t *testing.T, binding Binding) {
 			t.Run(name, func(t *testing.T) {
 				repositories := binding.Open(t)
 				item := tc.start(repositories, t, create(t, repositories, "work-item-1"))
-				tc.want.Number, tc.want.Repository, tc.want.Title, tc.want.Workflow = item.Number, item.Repository, item.Texts[0].Title, item.Workflow
+				tc.want.ID, tc.want.Number, tc.want.Repository, tc.want.Title, tc.want.Workflow = item.ID, item.Number, item.Repository, item.Texts[0].Title, item.Workflow
 				if got := one(t, repositories, active); !reflect.DeepEqual(got, tc.want) {
 					t.Errorf("List() = %+v, want %+v", got, tc.want)
 				}

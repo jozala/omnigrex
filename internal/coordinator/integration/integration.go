@@ -71,9 +71,10 @@ const (
 	// reopened, as its Value says with that word; the core reads its current
 	// state, since the state is level-based (Q12).
 	TriggerLifecycle = "lifecycle"
-	// TriggerMerged reports that the Change Proposal which Associated names was
-	// merged, whoever merged it (UI-Q30).
-	TriggerMerged = "merged"
+	// TriggerChangeProposal reports what became of the Change Proposal which
+	// Associated names, whoever did it, as its Value says: a
+	// ChangeProposalState, merged (UI-Q30), closed, or open again (UI-Q22).
+	TriggerChangeProposal = "change_proposal"
 	// TriggerPresentation reports that someone other than the provider
 	// changed what presents the Work Item's states, such as removed an
 	// indicator; the core has its states presented again, since the
@@ -94,7 +95,7 @@ type Trigger struct {
 	// occurrence, which deduplicates it.
 	Delivery string
 	// Kind is a Definition trigger kind, such as github_label, or one of
-	// TriggerBinding, TriggerResume, TriggerLifecycle, TriggerMerged, and
+	// TriggerBinding, TriggerResume, TriggerLifecycle, TriggerChangeProposal, and
 	// TriggerPresentation; Value is the
 	// value a Definition subscribes to, such as the label work:notes, or
 	// the Workflow of a binding.

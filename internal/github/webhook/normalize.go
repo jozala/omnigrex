@@ -143,6 +143,7 @@ type PullRequest struct {
 	BaseSHA               string `json:"base_sha"`
 	HeadRef               string `json:"head_ref"`
 	HeadSHA               string `json:"head_sha"`
+	Merged                bool   `json:"merged,omitempty"`
 	BeforeSHA             string `json:"before_sha,omitempty"`
 	WorkflowMarkerID      string `json:"workflow_marker_id,omitempty"`
 	WorkflowMarkerInvalid bool   `json:"workflow_marker_invalid,omitempty"`
@@ -261,9 +262,8 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			if strings.TrimSpace(payload.Before) == "" {
 				return Normalization{}, malformed("pull_request.synchronize has no previous head SHA")
 			}
-		case "closed":
-			// Closing a Pull Request without a merge changes nothing (UI-Q30).
-			if payload.PullRequest == nil || !payload.PullRequest.Merged {
+		case "closed", "reopened":
+			if payload.PullRequest == nil {
 				return Normalization{Outcome: NormalizationIgnored}, nil
 			}
 		case "labeled":
@@ -390,6 +390,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			BaseSHA: payload.PullRequest.Base.SHA,
 			HeadRef: payload.PullRequest.Head.Ref,
 			HeadSHA: payload.PullRequest.Head.SHA,
+			Merged:  payload.PullRequest.Merged,
 		}
 		if delivery.EventName == "pull_request" && delivery.Action == "labeled" {
 			event.Label = payload.Label.Name
@@ -446,7 +447,7 @@ func supportedEventAction(eventName, action string) bool {
 	case "issues":
 		return action == "labeled" || action == "unlabeled" || action == "closed" || action == "reopened"
 	case "pull_request":
-		return action == "opened" || action == "synchronize" || action == "labeled" || action == "closed"
+		return action == "opened" || action == "synchronize" || action == "labeled" || action == "closed" || action == "reopened"
 	case "pull_request_review":
 		return action == "submitted"
 	case "issue_comment":

@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -40,7 +41,8 @@ var _ integration.Core = (*Coordinator)(nil)
 // Receive implements integration.Core: it applies one trigger of the
 // provider. A binding binds the Issue's Work Item (applyBinding); the
 // closure and the reopening of an Issue change its Work Item's lifecycle
-// (Q12); a merge closes the Work Item of its Change Proposal (applyMerge); a
+// (Q12); what became of a Change Proposal is recorded, and a merge closes its
+// Work Item (applyChangeProposal); a
 // change of what presents a Work Item's states has them presented
 // again (present); a human trigger may fire a human trigger of the Work
 // Item's Definition or resume it (applyHuman). Every effect of a trigger is
@@ -69,8 +71,8 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 			return err
 		}
 		return coordinator.applyIssueState(ctx, workItem, trigger)
-	case integration.TriggerMerged:
-		return coordinator.applyMerge(ctx, trigger)
+	case integration.TriggerChangeProposal:
+		return coordinator.applyChangeProposal(ctx, trigger)
 	case integration.TriggerPresentation:
 		if err := namesIssue(trigger); err != nil {
 			return err
@@ -508,31 +510,35 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 	return true, fmt.Errorf("record the Issue state of Work Item %s: %w", id, repository.ErrStale)
 }
 
-// applyMerge closes the Work Item whose recorded Change Proposal was merged,
-// unless the Definition of its latest Attempt keeps it open (UI-Q30), and then
+// applyChangeProposal records what became of the recorded Change Proposal of a
+// Work Item. A merge also closes the Work Item, unless the Definition of its latest Attempt keeps it open (UI-Q30), and then
 // its Linked Issue. While a Stage that merges Change Proposals waits, its poll,
 // due now, finds the merge and closes the Work Item (close). So does the merged
 // outcome of such a Stage after its actions (effectCloseWorkItem).
-func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integration.Trigger) error {
+func (coordinator *Coordinator) applyChangeProposal(ctx context.Context, trigger integration.Trigger) error {
 	id, err := coordinator.config.Repositories.WorkItems.WithChangeProposal(ctx, trigger.WorkItem.Repository.ID, trigger.Associated)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("find the Work Item of a merged Change Proposal: %w", err)
+		return fmt.Errorf("find the Work Item of a Change Proposal: %w", err)
 	}
 	deferred, closed := false, false
 	saved, err := coordinator.change(ctx, id, func(item *repository.WorkItem) error {
 		deferred, closed = false, false
-		if ended(*item) || len(item.Attempts) == 0 {
-			return errUnchanged
+		unchanged := errUnchanged
+		if recordChangeProposalEnd(item, integration.ChangeProposalState(trigger.Value)) {
+			unchanged = nil
+		}
+		if trigger.Value != string(integration.ChangeProposalMerged) || ended(*item) || len(item.Attempts) == 0 {
+			return unchanged
 		}
 		restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
 		if err != nil {
 			return err
 		}
 		if !restored.ClosesOnMerge() {
-			return errUnchanged
+			return unchanged
 		}
 		now := coordinator.config.Now()
 		if deferred, err = coordinator.close(ctx, item, now, true, reasonMerged); err != nil {
@@ -554,6 +560,21 @@ func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integrat
 		coordinator.logMergeClosed(ctx, saved)
 	}
 	return coordinator.drain(ctx, id)
+}
+
+// recordChangeProposalEnd records on item that its Change Proposal was merged
+// or closed, or is open again, and reports whether that is new.
+func recordChangeProposalEnd(item *repository.WorkItem, state integration.ChangeProposalState) bool {
+	var next repository.ChangeProposalEnd
+	if state != integration.ChangeProposalOpen {
+		next = repository.ChangeProposalEnd{State: string(state), ChangeProposal: slices.Clone(item.ChangeProposal)}
+	}
+	recorded := item.ChangeProposalEnd
+	if recorded.State == next.State && bytes.Equal(recorded.ChangeProposal, next.ChangeProposal) {
+		return false
+	}
+	item.ChangeProposalEnd = next
+	return true
 }
 
 // logMergeClosed logs that item was closed because its Change Proposal was
