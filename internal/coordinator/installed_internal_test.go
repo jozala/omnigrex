@@ -109,7 +109,8 @@ func TestAFailureToReadAnIssueIsNoRefusal(t *testing.T) {
 		"during an outage":           {outage, []repository.CodeRepository{other}},
 	} {
 		run := mirroringOf(t, false)
-		run.must(run.config.Repositories.Installed.Replace(t.Context(), test.installed))
+		_, err := run.config.Repositories.Installed.Replace(t.Context(), test.installed)
+		run.must(err)
 		run.provider.fail = func(string) error { return test.failure }
 		result, err := run.LinkIssue(t.Context(), run.reference.ID, 9, byAnn("1"))
 		if !errors.Is(err, test.failure) || result != (ActionResult{}) {

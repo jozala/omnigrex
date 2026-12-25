@@ -77,6 +77,7 @@ func Announcing(repositories Repositories, changes *Changes) Repositories {
 	repositories.Conversation = announcedConversation{repositories.Conversation, changes}
 	repositories.Mirroring = announcedMirroring{repositories.Mirroring, changes}
 	repositories.ModelCalls = announcedModelCalls{repositories.ModelCalls, changes}
+	repositories.Installed = announcedInstalled{repositories.Installed, changes}
 	return repositories
 }
 
@@ -147,6 +148,19 @@ func (calls announcedModelCalls) Record(ctx context.Context, call ModelCall) err
 	err := calls.ModelCalls.Record(ctx, call)
 	calls.changes.wrote(call.WorkItem, err)
 	return err
+}
+
+type announcedInstalled struct {
+	InstalledRepositories
+	changes *Changes
+}
+
+func (installed announcedInstalled) Replace(ctx context.Context, repositories []CodeRepository) ([]string, error) {
+	affected, err := installed.InstalledRepositories.Replace(ctx, repositories)
+	for _, workItem := range affected {
+		installed.changes.wrote(workItem, err)
+	}
+	return affected, err
 }
 
 type announcedCollaboration struct {

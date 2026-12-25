@@ -26,6 +26,15 @@ func (server *Server) SetRepositoryInstalled(installed bool) {
 	})
 }
 
+// RenameRepository gives this repository another name of the same owner, while nothing
+// calls the API. GitHub tells that only to who subscribed to the event of the
+// repository, which the Apps did not.
+func (server *Server) RenameRepository(name string) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.repository = name
+}
+
 // InstallationChange is what an owner does with the installations of the Apps.
 type InstallationChange string
 

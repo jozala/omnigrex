@@ -39,7 +39,7 @@ func (coordinator *Coordinator) findRepositories(ctx context.Context) error {
 	if err != nil {
 		return codeHostFailure{fmt.Errorf("list the repositories that Omnigrex is installed on: %w", err)}
 	}
-	if err := coordinator.config.Repositories.Installed.Replace(ctx, found.Repositories); err != nil {
+	if _, err := coordinator.config.Repositories.Installed.Replace(ctx, found.Repositories); err != nil {
 		return fmt.Errorf("store the repositories that Omnigrex is installed on: %w", err)
 	}
 	// What the last list has of an owner stays, and was read whole if it was then.
