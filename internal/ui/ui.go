@@ -46,9 +46,10 @@ type handler struct {
 	logger      *slog.Logger
 }
 
-// NewHandler returns the handler of the UI's listener. It refuses a write from
-// another origin first, then a request that names no person, and serves every
-// other one with the record of its person (UI-Q19).
+// NewHandler returns the handler of the UI's listener. In the single-user mode it
+// refuses a request to another host first. It then refuses a write from another
+// origin, then a request that names no person, and serves every other one with
+// the record of its person (UI-Q19).
 func NewHandler(config Config) http.Handler {
 	handler := handler{coordinator: config.Coordinator, identity: config.Identity, logger: config.Logger}
 	if handler.logger == nil {
@@ -72,7 +73,11 @@ func NewHandler(config Config) http.Handler {
 	origins.SetDenyHandler(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusForbidden, "Omnigrex accepts no write from another origin.")
 	}))
-	return withHeaders(origins.Handler(handler.withPerson(mux)))
+	served := origins.Handler(handler.withPerson(mux))
+	if config.Identity.SingleUser != "" {
+		served = ownHostOnly(config.URL, served)
+	}
+	return withHeaders(served)
 }
 
 // contentSecurityPolicy is a file so that the browser suite of the application
