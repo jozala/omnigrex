@@ -1,4 +1,4 @@
-import { answer, decides, expect, type Schemas, test } from './api';
+import { answer, decides, expect, type Schemas, test, withoutScrollAnchoring } from './api';
 
 // What the forms of M9 slice U3 decide beside inbox.spec.ts and answering.spec.ts.
 
@@ -402,6 +402,7 @@ test('nobody is disturbed who chose an option or scrolled while the actions load
   });
   const loading = page.getByText('Loading what you can do…');
   const warm = page.getByRole('group', { name: 'Which tone?' }).getByRole('button', { name: 'Warm' });
+  await withoutScrollAnchoring(page);
   await page.goto('/work-items/W-3#R1');
   await warm.click();
   await expect(warm).toBeFocused();
