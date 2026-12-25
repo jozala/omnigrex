@@ -56,10 +56,13 @@ type recordedOperations struct {
 	values []string
 }
 
-func (operations *recordedOperations) add(value string) {
+// add records value and returns the operations up to it, so that what a fake decides
+// by them holds for the recorded order.
+func (operations *recordedOperations) add(value string) []string {
 	operations.mutex.Lock()
 	defer operations.mutex.Unlock()
 	operations.values = append(operations.values, value)
+	return slices.Clone(operations.values)
 }
 
 func (operations *recordedOperations) list() []string {
