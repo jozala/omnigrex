@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -198,4 +199,55 @@ func TestTheAPIAnswersNoCredential(t *testing.T) {
 			t.Errorf("the stored description is %q, want it as it was written", stored[len(stored)-1].Description)
 		}
 	})
+}
+
+// An action or a Review whose Stage used up its budget moves the Work Item to
+// Human Handoff, and no agent read it. The resumed agent reads its text with what
+// people wrote after it, and nothing from before, whatever the clock tells.
+func TestTheResumedAgentReadsWhatCausedTheHumanHandoff(t *testing.T) {
+	t.Parallel()
+	const before, cause, after = "Before the Human Handoff.", "Greet them by name.", "After the Human Handoff."
+	workflow := strings.Replace(actedWorkflow, "max_activations_per_attempt: 5", "max_activations_per_attempt: 1", 1)
+	workflow = strings.Replace(workflow, "    inputs: [change_proposal, review]\n", "    inputs: [change_proposal]\n    max_activations_per_attempt: 1\n", 1)
+	reviews := func(run *pageRun, key, text string) {
+		_, err := run.observed.SubmitReview(run.t.Context(), "W-1", configurabletarget.ReviewSubmission{
+			Person: ann, Key: key, Verdict: configurabletarget.VerdictChangesRequested, Text: text,
+		})
+		run.must(err)
+		run.Step()
+	}
+	acts := func(run *pageRun, _, text string) { run.acts(configurabletarget.ActionDeclared, "again", text) }
+	for name, tc := range map[string]struct {
+		profile string
+		reply   scriptedagent.Intent
+		act     func(run *pageRun, key, text string)
+	}{
+		"action": {planner, planned("The plan."), acts},
+		"Review": {baseline.Developer, scriptedagent.Finish("responded", "Shortened."), reviews},
+	} {
+		for clock, starts := range map[string]func(run *pageRun){"frozen": func(*pageRun) {}, "running": func(run *pageRun) { run.ClockRuns() }} {
+			pageScenario(t, name+" with a "+clock+" clock", map[string]string{".omnigrex/workflows/delivery.yaml": workflow}, func(t *testing.T, run *pageRun) {
+				starts(run)
+				run.create()
+				run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.Finish("published", "Added."))
+				run.acts(configurabletarget.ActionStart, "delivery", "")
+				run.Script(tc.profile, tc.reply)
+				tc.act(run, "first", "The first one.")
+				run.acts(configurabletarget.ActionComment, "", before)
+				tc.act(run, "second", cause)
+				run.attemptsIn(repository.AttemptHumanHandoff)
+				run.acts(configurabletarget.ActionComment, "", after)
+				run.Script(tc.profile, tc.reply)
+				run.acts(configurabletarget.ActionResume, "", "")
+
+				prompts := profilePrompts(run.Run, tc.profile)
+				_, written, found := strings.Cut(prompts[len(prompts)-1], "\nSince the Human Handoff, humans wrote in the Work Item's conversation, oldest first:\n")
+				written, _, _ = strings.Cut(written, "\n\n")
+				if !found || strings.Count(written, "\n  - ") != 1 {
+					t.Fatalf("the resumed agent reads that humans wrote %q, want what caused the Human Handoff and the comment after it:\n%s", written, prompts[len(prompts)-1])
+				}
+				wantInOrder(t, "what humans wrote", written, cause, after)
+			})
+		}
+	}
 }

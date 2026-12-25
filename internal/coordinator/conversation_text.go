@@ -1,13 +1,13 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -285,12 +285,25 @@ func describedBy(texts []repository.TextRevision) repository.TextRevision {
 	return wrote
 }
 
-// resumeContext renders what humans wrote since the Human Handoff at since,
-// which named names, oldest first, wherever they wrote it (LL5).
-func resumeContext(conversation []said, since time.Time, named string) string {
-	written := slices.DeleteFunc(slices.Clone(conversation), func(entry said) bool {
-		return kindWords[entry.Author.Kind] != "human" || entry.Deleted || !entry.At.After(since) || !hasText(entry.Entry)
-	})
+// resumeContext renders what humans wrote since the Human Handoff of handoff,
+// oldest first, wherever they wrote it (LL5): what follows the entry of the Human
+// Handoff in the conversation of item, and before it the action, the command, or
+// the Review that caused it, which no agent read. The times of the entries do not
+// tell that: the cause has the time of its Human Handoff, and a comment that of
+// another clock.
+func resumeContext(item repository.WorkItem, conversation []said, handoff TurnHandoff) string {
+	since, named := cmp.Or(handoff.Since, handoff.Attempt), handoff.named()
+	cause := item.Attempts[since-1].Handoff.Occurrence
+	var written []said
+	followed := false
+	for _, entry := range conversation {
+		if entry.Kind == repository.EntryHandoff && entry.Attempt == since {
+			followed = true
+		}
+		if (followed || cause != "" && entry.Operation == cause) && kindWords[entry.Author.Kind] == "human" && !entry.Deleted && hasText(entry.Entry) {
+			written = append(written, entry)
+		}
+	}
 	if len(written) == 0 {
 		return fmt.Sprintf("No human wrote in the Work Item's conversation since %s.\n", named)
 	}

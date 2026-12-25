@@ -351,9 +351,8 @@ type Handoff struct {
 	Interrupted               string
 	Occurrence                string
 	TriggerInput              string
-	// At is when the Attempt moved to Human Handoff, after which what
-	// Users write reaches the Turn that resumes it (LL5), or zero when it
-	// was not recorded.
+	// At is when the Attempt moved to Human Handoff, or zero when it was not
+	// recorded.
 	At time.Time
 }
 

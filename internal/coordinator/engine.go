@@ -921,9 +921,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			handoff.Interrupted = attempt.Activations[index].ID
 		}
 	}
-	// What Users write from now on reaches the Turn that omnigrex:run
-	// resumes (LL5); the time is stored to the microsecond, as the store
-	// keeps it.
+	// The time is stored to the microsecond, as the store keeps it.
 	handoff.At = engine.stamp()
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	var stopping, queued []repository.Activation
