@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 )
@@ -49,6 +50,7 @@ const (
 	KindOutlastStop        Kind = "outlast_stop"
 	KindInvoke             Kind = "invoke"
 	KindRead               Kind = "read"
+	KindReport             Kind = "report"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -58,7 +60,7 @@ const (
 // output a Finish declares with its outcome, "" for none (M6-Q5), and
 // Compose, when set, returns the Finish's outcome, summary, and output when
 // it runs, for a declaration built from what the Turn read. Tool and
-// Arguments are the tool call of an Invoke.
+// Arguments are the tool call of an Invoke, and Events what a Report reports.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
@@ -69,7 +71,12 @@ type Intent struct {
 	Steps                         uint32
 	Tool                          string
 	Arguments                     map[string]any
+	Events                        []agentevent.AgentEvent
 }
+
+// Report reports events of the live Turn to the execution platform, as the
+// connection to a real agent does. The Runtime adds whose they are.
+func Report(events ...agentevent.AgentEvent) Intent { return Intent{Kind: KindReport, Events: events} }
 
 // Comment comments body on the Turn's Work Item.
 func Comment(body string) Intent { return Intent{Kind: KindComment, Body: body} }
@@ -338,7 +345,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry, KindReport:
 		case KindInvoke, KindRead:
 			if intent.Tool == "" {
 				return errors.New("scriptedagent: an invoke needs a tool")

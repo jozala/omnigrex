@@ -46,6 +46,7 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/memorytarget"
@@ -336,6 +337,16 @@ func (credential developerCredentials) RepositoryCredential(ctx context.Context,
 // Coordinator is the composed coordinator.
 func (adapter *Adapter) Coordinator() *coordinator.Coordinator {
 	return adapter.running.Load().Coordinator
+}
+
+// AgentEvents gives what a target observes of its Turns to the coordinator that
+// runs at that moment, as cmd/omnigrex gives it to its own.
+func (adapter *Adapter) AgentEvents() agentevent.Sink { return agentEvents{adapter} }
+
+type agentEvents struct{ adapter *Adapter }
+
+func (events agentEvents) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	return events.adapter.Coordinator().AgentEvents().Emit(ctx, event)
 }
 
 // Webhooks is the composed GitHub provider's webhook intake.

@@ -141,6 +141,8 @@ export const test = base.extend<{ unanswered: undefined }>({
         problems.push(`no answer for ${route.request().url()}`);
         return route.abort();
       });
+      // The event stream stays without an answer, on which nothing may wait. browser/events.ts has one that answers.
+      await page.route('**/api/events', () => {});
       await use(undefined);
       base.expect(problems).toEqual([]);
     },

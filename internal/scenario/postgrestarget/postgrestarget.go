@@ -282,7 +282,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, fmt.Errorf("postgrestarget: Runtime Process Launcher: %w", err)
 	}
 	executions, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns: database.TurnSource(bindings), Launcher: launcher, Workspace: runtime,
+		Turns: database.TurnSource(bindings), Launcher: launcher, Workspace: runtime, AgentEventSink: built.adapter.AgentEvents(),
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: claimOwner + ":execute-agent-turn", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, TurnTimeout: time.Hour, CleanupTimeout: 10 * time.Second, ConcurrencyLimit: 1,

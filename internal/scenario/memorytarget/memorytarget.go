@@ -30,6 +30,7 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -124,6 +125,17 @@ type target struct {
 	profiles  map[string]string
 }
 
+// agentEvents gives what the platform observes of its Turns to the coordinator of
+// target, if that takes them.
+type agentEvents struct{ target *target }
+
+func (events agentEvents) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	if taking, takes := events.target.coordinator.(interface{ AgentEvents() agentevent.Sink }); takes {
+		return taking.AgentEvents().Emit(ctx, event)
+	}
+	return nil
+}
+
 func newTarget(config Config, environment scenario.Environment) (*target, error) {
 	if config.Coordinator == nil {
 		return nil, errors.New("memorytarget: a coordinator constructor is required")
@@ -178,7 +190,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		return nil, fmt.Errorf("memorytarget: Launcher: %w", err)
 	}
 	executions, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns: built.platform, Launcher: launcher, Workspace: runtime,
+		Turns: built.platform, Launcher: launcher, Workspace: runtime, AgentEventSink: agentEvents{target: built},
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "scenario-execution-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
 		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1,

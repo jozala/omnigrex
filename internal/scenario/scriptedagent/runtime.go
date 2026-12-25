@@ -408,6 +408,8 @@ type connection struct {
 	// instructions are the composed instructions that the launch configured.
 	instructions string
 	nextID       int
+	// reporting is whose events the agent reports.
+	reporting agentevent.Context
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
@@ -420,7 +422,23 @@ func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCurs
 	return cursor, nil
 }
 
-func (connection *connection) SetAgentEventContext(agentevent.Context) {}
+func (connection *connection) SetAgentEventContext(reporting agentevent.Context) {
+	connection.reporting = reporting
+}
+
+// report gives events to sink as those of the Turn that the connection runs now.
+func (connection *connection) report(ctx context.Context, sink agentevent.Sink, events []agentevent.AgentEvent) error {
+	owner := connection.reporting
+	for _, event := range events {
+		event.WorkflowID, event.RetryOfTurnID, event.AssignmentID, event.AgentSessionID = owner.WorkflowID, owner.RetryOfTurnID, owner.AssignmentID, owner.AgentSessionID
+		event.TurnID, event.ExecutionEpoch, event.ControlRevision = owner.TurnID, owner.ExecutionEpoch, owner.ControlRevision
+		event.ObservedAt = time.Now().UTC()
+		if err := sink.Emit(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Cancel stops the live prompt, as a real backend aborts it: it performs
 // none of its remaining intents, unless its script outlasts the stop
@@ -436,7 +454,7 @@ func (connection *connection) Close() error { return nil }
 
 // Prompt performs the next script of the Turn's Agent Profile and completes,
 // unless the Turn's Runtime Process is stopped while it is live.
-func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
+func (connection *connection) Prompt(ctx context.Context, prompt string, sink agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
 	if err != nil {
@@ -487,6 +505,12 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		if intent.Kind == KindHook {
 			if err := intent.Action(hookContext); err != nil {
 				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: hook: %w", err))
+			}
+			continue
+		}
+		if intent.Kind == KindReport {
+			if err := connection.report(ctx, sink, intent.Events); err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: report: %w", err))
 			}
 			continue
 		}
