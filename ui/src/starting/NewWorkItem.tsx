@@ -133,9 +133,13 @@ export function NewWorkItem() {
           {decision?.status === 'failed' && (
             <p>
               The Work Item may have been created all the same. Sending the same again creates no second one. Before you
-              send something else, look for it in the{' '}
-              <a href={overview(work)} target="_blank" rel="noopener">
-                overview
+              send something else, look for it in the overview, among the Work Items that are{' '}
+              <a href="/?state=not_started" target="_blank" rel="noopener">
+                not started
+              </a>{' '}
+              and the{' '}
+              <a href="/" target="_blank" rel="noopener">
+                active ones
               </a>
               .
             </p>
@@ -145,11 +149,6 @@ export function NewWorkItem() {
       {created && <Created result={created} mirrorKind={offered.status === 'loaded' ? offered.data.mirror_kind : ''} />}
     </>
   );
-}
-
-/** Where the overview lists the Work Item if there is one: among the active ones once its Workflow was started. */
-function overview({ workflow }: { workflow: string }): string {
-  return workflow ? '/' : '/?state=not_started';
 }
 
 /** Offers the Workflows of the repository, once the person chose one. The Work Item can also be created without any. */

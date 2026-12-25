@@ -144,12 +144,32 @@ test('a creation that is on its way cannot be changed, and can again when it fai
   letGo();
   await expect(page.getByRole('alert')).toContainText('Omnigrex could not do this.');
   await expect(page.getByText('The Work Item may have been created all the same.')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'overview', exact: true })).toHaveAttribute(
-    'href',
-    '/?state=not_started',
-  );
   await title.fill('Add a greeting in Polish');
   await expect(title).toHaveValue('Add a greeting in Polish');
+});
+
+test('a Work Item that may have been created is in one of the lists to look at, whether it was started or not', async ({
+  page,
+}) => {
+  const workItems = [greeting.work_item];
+  await answer(page, {
+    workItems,
+    repositories: { repositories: [{ name: 'acme/widgets' }] },
+    workflows: { 'acme/widgets': ['delivery'] },
+    writes: { '/api/work-items': () => ({ error: 'Omnigrex could not do this. Try again.' }) },
+  });
+  await page.goto('/work-items/new');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  await page.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await page.getByRole('button', { name: 'Create Work Item' }).click();
+  const list = (name: string) => page.getByRole('link', { name, exact: true }).getAttribute('href');
+  const [notStarted, active] = [await list('not started'), await list('active ones')];
+  await page.goto(notStarted ?? '');
+  await expect(page.getByRole('link', { name: 'Add a greeting' })).toBeVisible();
+  workItems[0] = { ...greeting.work_item, state: 'running', workflow: 'delivery' };
+  await page.goto(active ?? '');
+  await expect(page.getByRole('link', { name: 'Add a greeting' })).toBeVisible();
 });
 
 test('an edit that is not saved stays when the state of the Work Item changes', async ({ page }) => {
