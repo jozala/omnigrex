@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, type WorkflowStartList } from '../api/client';
 import { Decided } from '../Decided';
+import { Words } from '../Markdown';
 import { LoadingFailed } from '../Notice';
 import type { Loaded } from '../useLoaded';
 import { useWrites } from '../writes';
@@ -94,7 +95,7 @@ function Starts(props: {
         (reason) =>
           reason && (
             <p key={reason} className="reason meaning">
-              {reason}
+              <Words text={reason} />
             </p>
           ),
       )}

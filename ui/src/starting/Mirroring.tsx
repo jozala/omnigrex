@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type ActionResult, api, type Mirror, type MirrorFailure } from '../api/client';
 import { Decided } from '../Decided';
+import { Words } from '../Markdown';
 import { Notice } from '../Notice';
 import type { Answer } from '../useLoaded';
 import { At } from '../workItem/At';
@@ -90,10 +91,13 @@ const parts: Record<MirrorFailure['part'], string> = {
 export function MirrorFailures({ failures = [] }: { failures?: MirrorFailure[] }) {
   return failures.map(({ part, reason, advice, failed_at }) => (
     <Notice key={part} role="alert" title={parts[part]}>
-      <p>
-        <span className="reason">{reason}</span> <At time={failed_at} />
+      <p className="reason">
+        <Words text={reason} />
       </p>
       <p>{advice}</p>
+      <p className="meaning">
+        Since <At time={failed_at} />
+      </p>
     </Notice>
   ));
 }

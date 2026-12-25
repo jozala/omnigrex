@@ -29,7 +29,7 @@ section > button,
 .starting :is(input:not([type="checkbox"]), textarea) {
   width: 100%;
   min-height: 2.5rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.4375rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--surface);
@@ -63,9 +63,9 @@ section > button,
 
 /* One field with its button beside it. */
 .starting.row {
-  grid-template-columns: minmax(0, 20rem) auto;
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: end;
-  justify-content: start;
+  max-width: 30rem;
 }
 
 .starting.row > p {

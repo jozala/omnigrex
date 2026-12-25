@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type ActionResult, api, type CreationResult, type NewWorkItem as Wanted } from '../api/client';
 import { Decided } from '../Decided';
+import { Words } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
@@ -154,7 +155,9 @@ export function Unreadable({ reason }: { reason?: string }) {
   return reason ? (
     <div className="outcome alert">
       <p>Omnigrex cannot run the Workflows of the default branch, so none can be started:</p>
-      <p className="reason">{reason}</p>
+      <p className="reason">
+        <Words text={reason} />
+      </p>
     </div>
   ) : null;
 }
@@ -174,7 +177,9 @@ function Created({ result, mirrorKind }: { result: CreationResult; mirrorKind?: 
         ([title, became]) =>
           became?.accepted === false && (
             <Notice key={title} role="alert" title={title}>
-              <p className="reason">{became.reason}</p>
+              <p className="reason">
+                <Words text={became.reason ?? ''} />
+              </p>
               <p>You can do it on the page of the Work Item.</p>
             </Notice>
           ),

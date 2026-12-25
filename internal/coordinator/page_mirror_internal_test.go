@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -33,7 +34,7 @@ func (run *mirroringRun) givesUp(lane repository.MirrorLane) {
 	for _, stored := range lanes {
 		if stored.Lane == lane {
 			next := stored
-			next.Failure, next.FailedAt = "GitHub said "+mirroredSecret, run.now
+			next.Failure, next.FailedAt = fmt.Errorf("%w: GitHub said %s", integration.ErrPermanent, mirroredSecret).Error(), run.now
 			if lane == repository.MirrorIssue {
 				next.Handled = run.item().Mirror.Changes
 			}

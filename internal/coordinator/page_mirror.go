@@ -3,8 +3,10 @@ package coordinator
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -62,7 +64,7 @@ func (coordinator *Coordinator) mirroringOf(ctx context.Context, item repository
 			continue
 		}
 		failures = append(failures, MirrorFailure{
-			Part: mirrorParts[lane.Lane], Reason: coordinator.redact(lane.Failure),
+			Part: mirrorParts[lane.Lane], Reason: coordinator.redact(strings.TrimPrefix(lane.Failure, integration.ErrPermanent.Error()+": ")),
 			Advice: coordinator.config.Provider.MirroringAdvice(lane.Lane, item.Issue.ID != 0), FailedAt: lane.FailedAt,
 		})
 	}
