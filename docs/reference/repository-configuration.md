@@ -530,7 +530,7 @@ Once the Attempt in which an answer was given has ended, an amendment of that an
 Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
 
 Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
-With a [Linked Issue](#mirroring-to-the-linked-issue), all that people do and write in Omnigrex appears there under their names.
+With a [Linked Issue](#mirroring-to-the-linked-issue), all that people do and write in Omnigrex appears there under their names, but a [Review](#reviews) goes on the pull request when there is one.
 
 What Omnigrex refuses changes nothing, and the page says why and shows the Work Item as it is then.
 The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
