@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,6 +114,31 @@ func TestInvalidCommandFeedbackListsTheWorkflowTriggerCommands(t *testing.T) {
 	want := collaborationHelp + "\n\nThis Work Item's Workflow also runs these commands:\n- `/omnigrex changelog` runs the notes Stage. Write the changelog entry.\n- `/omnigrex tidy` runs the polish Stage. Tidy the wording."
 	if r := s.Accept("A2", collaboration.Command{Kind: "invalid"}, a); r.Feedback != want {
 		t.Errorf("feedback with trigger commands = %q, want %q", r.Feedback, want)
+	}
+}
+
+// Who gives input in Omnigrex itself uses a button, so a refusal there names no
+// command (UI-Q9), while a reply to a command says how to write it.
+func TestARefusalInOmnigrexNamesNoCommand(t *testing.T) {
+	refused := func(channel string, command collaboration.Command) string {
+		var state collaboration.State
+		receipt := state.Accept("A-1", command, collaboration.Admission{
+			Active: true, ParticipantID: "p", Actor: collaboration.Actor{ID: "7"}, Source: collaboration.Source{Channel: channel, ID: "1"}, At: time.Unix(1, 0),
+		})
+		if receipt.ResponseID != "" || receipt.Feedback == "" {
+			t.Errorf("%+v on %s = %+v, want it refused with a reason", command, channel, receipt)
+		}
+		return receipt.Feedback
+	}
+	for _, command := range []collaboration.Command{
+		{Kind: "answer", Target: "R9", Body: "Polish."}, {Kind: "amend", Target: "A9", Body: "Polish."}, {Kind: "steer", Target: "R9", Body: "Polish."}, {Kind: "steer"},
+	} {
+		if feedback := refused("github", command); !strings.Contains(feedback, "/omnigrex") && !strings.Contains(feedback, "command") {
+			t.Errorf("%+v on the Code Host is refused with %q, want it to tell the command", command, feedback)
+		}
+		if feedback := refused(collaboration.ChannelOmnigrex, command); strings.Contains(feedback, "/omnigrex") || strings.Contains(feedback, "command") {
+			t.Errorf("%+v in Omnigrex is refused with %q, want no command in it", command, feedback)
+		}
 	}
 }
 

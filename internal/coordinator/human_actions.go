@@ -27,10 +27,6 @@ const (
 	ActionSteer   = "steer"
 )
 
-// omnigrexChannel is the channel of the human input that a person gives in
-// Omnigrex (collaboration.Source).
-const omnigrexChannel = "omnigrex"
-
 // MaxSubmissionKey bounds the key of a Submission, in bytes: a store indexes
 // it, and the keys that the core makes are shorter.
 const MaxSubmissionKey = 200
@@ -250,7 +246,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	if err != nil {
 		return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	source := collaboration.Source{Channel: omnigrexChannel, ID: operation}
+	source := collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: operation}
 	input, accepted, err := coordinator.acceptedInput(ctx, workItem, source)
 	if err != nil {
 		return ActionResult{}, err
@@ -455,7 +451,7 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 			tried := state
 			receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
 				Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true,
-				Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: omnigrexChannel, ID: command}, At: now,
+				Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: command}, At: now,
 			})
 			if receipt.ResponseID != "" {
 				action.Admissible, action.Reason = true, ""
