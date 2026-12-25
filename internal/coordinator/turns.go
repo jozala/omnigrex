@@ -985,7 +985,7 @@ func (application *application) CurrentSession(ctx context.Context) (session.Rec
 // the Turns of the requests it retries. Preparing the Turn again returns
 // the same batch. The prompt's Stage is the activation's in the Attempt's
 // Definition snapshot, so a claimed Turn's prompt renders whether or not it
-// launched.
+// launched. From here on people see what the Turn does.
 func (application *application) Refresh(ctx context.Context, _ turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
 	turn := application.turn
 	state, err := application.coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
@@ -993,6 +993,9 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		return nil, err
 	}
 	key := application.claimed.Key
+	if err := application.coordinator.activity.begin(ctx, key, application.claimed.Request.ID, state); err != nil {
+		return nil, err
+	}
 	// An infrastructure retry is given the batch delivered to the Turns of
 	// the requests it retries, along its RetryOf chain (V7 r4 Q1).
 	lineage := []string{application.claimed.Request.ID}

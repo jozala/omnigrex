@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { api, type Review, type ReviewSubmission } from '../api/client';
+import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
+import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
 
 const verdicts: [Review['verdict'], string][] = [
@@ -14,26 +15,41 @@ const verdicts: [Review['verdict'], string][] = [
 /** A comment as it is written. `id` tells it from the others. */
 type LineComment = { id: number; path: string; line: string; text: string };
 
-/** A Review as it is written, and the commit that the page showed when the person began. */
-type Draft = { verdict?: Review['verdict']; text: string; comments: LineComment[]; began?: string };
+/**
+ * A Review as it is written, and the commit that it judges: the one that the page showed when the person began, or none
+ * without a Change Proposal. `refused` is what the page knew when they sent a Review that Omnigrex refused. `offered` is
+ * what the Change Proposal had once the page was read after that, if it is another commit. The Review only gets that one
+ * by the button that names it.
+ */
+type Draft = {
+  verdict?: Review['verdict'];
+  text: string;
+  comments: LineComment[];
+  commit?: string;
+  refused?: Loaded<ActionList>;
+  offered?: { commit?: string };
+};
 
 const empty: Draft = { text: '', comments: [] };
 
+/** What the person wrote, which is the same when the page only learned of another commit. */
+const written = ({ verdict, text, comments }: Draft) => JSON.stringify([verdict, text, comments]);
+
 type Props = {
   reference: string;
-  /** The commit that a Review judges now, if there is a Change Proposal. */
-  commit?: string;
-  /** Why nobody can tell which commit that is. */
-  unknown?: string;
+  /** What is possible now, with the commit that a Review judges, if there is a Change Proposal. */
+  actions: Loaded<ActionList>;
   /** Reads the page again. */
   readAgain: () => void;
 };
 
 /**
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
- * person began stays when the Change Proposal goes.
+ * person began stays when the Change Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex
+ * refuses it, and the button to submit it names the new one, so that the person decides.
  */
-export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
+export function ReviewForm({ reference, actions, readAgain }: Props) {
+  const { review_commit: commit, review_unavailable: unknown } = latest(actions) ?? {};
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
   if (draft === empty && (unknown || commit === undefined)) {
@@ -50,22 +66,25 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
       </section>
     ) : null;
   }
-  // The person saw no other commit than the one from when they began.
-  const judged = unknown ? draft.began : commit;
+  if (draft.refused && draft.refused !== actions && actions.status === 'loaded' && !unknown) {
+    // Whatever the refusal was about, the person learns of the new commit here. A later one waits for the next refusal.
+    setDraft({ ...draft, refused: undefined, offered: commit === draft.commit ? undefined : { commit } });
+  }
   const change = (changed: Partial<Draft>) =>
-    setDraft((before) => ({ ...before, began: before === empty ? commit : before.began, ...changed }));
+    setDraft((before) => ({ ...before, commit: before === empty ? commit : before.commit, ...changed }));
   const changeComment = (id: number, changed: Partial<LineComment>) =>
     change({ comments: draft.comments.map((comment) => (comment.id === id ? { ...comment, ...changed } : comment)) });
 
   async function give() {
     const { verdict, text, comments } = draft;
+    const { commit } = draft.offered ?? draft;
     if (verdict === undefined) {
       return;
     }
     const body: ReviewSubmission = {
       verdict,
       text,
-      ...(judged && { commit: judged }),
+      ...(commit && { commit }),
       comments: comments.map(({ path, line, text }) => {
         return { path: path.trim(), start_line: Number(line), line: Number(line), side: 'after', text };
       }),
@@ -76,11 +95,17 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
         body,
       }),
     );
-    if (decided?.status === 'accepted') {
-      // What was written since the click was not sent.
-      setDraft((now) => (now === draft ? empty : now));
+    if (decided === undefined) {
+      return;
     }
-    if (decided && decided.status !== 'failed') {
+    const refused = decided.status === 'refused' ? actions : undefined;
+    // What was written since the click was not sent.
+    setDraft((now) =>
+      decided.status === 'accepted' && written(now) === written(draft)
+        ? empty
+        : { ...now, commit, refused, offered: undefined },
+    );
+    if (decided.status !== 'failed') {
       readAgain();
     }
   }
@@ -100,17 +125,12 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
           <p className="meaning reason">
             <Words text={unknown} />
           </p>
-        ) : commit ? (
-          <p className="meaning">
-            Of the commit <Commit commit={commit} />
-            {draft !== empty && draft.began !== commit && (
-              <strong>
-                , which is newer than <Commit commit={draft.began} />, the one from when you began
-              </strong>
-            )}
-          </p>
         ) : (
-          <p className="meaning">There is no Change Proposal now, so this Review stands in the timeline alone.</p>
+          <Judged
+            judged={draft === empty ? commit : draft.commit}
+            commit={(draft.offered ?? { commit }).commit}
+            offered={draft.offered !== undefined}
+          />
         )}
         <fieldset className="verdicts">
           <legend>Verdict</legend>
@@ -190,12 +210,56 @@ export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
           Add a comment on a line
         </button>
         <Decided sending={sending} decision={decision} />
-        <button type="submit">Submit the Review</button>
+        <button type="submit">
+          Submit the Review
+          {draft.offered && (draft.offered.commit ? <> of {draft.offered.commit.slice(0, 12)}</> : ' without a commit')}
+        </button>
       </form>
     </section>
   );
 }
 
-function Commit({ commit }: { commit?: string }) {
-  return commit ? <code title={commit}>{commit.slice(0, 12)}</code> : 'none';
+/**
+ * Which commit the Review judges, and what the Change Proposal has now, if that is something else. Once the button offers
+ * that, a screen reader says it, too.
+ */
+function Judged({ judged, commit, offered }: { judged?: string; commit?: string; offered: boolean }) {
+  const now = judged !== commit && (
+    <strong>
+      {commit === undefined ? (
+        'There is no Change Proposal now.'
+      ) : (
+        <>
+          The Change Proposal is at <Commit commit={commit} />
+          {judged && (
+            <>
+              , which is newer than <Commit commit={judged} />
+            </>
+          )}
+          .
+        </>
+      )}
+    </strong>
+  );
+  return (
+    <p className="meaning">
+      {judged ? (
+        <>
+          Of the commit <Commit commit={judged} />
+          {now && ', the one that you saw.'}
+        </>
+      ) : now ? (
+        'Of no commit, since you saw no Change Proposal.'
+      ) : (
+        'There is no Change Proposal now, so this Review stands in the timeline alone.'
+      )}{' '}
+      {!offered && now}
+      {/* A screen reader tells what comes into a region that is there already. */}
+      <span aria-live="polite">{offered && now}</span>
+    </p>
+  );
+}
+
+function Commit({ commit }: { commit: string }) {
+  return <code title={commit}>{commit.slice(0, 12)}</code>;
 }

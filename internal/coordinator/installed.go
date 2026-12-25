@@ -39,7 +39,7 @@ func (coordinator *Coordinator) findRepositories(ctx context.Context) error {
 	if err != nil {
 		return codeHostFailure{fmt.Errorf("list the repositories that Omnigrex is installed on: %w", err)}
 	}
-	if err := coordinator.config.Repositories.Installed.Replace(ctx, found.Repositories); err != nil {
+	if _, err := coordinator.config.Repositories.Installed.Replace(ctx, found.Repositories); err != nil {
 		return fmt.Errorf("store the repositories that Omnigrex is installed on: %w", err)
 	}
 	// What the last list has of an owner stays, and was read whole if it was then.
@@ -174,11 +174,13 @@ func (coordinator *Coordinator) unlessInstalled(ctx context.Context, in reposito
 	return notInstalledOn(in.FullName())
 }
 
-// reached takes note that the Code Host answered for the repository in. If the stored
-// list says that Omnigrex is not installed there, it is wrong, such as after a lost
-// webhook: nobody relies on it for that owner any more, and it is read again. A list
-// that was not read whole claims nothing, and is read again anyway.
-func (coordinator *Coordinator) reached(ctx context.Context, in repository.CodeRepository) {
+// reached takes note that the Code Host answered for the repository of subject. If the
+// stored list says that Omnigrex is not installed there, it is wrong, such as after a
+// lost webhook: nobody relies on it for that owner any more, it is read again, and an
+// open page of subject learns that it changed. A list that was not read whole claims
+// nothing, and is read again anyway.
+func (coordinator *Coordinator) reached(ctx context.Context, subject integration.WorkItemReference) {
+	in := subject.Repository
 	if wrong, err := coordinator.uninstalled(ctx, in); err != nil || !wrong {
 		return
 	}
@@ -190,6 +192,7 @@ func (coordinator *Coordinator) reached(ctx context.Context, in repository.CodeR
 	}
 	gaps := append(slices.Clone(*coordinator.gaps.Load()), integration.UnreadRepositories{Owner: in.Owner, Err: errors.New("the last list lacks a repository that Omnigrex is installed on")})
 	coordinator.gaps.Store(&gaps)
+	defer coordinator.activity.changed(subject.ID, nil)
 	// The list is everybody's, so it is read also when the person leaves meanwhile.
 	if err := coordinator.findRepositories(context.WithoutCancel(ctx)); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the list of the repositories that Omnigrex is installed on lacks one, and cannot be read again now", "repository", in.FullName(), "error", err)

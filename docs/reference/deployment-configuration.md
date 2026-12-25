@@ -115,7 +115,7 @@ The cost is an estimate in US dollars at the list prices that Pi knows, and not 
 Calls can be missing from these figures, and the log then says so: Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
 Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
 An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
-Every page is as of the time when it was opened, or when the person last did something on it; open it again to see what is new.
+An open page [updates by itself](#live-updates).
 The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.
@@ -133,6 +133,32 @@ The proxy must pass on the original `Host` header, because Omnigrex compares it 
 
 Omnigrex stores the user, the name, and the email address of everyone who opened the UI, and takes over a name or an address that changed.
 It writes none of them to its logs or telemetry, and the traces of the UI hold neither the address nor any header of a request.
+
+### Live updates
+
+The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds, and show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
+What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
+An open page has one event stream, `GET /api/events`, which names the Work Items that changed; the page then reads them again.
+When a page opens, it reads what it shows at once, and once more when its stream is there, so that it does not wait for the stream and misses nothing that changed in between.
+Several changes in a short time are one read, and between two reads of its own accord a page waits 2 seconds, or 3 seconds in the overview.
+Each model call that is stored is such a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+The page "Usage" adds up every call that there ever was, so it reads again at most every 30 seconds, and when its tab is shown again.
+What a person can do is read again only when the state or the active Stage changed, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
+A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
+After a refusal for any reason, the page reads the Change Proposal again, and when that is at another commit, the form says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
+Until the page knows the new commit, the button stays as it was, and Omnigrex refuses the next click again.
+When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.
+Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory; whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
+
+Each visible window or tab holds one connection for its stream; a tab that is not visible closes it, and reads once when it is shown again.
+A browser opens at most six connections to one host over HTTP/1.1, so with six or more visible windows of Omnigrex the pages would wait for each other; a proxy that serves the UI over HTTP/2 or HTTP/3 has no such limit.
+The stream sends a line at least every 15 seconds, also when nothing happens, so a proxy may cut connections that are silent for longer, but not sooner.
+Omnigrex disconnects a reader that takes nothing for 10 seconds, and ends every stream when it stops.
+A page whose stream ends, or cannot be opened, works on, tries again after a second at first and after about a minute in the end, and reads everything again once the stream is there; after 30 seconds without one it says that it does not update by itself now.
+Omnigrex checks who a person is when the stream opens, so a stream that is open stays open after their sign-in ended, until it breaks off; it names Work Items, Stages, and tools, and no text.
+See [a proxy for the UI](../operators/installation.md#a-proxy-for-the-ui) for what the proxy needs.
+
+### One person without a proxy
 
 `OMNIGREX_UI_SINGLE_USER` is for one person who runs Omnigrex for themselves, without a proxy.
 It answers only at `localhost`, at an IP address, or at the host in `OMNIGREX_UI_URL`, at any port, and refuses every other name with status 403, so that no site whose name leads to the listener can act for that person; to open it at a name of your own, set `OMNIGREX_UI_URL`.

@@ -116,12 +116,15 @@ func TestLeavingThePageIsNoFailureOfTheCodeHost(t *testing.T) {
 			t.Errorf("the log of %s %s by a person who left is %q, want nothing", request[0], request[1], log)
 		}
 	}
-	// The person may also leave during any read of the list.
+	// The person may also leave during any read of the list, of which there are the most
+	// for a new commit.
 	back()
+	run.CommitDefaultBranch(maintainer, map[string]string{"README.md": "A new commit."})
 	before := len(run.GitHub().Requests())
 	send(t.Context(), http.MethodGet, actionsPath, "")
 	reads := run.GitHub().Requests()[before:]
 	for at := range reads {
+		run.CommitDefaultBranch(maintainer, map[string]string{"README.md": fmt.Sprintf("The commit %d.", at)})
 		leaving, leave := context.WithCancel(t.Context())
 		beforeRead(run.GitHub(), reads, at, leave)
 		send(leaving, http.MethodGet, actionsPath, "")
@@ -335,8 +338,14 @@ func TestTheActionsWaitForOneReadOfACodeHostThatGoesAway(t *testing.T) {
 			during()
 			return run.GitHub().Requests()[before:]
 		}
+		// There are the most reads for a new commit.
+		commits := func(which int) {
+			run.CommitDefaultBranch(run.bob, map[string]string{"README.md": fmt.Sprintf("The commit %d.", which)})
+		}
+		commits(-1)
 		reads := requests(func() { run.offered() })
 		for at := range reads {
+			commits(at)
 			var back func()
 			beforeRead(run.GitHub(), reads, at, func() { back = run.GitHub().InjectOutage(fakegithub.Fault{Status: http.StatusServiceUnavailable}) })
 			// offered fails the test without a list.

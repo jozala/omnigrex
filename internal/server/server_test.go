@@ -3,9 +3,12 @@ package server_test
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/server"
 )
@@ -140,5 +143,57 @@ func TestGitHubWebhookRouteDelegatesOnlyPost(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/webhooks/github", nil))
 	if response.Code != http.StatusMethodNotAllowed || calls != 1 {
 		t.Errorf("GET webhook = status %d, calls %d; want 405, 1", response.Code, calls)
+	}
+}
+
+// An open event stream must not hold up the shutdown (M9 slice U6), but a request that
+// a person made before still ends in its own time. It is a guard: it was green before
+// there was a stream.
+func TestAShutdownLetsARequestEnd(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := free.Addr().String()
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	handler := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost {
+			return
+		}
+		stop()
+		select {
+		case <-request.Context().Done():
+			response.WriteHeader(http.StatusInternalServerError)
+		case <-time.After(300 * time.Millisecond):
+		}
+	})
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- server.RunHandlerForPeople(ctx, address, 5*time.Second, slog.New(slog.DiscardHandler), "ui", handler)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		response, err := http.Get("http://" + address)
+		if err == nil {
+			_ = response.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	response, err := http.Post("http://"+address, "application/json", nil)
+	if err != nil {
+		t.Fatalf("the request that was on its way got no answer: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("the request that was on its way = %d, want it to end as without the shutdown", response.StatusCode)
+	}
+	if err := <-stopped; err != nil {
+		t.Errorf("the listener stopped with %v, want nil", err)
 	}
 }

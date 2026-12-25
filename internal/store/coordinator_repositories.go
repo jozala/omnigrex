@@ -31,13 +31,13 @@ import (
 // platform and is refused as lost authority, so a fence that merely reports
 // itself valid never stands in for the check.
 func (store *Store) CoordinatorRepositories() repository.Repositories {
-	return repository.Repositories{
+	return repository.Announcing(repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
 		StartedWorkItems: coordinatorStarted{store: store}, Conversation: coordinatorConversation{store: store},
 		Mirroring: coordinatorMirroring{store: store}, Users: coordinatorUsers{store: store},
 		Installed:  coordinatorInstalled{store: store},
 		ModelCalls: coordinatorModelCalls{store: store},
-	}
+	}, &store.changes)
 }
 
 // heldTurnLease is a fence this Store issued for one claimed Turn execution.

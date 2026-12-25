@@ -1,5 +1,6 @@
 import { api } from './api/client';
 import { Inbox } from './inbox/Inbox';
+import { Behind } from './live/Behind';
 import { Overview } from './overview/Overview';
 import { NewWorkItem } from './starting/NewWorkItem';
 import { UsagePage } from './usage/UsagePage';
@@ -28,6 +29,7 @@ export function App() {
         <SignedIn />
       </header>
       <main>
+        <Behind />
         <View />
       </main>
     </>

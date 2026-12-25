@@ -1,11 +1,12 @@
 import { useEffect, useReducer, useRef } from 'react';
-import { api } from '../api/client';
+import { api, type WorkItemPage as Page } from '../api/client';
+import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
 import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
 import { StartWorkflow } from '../starting/StartWorkflow';
 import { WorkItemUsage } from '../usage/WorkItemUsage';
-import { latest, useLoaded } from '../useLoaded';
+import { type Loaded, latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { Actions } from './Actions';
 import { Facts } from './Facts';
@@ -21,18 +22,23 @@ export function WorkItemPage({ reference }: { reference: string }) {
   // Every write reads all of it again.
   const [version, readAgain] = useReducer((before: number) => before + 1, 0);
   const params = { path: { reference } };
-  const page = useLoaded(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), version);
+  const page = useCurrent(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), {
+    of: reference,
+    pause: 2000,
+    version,
+  });
+  const shown = latest(page);
+  const possible = usePossible(page, version);
   const actions = useLoaded(
     reference,
     (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
-    version,
+    possible,
   );
   const starts = useLoaded(
     reference,
     (signal) => api.GET('/api/work-items/{reference}/workflows', { params, signal }),
-    version,
+    possible,
   );
-  const shown = latest(page);
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
   const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
@@ -69,7 +75,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
       {shown && (
         <>
-          <Facts workItem={shown.work_item} />
+          <Facts workItem={shown.work_item} timeline={shown.timeline} />
           <MirrorFailures failures={shown.mirror_failures} />
           <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
@@ -77,12 +83,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
           {shown.work_item.usage && <WorkItemUsage usage={shown.work_item.usage} stages={shown.stage_usage ?? []} />}
-          <ReviewForm
-            reference={reference}
-            commit={latest(actions)?.review_commit}
-            unknown={latest(actions)?.review_unavailable}
-            readAgain={readAgain}
-          />
+          <ReviewForm reference={reference} actions={actions} readAgain={readAgain} />
           <Timeline
             entries={shown.timeline}
             workItem={reference}
@@ -93,4 +94,44 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
     </>
   );
+}
+
+/**
+ * Counts up when what a person can do may have changed, which asks the Code Host: once page was read after a write, after
+ * the tab was hidden, or with another state or Stage. A message, new texts, or a tool of the agent change nothing of it.
+ * In a hidden tab it stays due until the page is read for somebody who sees it.
+ */
+function usePossible(page: Loaded<Page>, version: number): number {
+  const [possible, changed] = useReducer((before: number) => before + 1, 0);
+  const known = useRef<{ version: number; stands?: string }>(undefined);
+  const due = useRef(false);
+  useEffect(() => {
+    const hide = () => {
+      due.current ||= document.visibilityState === 'hidden';
+    };
+    // The tab may have been opened in the background.
+    hide();
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a write counts only once the page was read after it, which makes another page.
+  useEffect(() => {
+    if (page.status === 'loading') {
+      return;
+    }
+    const item = latest(page)?.work_item;
+    const stands = item && `${item.state} ${item.active_stage}`;
+    const before = known.current;
+    known.current = { version, stands };
+    // The first read goes beside that of the page.
+    if (before === undefined) {
+      return;
+    }
+    due.current ||= before.version !== version || before.stands !== stands;
+    if (due.current && document.visibilityState !== 'hidden') {
+      due.current = false;
+      changed();
+    }
+  }, [page]);
+  return possible;
 }

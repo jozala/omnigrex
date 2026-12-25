@@ -109,6 +109,7 @@ Instrumentation covers HTTP requests to the webhook, MCP, and UI listeners and o
 Health/readiness HTTP requests and Docker readiness/image-availability probes suppress tracing; operational Docker requests retain it.
 Request bodies, tool arguments, and prompts are not trace attributes.
 Traces of the UI listener hold neither the address nor any header of a request, so they name no person, and they start on their own instead of continuing a trace of the proxy.
+The event stream of the UI, `GET /api/events`, has neither traces nor HTTP metrics, because it lasts as long as a page is open.
 
 Claimed execution, webhook processing, mutation recovery, cleanup, and admitted MCP tools use fixed operation names.
 Launch normally nests under execution, and clients inherit the calling context.

@@ -37,6 +37,21 @@ A refusal by the rules of the Workflow is an answer with status 200 and its reas
 Status 503 says that the Code Host cannot be reached now, during an outage or a rate limit, and that the same request may succeed later under its key; a missing permission or a rejected credential is status 500, because somebody has to act.
 The body of a write has at most 256 KiB, which leaves room for the longest description that Omnigrex takes and for the longest comment that GitHub takes.
 
+## Amendment (2026-12-25, live updates)
+The application has one stream of server-sent events, which tells which Work Items changed and what the running agents do; the application then reads what it shows again over the REST API.
+Every stored write to a Work Item is told at one place, the ports of the coordinator's repositories (`repository.Announcing`), which both bindings hand out only with the announcement around them.
+It is told after the commit, whoever wrote: a person, a webhook, a worker, or a timer.
+The stored model calls of [decision 0112](0112-store-model-usage-per-turn.md) are told there, too, also those that are stored after their Turn ended; the page "Usage" sums all of them and therefore follows only every 30 seconds.
+The list of the installed repositories is told there for the Work Items of the repositories that were added, removed, or renamed, and for nobody when it is the same as before.
+Two writers can be told in another order than their commits, so a running Turn is removed only by a revision of its Work Item that is later than the one in which it was found running.
+A test lists every method of these ports and fails for a new one that is neither announced nor known as one that changes nothing.
+What an agent does now comes from the Agent Events of its Turn, stays in memory, and goes with the end of the execution or of the activation; the control connection to Pi names a tool also when it starts, with the known names of [decision 0039](0039-project-pi-control-events.md) and without arguments.
+A call in each operation of the coordinator was rejected, because the next operation could forget it.
+Asking the database what changed was rejected, because the revision of a Work Item does not count its conversation, its question rounds, or its mirroring, and because every open page would cause queries while nothing happens.
+PostgreSQL notifications were rejected, because one orchestrator process writes everything and would only tell itself.
+A second orchestrator over the same database would need them.
+What a commit holds on the Code Host never changes, so the provider keeps the Definitions, the Agent Profiles, and their lists in a bounded memory; it asks for them only at a commit that it just read as the head of the default branch, so a repository without access is never served from there.
+
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.
 Pages rendered by Go would avoid a Node toolchain, but Mariusz prefers a REST API with a TypeScript framework.

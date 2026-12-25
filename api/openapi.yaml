@@ -486,6 +486,28 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
         "503": {$ref: "#/components/responses/Unreachable"}
+  /api/events:
+    get:
+      operationId: streamEvents
+      summary: What changes from now on, and what the agents do
+      description: >-
+        One stream of server-sent events for the whole application.
+        It tells which Work Items changed, which the application then reads again, and what the running agents do.
+        It tells no title, nothing of the conversation, nothing that an agent said or ran beside the name of the tool, and nothing about a person.
+        It begins with a running_turns event. It does not tell what changed before it began, so an application that connects again reads its data anew.
+        When there is nothing to tell for 15 seconds, a comment line comes, so that no proxy takes the connection for an idle one.
+        Omnigrex ends the stream when it stops, and it disconnects a reader that is too slow.
+      responses:
+        "200":
+          description: The events, until the reader leaves. The data of each is the JSON of one schema.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: The event work_item_changed has the data WorkItemChanged, and the event running_turns the data RunningTurns.
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
   /api/usage:
     get:
       operationId: getUsage
@@ -1032,6 +1054,43 @@ components:
         comments:
           type: array
           items: {$ref: "#/components/schemas/InlineComment"}
+    WorkItemChanged:
+      type: object
+      additionalProperties: false
+      required: [work_item]
+      description: >-
+        Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, or what its agents used.
+        What the API answers has the change already.
+      properties:
+        work_item: {type: string, description: "The reference of the Work Item, such as W-12."}
+    RunningTurns:
+      type: object
+      additionalProperties: false
+      required: [turns]
+      description: Every Agent Turn that runs now, in place of those that an earlier event told.
+      properties:
+        turns:
+          type: array
+          items: {$ref: "#/components/schemas/RunningTurn"}
+    RunningTurn:
+      type: object
+      additionalProperties: false
+      required: [work_item, stage]
+      description: What an agent does now. Omnigrex keeps it in memory alone, while the Turn runs, and forgets it with the end of the Turn.
+      properties:
+        work_item: {type: string, description: "The reference of the Work Item, such as W-12."}
+        stage: {type: string, description: "The Stage that the Turn runs."}
+        tool: {$ref: "#/components/schemas/RunningTool"}
+        steps_used: {type: integer, description: "How many steps of its budget the Turn has used, absent until the agent reports it."}
+        step_limit: {type: integer, description: "How many steps the Turn may use, absent when they are not limited, and until the agent reports it."}
+    RunningTool:
+      type: object
+      additionalProperties: false
+      required: [name, status]
+      description: The tool that the agent called last in the Turn, absent before the first one. Nothing tells what the tool was called with or what it returned.
+      properties:
+        name: {type: string, description: "The name of the tool, such as bash or publish_changes."}
+        status: {type: string, enum: [running, succeeded, failed]}
     Usage:
       type: object
       additionalProperties: false

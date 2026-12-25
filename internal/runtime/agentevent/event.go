@@ -9,6 +9,10 @@ import (
 
 type Kind string
 
+// TurnEnded is the last event of a Turn execution, however that ended. It has no
+// metadata, and no error of a Sink changes anything then.
+const TurnEnded Kind = "turn_ended"
+
 type Context struct {
 	WorkflowID      string
 	RetryOfTurnID   string

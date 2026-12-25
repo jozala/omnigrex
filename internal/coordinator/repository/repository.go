@@ -61,6 +61,8 @@ type Repositories struct {
 	Users            Users
 	Installed        InstalledRepositories
 	ModelCalls       ModelCalls
+	// Changes tells of the writes to the Work Items through these ports.
+	Changes *Changes
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an

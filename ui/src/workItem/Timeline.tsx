@@ -5,6 +5,7 @@ import { Words } from '../Markdown';
 import type { Decision } from '../writes';
 import { AnswerForm } from './AnswerForm';
 import { ConversationEntry } from './ConversationEntry';
+import { keysOf } from './keys';
 import { MessageForm } from './MessageForm';
 import { StateChange } from './StateChange';
 
@@ -36,6 +37,7 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
   const shared =
     inputs.length > 1 && inputs.every((entry) => entry.amendment_refusal === refusal) ? refusal : undefined;
   const sharedId = useId();
+  const keys = keysOf(entries);
 
   /** What a person can do with an entry: answer it, or amend it. */
   function writing({ kind, open = false, reference, questions, amendment_refusal }: TimelineEntry): ReactNode {
@@ -89,9 +91,7 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
         {entries.length === 0 && <p className="meaning">Nothing happened yet.</p>}
         {shared && amended === undefined && <NoAmendment id={sharedId} refusal={shared} />}
         {entries.map((entry, index) => {
-          // What a person writes to an entry stays with it when the page reads its data again. Only an entry with a
-          // reference takes something.
-          const key = entry.reference ?? index;
+          const key = keys[index];
           return entry.author ? (
             <ConversationEntry
               key={key}

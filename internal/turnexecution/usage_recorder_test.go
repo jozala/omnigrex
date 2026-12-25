@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -124,21 +125,53 @@ func stalls(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// However a Turn ends, all of its calls are recorded. Its end is told once, when it no
+// longer runs, and not only after the store took the last call.
 func TestUsageIsRecordedWhateverBecomesOfTheTurn(t *testing.T) {
-	for name, end := range map[string]func(ctx context.Context, stop func()) error{
-		"completed": nil,
-		"failed":    func(context.Context, func()) error { return agent.ErrTransport },
-		"timed out": func(ctx context.Context, _ func()) error { <-ctx.Done(); return ctx.Err() },
+	untilStopped := func(ctx context.Context, _ func()) error { <-ctx.Done(); return ctx.Err() }
+	for name, run := range map[string]usageRun{
+		"completed": {},
+		"failed":    {end: func(context.Context, func()) error { return agent.ErrTransport }},
+		"timed out": {end: untilStopped},
 		// The process stops while the calls wait for the store.
-		"stopped with the worker": func(ctx context.Context, stop func()) error { stop(); <-ctx.Done(); return ctx.Err() },
+		"stopped with the worker": {end: func(ctx context.Context, stop func()) error { stop(); return untilStopped(ctx, stop) }},
+		"without its lease": {end: untilStopped, prepare: func(fixture *workerFixture) {
+			fixture.turn.heartbeatErrAfterOperation, fixture.turn.heartbeatErr = "prompt", errLaunchFenceLost
+			fixture.config.HeartbeatInterval = time.Millisecond
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				turn := usageRun{calls: 3, record: slowly, end: end}.play(t)
+				var stored atomic.Int64
+				var atEnd []int64
+				prepare := run.prepare
+				run.calls = 3
+				run.record = func(ctx context.Context) error {
+					defer stored.Add(1)
+					return slowly(ctx)
+				}
+				run.prepare = func(fixture *workerFixture) {
+					if prepare != nil {
+						prepare(fixture)
+					}
+					fixture.events = eventSink(func(event agentevent.AgentEvent) {
+						if event.Kind == agentevent.TurnEnded {
+							atEnd = append(atEnd, stored.Load())
+						}
+					})
+				}
+				turn := run.play(t)
 				if len(turn.kept) != 3 {
 					t.Errorf("the calls %v are recorded, want all 3", turn.kept)
 				}
-				turn.published(t)
+				if len(atEnd) != 1 || atEnd[0] == 3 {
+					t.Errorf("the end of the Turn is told after %v stored calls, want it once and before the last", atEnd)
+				}
+				if name != "without its lease" {
+					turn.published(t)
+				} else if containsOperation(turn.ops.list(), "publish") {
+					t.Error("the Turn published a result without its lease")
+				}
 			})
 		})
 	}
@@ -246,9 +279,15 @@ func TestTheEventSinkGetsEveryEvent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var heard []string
 		usageRun{calls: 3, record: stalls, prepare: func(fixture *workerFixture) {
-			fixture.events = eventSink(func(event agentevent.AgentEvent) { heard = append(heard, event.Metadata.ModelUsage.Call) })
+			fixture.events = eventSink(func(event agentevent.AgentEvent) {
+				if event.Kind == agentevent.TurnEnded {
+					heard = append(heard, "the end")
+				} else {
+					heard = append(heard, event.Metadata.ModelUsage.Call)
+				}
+			})
 		}}.play(t)
-		if want := []string{"0", "1", "2"}; !slices.Equal(heard, want) {
+		if want := []string{"0", "1", "2", "the end"}; !slices.Equal(heard, want) {
 			t.Errorf("the sink hears of the calls %v, want %v", heard, want)
 		}
 	})

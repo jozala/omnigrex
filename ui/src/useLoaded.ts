@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 export type Loaded<Data> =
   { status: 'loading' } | { status: 'failed'; reason: string; last?: Data } | { status: 'loaded'; data: Data };
 
-export type Answer<Data> = { data?: Data; error?: { error: string } };
+export type Answer<Data> = { data?: Data; error?: { error: string }; response?: Response };
 
 const unreachable = 'Omnigrex did not answer. It may be stopped, or your sign-in may have ended.';
 
@@ -21,14 +21,16 @@ export async function dataOf<Data>(answer: Promise<Answer<Data>>): Promise<{ dat
 
 /**
  * Loads what `load` reads from the API, again whenever `key`, which names it, changes. It also loads it again when
- * `version` changes, and leaves what there is until then.
+ * `version` changes, and leaves what there is until then. When `update` changes, it loads it, too, but nobody asked for
+ * that, so when it fails, what there is stays.
  */
 export function useLoaded<Data>(
   key: string,
   load: (signal: AbortSignal) => Promise<Answer<Data>>,
   version = 0,
+  update = 0,
 ): Loaded<Data> {
-  const [result, setResult] = useState<{ key: string; loaded: Loaded<Data> }>();
+  const [result, setResult] = useState<{ key: string; version: number; loaded: Loaded<Data> }>();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: key names what load reads, and load is a new function with every render.
   useEffect(() => {
@@ -38,15 +40,19 @@ export function useLoaded<Data>(
         return;
       }
       setResult((before) => {
+        if ('reason' in answer && before?.key === key && before.version === version) {
+          return before;
+        }
         const last = before?.key === key ? latest(before.loaded) : undefined;
         return {
           key,
+          version,
           loaded: 'data' in answer ? { status: 'loaded', ...answer } : { status: 'failed', ...answer, last },
         };
       });
     });
     return () => aborter.abort();
-  }, [key, version]);
+  }, [key, version, update]);
 
   return result?.key === key ? result.loaded : { status: 'loading' };
 }

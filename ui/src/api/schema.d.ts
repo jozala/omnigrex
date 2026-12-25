@@ -418,6 +418,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changes from now on, and what the agents do
+         * @description One stream of server-sent events for the whole application. It tells which Work Items changed, which the application then reads again, and what the running agents do. It tells no title, nothing of the conversation, nothing that an agent said or ran beside the name of the tool, and nothing about a person. It begins with a running_turns event. It does not tell what changed before it began, so an application that connects again reads its data anew. When there is nothing to tell for 15 seconds, a comment line comes, so that no proxy takes the connection for an idle one. Omnigrex ends the stream when it stops, and it disconnects a reader that is too slow.
+         */
+        get: operations["streamEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/usage": {
         parameters: {
             query?: never;
@@ -841,6 +861,34 @@ export interface components {
             /** @description The commit that the person reviewed, as listActions gave it, absent when there was none. */
             commit?: string;
             comments?: components["schemas"]["InlineComment"][];
+        };
+        /** @description Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, or what its agents used. What the API answers has the change already. */
+        WorkItemChanged: {
+            /** @description The reference of the Work Item, such as W-12. */
+            work_item: string;
+        };
+        /** @description Every Agent Turn that runs now, in place of those that an earlier event told. */
+        RunningTurns: {
+            turns: components["schemas"]["RunningTurn"][];
+        };
+        /** @description What an agent does now. Omnigrex keeps it in memory alone, while the Turn runs, and forgets it with the end of the Turn. */
+        RunningTurn: {
+            /** @description The reference of the Work Item, such as W-12. */
+            work_item: string;
+            /** @description The Stage that the Turn runs. */
+            stage: string;
+            tool?: components["schemas"]["RunningTool"];
+            /** @description How many steps of its budget the Turn has used, absent until the agent reports it. */
+            steps_used?: number;
+            /** @description How many steps the Turn may use, absent when they are not limited, and until the agent reports it. */
+            step_limit?: number;
+        };
+        /** @description The tool that the agent called last in the Turn, absent before the first one. Nothing tells what the tool was called with or what it returned. */
+        RunningTool: {
+            /** @description The name of the tool, such as bash or publish_changes. */
+            name: string;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
         };
         /** @description The sum of the finished model calls that agents reported, those of Turns that failed or were cancelled included. No token is in two of the counts. */
         Usage: {
@@ -1598,6 +1646,29 @@ export interface operations {
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
             503: components["responses"]["Unreachable"];
+        };
+    };
+    streamEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events, until the reader leaves. The data of each is the JSON of one schema. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            500: components["responses"]["Failed"];
         };
     };
     getUsage: {

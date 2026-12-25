@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { api, type InboxEntry, type TimelineEntry } from '../api/client';
 import { ChangeProposal, State } from '../facts';
+import { useCurrent } from '../live/useCurrent';
 import { Markdown } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
-import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { At } from '../workItem/At';
 import { Questions } from '../workItem/Questions';
@@ -12,8 +12,10 @@ import { Questions } from '../workItem/Questions';
 export function Inbox() {
   const [mine, setMine] = useMine();
   useTitle('Inbox');
-  const inbox = useLoaded(mine ? 'mine' : 'all', (signal) =>
-    api.GET('/api/inbox', { params: { query: mine ? { involving_me: true } : {} }, signal }),
+  const inbox = useCurrent(
+    mine ? 'mine' : 'all',
+    (signal) => api.GET('/api/inbox', { params: { query: mine ? { involving_me: true } : {} }, signal }),
+    { pause: 2000 },
   );
   const entries = inbox.status === 'loaded' ? inbox.data.entries : [];
   return (

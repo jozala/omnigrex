@@ -426,6 +426,20 @@ func (connection *connection) SetAgentEventContext(events agentevent.Context) {
 	connection.events = events
 }
 
+// report gives events to sink as those of the Turn that the connection runs now.
+func (connection *connection) report(ctx context.Context, sink agentevent.Sink, events []agentevent.AgentEvent) error {
+	owner := connection.events
+	for _, event := range events {
+		event.WorkflowID, event.RetryOfTurnID, event.AssignmentID, event.AgentSessionID = owner.WorkflowID, owner.RetryOfTurnID, owner.AssignmentID, owner.AgentSessionID
+		event.TurnID, event.ExecutionEpoch, event.ControlRevision = owner.TurnID, owner.ExecutionEpoch, owner.ControlRevision
+		event.ObservedAt = time.Now().UTC()
+		if err := sink.Emit(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Cancel stops the live prompt, as a real backend aborts it: it performs
 // none of its remaining intents, unless its script outlasts the stop
 // (OutlastStop).
@@ -494,9 +508,13 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, sink ag
 			}
 			continue
 		}
-		if intent.Kind == KindModelCall {
-			if err := connection.observe(ctx, sink, intent.Usage); err != nil {
-				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: observe a model call: %w", err))
+		if intent.Kind == KindReport || intent.Kind == KindModelCall {
+			events := intent.Events
+			if intent.Kind == KindModelCall {
+				events = []agentevent.AgentEvent{{Kind: "model_usage", Metadata: agentevent.OperationalMetadata{Status: "running", ModelUsage: &intent.Usage}}}
+			}
+			if err := connection.report(ctx, sink, events); err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: report: %w", err))
 			}
 			continue
 		}
@@ -519,17 +537,6 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, sink ag
 		}
 	}
 	return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
-}
-
-// observe emits the Agent Event of a finished model call that used usage.
-func (connection *connection) observe(ctx context.Context, sink agentevent.Sink, usage agentevent.ModelUsage) error {
-	events := connection.events
-	return sink.Emit(ctx, agentevent.AgentEvent{
-		WorkflowID: events.WorkflowID, RetryOfTurnID: events.RetryOfTurnID, AssignmentID: events.AssignmentID,
-		AgentSessionID: events.AgentSessionID, TurnID: events.TurnID, ExecutionEpoch: events.ExecutionEpoch,
-		ControlRevision: events.ControlRevision, Kind: "model_usage", ObservedAt: time.Now(),
-		Metadata: agentevent.OperationalMetadata{Status: "running", ModelUsage: &usage},
-	})
 }
 
 // cancellation is the reason the live prompt must abort before its next

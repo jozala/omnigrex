@@ -53,9 +53,10 @@ h2 {
 
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space);
+  gap: 0.25rem var(--space);
   padding: 0.75rem var(--space);
   border-bottom: 1px solid var(--line);
   background: var(--surface);
@@ -158,6 +159,11 @@ button:disabled {
   background: var(--surface);
 }
 
+/* The words of a long name or of a wide font can need more than the page has. Then the table scrolls, and not the page. */
+.table {
+  overflow-x: auto;
+}
+
 .work-items {
   width: 100%;
   border: 1px solid var(--line);
@@ -177,7 +183,6 @@ button:disabled {
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .work-items tbody :is(th, td) {
@@ -199,6 +204,11 @@ button:disabled {
 .state,
 time {
   white-space: nowrap;
+}
+
+/* The table has nine columns, which need every break between words in a wide font. */
+.work-items :is(.state, time) {
+  white-space: normal;
 }
 
 .figure {
@@ -234,6 +244,30 @@ time {
 }
 
 .ci.failed {
+  color: var(--bad);
+}
+
+/* What an agent does now, below its Stage. The words tell how the tool goes. */
+.activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  /* A short one stays on its lines in the table, whose other columns are wide. */
+  min-width: 7rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.activity > * {
+  min-width: 0;
+}
+
+.activity .running {
+  color: var(--good);
+}
+
+.activity .failed {
   color: var(--bad);
 }
 
@@ -273,7 +307,7 @@ main > section {
   list-style: none;
 }
 
-.inbox h2 {
+.inbox :is(h2, .origin) {
   overflow-wrap: anywhere;
 }
 
@@ -722,6 +756,10 @@ main > section.wide {
 
   .work-items tbody td:empty {
     display: none;
+  }
+
+  .work-items .activity {
+    grid-column: 2;
   }
 
   .work-items td::before {

@@ -109,7 +109,8 @@ func TestAFailureToReadAnIssueIsNoRefusal(t *testing.T) {
 		"during an outage":           {outage, []repository.CodeRepository{other}},
 	} {
 		run := mirroringOf(t, false)
-		run.must(run.config.Repositories.Installed.Replace(t.Context(), test.installed))
+		_, err := run.config.Repositories.Installed.Replace(t.Context(), test.installed)
+		run.must(err)
 		run.provider.fail = func(string) error { return test.failure }
 		result, err := run.LinkIssue(t.Context(), run.reference.ID, 9, byAnn("1"))
 		if !errors.Is(err, test.failure) || result != (ActionResult{}) {
@@ -209,11 +210,17 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	if got := reason(); got != "Omnigrex is not installed on fake/home." {
 		t.Fatalf("before the read the page says %q, want that Omnigrex is not installed", got)
 	}
+	listener := run.Listen()
+	defer listener.Leave()
 	if _, err := run.readsForPerson(t.Context(), run.reference).DefaultBranchCommit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := reason(); got != "" {
 		t.Errorf("after the read the page says %q, want nothing against an Issue", got)
+	}
+	// The stored list stays, so nothing else tells the open page.
+	if changed, _, err := listener.Take(t.Context()); err != nil || len(changed) != 1 {
+		t.Errorf("after the read the open pages are told of %q, %v, want the Work Item", changed, err)
 	}
 
 	provider.err = nil
@@ -221,7 +228,7 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	provider.found.Repositories = []repository.CodeRepository{home, other}
 	left, leave := context.WithCancel(t.Context())
 	leave()
-	run.reached(left, home)
+	run.reached(left, run.reference)
 	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
 		t.Errorf("after a read of a person who left the list is %q, %v, want it read again", names, err)
 	}

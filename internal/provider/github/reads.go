@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -37,7 +38,7 @@ func (provider *Integration) Reads(ctx context.Context, delivery string, workIte
 	if err != nil {
 		return nil, err
 	}
-	return &reads{provider: provider, credential: credential, subject: subject, workItem: workItem.ID}, nil
+	return &reads{provider: provider, credential: credential, subject: subject, workItem: workItem.ID, cached: delivery == ""}, nil
 }
 
 // reads are the reads of one Work Item's Issue and repository with one
@@ -47,6 +48,11 @@ type reads struct {
 	credential string
 	subject    integration.WorkItemReference
 	workItem   string
+	// cached is whether the content at head, the head of the default branch that these
+	// reads read last, may come from the contentCache. While the core applies a
+	// delivery it does not.
+	cached bool
+	head   atomic.Pointer[string]
 }
 
 var _ integration.Reads = (*reads)(nil)
@@ -55,18 +61,39 @@ func (reads *reads) github() GitHub { return reads.provider.config.GitHub }
 
 // DefaultBranchCommit implements definition.Content.
 func (reads *reads) DefaultBranchCommit(ctx context.Context) (string, error) {
-	return reads.content().DefaultBranchCommit(ctx)
+	head, err := reads.content().DefaultBranchCommit(ctx)
+	if err != nil {
+		reads.head.Store(nil)
+		return "", err
+	}
+	reads.head.Store(&head)
+	return head, nil
+}
+
+// kept is the key of the contentCache for path at commitSHA, and whether the reads may
+// take that from there.
+func (reads *reads) kept(path, commitSHA string, directory bool) (contentKey, bool) {
+	head, repository := reads.head.Load(), reads.subject.Repository.ID
+	return contentKey{repository: repository, commit: commitSHA, path: path, directory: directory}, reads.cached && repository != 0 && head != nil && *head == commitSHA
 }
 
 // ListDirectoryFiles implements definition.Content: a directory that the
 // commit does not hold is empty.
 func (reads *reads) ListDirectoryFiles(ctx context.Context, directory, commitSHA string) ([]string, error) {
-	return reads.content().ListDirectoryFiles(ctx, directory, commitSHA)
+	list := func() ([]string, error) { return reads.content().ListDirectoryFiles(ctx, directory, commitSHA) }
+	if key, kept := reads.kept(directory, commitSHA, true); kept {
+		return reads.provider.contents.names(ctx, key, list)
+	}
+	return list()
 }
 
 // FetchFile implements definition.Content.
 func (reads *reads) FetchFile(ctx context.Context, path, commitSHA string) ([]byte, error) {
-	return reads.content().FetchFile(ctx, path, commitSHA)
+	fetch := func() ([]byte, error) { return reads.content().FetchFile(ctx, path, commitSHA) }
+	if key, kept := reads.kept(path, commitSHA, false); kept {
+		return reads.provider.contents.file(ctx, key, fetch)
+	}
+	return fetch()
 }
 
 // content is the content of the Work Item's repository.

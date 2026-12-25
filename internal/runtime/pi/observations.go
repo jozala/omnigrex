@@ -27,13 +27,8 @@ func terminalTool(content []byte) (*agentevent.ToolObservation, string) {
 	if json.Unmarshal(content, &wire) != nil || wire.Error == nil {
 		return nil, ""
 	}
-	layer, name := "native", wire.Name
-	if strings.HasPrefix(name, "omnigrex_") {
-		layer, name = "mcp_client", strings.TrimPrefix(name, "omnigrex_")
-		if !agentevent.KnownMCPToolName(name) {
-			return nil, ""
-		}
-	} else if !agentevent.KnownNativeToolName(name) {
+	layer, name := knownTool(wire.Name)
+	if name == "" {
 		return nil, ""
 	}
 	result := &agentevent.ToolObservation{Layer: layer, Name: name, Error: *wire.Error}
@@ -42,10 +37,46 @@ func terminalTool(content []byte) (*agentevent.ToolObservation, string) {
 		duration := time.Duration(ms * float64(time.Millisecond))
 		result.Duration = &duration
 	}
-	if !toolID.MatchString(wire.ID) {
-		wire.ID = ""
+	return result, knownCall(wire.ID)
+}
+
+// startedTool is the name of the tool that starts, as its end has it, and the ID of the
+// call. Nothing else of the start is read: its arguments are the agent's
+// (decision 0039).
+func startedTool(content []byte) (string, string) {
+	var wire struct {
+		Name string `json:"toolName"`
+		ID   string `json:"toolCallId"`
 	}
-	return result, wire.ID
+	if json.Unmarshal(content, &wire) != nil {
+		return "", ""
+	}
+	_, name := knownTool(wire.Name)
+	if name == "" {
+		return "", ""
+	}
+	return name, knownCall(wire.ID)
+}
+
+// knownTool is the layer and the name of the tool that Pi calls wire, or "" for one
+// that Omnigrex does not know.
+func knownTool(wire string) (layer, name string) {
+	if name, ours := strings.CutPrefix(wire, "omnigrex_"); ours {
+		if agentevent.KnownMCPToolName(name) {
+			return "mcp_client", name
+		}
+	} else if agentevent.KnownNativeToolName(name) {
+		return "native", name
+	}
+	return "", ""
+}
+
+// knownCall is id, or "" if it is none of a tool call.
+func knownCall(id string) string {
+	if !toolID.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 // A finished model call uses far less than these bounds. Whatever exceeds them

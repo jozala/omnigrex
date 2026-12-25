@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -57,7 +58,8 @@ func RunHandlerForPeople(ctx context.Context, addr string, shutdownTimeout time.
 func instrument(name string, handler http.Handler) http.Handler {
 	return otelhttp.NewHandler(handler, name,
 		otelhttp.WithFilter(func(request *http.Request) bool {
-			return request.URL.Path != "/healthz" && request.URL.Path != "/readyz"
+			// An event stream lasts for hours, and its duration tells nothing.
+			return request.URL.Path != "/healthz" && request.URL.Path != "/readyz" && request.URL.Path != "/api/events"
 		}),
 	)
 }
@@ -87,15 +89,40 @@ func instrumentAnonymously(name string, handler http.Handler) http.Handler {
 	})
 }
 
+type stoppingKey struct{}
+
+// UntilStopping returns a copy of ctx, the context of a request, that also ends once
+// the server of the request stops. The server waits for its requests to end, so one
+// without an end of its own, such as an event stream, has to do its work under it. The
+// caller calls the function when that work is done.
+func UntilStopping(ctx context.Context) (context.Context, context.CancelFunc) {
+	stopping, served := ctx.Value(stoppingKey{}).(context.Context)
+	ctx, cancel := context.WithCancel(ctx)
+	if !served {
+		return ctx, cancel
+	}
+	forget := context.AfterFunc(stopping, cancel)
+	return ctx, func() {
+		forget()
+		cancel()
+	}
+}
+
 // serve serves handler at addr until ctx ends.
 func serve(ctx context.Context, addr string, shutdownTimeout time.Duration, logger *slog.Logger, name string, handler http.Handler) error {
+	stopping, stop := context.WithCancel(context.Background())
+	defer stop()
 	httpServer := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), stoppingKey{}, stopping)
+		},
 	}
+	httpServer.RegisterOnShutdown(stop)
 
 	serveErr := make(chan error, 1)
 	go func() {

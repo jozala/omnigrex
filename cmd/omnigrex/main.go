@@ -421,7 +421,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Subscription:   subscriptionAccess,
 		Launcher:       runtimeLauncher,
 		Workspace:      workspaces,
-		AgentEventSink: loggingAgentEventSink{logger: logger},
+		AgentEventSink: agentEventSinks{loggingAgentEventSink{logger: logger}, configurable.AgentEvents()},
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":execute-agent-turn", LeaseDuration: settings.AgentTurnExecutionLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnExecutionHeartbeatInterval, IdlePollInterval: settings.AgentTurnExecutionPollInterval,
@@ -534,6 +534,17 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		retentionWorker.Run,
 		toolCacheMonitor.Run,
 	)
+}
+
+// agentEventSinks gives every event to each of its sinks.
+type agentEventSinks []agentevent.Sink
+
+func (sinks agentEventSinks) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	var failures []error
+	for _, sink := range sinks {
+		failures = append(failures, sink.Emit(ctx, event))
+	}
+	return errors.Join(failures...)
 }
 
 type loggingAgentEventSink struct {

@@ -11,9 +11,9 @@ import (
 
 type coordinatorInstalled struct{ store *Store }
 
-func (installed coordinatorInstalled) Replace(ctx context.Context, repositories []repository.CodeRepository) error {
+func (installed coordinatorInstalled) Replace(ctx context.Context, repositories []repository.CodeRepository) ([]string, error) {
 	if err := repository.ValidateInstalled(repositories); err != nil {
-		return err
+		return nil, err
 	}
 	ids, owners, names := make([]int64, 0, len(repositories)), make([]string, 0, len(repositories)), make([]string, 0, len(repositories))
 	for _, listed := range repositories {
@@ -21,21 +21,40 @@ func (installed coordinatorInstalled) Replace(ctx context.Context, repositories 
 	}
 	tx, err := installed.store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return fmt.Errorf("begin the write of the installed repositories: %w", err)
+		return nil, fmt.Errorf("begin the write of the installed repositories: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `UPDATE code_repositories SET installed = false WHERE installed AND id <> ALL($1)`, ids); err != nil {
-		return fmt.Errorf("store which repositories are not installed any more: %w", err)
+	removed, err := idsOf(tx.Query(ctx, `UPDATE code_repositories SET installed = false WHERE installed AND id <> ALL($1) RETURNING id`, ids))
+	if err != nil {
+		return nil, fmt.Errorf("store which repositories are not installed any more: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
+	changed, err := idsOf(tx.Query(ctx, `
 INSERT INTO code_repositories (id, owner, name, installed)
 SELECT listed.id, listed.owner, listed.name, true FROM unnest($1::bigint[], $2::text[], $3::text[]) AS listed (id, owner, name)
 ON CONFLICT (id) DO UPDATE SET owner = EXCLUDED.owner, name = EXCLUDED.name, installed = true
-WHERE (code_repositories.owner, code_repositories.name, code_repositories.installed) IS DISTINCT FROM (EXCLUDED.owner, EXCLUDED.name, true)`,
-		ids, owners, names); err != nil {
-		return fmt.Errorf("store the installed repositories: %w", err)
+WHERE (code_repositories.owner, code_repositories.name, code_repositories.installed) IS DISTINCT FROM (EXCLUDED.owner, EXCLUDED.name, true)
+RETURNING id`,
+		ids, owners, names))
+	if err != nil {
+		return nil, fmt.Errorf("store the installed repositories: %w", err)
 	}
-	return commitCoordinatorTx(ctx, tx, "the installed repositories")
+	rows, err := tx.Query(ctx, `SELECT id FROM coordinator_work_items WHERE repository_id = ANY($1) ORDER BY id COLLATE "C"`, append(removed, changed...))
+	if err != nil {
+		return nil, fmt.Errorf("list the Work Items of the changed repositories: %w", err)
+	}
+	affected, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list the Work Items of the changed repositories: %w", err)
+	}
+	return affected, commitCoordinatorTx(ctx, tx, "the installed repositories")
+}
+
+// idsOf collects the repository IDs of rows, the result of a query that returned err.
+func idsOf(rows pgx.Rows, err error) ([]int64, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 func (installed coordinatorInstalled) List(ctx context.Context) ([]repository.CodeRepository, error) {

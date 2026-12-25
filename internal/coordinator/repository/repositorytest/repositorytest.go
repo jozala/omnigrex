@@ -157,6 +157,7 @@ func Run(t *testing.T, binding Binding) {
 	t.Run("StartedWorkItems", func(t *testing.T) { RunStartedWorkItems(t, binding.Open) })
 	t.Run("Conversation", func(t *testing.T) { RunConversation(t, binding.Open) })
 	t.Run("Mirroring", func(t *testing.T) { RunMirroring(t, binding.Open) })
+	t.Run("Changes", func(t *testing.T) { RunChanges(t, binding.Open) })
 }
 
 // ControlledExecution is the Execution of a binding that validates the fence

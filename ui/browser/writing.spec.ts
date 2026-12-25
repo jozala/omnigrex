@@ -144,6 +144,32 @@ test('answers that were not sent stay when the round is not open any more', asyn
   await expect(page.getByRole('article')).toContainText('Which tone?');
 });
 
+test('a round that is over tells what became of the answers in the form', async ({ page }) => {
+  await answer(page, pageWith(round));
+  const writes = await decides(page, 'W-3/answers', async (write) => {
+    // Somebody comments meanwhile, which reads the page again.
+    await answer(page, pageWith({ ...round, open: undefined }));
+    return write === 1 ? 'lost' : { accepted: true, by: ann, repeated: 'by_you' };
+  });
+  await decides(page, 'W-3/comments', () => ({ accepted: true, by: ann }));
+  await page.goto('/work-items/W-3');
+  const tone = page.getByRole('group', { name: 'Which tone?' });
+  await tone.getByRole('textbox').fill('Neither.');
+  await page.getByRole('button', { name: 'Send answers' }).click();
+  await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Comment' }).fill('Still there?');
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(page.getByText('Omnigrex did not say whether it took this from you:')).toBeVisible();
+  // What they write now was sent by nobody.
+  await tone.getByRole('textbox').fill('Neither, please.');
+  await expect(page.getByText('Omnigrex did not take this from you:')).toBeVisible();
+  await tone.getByRole('textbox').fill('Neither.');
+  await expect(page.getByText('Omnigrex did not say whether it took this from you:')).toBeVisible();
+  await page.getByRole('button', { name: 'Send answers' }).click();
+  await expect(tone).toHaveCount(0);
+  expect(writes[1]?.key).toBe(writes[0]?.key);
+});
+
 test('an amendment is not replaced by another one, and blanks are not sent', async ({ page }) => {
   await answer(page, pageWith(steered, { ...steered, reference: 'A2' }));
   await page.goto('/work-items/W-3');

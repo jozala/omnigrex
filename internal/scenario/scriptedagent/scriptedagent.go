@@ -50,6 +50,7 @@ const (
 	KindOutlastStop        Kind = "outlast_stop"
 	KindInvoke             Kind = "invoke"
 	KindRead               Kind = "read"
+	KindReport             Kind = "report"
 	KindModelCall          Kind = "model_call"
 )
 
@@ -60,7 +61,8 @@ const (
 // output a Finish declares with its outcome, "" for none (M6-Q5), and
 // Compose, when set, returns the Finish's outcome, summary, and output when
 // it runs, for a declaration built from what the Turn read. Tool and
-// Arguments are the tool call of an Invoke. Usage is what a ModelCall used.
+// Arguments are the tool call of an Invoke, Events what a Report reports, and
+// Usage what a ModelCall used.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
@@ -71,8 +73,13 @@ type Intent struct {
 	Steps                         uint32
 	Tool                          string
 	Arguments                     map[string]any
+	Events                        []agentevent.AgentEvent
 	Usage                         agentevent.ModelUsage
 }
+
+// Report reports events of the live Turn to the execution platform, as the
+// connection to a real agent does. The Runtime adds whose they are.
+func Report(events ...agentevent.AgentEvent) Intent { return Intent{Kind: KindReport, Events: events} }
 
 // Comment comments body on the Turn's Work Item.
 func Comment(body string) Intent { return Intent{Kind: KindComment, Body: body} }
@@ -347,7 +354,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry, KindReport:
 		case KindInvoke, KindRead:
 			if intent.Tool == "" {
 				return errors.New("scriptedagent: an invoke needs a tool")

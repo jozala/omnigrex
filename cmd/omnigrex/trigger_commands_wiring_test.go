@@ -24,6 +24,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/store"
 )
 
 // triggerConsumer is a webhook consumer that decides its own trigger
@@ -65,7 +66,7 @@ func TestTheProcessorsCollaborationTakesTheCoordinatorsTriggerCommands(t *testin
 		GitHubReviewerAppID: reviewerID, GitHubReviewerPrivateKeyFile: reviewerKey,
 		GitHubWebhookSecretFile: secret,
 		WebhookLeaseDuration:    30 * time.Second, WebhookPollInterval: time.Second, WorkflowEffectRetryDelay: 5 * time.Second,
-	}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, &store.Store{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("configureGitHub() error = %v", err)
 	}
