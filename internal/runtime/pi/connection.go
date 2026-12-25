@@ -377,7 +377,9 @@ func (c *connection) Prompt(ctx context.Context, text string, sink agentevent.Si
 	emitResults := make(chan error, 1)
 	emitCtx, stopEmitter := context.WithCancel(ctx)
 	defer stopEmitter()
+	emitterStopped := make(chan struct{})
 	go func() {
+		defer close(emitterStopped)
 		for {
 			select {
 			case event := <-emitJobs:
@@ -429,7 +431,10 @@ func (c *connection) Prompt(ctx context.Context, text string, sink agentevent.Si
 	// then: event is the one whose delivery that interrupted, and the runtime
 	// reports the call that it aborts after the last delivery.
 	var event agentevent.AgentEvent
-	defer func() { c.deliverRemainingUsage(ctx, sink, t, event) }()
+	defer func() {
+		stopEmitter()
+		c.deliverRemainingUsage(ctx, sink, t, event, emitterStopped)
+	}()
 
 	// Pi may summarize retained context before acknowledging admission. The
 	// existing Turn deadline, not the ordinary command timeout, bounds this work.
@@ -497,22 +502,38 @@ func (c *connection) Prompt(ctx context.Context, text string, sink agentevent.Si
 
 // deliverRemainingUsage delivers the usage of last and of the events of t that
 // were not delivered. After an ordinary settlement there are none, and last is
-// the settlement, which has no usage. A sink that ignores its context delays the
-// end of the prompt by no more than the time of a cancellation.
-func (c *connection) deliverRemainingUsage(ctx context.Context, sink agentevent.Sink, t *turn, last agentevent.AgentEvent) {
+// the settlement, which has no usage. It keeps the delivery serial: it starts once
+// emitterStopped says that the last ordinary one returned. A sink that ignores
+// its context delays the end of the prompt by no more than the time of a
+// cancellation.
+func (c *connection) deliverRemainingUsage(ctx context.Context, sink agentevent.Sink, t *turn, last agentevent.AgentEvent, emitterStopped <-chan struct{}) {
+	var remaining []agentevent.AgentEvent
+	for queued := true; queued; {
+		if last.Metadata.ModelUsage != nil {
+			remaining = append(remaining, last)
+		}
+		select {
+		case last = <-t.events:
+		default:
+			queued = false
+		}
+	}
+	if len(remaining) == 0 {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.options.CancellationTimeout)
 	defer cancel()
 	delivered := make(chan struct{})
 	go func() {
 		defer close(delivered)
-		for ctx.Err() == nil {
-			if last.Metadata.ModelUsage != nil {
-				_ = sink.Emit(ctx, last)
-			}
-			select {
-			case last = <-t.events:
-			default:
-				return
+		select {
+		case <-emitterStopped:
+		case <-ctx.Done():
+			return
+		}
+		for _, event := range remaining {
+			if ctx.Err() == nil {
+				_ = sink.Emit(ctx, event)
 			}
 		}
 	}()

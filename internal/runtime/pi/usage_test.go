@@ -114,6 +114,37 @@ func TestACancelledTurnKeepsTheUsageOfItsCalls(t *testing.T) {
 	}
 }
 
+// interruptedSink loses its first call to the end of the prompt, as a delivery
+// that a cancellation interrupts.
+type interruptedSink struct {
+	usageSink
+	interrupted bool
+}
+
+func (sink *interruptedSink) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	if event.Metadata.ModelUsage != nil && !sink.interrupted {
+		sink.interrupted = true
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return sink.usageSink.Emit(ctx, event)
+}
+
+func TestTheCallWhoseDeliveryWasInterruptedIsDeliveredAgain(t *testing.T) {
+	c, ctx := fixture(t, pi.Options{PromptTimeout: 50 * time.Millisecond}, func(runtime net.Conn, id string) {
+		admit(runtime, id)
+		finishedCall(runtime, reportedUsage("interrupted", nil))
+		finishedCall(runtime, reportedUsage("waiting", nil))
+	})
+	sink := &interruptedSink{}
+	if outcome, _ := c.Prompt(ctx, "work", sink); outcome.Status != agent.Unknown {
+		t.Fatalf("Prompt() = %+v, want it interrupted", outcome)
+	}
+	if got := sink.names(); !slices.Equal(got, []string{"interrupted", "waiting"}) {
+		t.Errorf("the usage of the calls %v is delivered, want interrupted and waiting", got)
+	}
+}
+
 func TestASinkThatBlocksOnUsageCannotHoldThePrompt(t *testing.T) {
 	c, ctx := fixture(t, pi.Options{PromptTimeout: 50 * time.Millisecond, CancellationTimeout: 50 * time.Millisecond}, func(runtime net.Conn, id string) {
 		admit(runtime, id)
