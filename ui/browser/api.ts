@@ -1,12 +1,15 @@
 import { test as base, type Page } from '@playwright/test';
 import type { components, paths } from '../src/api/schema';
 
-type Schemas = components['schemas'];
+export type Schemas = components['schemas'];
 
 // The answers of the API are typed by the generated client, so a change of the contract shows here, too.
 type Answers = {
   me: paths['/api/me']['get']['responses'][200]['content']['application/json'];
   workItems: Schemas['WorkItem'][];
+  pages: Schemas['WorkItemPage'][];
+  /** The texts of the plan revisions of each of the pages, by their references. */
+  plans: Record<string, string>;
 };
 
 const ann: Schemas['Person'] = {
@@ -18,14 +21,35 @@ const ann: Schemas['Person'] = {
 
 const active: Schemas['WorkItemState'][] = ['running', 'waiting_for_input', 'idle'];
 
-/** Answers the API of page with answers, and filters the Work Items by their state as Omnigrex does. */
-export async function answer(page: Page, { me = ann, workItems = [] }: Partial<Answers>): Promise<void> {
+/** Answers the API of page with answers, and filters the Work Items by their state as Omnigrex does. What there is not is not found. */
+export async function answer(
+  page: Page,
+  { me = ann, workItems = [], pages = [], plans = {} }: Partial<Answers>,
+): Promise<void> {
   await page.route('**/api/me', (route) => route.fulfill({ json: me satisfies Schemas['Person'] }));
   await page.route('**/api/work-items*', (route) => {
     const state = new URL(route.request().url()).searchParams.get('state');
     const listed = workItems.filter((item) => (state === null ? active.includes(item.state) : item.state === state));
     return route.fulfill({ json: { work_items: listed } satisfies Schemas['WorkItemList'] });
   });
+  await page.route(/\/api\/work-items\/[^/]+(\/plan-revisions\/[^/]+)?$/, (route) => {
+    const [reference = '', , revision] = new URL(route.request().url()).pathname.split('/').slice(3);
+    const found = pages.find((candidate) => candidate.work_item.reference === reference);
+    if (found === undefined) {
+      return route.fulfill({ status: 404, json: missing(`Work Item ${reference}`) });
+    }
+    if (revision === undefined) {
+      return route.fulfill({ json: found satisfies Schemas['WorkItemPage'] });
+    }
+    const text = plans[revision];
+    return text === undefined
+      ? route.fulfill({ status: 404, json: missing(`plan revision ${revision}`) })
+      : route.fulfill({ json: { reference: revision, text } satisfies Schemas['PlanText'] });
+  });
+}
+
+function missing(what: string): Schemas['Error'] {
+  return { error: `There is no ${what}.` };
 }
 
 /** A test that fails when the page raises an error, breaks the policy of Omnigrex, or asks for something that the test does not answer. */

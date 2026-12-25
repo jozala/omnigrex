@@ -135,16 +135,20 @@ func (items workItems) create(item repository.WorkItem) (repository.WorkItem, er
 	if err := repository.Validate(nil, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	entries, err := repository.EntriesOf(nil, item, time.Now())
+	if err != nil {
+		return repository.WorkItem{}, err
+	}
 	if item.Issue.ID != 0 {
 		if owner, linked := items.store.linked[item.Issue.ID]; linked {
 			return items.store.workItems[owner].Clone(), fmt.Errorf("Work Item %s with the Linked Issue %d: %w", owner, item.Issue.ID, repository.ErrExists)
 		}
 		items.store.linked[item.Issue.ID] = item.ID
 	}
-	items.store.converse(item.ID, repository.EntriesOf(nil, item, time.Now()))
+	items.store.converse(item.ID, entries)
 	items.store.startMirroring(item)
 	created := item.Clone()
-	created.Entries = nil
+	created.Entries, created.DeclaredAt = nil, time.Time{}
 	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
 	for id, stored := range items.store.workItems {
@@ -245,6 +249,10 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 	if err := repository.Validate(&stored, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	entries, err := repository.EntriesOf(&stored, item, time.Now())
+	if err != nil {
+		return repository.WorkItem{}, err
+	}
 	if fence != nil {
 		if err := fence.Validate(ctx); err != nil {
 			return repository.WorkItem{}, err
@@ -256,10 +264,10 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 		}
 		items.store.linked[item.Issue.ID] = item.ID
 	}
-	items.store.converse(item.ID, repository.EntriesOf(&stored, item, time.Now()))
+	items.store.converse(item.ID, entries)
 	items.store.startMirroring(item)
 	saved := item.Clone()
-	saved.Entries = nil
+	saved.Entries, saved.DeclaredAt = nil, time.Time{}
 	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	items.store.workItems[saved.ID] = saved
 	items.store.record(saved)

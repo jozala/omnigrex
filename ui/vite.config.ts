@@ -11,7 +11,7 @@ export default defineConfig(({ isPreview }) => ({
   build: {
     outDir: '../internal/ui/application/dist',
     emptyOutDir: true,
-    // Every browser that the build supports preloads modules itself.
+    // The build is one file of code without preload links, so nothing would use the polyfill.
     modulePreload: { polyfill: false },
   },
   // `npm run dev` takes the API from an Omnigrex that serves its UI here.

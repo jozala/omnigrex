@@ -4,7 +4,7 @@
 
 ## Install and check
 
-Clone the repository and install mise, Git, and Docker with Compose v2.
+Clone the repository and install mise, Git, and Docker with Compose 2.33.1 or newer.
 The pinned Go and Node toolchains and the dead-code tool are declared in [mise.toml](../../mise.toml).
 
 ```sh
@@ -36,6 +36,9 @@ Scenarios in `internal/scenario/configurabletarget` hold what the orchestrator a
 Go work needs no Node: `go build ./cmd/omnigrex` also compiles without the built UI, and such a binary serves a page that says how to build it.
 Both orchestrator images build the UI in a stage of their own, so they always contain it.
 `mise run ui-dev` needs an orchestrator that serves its UI, which is simplest in the [single-user mode](../reference/deployment-configuration.md#the-ui-listener).
+The texts that the UI shows come from agents and from people outside of the deployment, so render Markdown with `ui/src/Markdown.tsx` alone, which keeps HTML as text, drops unsafe links, and shows an image as a link.
+A single line break in these texts breaks the line, as in a comment on GitHub, but not in a plan revision, which is written like a file.
+Links between the pages of the UI load the application again, so it needs no routing library.
 Name a package that the built UI contains in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md); a unit test of the UI fails while one is missing.
 
 ## Build the images

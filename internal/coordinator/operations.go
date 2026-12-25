@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -85,10 +86,10 @@ func resultOf(by repository.Person, err error) (ActionResult, error) {
 	return ActionResult{Accepted: true, By: by}, nil
 }
 
-// operate applies the operation action to the Work Item once: apply changes it
+// operate applies the operation action to the Work Item once: apply changes it now
 // and returns the text of the entry that tells of that, which names the
 // submission's person and holds its key.
-func (coordinator *Coordinator) operate(ctx context.Context, workItem, action string, submission Submission, apply func(item *repository.WorkItem) (string, error)) (ActionResult, error) {
+func (coordinator *Coordinator) operate(ctx context.Context, workItem, action string, submission Submission, apply func(item *repository.WorkItem, now time.Time) (string, error)) (ActionResult, error) {
 	submission, operation, err := submission.checked(action)
 	if err != nil {
 		return ActionResult{}, err
@@ -96,10 +97,10 @@ func (coordinator *Coordinator) operate(ctx context.Context, workItem, action st
 	by := submission.By
 	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
 		// The Work Item is read before its conversation, as in move.
-		text, err := "", error(nil)
+		text, now, err := "", coordinator.config.Now(), error(nil)
 		first, repeated, failure := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
 		if failure == nil && !repeated {
-			if text, err = apply(item); err != nil {
+			if text, err = apply(item, now); err != nil {
 				// Looked up again: what an equal submission did since may be the
 				// reason of this refusal.
 				first, repeated, failure = coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
@@ -115,7 +116,7 @@ func (coordinator *Coordinator) operate(ctx context.Context, workItem, action st
 			return err
 		}
 		by = submission.By
-		item.Entries = append(item.Entries, coordinator.humanAction(by, operation, text)...)
+		item.Entries = append(item.Entries, humanAction(by, now, operation, text)...)
 		return nil
 	})
 	return resultOf(by, err)
@@ -124,11 +125,11 @@ func (coordinator *Coordinator) operate(ctx context.Context, workItem, action st
 // Close closes the Work Item, which ends its Attempt as closing its Linked
 // Issue does (close).
 func (coordinator *Coordinator) Close(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "close", submission, func(item *repository.WorkItem) (string, error) {
+	return coordinator.operate(ctx, workItem, "close", submission, func(item *repository.WorkItem, now time.Time) (string, error) {
 		if item.Closed {
 			return "", refusal("%s is closed already.", repository.WorkItemName(item.Number))
 		}
-		if _, err := coordinator.close(ctx, item, false, reasonCancelled); err != nil {
+		if _, err := coordinator.close(ctx, item, now, false, reasonCancelled); err != nil {
 			return "", err
 		}
 		coordinator.requestStateWrite(item)
@@ -139,7 +140,7 @@ func (coordinator *Coordinator) Close(ctx context.Context, workItem string, subm
 // Reopen reopens the closed Work Item, as reopening its Linked Issue does:
 // nothing runs until somebody starts it again.
 func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "reopen", submission, func(item *repository.WorkItem) (string, error) {
+	return coordinator.operate(ctx, workItem, "reopen", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
 		if !item.Closed {
 			return "", refusal("%s is not closed.", repository.WorkItemName(item.Number))
 		}
@@ -166,12 +167,12 @@ func (coordinator *Coordinator) requestStateWrite(item *repository.WorkItem) {
 // Q16). The mirroring creates it and links it. Once that gave up, this asks
 // again, and what the earlier tries may have created is found.
 func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "create_issue", submission, func(item *repository.WorkItem) (string, error) {
+	return coordinator.operate(ctx, workItem, "create_issue", submission, func(item *repository.WorkItem, now time.Time) (string, error) {
 		if err := coordinator.admitsLink(ctx, *item); err != nil {
 			return "", err
 		}
 		if item.Mirror.Asked.IsZero() {
-			item.Mirror.Asked = coordinator.config.Now()
+			item.Mirror.Asked = now
 		}
 		item.Mirror.Changes++
 		return "Asked for a Linked Issue.", nil
@@ -212,7 +213,7 @@ func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.
 // (UI-Q42).
 func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, number int64, submission Submission) (ActionResult, error) {
 	var issue repository.LinkedIssue
-	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem) (string, error) {
+	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
 		if err := coordinator.admitsLink(ctx, *item); err != nil {
 			return "", err
 		}

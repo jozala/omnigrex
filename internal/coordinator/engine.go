@@ -174,6 +174,12 @@ func (engine *engine) endActivation(activation *repository.Activation) {
 	activation.State, activation.Ended = repository.ActivationEnded, engine.stamp()
 }
 
+// endAttempt completes or cancels the current Attempt and records when.
+func (engine *engine) endAttempt(state repository.AttemptState) {
+	attempt := engine.current()
+	attempt.State, attempt.Ended = state, engine.stamp()
+}
+
 // enqueue appends an effect of an activation's list to the queue. Its ID,
 // the activation's ID, the list, and the index, is its deterministic
 // idempotency key, which a comment's Omnigrex marker carries.
@@ -268,7 +274,7 @@ func (engine *engine) project() { requestProjection(engine.item) }
 // at once (Q10).
 func (engine *engine) start(index int) {
 	activation := &engine.current().Activations[index]
-	activation.State = repository.ActivationActive
+	activation.State, activation.Started = repository.ActivationActive, engine.stamp()
 	id, stageName := activation.ID, activation.Stage
 	if checks := activation.Checks; checks != nil {
 		stage, _ := engine.definition.Stage(stageName)
@@ -747,7 +753,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	}
 	switch {
 	case closes && declaration.EndsAttempt:
-		attempt.State = repository.AttemptCompleted
+		engine.endAttempt(repository.AttemptCompleted)
 	case closes:
 		engine.cancel(reasonMerged)
 	case declaration.EndsAttempt:
@@ -915,9 +921,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			handoff.Interrupted = attempt.Activations[index].ID
 		}
 	}
-	// What Users write from now on reaches the Turn that omnigrex:run
-	// resumes (LL5); the time is stored to the microsecond, as the store
-	// keeps it.
+	// The time is stored to the microsecond, as the store keeps it.
 	handoff.At = engine.stamp()
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	var stopping, queued []repository.Activation
@@ -1007,7 +1011,7 @@ func (engine *engine) retry(index int, fallback string) {
 // Work Item (M7-Q37), and the change is projected.
 func (engine *engine) cancel(reason string) {
 	attempt := engine.current()
-	attempt.State = repository.AttemptCancelled
+	engine.endAttempt(repository.AttemptCancelled)
 	var stopping, queued []repository.Activation
 	for position := range attempt.Activations {
 		activation := &attempt.Activations[position]
@@ -1106,7 +1110,7 @@ func (engine *engine) closeAttempt(reason string) {
 	if slices.ContainsFunc(engine.item.Effects, func(effect repository.Effect) bool {
 		return effect.Attempt == attempt.Number && effect.Kind == effectCompleteAttempt && effect.State == repository.EffectPending && engine.closedBy(effect.Activation)
 	}) {
-		attempt.State = repository.AttemptCompleted
+		engine.endAttempt(repository.AttemptCompleted)
 		engine.project()
 		return
 	}

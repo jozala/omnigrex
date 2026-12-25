@@ -485,7 +485,7 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-A later release brings the Omnigrex UI, in which people do what they do on GitHub today: start, answer, run actions, review, resume, and close.
+The Omnigrex UI only shows Work Items so far; in a later release, people do there what they do on GitHub today: start, answer, run actions, review, resume, and close.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
 Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
 
@@ -707,6 +707,8 @@ Its Stages run in Agent Participants of the new Workflow, one per Agent Profile,
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
 The first agent Turn after a resume from Human Handoff receives the Human Handoff's cause and detail, and what humans wrote in the [conversation](#the-conversation-of-a-work-item) since the Work Item moved to Human Handoff: the newest whole texts that fit in 16000 characters, oldest first, each quoted and attributed to its author, without what agents, Apps and bots, and Omnigrex itself wrote.
 The comment of a command counts as written, and so does an action in Omnigrex that a person gave a text, while one without a text does not.
+The action, the command, or the Review in Omnigrex whose Stage had used up its budget, and which therefore moved the Work Item to Human Handoff, counts too.
+What counts is the order in which Omnigrex recorded the conversation and not the times of its entries, so a comment that reached Omnigrex after the Human Handoff counts.
 When the resumed Stage runs no agent, such as a `github_checks` Stage, that is the first Turn of the next agent Stage, whatever starts it.
 When the Work Item moves to Human Handoff again before any agent Turn, the first one after that receives what humans wrote since the first of these Human Handoffs, with the cause and detail of the one that was resumed last.
 Otherwise a reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.

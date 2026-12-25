@@ -122,6 +122,7 @@ func (f *v13Fixture) complete(item repository.WorkItem) repository.WorkItem {
 	activation.State = repository.ActivationEnded
 	activation.Outcome, activation.OutcomeHead = "published", "cccccccccccccccccccccccccccccccccccccccc"
 	activation.OutcomeSummary, activation.OutcomeOperation = "Added the greeting.", "operation-1"
+	item.DeclaredAt = time.Now()
 	item = f.save(item)
 	item.Attempts[0].State = repository.AttemptCompleted
 	return f.save(item)

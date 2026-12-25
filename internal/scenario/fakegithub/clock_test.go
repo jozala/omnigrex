@@ -34,6 +34,23 @@ func TestTheCommentClockStampsTheCreationOfIssues(t *testing.T) {
 	}
 }
 
+// A review has the clock of the comments too, so that a target finds its time
+// among those that its platform recorded.
+func TestTheCommentClockStampsReviews(t *testing.T) {
+	fixture := newFixture(t)
+	platform := start.Add(72 * time.Hour)
+	fixture.fake.UseCommentClock(func() time.Time { return platform })
+	pull, _ := openPullRequest(fixture)
+	bob := fixture.fake.AddUser("bob", fakegithub.Write)
+	fixture.must(fixture.fake.SubmitInlineReview(bob, pull.Number, "COMMENT", "A remark."))
+	fixture.fake.ShiftCommentTimes(time.Hour)
+	reviews, err := fixture.client.ListPullRequestReviews(context.Background(), fixture.token, owner, repository, pull.Number)
+	fixture.must(err)
+	if want := platform.Add(-time.Hour); len(reviews) != 1 || !reviews[0].SubmittedAt.Equal(want) {
+		t.Errorf("the reviews are %+v, want one submitted at the comment clock's %s moved back an hour", reviews, want)
+	}
+}
+
 // GitHub moves updated_at of an Issue with every edit, label, and comment,
 // and of a Pull Request too, whose description a human may replace with the
 // marker it carried.

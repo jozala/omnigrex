@@ -2,12 +2,21 @@ package repository
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
 // WorkItemName is the reference of the Work Item of number, such as W-12
 // (UI-Q2), by which people and agents name it.
 func WorkItemName(number int64) string { return fmt.Sprintf("W-%d", number) }
+
+// WorkItemNumber is the number of the Work Item that reference names, if it is
+// the reference of any.
+func WorkItemNumber(reference string) (int64, bool) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(reference, "W-"), 10, 64)
+	return number, err == nil && number > 0 && WorkItemName(number) == reference
+}
 
 // CodeRepository is a repository of the Code Host by its identity there and
 // its owner and name as last stored: every new Work Item in the repository

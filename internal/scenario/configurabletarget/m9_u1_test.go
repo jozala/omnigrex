@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,7 +132,8 @@ func apiContract(t *testing.T) map[string]any {
 func (run *uiRun) wantContract(target string, response *httptest.ResponseRecorder) {
 	run.t.Helper()
 	contract := apiContract(run.t)
-	path, _, _ := strings.Cut(target, "?")
+	requested, _, _ := strings.Cut(target, "?")
+	path := contractPath(contract, requested)
 	status := fmt.Sprint(response.Code)
 	schema := contractObject(contract, "paths", path, "get", "responses", status, "content", "application/json", "schema")
 	if schema == nil {
@@ -148,6 +150,21 @@ func (run *uiRun) wantContract(target string, response *httptest.ResponseRecorde
 	for _, problem := range violations(contract, schema, value, "the response") {
 		run.t.Errorf("GET %s breaks the contract: %s", target, problem)
 	}
+}
+
+// contractPath is the path of the contract that has path, in which a parameter,
+// such as {reference}, stands for any one segment, or path when there is none.
+func contractPath(contract map[string]any, path string) string {
+	paths, _ := contract["paths"].(map[string]any)
+	segments := strings.Split(path, "/")
+	for _, template := range slices.Sorted(maps.Keys(paths)) {
+		if slices.EqualFunc(strings.Split(template, "/"), segments, func(named, segment string) bool {
+			return named == segment || strings.HasPrefix(named, "{")
+		}) {
+			return template
+		}
+	}
+	return path
 }
 
 // contractObject is the object at path of the contract, with every reference on
@@ -211,6 +228,14 @@ func violations(contract, schema map[string]any, value any, place string) []stri
 		}
 		if _, err := time.Parse(time.RFC3339, text); schema["format"] == "date-time" && err != nil {
 			found = append(found, fmt.Sprintf("%s is %q, want a time: %v", place, text, err))
+		}
+	case "integer":
+		if number, ok := value.(float64); !ok || number != math.Trunc(number) {
+			found = append(found, fmt.Sprintf("%s is %v, want an integer", place, value))
+		}
+	case "boolean":
+		if _, ok := value.(bool); !ok {
+			found = append(found, fmt.Sprintf("%s is %v, want true or false", place, value))
 		}
 	default:
 		found = append(found, fmt.Sprintf("%s has the type %v, which this check does not know", place, schema["type"]))

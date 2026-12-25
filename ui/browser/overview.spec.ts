@@ -102,6 +102,36 @@ test('the elapsed time counts on', async ({ page }) => {
   await expect(page.getByText('2 h 7 min ago')).toBeVisible();
 });
 
+test('the other states and a CI that timed out have their names', async ({ page }) => {
+  const finished = (state: WorkItem['state']): WorkItem => ({
+    reference: 'W-9',
+    title: 'Add a map',
+    repository: 'acme/widgets',
+    workflow: 'delivery',
+    state,
+    ci_outcome: 'timed_out',
+  });
+  await answer(page, { workItems: [finished('completed'), finished('dormant')] });
+  for (const [state, label, meaning] of [
+    ['completed', 'Completed', 'The Workflow ended with its result.'],
+    ['dormant', 'Dormant', 'Reopened after it was closed, and nothing was started since.'],
+  ]) {
+    await page.goto(`/?state=${state}`);
+    const row = page.getByRole('row', { name: 'W-9' });
+    await expect(row.getByRole('cell', { name: label })).toBeVisible();
+    await expect(row.getByRole('cell', { name: 'Timed out' })).toBeVisible();
+    await expect(page.getByText(`${label}: ${meaning}`)).toBeVisible();
+  }
+});
+
+test('without any active Work Item the page points to the other states', async ({ page }) => {
+  await answer(page, {});
+  await page.goto('/');
+
+  await expect(page.getByRole('heading', { name: 'No active Work Items' })).toBeVisible();
+  await expect(page.getByText('Choose another state to see the other Work Items.')).toBeVisible();
+});
+
 test('an empty list says so', async ({ page }) => {
   await answer(page, { workItems: workItems() });
   await page.goto('/?state=closed');

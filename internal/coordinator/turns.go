@@ -53,11 +53,11 @@ import (
 //
 // The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
 // TriggerInput, what the trigger supplied, such as a command's text, and
-// Handoff.At, the time the Work Item moved to Human Handoff. Read when the
-// prompt is rendered at Refresh are the stored Work Item with its
-// conversation, of which the resume context is what humans wrote since
-// Handoff.At, and, with the launch's credential, the review with its inline
-// comments, so the prompt shows them as they are when the Turn starts.
+// Handoff, the Human Handoff that a resume ended. Read when the prompt is
+// rendered at Refresh are the stored Work Item with its conversation, of which
+// the resume context is what humans wrote since that Human Handoff, and, with
+// the launch's credential, the review with its inline comments, so the prompt
+// shows them as they are when the Turn starts.
 type Turn struct {
 	WorkItem   string `json:"work_item"`
 	Workflow   string `json:"workflow"`
@@ -146,17 +146,15 @@ func (turn Turn) sources() []string {
 // number, its cause, its detail (Q12), and when the Work Item moved to it
 // (LL5), with whether the resumed Turn runs on a new Agent Session. When the
 // Work Item was resumed from an earlier Human Handoff too and no agent ran
-// since, Since is the number of the first such Attempt, and At is of its Human
-// Handoff. Later marks a Turn of a Stage after the resumed one, which ran no
+// since, Since is the number of the first such Attempt. Later marks a Turn of a Stage after the resumed one, which ran no
 // agent.
 type TurnHandoff struct {
-	Attempt    int       `json:"attempt"`
-	Cause      string    `json:"cause"`
-	Detail     string    `json:"detail"`
-	At         time.Time `json:"at"`
-	NewSession bool      `json:"new_session,omitempty"`
-	Since      int       `json:"since,omitempty"`
-	Later      bool      `json:"later,omitempty"`
+	Attempt    int    `json:"attempt"`
+	Cause      string `json:"cause"`
+	Detail     string `json:"detail"`
+	NewSession bool   `json:"new_session,omitempty"`
+	Since      int    `json:"since,omitempty"`
+	Later      bool   `json:"later,omitempty"`
 }
 
 // named names the Human Handoff since which the prompt reports what humans
@@ -696,10 +694,10 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 	if resumed, first := resumedHandoff(state.item, *state.attempt, *state.activation); first && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
 		// The resumed agent reads the detail without the deployment's
 		// credentials, as everything outside the store does (LL3).
-		attempt, since := state.item.Attempts[resumed.attempt-1], state.item.Attempts[resumed.since-1]
+		attempt := state.item.Attempts[resumed.attempt-1]
 		turn.Handoff = &TurnHandoff{
 			Attempt: attempt.Number, Cause: string(attempt.Handoff.Cause), Detail: coordinator.redactedHandoffDetail(attempt),
-			At: since.Handoff.At, NewSession: resumed.newSession, Later: state.activation.Trigger != triggerResume,
+			NewSession: resumed.newSession, Later: state.activation.Trigger != triggerResume,
 		}
 		if resumed.since != resumed.attempt {
 			turn.Handoff.Since = resumed.since
@@ -1029,7 +1027,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		}
 	}
 	if turn.Handoff != nil {
-		rendered.resumeContext = resumeContext(conversation, turn.Handoff.At, turn.Handoff.named())
+		rendered.resumeContext = resumeContext(item, conversation, *turn.Handoff)
 	}
 	// An infrastructure retry of a request is shown what the request was.
 	before, err := application.coordinator.config.Repositories.Conversation.ShowTexts(ctx, turn.WorkItem, repository.RetriedRequest(application.claimed.Request.ID), len(item.Texts))
@@ -1696,6 +1694,7 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		}
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
+		state.item.DeclaredAt = ports.coordinator.config.Now()
 		state.activation.RedactedOutcomeSummary = ports.coordinator.redactedCopy(request.Summary, ports.turnSecrets()...)
 		state.activation.OutcomeOutput = request.Output
 		state.activation.RedactedOutcomeOutput = ports.coordinator.redactedCopy(request.Output, ports.turnSecrets()...)

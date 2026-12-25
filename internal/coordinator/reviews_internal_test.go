@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -334,18 +333,19 @@ func TestABareApprovalLeavesTheLongTextBeforeItInThePrompt(t *testing.T) {
 // The resume context has the Reviews that people gave since the Human Handoff,
 // also a bare verdict, and none of an agent or from before.
 func TestTheResumeContextHasTheReviewsOfPeople(t *testing.T) {
-	since := conversationStart
-	review := func(author repository.Person, after time.Duration, text string) said {
+	review := func(author repository.Person, text string) said {
 		return said{did: "gave a Review with the verdict approved at commit c1", text: text, Entry: repository.Entry{
-			Kind: repository.EntryReview, Author: author, At: since.Add(after), Text: text, ChangeProposal: 8, Review: &repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"},
+			Kind: repository.EntryReview, Author: author, At: conversationStart, Text: text, ChangeProposal: 8, Review: &repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"},
 		}}
 	}
-	got := resumeContext([]said{
-		review(conversationAuthor, -time.Minute, "Too early."),
-		review(repository.Person{Kind: repository.PersonAgent, Name: "reviewer"}, time.Minute, "An agent's."),
-		review(conversationAuthor, time.Minute, "Go on."),
-		review(conversationAuthor, 2*time.Minute, ""),
-	}, since, "the Human Handoff")
+	item := repository.WorkItem{Attempts: []repository.Attempt{{Number: 1, Handoff: &repository.Handoff{}}}}
+	got := resumeContext(item, []said{
+		review(conversationAuthor, "Too early."),
+		{Entry: repository.Entry{Kind: repository.EntryHandoff, Author: repository.OmnigrexPerson, At: conversationStart, Attempt: 1}},
+		review(repository.Person{Kind: repository.PersonAgent, Name: "reviewer"}, "An agent's."),
+		review(conversationAuthor, "Go on."),
+		review(conversationAuthor, ""),
+	}, TurnHandoff{Attempt: 1})
 	want := "Since the Human Handoff, humans wrote in the Work Item's conversation, oldest first:\n" +
 		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"Go on.\"\n" +
 		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"\"\n"

@@ -2,8 +2,10 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -45,5 +47,29 @@ func TestOverviewTellsTheStateOfEachStanding(t *testing.T) {
 	}
 	if overview, err := coordinator.Overview(t.Context(), OverviewFilter{State: StateIdle}); err != nil || len(overview) != 0 {
 		t.Errorf("Overview() of the state idle = (%+v, %v), want nothing", overview, err)
+	}
+}
+
+// unnamedProposals is a provider that can name none of its Change Proposals.
+type unnamedProposals struct{ integration.Provider }
+
+func (unnamedProposals) NameChangeProposal(json.RawMessage) (name, url string) { return "", "" }
+
+func (unnamedProposals) SameChangeProposal(recorded, observed json.RawMessage) bool {
+	return string(recorded) == string(observed)
+}
+
+// The outcome of the last checks is told only of the Change Proposal that they
+// checked, whatever the names of the two are.
+func TestOverviewTellsTheChecksOfTheChangeProposalAlone(t *testing.T) {
+	for checked, want := range map[string]string{"1": "", "2": "passed"} {
+		items := standingItems{listed: map[repository.Standing]repository.ListedWorkItem{repository.Standing(repository.AttemptActive): {
+			Number: 1, ChangeProposal: json.RawMessage("2"), LastChecks: repository.LastChecks{Outcome: "passed", ChangeProposal: json.RawMessage(checked)},
+		}}}
+		coordinator := &Coordinator{config: Config{Provider: unnamedProposals{}, Repositories: repository.Repositories{WorkItems: items}}}
+		overview, err := coordinator.Overview(t.Context(), OverviewFilter{})
+		if err != nil || len(overview) != 1 || overview[0].CIOutcome != want {
+			t.Errorf("Overview() after checks of Change Proposal %s = (%+v, %v), want the outcome %q", checked, overview, err, want)
+		}
 	}
 }

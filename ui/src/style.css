@@ -36,12 +36,15 @@ a {
 
 h1,
 h2,
-p {
+p,
+dl,
+dd {
   margin: 0;
 }
 
 h1 {
   font-size: 1.5rem;
+  overflow-wrap: anywhere;
 }
 
 h2 {
@@ -182,6 +185,230 @@ time {
 
 .ci.failed {
   color: var(--bad);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space);
+  padding: var(--space);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.facts dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+main > section {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-top: calc(0.5 * var(--space));
+}
+
+.plan-revisions {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-revisions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space);
+}
+
+.plan-revisions time {
+  color: var(--muted);
+}
+
+.published {
+  color: var(--good);
+}
+
+.entry {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.75rem var(--space);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.entry:is(.user, .code_host_user) {
+  border-inline-start: 3px solid var(--accent);
+}
+
+.entry.human_handoff {
+  border-inline-start: 3px solid var(--attention);
+}
+
+.entry:target {
+  outline: 2px solid var(--accent);
+}
+
+.entry header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space);
+}
+
+.author-kind,
+.origin {
+  color: var(--muted);
+}
+
+.origin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  font-size: 0.875rem;
+}
+
+.state-change {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  padding: 0 var(--space);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.state-change > *,
+.entry header > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.questions,
+.answers,
+.inline-comments {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.questions,
+.questions ul {
+  padding-inline-start: 1.5rem;
+}
+
+.answers,
+.inline-comments {
+  padding: 0;
+  list-style: none;
+}
+
+.answers > li,
+.inline-comments > li {
+  min-width: 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--line);
+}
+
+.asked {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chosen {
+  font-weight: 600;
+}
+
+code,
+pre {
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A line of text stays short enough to read. */
+main > section,
+main > .markdown {
+  max-width: 60rem;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown :is(p, ul, ol, pre, table, blockquote) {
+  margin: 0.5rem 0;
+}
+
+.markdown :is(ul, ol) {
+  padding-inline-start: 1.5rem;
+}
+
+.markdown :is(h2, h3, h4, h5, h6) {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.markdown :is(h2, h3) {
+  font-size: 1.125rem;
+}
+
+/* What is wider than the text scrolls by itself, and not the page. */
+.markdown :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown pre {
+  padding: 0.75rem;
+  border-radius: 0.375rem;
+  background: var(--background);
+}
+
+.markdown pre code {
+  overflow-wrap: normal;
+}
+
+.markdown table {
+  border-collapse: collapse;
+}
+
+.markdown :is(th, td) {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid var(--line);
+  color: var(--muted);
 }
 
 @media (width < 72rem) {

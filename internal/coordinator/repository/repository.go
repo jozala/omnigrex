@@ -154,6 +154,10 @@ type WorkItem struct {
 	// Work Item's conversation in the same write, beside the ones its change
 	// gives (EntriesOf). A stored Work Item never carries any.
 	Entries []Entry
+	// DeclaredAt is the coordinator's time of the declarations that the next
+	// Save records, which their entries get (EntriesOf) and which is required
+	// for them. A stored Work Item never carries any.
+	DeclaredAt time.Time
 }
 
 // LastChecks is what an evaluation of the checks of a Change Proposal came to:
@@ -192,6 +196,11 @@ type Attempt struct {
 	// Started is when the Attempt started, stored to the microsecond, or zero
 	// when it was not recorded. It never changes.
 	Started time.Time
+	// Ended is when the Attempt was completed or cancelled, stored to the
+	// microsecond, or zero for any other Attempt and when it was not recorded.
+	// It never changes once the Attempt is final. Handoff.At tells the end of
+	// one in Human Handoff.
+	Ended time.Time
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
@@ -285,12 +294,27 @@ const (
 	HandoffPublishTimedOut HandoffCause = "PUBLISH_TIMED_OUT"
 )
 
-var handoffCauses = []HandoffCause{
-	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
-	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
-	HandoffPublishRefused, HandoffPublishTimedOut,
+// handoffCauses are the causes, each as a person reads it.
+var handoffCauses = map[HandoffCause]string{
+	HandoffLimitExhausted:        "A Stage ran as often as its limit allows.",
+	HandoffEffectFailed:          "An action of the Workflow failed for good.",
+	HandoffNoOutcome:             "The agent ended its work without declaring an outcome.",
+	HandoffStepBudgetExhausted:   "The agent used up its steps before it declared an outcome.",
+	HandoffPromptFailed:          "The prompt of the agent failed or reached a limit.",
+	HandoffTurnFailed:            "The run of the agent failed.",
+	HandoffMutationsUnreconciled: "Omnigrex cannot tell which changes of the agent took effect.",
+	HandoffBlocked:               "The agent is blocked and needs a person.",
+	HandoffChecksTimedOut:        "The checks did not finish in time.",
+	HandoffChangeProposalChanged: "The Change Proposal was changed, closed, or merged meanwhile.",
+	HandoffChecksUnreadable:      "Omnigrex cannot read the checks.",
+	HandoffMergeRefused:          "The Change Proposal cannot be merged.",
+	HandoffMergeTimedOut:         "The Change Proposal could not be merged in time.",
+	HandoffPublishRefused:        "The plan cannot be published.",
+	HandoffPublishTimedOut:       "The plan could not be published in time.",
 }
+
+// Explained is the cause as a person reads it.
+func (cause HandoffCause) Explained() string { return handoffCauses[cause] }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
 const MaxHandoffDetail = 4000
@@ -327,9 +351,8 @@ type Handoff struct {
 	Interrupted               string
 	Occurrence                string
 	TriggerInput              string
-	// At is when the Attempt moved to Human Handoff, after which what
-	// Users write reaches the Turn that resumes it (LL5), or zero when it
-	// was not recorded.
+	// At is when the Attempt moved to Human Handoff, or zero when it was not
+	// recorded.
 	At time.Time
 }
 
@@ -459,6 +482,10 @@ type Activation struct {
 	Stopping    bool
 	Occurrence  string
 	Dropped     DropReason
+	// Started is when the activation became active, stored to the microsecond,
+	// or zero for one that never was and when it was not recorded. It never
+	// changes once the activation was active.
+	Started time.Time
 	// Ended is when the activation ended, stored to the microsecond, or
 	// zero while it has not ended or when its end was not recorded. It
 	// never changes once the activation ended.
@@ -1318,6 +1345,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		default:
 			return invalid("unknown Attempt state")
 		}
+		if !attempt.Ended.IsZero() && attempt.State != AttemptCompleted && attempt.State != AttemptCancelled {
+			return invalid("only a completed or cancelled Attempt records when it ended")
+		}
 		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
 			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
 		}
@@ -1332,6 +1362,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		for _, activation := range attempt.Activations {
 			if activation.ID == "" || activation.Stage == "" || activation.Trigger == "" {
 				return invalid("an activation needs an ID, a Stage, and a trigger")
+			}
+			if !activation.Started.IsZero() && (activation.State == ActivationPending || activation.Dropped != "") {
+				return invalid("only an activation that was active records when it started")
 			}
 			if !activation.Ended.IsZero() && activation.State != ActivationEnded {
 				return invalid("only an ended activation records when it ended")
@@ -1451,8 +1484,8 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if !maps.Equal(after.StageRoles, before.StageRoles) {
 		return invalid("an Attempt never changes the Roles of its Stages")
 	}
-	if before.final() && after.State != before.State {
-		return invalid("a final Attempt keeps its state")
+	if before.final() && (after.State != before.State || !after.Ended.Equal(before.Ended)) {
+		return invalid("a final Attempt keeps its state and when it ended")
 	}
 	if before.Handoff != nil && (after.Handoff == nil || !sameHandoff(*after.Handoff, *before.Handoff)) {
 		return invalid("a recorded Handoff never changes")
@@ -1512,6 +1545,9 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if previous.State == ActivationActive && current.State == ActivationPending {
 			return invalid("an active activation never becomes pending again")
 		}
+		if previous.State == ActivationActive && !current.Started.Equal(previous.Started) {
+			return invalid("when an activation started never changes")
+		}
 		if previous.Outcome != "" && declaration(current) != declaration(previous) && (current.Outcome != "" || !began) {
 			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
@@ -1536,7 +1572,8 @@ func sameActivation(left, right Activation) bool {
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
 		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped &&
-		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal && left.Ended.Equal(right.Ended)
+		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal &&
+		left.Started.Equal(right.Started) && left.Ended.Equal(right.Ended)
 }
 
 // sameState reports whether two opaque provider states are equal, byte for
@@ -1586,7 +1623,7 @@ func validateHandoffs(next WorkItem) error {
 		if handoff == nil {
 			continue
 		}
-		if !slices.Contains(handoffCauses, handoff.Cause) {
+		if handoff.Cause.Explained() == "" {
 			return invalid("unknown Handoff cause")
 		}
 		if !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Activation }) {

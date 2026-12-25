@@ -278,7 +278,7 @@ func acquireCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "collaboration-runtime", 20*time.Second, 100)
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "collaboration-runtime", time.Minute, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

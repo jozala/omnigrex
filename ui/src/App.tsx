@@ -1,6 +1,8 @@
 import { api } from './api/client';
 import { Overview } from './overview/Overview';
 import { useLoaded } from './useLoaded';
+import { Plan } from './workItem/Plan';
+import { WorkItemPage } from './workItem/WorkItemPage';
 
 export function App() {
   return (
@@ -12,10 +14,23 @@ export function App() {
         <SignedIn />
       </header>
       <main>
-        <Overview />
+        <View />
       </main>
     </>
   );
+}
+
+/**
+ * What the address names: a plan revision, a Work Item, or else the overview. The links between them load the
+ * application again, so the browser itself takes care of the history and the focus.
+ */
+function View() {
+  const reference = window.location.pathname.match(/^\/work-items\/([^/]+)$/)?.[1];
+  const revision = new URLSearchParams(window.location.search).get('plan');
+  if (reference === undefined) {
+    return <Overview />;
+  }
+  return revision ? <Plan reference={reference} revision={revision} /> : <WorkItemPage reference={reference} />;
 }
 
 /** Says as whom the person uses Omnigrex. When that fails, the page itself tells why. */

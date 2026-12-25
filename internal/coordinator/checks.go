@@ -194,7 +194,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if stage.OutcomesVerifyHead() {
 				verified = checks.Head
 			}
-			activation.Outcome, activation.OutcomeHead = outcome.Name, verified
+			activation.Outcome, activation.OutcomeHead, item.DeclaredAt = outcome.Name, verified, engine.now
 			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
 			// The own plan revision that a Stage published becomes the Work
@@ -212,7 +212,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if evaluation.Merged {
 				reason = reasonMerged
 			}
-			if _, err := coordinator.close(ctx, &item, false, reason); err != nil {
+			if _, err := coordinator.close(ctx, &item, engine.now, false, reason); err != nil {
 				return err
 			}
 			if evaluation.Merged {

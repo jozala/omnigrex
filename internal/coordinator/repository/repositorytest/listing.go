@@ -116,6 +116,15 @@ func runListing(t *testing.T, binding Binding) {
 				declare(&item.Attempts[0].Activations[0])
 				return saved(t, repositories, item)
 			}, repository.ListedWorkItem{ActiveStage: "review"}},
+			"two queued Stages": {func(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
+				item = withEventsAndEffects(repositories, t, item)
+				item.Attempts[0].Activations[0].State = repository.ActivationEnded
+				declare(&item.Attempts[0].Activations[0])
+				later := item.Attempts[0].Activations[1]
+				later.ID, later.TurnRequestID, later.Stage = "activation-0", "turn-request-0", "audit"
+				item.Attempts[0].Activations = append(item.Attempts[0].Activations, later)
+				return saved(t, repositories, item)
+			}, repository.ListedWorkItem{ActiveStage: "review"}},
 			"nothing": {endedActivation, repository.ListedWorkItem{}},
 			"the end of the Attempt": {func(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 				item = endedActivation(repositories, t, item)

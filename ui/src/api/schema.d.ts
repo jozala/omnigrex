@@ -41,6 +41,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/work-items/{reference}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One Work Item with its timeline and its plan revisions */
+        get: operations["getWorkItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/plan-revisions/{revision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The text of one plan revision of a Work Item */
+        get: operations["getPlanRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -103,10 +137,141 @@ export interface components {
          * @enum {string}
          */
         CIOutcome: "passed" | "failed" | "timed_out";
+        WorkItemPage: {
+            work_item: components["schemas"]["WorkItem"];
+            /** @description The current description, as Markdown, absent when it is empty. */
+            description?: string;
+            /** @description The conversation and the state changes of the Stages and Attempts in one list by time, the oldest first. What one of its entries refers to, such as the round of an answer, is in the same list. */
+            timeline: components["schemas"]["TimelineEntry"][];
+            /** @description The plan revisions, from P1 on, without their texts. */
+            plan_revisions: components["schemas"]["PlanRevision"][];
+        };
+        PlanRevision: {
+            /** @description The reference of the plan revision, such as P1. */
+            reference: string;
+            /** Format: date-time */
+            written_at: string;
+            /** @description Whether a Stage published this revision. */
+            published: boolean;
+        };
+        PlanText: {
+            /** @description The reference of the plan revision, such as P1. */
+            reference: string;
+            /** @description The whole plan, as Markdown. */
+            text: string;
+        };
+        /** @description One entry of the conversation, which has an author, or one state change, which has none. A text is Markdown that comes from agents and from people outside of the deployment. */
+        TimelineEntry: {
+            kind: components["schemas"]["TimelineEntryKind"];
+            /**
+             * Format: date-time
+             * @description When it was said, or when the state changed.
+             */
+            at: string;
+            author?: components["schemas"]["Author"];
+            /** @description What the entry says now, such as a message, the summary of an outcome, the introduction of a question round, or the detail of a Human Handoff. Absent when there is none, as for a state change, a deleted entry, and a plan revision, which has an operation of its own. */
+            text?: string;
+            /**
+             * Format: uri
+             * @description The link to the entry on the Code Host, always present for one that was written there.
+             */
+            url?: string;
+            /** @description Whether the text was changed on the Code Host since it was written there, absent when it was not. */
+            edited?: boolean;
+            /** @description Whether the entry was deleted on the Code Host, absent when it was not. */
+            deleted?: boolean;
+            /** @description The number of the Workflow Attempt that started or ended. */
+            attempt?: number;
+            /** @description The Stage that started or ended, or that declared the outcome or the Stage output. */
+            stage?: string;
+            /** @description The name of the outcome that was declared. */
+            outcome?: string;
+            /** @description The reference of the plan revision that the Stage output is, such as P1, absent for any other output. */
+            plan_revision?: string;
+            /** @description Why Omnigrex stopped the work with a Human Handoff, for a person to read. */
+            cause?: string;
+            /** @description The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1. */
+            reference?: string;
+            /** @description The reference of the round that was answered, or of the input that was amended. */
+            target?: string;
+            /** @description The questions of a question round. */
+            questions?: components["schemas"]["Question"][];
+            /** @description The answers to single questions of the round, in place of a text for the whole round. */
+            answers?: components["schemas"]["Answer"][];
+            review?: components["schemas"]["Review"];
+        };
+        /**
+         * @description The kinds of the conversation come first. An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does. The last five are the state changes.
+         * @enum {string}
+         */
+        TimelineEntryKind: "message" | "answer" | "amendment" | "steering" | "human_action" | "question_round" | "outcome" | "stage_output" | "human_handoff" | "refusal" | "review" | "attempt_started" | "attempt_completed" | "attempt_cancelled" | "stage_started" | "stage_ended";
+        Author: {
+            /**
+             * @description user is a person in Omnigrex, code_host_user a person on the Code Host, agent an agent, omnigrex Omnigrex itself, and bot another program on the Code Host. A user and a code_host_user are never known to be the same person.
+             * @enum {string}
+             */
+            kind: "user" | "code_host_user" | "agent" | "omnigrex" | "bot";
+            /** @description The display name of a user, the login on the Code Host, or the Agent Profile. */
+            name: string;
+        };
+        Question: {
+            id: string;
+            text: string;
+            /** @description The answers that the question offers, absent when it offers none. */
+            options?: components["schemas"]["Option"][];
+            /** @description The ID of the option that the agent recommends, absent when it recommends none. */
+            recommended?: string;
+        };
+        Option: {
+            id: string;
+            label: string;
+        };
+        /** @description The answer to one question, with a chosen option, a text, or both. */
+        Answer: {
+            /** @description The ID of the question. */
+            question: string;
+            /** @description The ID of the chosen option. */
+            option?: string;
+            text?: string;
+        };
+        Review: {
+            /**
+             * @description commented is a Review without a verdict.
+             * @enum {string}
+             */
+            verdict: "approved" | "changes_requested" | "commented";
+            /** @description The commit that the Review judged, absent when there was no Change Proposal. */
+            commit?: string;
+            /** @description The inline comments, absent when there are none. */
+            comments?: components["schemas"]["InlineComment"][];
+        };
+        /** @description A comment on the lines from start_line to line of a file, which are equal for one line, or on the whole file without both. */
+        InlineComment: {
+            path: string;
+            start_line?: number;
+            line?: number;
+            side: components["schemas"]["DiffSide"];
+            start_side?: components["schemas"]["DiffSide"];
+            text: string;
+        };
+        /**
+         * @description Whether the lines are those of the file before the change or after it. start_side is that of start_line, absent when it is the side of line.
+         * @enum {string}
+         */
+        DiffSide: "before" | "after";
     };
     responses: {
         /** @description The request names no person. */
         Refused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description There is no Work Item, or no plan revision of it, with the reference. */
+        NotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -124,7 +289,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description The reference of the Work Item, such as W-12. */
+        Reference: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -188,6 +356,60 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    getWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Work Item as it is now, with all of its timeline. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemPage"];
+                };
+            };
+            401: components["responses"]["Refused"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    getPlanRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+                /** @description The reference of the plan revision, such as P1. */
+                revision: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan revision in full. It never changes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanText"];
+                };
+            };
+            401: components["responses"]["Refused"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
         };
     };

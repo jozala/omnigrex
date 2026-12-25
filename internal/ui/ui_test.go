@@ -109,6 +109,13 @@ func TestAnswersCarryTheirHeaders(t *testing.T) {
 		{"/assets/index-1a2b.js", ann, http.StatusOK, "public, max-age=31536000, immutable"},
 		{"/assets/gone.js", ann, http.StatusNotFound, ""},
 		{"/assets/", ann, http.StatusNotFound, ""},
+		{"/work-items/W-12", ann, http.StatusOK, "no-cache"},
+		{"/work-items/W-0", ann, http.StatusNotFound, ""},
+		{"/work-items/W-012", ann, http.StatusNotFound, ""},
+		{"/work-items/W-12/", ann, http.StatusNotFound, ""},
+		{"/work-items/W-12/plan", ann, http.StatusNotFound, ""},
+		{"/work-items", ann, http.StatusNotFound, ""},
+		{"/elsewhere", ann, http.StatusNotFound, ""},
 		{"/api/me", ann, http.StatusOK, "no-store"},
 		{"/api/me", nil, http.StatusUnauthorized, "no-store"},
 		{"/", nil, http.StatusUnauthorized, ""},
@@ -136,5 +143,22 @@ func TestTheOriginIsCheckedBeforeThePerson(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden {
 		t.Errorf("a write from another origin without a person = %d, want 403", response.Code)
+	}
+}
+
+// GitHub's bots write entries, and a comment of a Review may begin on the other
+// side of the change than it ends.
+func TestAnEntryNamesItsAuthorsKindAndTheSidesOfItsComments(t *testing.T) {
+	entry := timelineEntryOf(coordinator.TimelineEntry{
+		Kind: coordinator.TimelineReview, Author: repository.Person{Kind: repository.PersonBot, Name: "linter"},
+		Review: &repository.Review{Verdict: definition.ReviewCommented, Comments: []repository.InlineComment{
+			{Path: "a.md", StartLine: 3, StartSide: repository.ReviewSideLeft, Line: 4, Side: repository.ReviewSideRight, Text: "Why?"},
+		}},
+	})
+	if *entry.Author != (author{Kind: "bot", Name: "linter"}) {
+		t.Errorf("author = %+v, want the bot linter", entry.Author)
+	}
+	if want := (inlineComment{Path: "a.md", StartLine: 3, StartSide: "before", Line: 4, Side: "after", Text: "Why?"}); entry.Review.Comments[0] != want {
+		t.Errorf("inline comment = %+v, want %+v", entry.Review.Comments[0], want)
 	}
 }

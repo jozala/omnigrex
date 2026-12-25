@@ -5,7 +5,7 @@ Keep changes focused on that outcome and explain the reason for the change in th
 
 ## Set up
 
-Clone the repository, install [mise](https://mise.jdx.dev/), and install Docker Engine with Compose v2 or Docker Desktop.
+Clone the repository, install [mise](https://mise.jdx.dev/), and install Docker Engine with Compose 2.33.1 or newer, or a Docker Desktop that has it.
 Docker is needed for the Compose configuration check and integration tests; the normal local gate does not start a deployment.
 
 ```sh

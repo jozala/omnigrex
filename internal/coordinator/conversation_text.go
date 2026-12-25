@@ -1,13 +1,13 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -32,6 +32,13 @@ type said struct {
 	// text is the whole text, and read what a prompt says instead of a text
 	// that it leaves to a tool, or "".
 	text, read string
+	// round, input, and declared are the record that the entry references: the
+	// question round, the human input, whose target is the reference of what it
+	// answers or amends, or the declaration.
+	round    collaboration.Round
+	input    collaboration.Input
+	target   string
+	declared repository.Declaration
 }
 
 // kindWords are the kinds of an author as a prompt names them (decision
@@ -76,9 +83,10 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 				return repository.WorkItem{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no input %s", item.ID, entry.Input)
 			}
 			input := state.Inputs[index]
+			spoken.input, spoken.target = input, targetReference(state, input)
 			spoken.did = "gave the instruction " + input.Reference
 			if entry.Kind != repository.EntrySteering {
-				spoken.did = fmt.Sprintf("gave the %s %s to %s", strings.ToLower(string(entry.Kind)), input.Reference, targetReference(state, input))
+				spoken.did = fmt.Sprintf("gave the %s %s to %s", strings.ToLower(string(entry.Kind)), input.Reference, spoken.target)
 			}
 			// An edited comment holds its own text, and a deleted one none.
 			if !entry.Edited && !entry.Deleted {
@@ -93,13 +101,14 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 			if index < 0 {
 				return repository.WorkItem{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no question round %s", item.ID, entry.Round)
 			}
-			spoken.did, spoken.text = "asked "+state.Rounds[index].Reference, questionsText(state.Rounds[index])
+			spoken.round = state.Rounds[index]
+			spoken.did, spoken.text = "asked "+spoken.round.Reference, questionsText(spoken.round)
 		case repository.EntryOutcome, repository.EntryStageOutput:
 			declared, found := item.Declaration(entry.Operation)
 			if !found {
 				return repository.WorkItem{}, nil, fmt.Errorf("the Work Item %s holds no declaration %s", item.ID, entry.Operation)
 			}
-			spoken.did = "declared the outcome " + declared.Outcome
+			spoken.declared, spoken.did = declared, "declared the outcome "+declared.Outcome
 			if entry.Kind == repository.EntryOutcome {
 				// A Stage takes the summary of the declaration that started it
 				// through its event input, so the prompt only names the outcome.
@@ -276,12 +285,25 @@ func describedBy(texts []repository.TextRevision) repository.TextRevision {
 	return wrote
 }
 
-// resumeContext renders what humans wrote since the Human Handoff at since,
-// which named names, oldest first, wherever they wrote it (LL5).
-func resumeContext(conversation []said, since time.Time, named string) string {
-	written := slices.DeleteFunc(slices.Clone(conversation), func(entry said) bool {
-		return kindWords[entry.Author.Kind] != "human" || entry.Deleted || !entry.At.After(since) || !hasText(entry.Entry)
-	})
+// resumeContext renders what humans wrote since the Human Handoff of handoff,
+// oldest first, wherever they wrote it (LL5): what follows the entry of the Human
+// Handoff in the conversation of item, and before it the action, the command, or
+// the Review that caused it, which no agent read. The times of the entries do not
+// tell that: the cause has the time of its Human Handoff, and a comment that of
+// another clock.
+func resumeContext(item repository.WorkItem, conversation []said, handoff TurnHandoff) string {
+	since, named := cmp.Or(handoff.Since, handoff.Attempt), handoff.named()
+	cause := item.Attempts[since-1].Handoff.Occurrence
+	var written []said
+	followed := false
+	for _, entry := range conversation {
+		if entry.Kind == repository.EntryHandoff && entry.Attempt == since {
+			followed = true
+		}
+		if (followed || cause != "" && entry.Operation == cause) && kindWords[entry.Author.Kind] == "human" && !entry.Deleted && hasText(entry.Entry) {
+			written = append(written, entry)
+		}
+	}
 	if len(written) == 0 {
 		return fmt.Sprintf("No human wrote in the Work Item's conversation since %s.\n", named)
 	}

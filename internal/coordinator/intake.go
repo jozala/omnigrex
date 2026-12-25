@@ -209,7 +209,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if admitted.refusal != nil {
 		return coordinator.reject(ctx, event, *admitted.refusal)
 	}
-	started, err := coordinator.startAction(ctx, start, item.ID, admitted.stage)
+	started, err := coordinator.startAction(ctx, start, item.ID, admitted)
 	if err != nil {
 		return err
 	}
@@ -453,7 +453,7 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 		if open != (cause.Value == "reopened") {
 			cause.Actor = repository.Person{}
 		}
-		next := item.Clone()
+		next, now := item.Clone(), coordinator.config.Now()
 		next.Mirror.LeftApart = false
 		deferred, merging := false, false
 		waiting, agree := item.Mirror.StateWaits, open != item.Closed
@@ -476,14 +476,14 @@ func (coordinator *Coordinator) recordIssueState(ctx context.Context, workItem i
 			return true, nil
 		case !open:
 			if merging = closing(item); !merging {
-				if deferred, err = coordinator.close(ctx, &next, true, reasonCancelled); err != nil {
+				if deferred, err = coordinator.close(ctx, &next, now, true, reasonCancelled); err != nil {
 					return true, err
 				}
 			}
-			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Closed the Linked Issue.")
+			next.Entries = humanAction(cause.Actor, now, cause.Delivery, "Closed the Linked Issue.")
 		default:
 			reopen(&next)
-			next.Entries = coordinator.humanAction(cause.Actor, cause.Delivery, "Reopened the Linked Issue.")
+			next.Entries = humanAction(cause.Actor, now, cause.Delivery, "Reopened the Linked Issue.")
 		}
 		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
 		if errors.Is(err, repository.ErrStale) {
@@ -534,13 +534,14 @@ func (coordinator *Coordinator) applyMerge(ctx context.Context, trigger integrat
 		if !restored.ClosesOnMerge() {
 			return errUnchanged
 		}
-		if deferred, err = coordinator.close(ctx, item, true, reasonMerged); err != nil {
+		now := coordinator.config.Now()
+		if deferred, err = coordinator.close(ctx, item, now, true, reasonMerged); err != nil {
 			return err
 		}
 		if closed = !deferred; closed {
 			coordinator.requestStateWrite(item)
 		}
-		item.Entries = append(item.Entries, coordinator.humanAction(trigger.Actor, trigger.Delivery, "Merged the Change Proposal.")...)
+		item.Entries = append(item.Entries, humanAction(trigger.Actor, now, trigger.Delivery, "Merged the Change Proposal.")...)
 		return nil
 	})
 	if err != nil {
@@ -594,7 +595,7 @@ func reopen(item *repository.WorkItem) {
 	item.Closed, item.Dormant = false, len(item.Attempts) != 0
 }
 
-// close ends the Work Item of a closed Issue (Q12): its ACTIVE Attempt, if
+// close ends the Work Item of a closed Issue at now (Q12): its ACTIVE Attempt, if
 // any, ends for reason (engine.closeAttempt), the built-in work_item.closed of a
 // Started Work Item is sent to its source, whatever the Attempt's state
 // (M7-Q78), a Source Work Item reports its Started Work Items that stay
@@ -610,7 +611,7 @@ func reopen(item *repository.WorkItem) {
 // When a Human Handoff ends the activation before that poll, the effect
 // worker applies the Issue's state again (effectApplyIssueState), which
 // ends the Work Item.
-func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, deferrable bool, reason string) (bool, error) {
+func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem, now time.Time, deferrable bool, reason string) (bool, error) {
 	latest := len(item.Attempts) - 1
 	if latest < 0 {
 		// Nobody started it, so nothing ends with it.
@@ -621,7 +622,6 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	if err != nil {
 		return false, err
 	}
-	now := coordinator.config.Now()
 	changed := &engine{item: item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}
 	if _, active := item.ActiveAttempt(); active {
 		if activation, closing := changed.closingActivation(); closing && deferrable {

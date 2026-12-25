@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -172,12 +173,13 @@ func (coordinator *Coordinator) recordPosted(ctx context.Context, workItem, key,
 }
 
 // humanAction is the entry of what actor did in the delivery, or none for a
-// cause that is no human.
-func (coordinator *Coordinator) humanAction(actor repository.Person, delivery, text string) []repository.Entry {
+// cause that is no human. at is the time of the change that this made, which is
+// the time of everything else that the change records.
+func humanAction(actor repository.Person, at time.Time, delivery, text string) []repository.Entry {
 	if actor == (repository.Person{}) {
 		return nil
 	}
-	return []repository.Entry{{Kind: repository.EntryHumanAction, Author: actor, At: coordinator.config.Now(), Text: text, Operation: delivery}}
+	return []repository.Entry{{Kind: repository.EntryHumanAction, Author: actor, At: at, Text: text, Operation: delivery}}
 }
 
 // withText stands between the action and the text that a person gave it, in the
@@ -191,25 +193,31 @@ func hasText(entry repository.Entry) bool {
 	return entry.Kind != repository.EntryHumanAction || entry.CommentID != 0 || strings.Contains(entry.Text, withText)
 }
 
-// startAction is the entry of the human event that starts stage, or none for
+// startAction is the entry of the human event that was admitted, or none for
 // a push, which is no entry of a conversation, and for a review on the Code
 // Host, which is recorded already. The comment of a command becomes the entry
 // of its action, and the entry of an action that a person ran in Omnigrex,
 // which may wait in the queue, holds the text it was given, also when the
 // action takes none. The note of a resume is a message of its own, which the
 // resumed agent reads as any other (UI-Q40).
-func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem, stage string) ([]repository.Entry, error) {
+func (coordinator *Coordinator) startAction(ctx context.Context, event humanEvent, workItem string, admitted admission) ([]repository.Entry, error) {
+	stage, at := admitted.stage, admitted.at
 	switch {
 	case event.kind == triggerBinding:
-		return coordinator.humanAction(event.actor, event.delivery, startedText(event.value)), nil
+		return humanAction(event.actor, at, event.delivery, startedText(event.value)), nil
 	case event.kind == triggerResume:
-		entries := coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Resumed the work at the Stage %s.", stage))
+		entries := humanAction(event.actor, at, event.delivery, fmt.Sprintf("Resumed the work at the Stage %s.", stage))
 		if event.text != "" {
-			entries = append(entries, repository.Entry{Kind: repository.EntryMessage, Author: event.actor, At: coordinator.config.Now(), Text: event.text, Operation: event.delivery})
+			entries = append(entries, repository.Entry{Kind: repository.EntryMessage, Author: event.actor, At: at, Text: event.text, Operation: event.delivery})
 		}
 		return entries, nil
 	case event.review != nil:
-		return []repository.Entry{*event.review}, nil
+		// One that starts nothing changes nothing else, and has its own time.
+		review := *event.review
+		if !at.IsZero() {
+			review.At = at
+		}
+		return []repository.Entry{review}, nil
 	case definition.TriggerProvidesChangeProposal(event.kind):
 		return nil, nil
 	case event.kind == definition.TriggerAction && event.comment == 0:
@@ -217,9 +225,9 @@ func (coordinator *Coordinator) startAction(ctx context.Context, event humanEven
 		if event.text != "" {
 			text = "Asked for the action " + event.value + withText + event.text
 		}
-		return coordinator.humanAction(event.actor, event.delivery, text), nil
+		return humanAction(event.actor, at, event.delivery, text), nil
 	case event.comment == 0:
-		return coordinator.humanAction(event.actor, event.delivery, fmt.Sprintf("Asked for the Stage %s with the %s %s.", stage, definition.TriggerNoun(event.kind), event.value)), nil
+		return humanAction(event.actor, at, event.delivery, fmt.Sprintf("Asked for the Stage %s with the %s %s.", stage, definition.TriggerNoun(event.kind), event.value)), nil
 	}
 	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
 	if err != nil {

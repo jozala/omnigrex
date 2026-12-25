@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -373,8 +374,10 @@ type admission struct {
 	next     repository.WorkItem
 	snapshot repository.DefinitionSnapshot
 	stage    string
-	reason   string
-	refusal  *integration.Refusal
+	// at is the time of the change to next.
+	at      time.Time
+	reason  string
+	refusal *integration.Refusal
 }
 
 // admits reports whether the event acts.
@@ -427,7 +430,7 @@ func (coordinator *Coordinator) enact(ctx context.Context, event humanEvent, ite
 // event leaves closed, such as a Review that starts nothing, is saved once.
 func (coordinator *Coordinator) commit(ctx context.Context, event humanEvent, item repository.WorkItem, admitted admission) error {
 	next, err := admitted.next, error(nil)
-	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, admitted.stage); err != nil {
+	if next.Entries, err = coordinator.startAction(ctx, event, item.ID, admitted); err != nil {
 		return err
 	}
 	if admitted.snapshot.Hash != "" {
@@ -590,7 +593,7 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 		changing.refuse(stage, event.trigger(), event.delivery, event.input)
 		outcome = refused
 	}
-	return admission{outcome: outcome, next: next, stage: stage.Name()}, nil
+	return admission{outcome: outcome, next: next, stage: stage.Name(), at: changing.now}, nil
 }
 
 // closedTo reports whether event, which starts an Attempt unless one is active,
@@ -1108,7 +1111,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	starting.start(0)
 	return admission{
-		outcome: changed, next: next, stage: stage.Name(),
+		outcome: changed, next: next, stage: stage.Name(), at: now,
 		snapshot: repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical},
 	}, nil
 }

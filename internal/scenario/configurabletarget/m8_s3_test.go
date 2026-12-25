@@ -63,7 +63,8 @@ var (
 // mirrorRun is a conversationRun whose people also act in Omnigrex.
 type mirrorRun struct {
 	*conversationRun
-	core configurabletarget.Operations
+	core     configurabletarget.Operations
+	observed *configurabletarget.Intake
 }
 
 // mirrorScenario runs play as the scenario name on every target, each on a new
@@ -98,7 +99,7 @@ func newMirrorRun(t *testing.T, target conversationTarget, files map[string]stri
 	}
 	maps.Copy(all, files)
 	run := scenario.New(t, scenario.Config{Target: factory, Files: all, Deployment: scenario.Deployment{UIAddress: address}})
-	return &mirrorRun{core: intake.Operations(), conversationRun: &conversationRun{repositories: repositories, nativeRun: &nativeRun{
+	return &mirrorRun{core: intake.Operations(), observed: intake, conversationRun: &conversationRun{repositories: repositories, nativeRun: &nativeRun{
 		Run: run, t: t, files: all,
 		alice: run.User(baseline.Maintainer, fakegithub.Write), bob: run.User("bob", fakegithub.Write),
 		stored: func(ctx context.Context) ([]configurabletarget.NativeWorkItem, error) {
