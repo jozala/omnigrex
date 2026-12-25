@@ -78,6 +78,10 @@ func (apps appCredentials) token(ctx context.Context, slug string, repositoryID 
 	return minted.Token, nil
 }
 
+func (apps appCredentials) installed(ctx context.Context) (githubapi.InstalledRepositories, error) {
+	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp))
+}
+
 func (apps appCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
 	return apps.repositoryToken(ctx, repository, scenario.DeveloperApp)
 }

@@ -293,7 +293,8 @@ func describedBy(texts []repository.TextRevision) repository.TextRevision {
 // Handoff in the conversation of item, and before it the action, the command, or
 // the Review that caused it, which no agent read. The times of the entries do not
 // tell that: the cause has the time of its Human Handoff, and a comment that of
-// another clock.
+// another clock. A backfilled entry was written before the Issue was linked,
+// whenever that was, so it is left out.
 func resumeContext(item repository.WorkItem, conversation []said, handoff TurnHandoff) (string, error) {
 	since, named := cmp.Or(handoff.Since, handoff.Attempt), handoff.named()
 	first := item.Attempts[since-1].Handoff
@@ -312,7 +313,7 @@ func resumeContext(item repository.WorkItem, conversation []said, handoff TurnHa
 		if entry.Kind == repository.EntryHandoff && entry.Attempt == since {
 			followed = true
 		}
-		if (followed || caused(entry)) && kindWords[entry.Author.Kind] == "human" && !entry.Deleted && hasText(entry.Entry) {
+		if (followed || caused(entry)) && kindWords[entry.Author.Kind] == "human" && !entry.Backfilled && !entry.Deleted && hasText(entry.Entry) {
 			written = append(written, entry)
 		}
 	}

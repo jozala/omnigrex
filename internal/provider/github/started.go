@@ -90,6 +90,19 @@ func (provider *Integration) ReportOpenStarted(ctx context.Context, report integ
 // NameSubject implements integration.Provider: a Linked Issue by its number.
 func (*Integration) NameSubject(issue Issue) string { return fmt.Sprintf("Issue #%d", issue.Number) }
 
+// SubjectKind implements integration.Provider.
+func (*Integration) SubjectKind() string { return "Issue" }
+
+// SubjectURL implements integration.Provider: GitHub shows the Issues of a
+// repository below the address that its Git remote has, too.
+func (provider *Integration) SubjectURL(repository Repository, issue Issue) string {
+	remote, err := provider.config.RemoteBase.RepositoryURL(repository.Owner, repository.Name)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s/issues/%d", strings.TrimSuffix(remote, ".git"), issue.Number)
+}
+
 // NameChangeProposal implements integration.Provider: a Pull Request by its
 // number, with the address that GitHub gave for it.
 func (*Integration) NameChangeProposal(reference json.RawMessage) (name, url string) {

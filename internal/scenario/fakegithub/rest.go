@@ -89,7 +89,7 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 		switch {
 		case !bearer || call.app == nil:
 			answer = failure(http.StatusUnauthorized, "A JSON web token could not be decoded")
-		case raw.Method != http.MethodGet || call.segments[1] != server.owner || call.segments[2] != server.repository:
+		case raw.Method != http.MethodGet || call.segments[1] != server.owner || call.segments[2] != server.repository || !server.inInstallations():
 			answer = failure(http.StatusNotFound, "Not Found")
 		default:
 			status, result = http.StatusOK, map[string]any{
@@ -113,7 +113,9 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			server.requests = append(server.requests, Request{Actor: call.actor.login, Method: raw.Method, Path: raw.URL.Path})
 			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
 			switch {
-			case !server.reaches(credential):
+			case (fault == nil || fault.AfterApply) && raw.Method == http.MethodGet && raw.URL.Path == "/installation/repositories":
+				status, result, answer = server.listInstallationRepositories(&call, credential)
+			case !server.reaches(credential) || server.uninstalled.Load():
 				// The repository is private, so GitHub does not tell that it
 				// exists.
 				answer = failure(http.StatusNotFound, "Not Found")
@@ -208,10 +210,16 @@ func (server *Server) reaches(credential string) bool {
 // serveApp answers the App JWT endpoints.
 func (server *Server) serveApp(call request) (int, any, *apiError) {
 	segments := call.segments
+	if call.method == http.MethodGet && len(segments) == 2 && segments[1] == "installations" {
+		return server.listInstallations(call)
+	}
 	if call.method == http.MethodPost && len(segments) == 4 && segments[1] == "installations" && segments[3] == "access_tokens" {
 		id, err := strconv.ParseInt(segments[2], 10, 64)
 		if err != nil || id != call.app.app.InstallationID {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
+		}
+		if missing := server.installationMissing(); missing != nil {
+			return 0, nil, missing
 		}
 		var limit struct {
 			RepositoryIDs []int64 `json:"repository_ids"`
@@ -220,7 +228,7 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 			return 0, nil, failure(http.StatusBadRequest, "Problems parsing JSON")
 		}
 		for _, id := range limit.RepositoryIDs {
-			if id != server.repositoryID && !slices.ContainsFunc(server.added, func(added *Server) bool { return added.repositoryID == id }) {
+			if len(server.installedRepositories([]int64{id})) == 0 {
 				return 0, nil, failure(http.StatusUnprocessableEntity, "There is at least one repository that does not exist or is not accessible to the parent installation.")
 			}
 		}

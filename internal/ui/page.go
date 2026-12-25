@@ -17,6 +17,9 @@ type workItemPage struct {
 	Description   string          `json:"description,omitempty"`
 	Timeline      []timelineEntry `json:"timeline"`
 	PlanRevisions []planRevision  `json:"plan_revisions"`
+	// What starts work (starting.go).
+	Mirror         *mirror         `json:"mirror,omitempty"`
+	MirrorFailures []mirrorFailure `json:"mirror_failures,omitempty"`
 	// SteeringRefusal is coordinator.WorkItemPage.SteeringRefusal.
 	SteeringRefusal string `json:"steering_refusal,omitempty"`
 }
@@ -121,6 +124,7 @@ func (handler handler) workItemPage(response http.ResponseWriter, request *http.
 	for _, revision := range page.PlanRevisions {
 		shown.PlanRevisions = append(shown.PlanRevisions, planRevision{Reference: revision.Reference, WrittenAt: revision.WrittenAt.UTC(), Published: revision.Published})
 	}
+	mirroringOf(page, &shown)
 	answer(response, http.StatusOK, shown)
 }
 

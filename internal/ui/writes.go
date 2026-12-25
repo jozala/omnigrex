@@ -159,7 +159,7 @@ func (handler handler) refuseWrite(response http.ResponseWriter, request *http.R
 }
 
 // refuseFailed refuses a request that could not do what, since its Work Item does
-// not exist, the Code Host cannot be reached now, or Omnigrex failed.
+// not exist, the Code Host cannot be reached now or be read, or Omnigrex failed.
 func (handler handler) refuseFailed(response http.ResponseWriter, request *http.Request, what string, err error) {
 	switch {
 	case errors.Is(err, coordinator.ErrNoWorkItem):
@@ -167,6 +167,9 @@ func (handler handler) refuseFailed(response http.ResponseWriter, request *http.
 	case integration.Unreachable(err):
 		handler.logger.WarnContext(request.Context(), "a UI request needs the Code Host, which cannot be reached now", "route", request.Pattern, "error", err)
 		refuse(response, http.StatusServiceUnavailable, "The Code Host cannot be reached now. Try again later.")
+	case coordinator.NeedsAccess(err):
+		handler.logFailed(request, "a UI request needs the Code Host, which cannot be read", err)
+		refuse(response, http.StatusInternalServerError, "The Code Host cannot be read. Whoever runs Omnigrex has to check its access to the repository.")
 	default:
 		handler.logFailed(request, "a UI request failed", err)
 		refuse(response, http.StatusInternalServerError, "Omnigrex could not "+what+". Try again.")

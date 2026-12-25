@@ -497,6 +497,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runListing(t, binding)
 	runInbox(t, binding)
 	runUsers(t, binding)
+	runInstalled(t, binding)
 }
 
 // runWorkItemInvariants checks that Save rejects every change that breaks an

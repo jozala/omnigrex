@@ -1,7 +1,9 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { api } from '../api/client';
-import { Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
+import { Description } from '../starting/Description';
+import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
+import { StartWorkflow } from '../starting/StartWorkflow';
 import { latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { Actions } from './Actions';
@@ -10,9 +12,12 @@ import { PlanRevisions } from './PlanRevisions';
 import { ReviewForm } from './ReviewForm';
 import { Timeline } from './Timeline';
 
-/** One Work Item with all that was said and done about it (UI-Q7), and what a person can do with it (UI-Q10). */
+/**
+ * One Work Item with all that was said and done about it (UI-Q7), and what a person can do with it (UI-Q10), such as start
+ * a Workflow on it (UI-Q28).
+ */
 export function WorkItemPage({ reference }: { reference: string }) {
-  // Every write reads both again.
+  // Every write reads all of it again.
   const [version, readAgain] = useReducer((before: number) => before + 1, 0);
   const params = { path: { reference } };
   const page = useLoaded(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), version);
@@ -21,16 +26,29 @@ export function WorkItemPage({ reference }: { reference: string }) {
     (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
     version,
   );
+  const starts = useLoaded(
+    reference,
+    (signal) => api.GET('/api/work-items/{reference}/workflows', { params, signal }),
+    version,
+  );
   const shown = latest(page);
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const parts = shown === undefined ? 'nothing' : actions.status === 'loading' ? 'the work' : 'everything';
+  const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
   // The browser looks for the entry of the address before the page has it, so it has to go there again: once the entry is
-  // there, and once the actions above it are, which can wait for the Code Host. Somebody who writes already is there.
+  // there, and once the actions and the Workflows above it are, which can wait for the Code Host.
+  const arrived = useRef<{ scrolled: number; focused: Element | null }>(undefined);
   useEffect(() => {
-    if (parts !== 'nothing' && window.location.hash && !document.activeElement?.matches('input, textarea')) {
-      window.location.replace(window.location.hash);
+    if (parts === 0 || !window.location.hash) {
+      return;
     }
+    // Somebody who scrolled or used something since is where they want to be.
+    const { scrolled, focused } = arrived.current ?? { scrolled: window.scrollY, focused: document.activeElement };
+    if (window.scrollY !== scrolled || document.activeElement !== focused) {
+      return;
+    }
+    window.location.replace(window.location.hash);
+    arrived.current = { scrolled: window.scrollY, focused: document.activeElement };
   }, [parts]);
   return (
     <>
@@ -51,15 +69,11 @@ export function WorkItemPage({ reference }: { reference: string }) {
       {shown && (
         <>
           <Facts workItem={shown.work_item} />
+          <MirrorFailures failures={shown.mirror_failures} />
           <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
-          <section aria-labelledby="description">
-            <h2 id="description">Description</h2>
-            {shown.description ? (
-              <Markdown text={shown.description} />
-            ) : (
-              <p className="meaning">There is no description.</p>
-            )}
-          </section>
+          <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
+          <Description page={shown} readAgain={readAgain} />
+          {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
           <ReviewForm
             reference={reference}

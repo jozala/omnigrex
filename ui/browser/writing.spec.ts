@@ -206,6 +206,21 @@ test('one reason for all amendments stands once', async ({ page }) => {
   await expect(page.getByText(nobody)).toHaveCount(1);
 });
 
+test('different reasons against amendments stay at their entries', async ({ page }) => {
+  const ended = 'the work that this belongs to has ended.';
+  const gone = 'the agent never runs again on the Work Item.';
+  const reasons = [ended, ended, gone];
+  await answer(page, pageWith(...inputs.map((entry, index) => ({ ...entry, amendment_refusal: reasons[index] }))));
+  await page.goto('/work-items/W-3');
+  for (const [index, { reference }] of inputs.entries()) {
+    const button = page.getByRole('button', { name: `Amend ${reference}` });
+    const reason = `No amendment now: ${reasons[index]}`;
+    await expect(page.getByRole('article').filter({ has: button }).getByText(reason)).toBeVisible();
+    await expect(button).toHaveAccessibleDescription(reason);
+  }
+  await expect(page.getByText('No amendment now:')).toHaveCount(3);
+});
+
 test('a refusal shows what is new and keeps the draft', async ({ page }) => {
   const reason = 'Newer questions replaced these. Answer those instead.';
   const replaced = { ...round, open: undefined };
@@ -374,6 +389,33 @@ test('a link to a round leads there at once, and nobody is disturbed who answers
   await expect(tone).toBeFocused();
   await page.keyboard.type('warm.');
   await expect(tone).toHaveValue('Be warm.');
+});
+
+test('nobody is disturbed who chose an option or scrolled while the actions load', async ({ page }) => {
+  await answer(page, pageWith(...Array.from({ length: 30 }, () => ({ ...steered, reference: undefined })), round));
+  let load = () => {};
+  await page.route('**/api/work-items/W-3/actions', async (route) => {
+    await new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    await route.fallback();
+  });
+  const loading = page.getByText('Loading what you can do…');
+  const warm = page.getByRole('group', { name: 'Which tone?' }).getByRole('button', { name: 'Warm' });
+  await page.goto('/work-items/W-3#R1');
+  await warm.click();
+  await expect(warm).toBeFocused();
+  load();
+  await expect(loading).toHaveCount(0);
+  await expect(warm).toBeFocused();
+  await expect(warm).toHaveAttribute('aria-pressed', 'true');
+
+  await page.reload();
+  await expect(warm).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  load();
+  await expect(loading).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
 });
 
 test('what a person wrote to agents stays when they move the Work Item, and the other way around', async ({ page }) => {

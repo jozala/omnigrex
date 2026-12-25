@@ -87,6 +87,18 @@ So does a state that waited when it was turned off although the Issue had it alr
 A Turn that was requested before the switch keeps the Issue that its request names, so its pull request may still close that Issue with `Closes #N`, and its recovery finds what it did.
 A Workflow with `close_on_merge: false` that starts while it is off leaves an older `Closes #N` in the pull request, so a merge after it is on again closes the Issue and the Work Item (accepted, UI-Q42).
 
+## Amendment (2026-12-25)
+Omnigrex offers for new Work Items the repositories in the installations of the Developer App, and no configuration names them (UI-Q4).
+It reads the whole list at its start, every hour, and on every webhook about an installation, and replaces the stored one, instead of adding and removing what a webhook names: so neither the order of the webhooks nor a lost one matters for longer than an hour.
+A read that fails changes nothing: Omnigrex starts and works with the last list, and reads again after a minute.
+When a single installation fails, only the repositories of its account stay as they were, so that one that fails for good holds up no other.
+A repository that is no longer in the list keeps its Work Items.
+A person's creation of a Work Item is one submission, whose key and content give the Work Item its identity.
+A repetition finds that Work Item and does what the first one could not, such as the start of the Workflow after GitHub was away.
+The same key with other content is another submission, so nobody adds a start or an Issue to the Work Item in the name of the person who created it.
+The Work Item stays when its start or its Issue fails, and the result tells what did not happen.
+A default branch with an invalid Definition offers no Workflow and shows the reason, since one invalid Definition stops all of them.
+
 ## Rationale
 A UI that posts to GitHub on a person's behalf would only add a layer on top of GitHub.
 A second provider beside GitHub would keep a Work Item in one place and rule out continuing it in the other.
@@ -100,4 +112,4 @@ Omnigrex's database becomes the only complete record of a Work Item, so its back
 Activity missed while the integration is off is not caught up.
 
 ## Links
-- [M8 plan](../plans/m8-native-work-items.md) and [design record](../plans/native-work-items-and-ui-design-record.md), UI-Q1 to Q3, Q5, Q13 to Q18, Q26, Q27, Q29, Q31 to Q33, Q41 to Q43, Q49, Q51, and Q52
+- [M8 plan](../plans/m8-native-work-items.md) and [design record](../plans/native-work-items-and-ui-design-record.md), UI-Q1 to Q5, Q13 to Q18, Q26, Q27, Q29, Q31 to Q33, Q41 to Q43, Q49, Q51, and Q52
