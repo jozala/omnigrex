@@ -26,6 +26,8 @@ type actionResult struct {
 	Reason   string  `json:"reason,omitempty"`
 	By       *author `json:"by,omitempty"`
 	Repeated string  `json:"repeated,omitempty"`
+	// DeliveredLater is coordinator.ActionResult.DeliveredLater.
+	DeliveredLater bool `json:"delivered_later,omitempty"`
 }
 
 // write runs act for the person of request, with the ID of the Work Item that its
@@ -55,7 +57,7 @@ func (handler handler) write(response http.ResponseWriter, request *http.Request
 		handler.refuseWrite(response, request, err)
 		return
 	}
-	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated)}
+	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated), DeliveredLater: result.DeliveredLater}
 	if result.By.Name != "" {
 		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
 	}

@@ -100,6 +100,7 @@ paths:
       summary: The Work Items of all repositories that need a person
       description: >-
         They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open.
+        One whose questions were answered is not among them, also before its agent goes on.
         Their state tells which of these it is. The one that waits longest for a person comes first.
       parameters:
         - name: involving_me
@@ -143,6 +144,7 @@ paths:
       summary: Answer a question round
       description: >-
         One submission answers the round. The questions that it leaves out stay open.
+        An answer to a round whose agent went on already is accepted, too, and delivered_later tells that the agent reads it when it next runs.
       parameters:
         - $ref: "#/components/parameters/Reference"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -163,7 +165,10 @@ paths:
       operationId: amendInput
       summary: Amend an accepted answer, amendment, or instruction
       description: >-
-        It is refused when no agent would read it.
+        It goes to the agent that the amended input was for.
+        When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that.
+        It is refused when no agent would read it, such as when the Attempt of the amended input has ended.
+        The amendment_refusal of the input in the timeline tells that before.
       parameters:
         - $ref: "#/components/parameters/Reference"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -184,7 +189,7 @@ paths:
       operationId: steerAgent
       summary: Give an instruction to the agent that works on the Work Item
       description: >-
-        It is refused when no agent would read it.
+        It is refused when no agent would read it. The steering_refusal of the page of the Work Item tells that before.
       parameters:
         - $ref: "#/components/parameters/Reference"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -224,7 +229,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/ActionResult"}
     Invalid:
-      description: The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, with a null, or with a body of more than 256 KiB.
+      description: The request is no valid input, such as one without a usable Idempotency-Key or a required field, with a field that there is not, with a null, or with a body of more than 256 KiB.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -360,6 +365,11 @@ components:
           $ref: "#/components/schemas/Author"
           description: Who acted, for a repeated key the person who acted first, absent when it was refused.
         repeated: {type: string, description: "Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.", enum: [by_you, by_somebody_else]}
+        delivered_later:
+          type: boolean
+          description: >-
+            Whether the agent which the accepted answer or amendment addresses does not run now, so that it reads it when it next runs in the work that goes on.
+            Absent when it does run or wait now.
     WorkItemPage:
       type: object
       additionalProperties: false
@@ -377,6 +387,7 @@ components:
           type: array
           description: The plan revisions, from P1 on, without their texts.
           items: {$ref: "#/components/schemas/PlanRevision"}
+        steering_refusal: {type: string, description: "Why an instruction would be refused now, for a person to read, absent while one is accepted."}
     PlanRevision:
       type: object
       additionalProperties: false
@@ -418,6 +429,7 @@ components:
         cause: {type: string, description: "Why Omnigrex stopped the work with a Human Handoff, for a person to read."}
         reference: {type: string, description: "The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1."}
         target: {type: string, description: "The reference of the round that was answered, or of the input that was amended."}
+        amendment_refusal: {type: string, description: "Why an amendment of this answer, amendment, or instruction would be refused now, for a person to read, absent while one is accepted and in the inbox."}
         open: {type: boolean, description: "Whether the Work Item waits for an answer to the question round now, absent when it does not."}
         questions:
           type: array

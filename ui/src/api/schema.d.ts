@@ -84,7 +84,7 @@ export interface paths {
         };
         /**
          * The Work Items of all repositories that need a person
-         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. Their state tells which of these it is. The one that waits longest for a person comes first.
+         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. One whose questions were answered is not among them, also before its agent goes on. Their state tells which of these it is. The one that waits longest for a person comes first.
          */
         get: operations["getInbox"];
         put?: never;
@@ -126,7 +126,7 @@ export interface paths {
         put?: never;
         /**
          * Answer a question round
-         * @description One submission answers the round. The questions that it leaves out stay open.
+         * @description One submission answers the round. The questions that it leaves out stay open. An answer to a round whose agent went on already is accepted, too, and delivered_later tells that the agent reads it when it next runs.
          */
         post: operations["answerRound"];
         delete?: never;
@@ -146,7 +146,7 @@ export interface paths {
         put?: never;
         /**
          * Amend an accepted answer, amendment, or instruction
-         * @description It is refused when no agent would read it.
+         * @description It goes to the agent that the amended input was for. When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that. It is refused when no agent would read it, such as when the Attempt of the amended input has ended. The amendment_refusal of the input in the timeline tells that before.
          */
         post: operations["amendInput"];
         delete?: never;
@@ -166,7 +166,7 @@ export interface paths {
         put?: never;
         /**
          * Give an instruction to the agent that works on the Work Item
-         * @description It is refused when no agent would read it.
+         * @description It is refused when no agent would read it. The steering_refusal of the page of the Work Item tells that before.
          */
         post: operations["steerAgent"];
         delete?: never;
@@ -273,6 +273,8 @@ export interface components {
              * @enum {string}
              */
             repeated?: "by_you" | "by_somebody_else";
+            /** @description Whether the agent which the accepted answer or amendment addresses does not run now, so that it reads it when it next runs in the work that goes on. Absent when it does run or wait now. */
+            delivered_later?: boolean;
         };
         WorkItemPage: {
             work_item: components["schemas"]["WorkItem"];
@@ -282,6 +284,8 @@ export interface components {
             timeline: components["schemas"]["TimelineEntry"][];
             /** @description The plan revisions, from P1 on, without their texts. */
             plan_revisions: components["schemas"]["PlanRevision"][];
+            /** @description Why an instruction would be refused now, for a person to read, absent while one is accepted. */
+            steering_refusal?: string;
         };
         PlanRevision: {
             /** @description The reference of the plan revision, such as P1. */
@@ -331,6 +335,8 @@ export interface components {
             reference?: string;
             /** @description The reference of the round that was answered, or of the input that was amended. */
             target?: string;
+            /** @description Why an amendment of this answer, amendment, or instruction would be refused now, for a person to read, absent while one is accepted and in the inbox. */
+            amendment_refusal?: string;
             /** @description Whether the Work Item waits for an answer to the question round now, absent when it does not. */
             open?: boolean;
             /** @description The questions of a question round. */
@@ -409,7 +415,7 @@ export interface components {
                 "application/json": components["schemas"]["ActionResult"];
             };
         };
-        /** @description The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, with a null, or with a body of more than 256 KiB. */
+        /** @description The request is no valid input, such as one without a usable Idempotency-Key or a required field, with a field that there is not, with a null, or with a body of more than 256 KiB. */
         Invalid: {
             headers: {
                 [name: string]: unknown;

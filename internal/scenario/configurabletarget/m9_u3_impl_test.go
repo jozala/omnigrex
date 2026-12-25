@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -347,4 +348,159 @@ type told struct {
 		Reference        string `json:"reference"`
 		AmendmentRefusal string `json:"amendment_refusal"`
 	} `json:"timeline"`
+}
+
+// answersText is an answer to the question about the file.
+func answersText(text string) map[string]any {
+	return map[string]any{"target": "R1", "answers": []questionAnswer{{Question: "q-file", Text: text}}}
+}
+
+// The page tells whether an instruction and an amendment of an input are accepted
+// now, and why not, as the core then decides it (UI-Q12), without the Code Host.
+func TestThePageTellsWhatInputIsRefused(t *testing.T) {
+	t.Parallel()
+	uiScenario(t, "the-page-tells-what-input-is-refused", inboxFiles(), func(t *testing.T, run *uiRun) {
+		submissions := 0
+		// decided checks what the page tells of steering, and of amending A1 unless
+		// amends is "", against what the core decides, and returns the reasons.
+		decided := func(when string, steers, amends bool) {
+			t.Helper()
+			var page told
+			requests := len(run.GitHub().Requests())
+			run.read(proxied, workItemsPath+"/W-1", signedIn(ann), &page)
+			if asked := run.GitHub().Requests()[requests:]; len(asked) != 0 {
+				t.Errorf("%s: the page asked GitHub %+v", when, asked)
+			}
+			refusals := map[string]string{toSteer: page.SteeringRefusal}
+			for _, entry := range page.Timeline {
+				if entry.Reference == "A1" {
+					refusals[toAmend] = entry.AmendmentRefusal
+				}
+			}
+			for to, accepted := range map[string]bool{toSteer: steers, toAmend: amends} {
+				refusal, told := refusals[to]
+				if to == toAmend && !told {
+					continue
+				}
+				if (refusal == "") != accepted {
+					t.Errorf("%s: the page refuses %s because %q, want it accepted: %t", when, to, refusal, accepted)
+				}
+				if accepted {
+					continue
+				}
+				submissions++
+				body := map[string]string{"text": "Be brief."}
+				if to == toAmend {
+					body["target"] = "A1"
+				}
+				if got := run.decides(written(ann, to, fmt.Sprintf("refused-%d", submissions), body)); got.Accepted || !strings.HasSuffix(got.Reason, refusal) {
+					t.Errorf("%s: %s = %+v, want it refused as the page tells: %q", when, to, got, refusal)
+				}
+			}
+		}
+		run.creates(ann, unlinkedTitle)
+		decided("before the start", false, false)
+		run.starts(ann, "W-1", "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		decided("while the agent waits", true, false)
+		run.accepts(written(ann, toAnswer, "answer-1", answersText("a.txt")), ann)
+		decided("with an answer", true, true)
+		run.Script(baseline.Developer, scriptedagent.AssessInputUnresolved("Read it."), scriptedagent.Finish("noted", "Noted."))
+		run.Step()
+		decided("while the work is idle", false, true)
+		if reason := run.decides(written(ann, toSteer, "steer-idle", map[string]string{"text": "Be brief."})).Reason; strings.Contains(reason, "reference") || strings.Contains(reason, "another agent") {
+			t.Errorf("steering is refused with %q, want nothing that the page has no form for", reason)
+		}
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		run.Step()
+		decided("once the Work Item is closed", false, false)
+	})
+}
+
+// late is what Omnigrex decided about an input, with whether its agent has yet to
+// run.
+type late struct {
+	Accepted       bool   `json:"accepted"`
+	Reason         string `json:"reason"`
+	DeliveredLater bool   `json:"delivered_later"`
+}
+
+func (run *uiRun) late(write writing) late {
+	run.t.Helper()
+	response := run.writes(write)
+	run.wantStatus("an input", write, response, http.StatusOK)
+	var result late
+	run.must(json.Unmarshal(response.Body.Bytes(), &result))
+	return result
+}
+
+// Two people who answer one round while its agent waits are both read. After the
+// agent went on, an answer and an amendment are accepted, and say that the agent
+// reads them when it next runs. Once the Attempt ended, nobody would read them, so
+// they are refused, also while the agent of the next Attempt waits (UI-Q10).
+func TestInputForAnAgentThatWentOn(t *testing.T) {
+	t.Parallel()
+	uiScenario(t, "input-for-an-agent-that-went-on", inboxFiles(), func(t *testing.T, run *uiRun) {
+		amended := map[string]string{"target": "A1", "text": "Call it c.txt."}
+		wants := func(when string, write writing, want late) {
+			t.Helper()
+			got := run.late(write)
+			if (got.Reason == "") != want.Accepted {
+				t.Errorf("%s: %s has the reason %q", when, write.to, got.Reason)
+			}
+			if got.Reason = ""; got != want {
+				t.Errorf("%s: %s = %+v, want %+v", when, write.to, got, want)
+			}
+		}
+		read, readLater := late{Accepted: true}, late{Accepted: true, DeliveredLater: true}
+
+		run.starts(ann, run.creates(ann, unlinkedTitle), "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		wants("while the agent waits", written(ann, toAnswer, "answer-ann", answersText("ann.txt")), read)
+		wants("while the agent waits", written(carl, toAnswer, "answer-carl", answersText("carl.txt")), read)
+		run.Script(baseline.Developer, scriptedagent.AssessInputUnresolved("Read it."), scriptedagent.Finish("noted", "Noted."))
+		run.Step()
+		if prompt := run.wantTurns(2); !strings.Contains(prompt, "ann.txt") || !strings.Contains(prompt, "carl.txt") {
+			t.Errorf("the agent does not get both answers:\n%s", prompt)
+		}
+
+		wants("after the agent went on", written(carl, toAnswer, "answer-late", answersText("b.txt")), readLater)
+		wants("after the agent went on", written(carl, toAmend, "amend-late", amended), readLater)
+		wants("after the agent went on, repeated", written(carl, toAmend, "amend-late", amended), readLater)
+
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		run.Step()
+		run.must(run.core.Reopen(t.Context(), ann, "W-1"))
+		run.Step()
+		run.resumes("resume-1", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked again."))
+		if state := run.item(1).Attempts[1].State; state != repository.AttemptActive {
+			t.Fatalf("the second Attempt is %s, want it to wait", state)
+		}
+		wants("in the next Attempt", written(carl, toAnswer, "answer-old", answersText("d.txt")), late{})
+		wants("in the next Attempt", written(carl, toAmend, "amend-old", amended), late{})
+	})
+}
+
+// A refusal tells no credential of the deployment, and the log no key of a write.
+func TestAWriteTellsNoSecret(t *testing.T) {
+	t.Parallel()
+	const key = "key-that-is-nobodys-matter"
+	uiScenario(t, "a-write-tells-no-secret", inboxFiles(), func(t *testing.T, run *uiRun) {
+		run.starts(ann, run.creates(ann, unlinkedTitle), "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		refused := run.decides(written(ann, toAnswer, key, map[string]any{"target": "R1", "answers": []questionAnswer{{Question: "the " + scenario.ProviderAPIKey, Text: "a.txt"}}}))
+		if refused.Accepted || !strings.Contains(refused.Reason, "no question") || strings.Contains(refused.Reason, scenario.ProviderAPIKey) {
+			t.Errorf("an answer to an unknown question = %+v, want it refused without the credential", refused)
+		}
+		for to, body := range map[string]any{
+			toComment: map[string]string{"text": "Hello."}, toAnswer: answersText("a.txt"),
+			toAmend: map[string]string{"target": "A1", "text": "b.txt"}, toSteer: map[string]string{"text": "Be brief."},
+		} {
+			run.writes(written(ann, to, key, body))
+		}
+		run.Script(baseline.Developer, scriptedagent.AssessInputUnresolved("Read it."), scriptedagent.Finish("noted", "Noted."))
+		run.Step()
+		for _, record := range run.observed.CoordinatorLogs() {
+			if line := fmt.Sprint(record); strings.Contains(line, key) {
+				t.Errorf("the log tells the key of a write: %s", line)
+			}
+		}
+	})
 }

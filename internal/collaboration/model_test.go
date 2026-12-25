@@ -142,6 +142,38 @@ func TestARefusalInOmnigrexNamesNoCommand(t *testing.T) {
 	}
 }
 
+// Input for an agent that does not run now says so in its receipt. An amendment of
+// what belongs to work that ended is refused in Omnigrex without a feedback, as an
+// answer to that work's questions is, while the Code Host records it for good
+// without delivering it.
+func TestInputForWorkThatEndedIsRefusedInOmnigrexAlone(t *testing.T) {
+	give := func(state *collaboration.State, channel, id string, command collaboration.Command) collaboration.Receipt {
+		return state.Accept("A-"+id, command, collaboration.Admission{
+			Active: true, ParticipantID: "reviewer", Routed: true, Actor: collaboration.Actor{ID: "7"}, Source: collaboration.Source{Channel: channel, ID: id}, At: time.Unix(1, 0),
+		})
+	}
+	for channel, accepted := range map[string]bool{"github": true, collaboration.ChannelOmnigrex: false} {
+		var state collaboration.State
+		if _, err := state.Request("R-1", "developer", "T1", "h", []collaboration.Question{{ID: "Q1", Body: "Which one?"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := state.Publish("R-1", collaboration.Source{Channel: channel, ID: "published"}); err != nil {
+			t.Fatal(err)
+		}
+		if answer := give(&state, channel, "1", collaboration.Command{Kind: "answer", Target: "R1", Body: "The first."}); answer.ResponseID == "" || !answer.Later {
+			t.Errorf("an answer on %s to an agent that does not run = %+v, want it accepted for later", channel, answer)
+		}
+		if steering := give(&state, channel, "2", collaboration.Command{Kind: "steer", Body: "Be brief."}); steering.ResponseID == "" || steering.Later {
+			t.Errorf("steering on %s of the agent that runs = %+v, want it accepted, and not for later", channel, steering)
+		}
+		state.Retire()
+		amendment := give(&state, channel, "3", collaboration.Command{Kind: "amend", Target: "A1", Body: "The second."})
+		if (amendment.ResponseID != "") != accepted || (amendment.Feedback != "") != accepted {
+			t.Errorf("an amendment on %s of what belongs to ended work = %+v, want it accepted: %t", channel, amendment, accepted)
+		}
+	}
+}
+
 func TestRequestRejectsChangedQuestionIdentityAndUnpublishedResolution(t *testing.T) {
 	var s collaboration.State
 	s.Request("R1", "developer", "T1", "h", []collaboration.Question{{ID: "Q1", Body: "First recommendation"}})

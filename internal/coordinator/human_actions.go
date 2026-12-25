@@ -51,12 +51,14 @@ type Submission struct {
 // the Reason why not, for the person to read. By is who acted: for a repeated
 // key the person whose submission was accepted first, and Repeated tells that this
 // one did nothing. A refused action changes nothing, and its key may be submitted
-// again.
+// again. DeliveredLater tells of accepted human input that the agent which it
+// addresses does not run now, so it reads the input when it next runs.
 type ActionResult struct {
-	Accepted bool
-	Reason   string
-	By       repository.Person
-	Repeated Repeated
+	Accepted       bool
+	Reason         string
+	By             repository.Person
+	Repeated       Repeated
+	DeliveredLater bool
 }
 
 // Repeated is whose submission with the same key acted before, or "" when none did.
@@ -295,7 +297,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
 	source := collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: operation}
-	input, repeated, err := coordinator.acceptedInput(ctx, workItem, source)
+	input, later, repeated, err := coordinator.acceptedInput(ctx, workItem, source)
 	if err != nil {
 		return ActionResult{}, err
 	}
@@ -311,7 +313,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		// Read again also after a refusal: an equal submission may have been
 		// accepted since, and its Turn have ended the Attempt.
 		var accepted bool
-		if input, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil {
+		if input, later, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil {
 			return ActionResult{}, err
 		}
 		if !accepted && refusal == "" {
@@ -325,10 +327,12 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	if err := coordinator.Record(ctx, workItem, repository.Entry{Kind: kind, Author: by, At: input.AcceptedAt, Operation: operation, Input: input.ID}); err != nil {
 		return ActionResult{}, err
 	}
+	result := submission.became(by, input.AcceptedAt, at)
 	if repeated {
-		return repeatOf(by, submission.By), nil
+		result = repeatOf(by, submission.By)
 	}
-	return submission.became(by, input.AcceptedAt, at), nil
+	result.DeliveredLater = later
+	return result, nil
 }
 
 // admitInput admits input to item, and returns why it was refused, or "".
@@ -366,17 +370,21 @@ func inputRefusal(receipt collaboration.Receipt) string {
 	return receipt.Feedback
 }
 
-// acceptedInput is the human input that the Work Item accepted from source.
-func (coordinator *Coordinator) acceptedInput(ctx context.Context, workItem string, source collaboration.Source) (collaboration.Input, bool, error) {
+// acceptedInput is the human input that the Work Item accepted from source, if it
+// did, and later whether its agent has yet to run to read it
+// (ActionResult.DeliveredLater).
+func (coordinator *Coordinator) acceptedInput(ctx context.Context, workItem string, source collaboration.Source) (input collaboration.Input, later, found bool, err error) {
 	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)
 	if err != nil {
-		return collaboration.Input{}, false, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
+		return collaboration.Input{}, false, false, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
 	}
 	index := slices.IndexFunc(state.Inputs, func(input collaboration.Input) bool { return input.Source == source })
 	if index < 0 {
-		return collaboration.Input{}, false, nil
+		return collaboration.Input{}, false, false, nil
 	}
-	return state.Inputs[index], true, nil
+	input = state.Inputs[index]
+	later = input.Undelivered() && slices.ContainsFunc(state.Receipts, func(receipt collaboration.Receipt) bool { return receipt.Source == source && receipt.Later })
+	return input, later, true, nil
 }
 
 // openCollaboration opens the Work Item's collaboration on the channel that
@@ -492,25 +500,18 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 	for _, input := range state.Inputs {
 		inputs = append(inputs, input.Reference)
 	}
-	route := item.HumanInputRoute(restored)
-	_, active := item.ActiveAttempt()
+	refusal := inputRefusals(item, restored, state, now)
 	try := func(command, none string, targets []string) AvailableAction {
 		action := AvailableAction{Name: command, Reason: none}
-		if !active {
+		if _, active := item.ActiveAttempt(); !active {
 			action.Reason = inactiveInput
 			return action
 		}
 		for _, target := range targets {
-			tried := state
-			receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
-				Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true,
-				Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: command}, At: now,
-			})
-			if receipt.ResponseID != "" {
-				action.Admissible, action.Reason = true, ""
+			if action.Reason = refusal(command, target); action.Reason == "" {
+				action.Admissible = true
 				return action
 			}
-			action.Reason = inputRefusal(receipt)
 		}
 		return action
 	}
@@ -518,5 +519,25 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 		try(ActionAnswer, "no agent asked a question.", rounds),
 		try(ActionAmend, "no human input was accepted that could be amended.", inputs),
 		try(ActionSteer, "", []string{""}),
+	}
+}
+
+// inputRefusals tells why item, whose ACTIVE Attempt runs restored, refuses the
+// human input command to target now, or "" when only the text is missing.
+func inputRefusals(item repository.WorkItem, restored definition.Definition, state collaboration.State, now time.Time) func(command, target string) string {
+	if _, active := item.ActiveAttempt(); !active {
+		return func(string, string) string { return inactiveInput }
+	}
+	route := item.HumanInputRoute(restored)
+	return func(command, target string) string {
+		tried := state
+		receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
+			Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true,
+			Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: command}, At: now,
+		})
+		if receipt.ResponseID != "" {
+			return ""
+		}
+		return inputRefusal(receipt)
 	}
 }

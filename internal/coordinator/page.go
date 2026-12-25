@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -26,6 +28,9 @@ type WorkItemPage struct {
 	Timeline []TimelineEntry
 	// PlanRevisions are the plan revisions, from P1 on.
 	PlanRevisions []PlanRevision
+	// SteeringRefusal is why no agent of the Work Item takes an instruction now,
+	// or "" while one does.
+	SteeringRefusal string
 }
 
 // PlanRevision is a plan revision without its text, such as P1, with whether a
@@ -97,6 +102,9 @@ type TimelineEntry struct {
 	// Answers are answers to single questions, in place of a Text.
 	Answers []collaboration.QuestionAnswer
 	Review  *repository.Review
+	// AmendmentRefusal is why the human input Reference takes no amendment now, or
+	// "" while it does. Only the page of the Work Item has it.
+	AmendmentRefusal string
 }
 
 // Page returns the page of the Work Item that reference names, or ErrNoWorkItem.
@@ -109,12 +117,46 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
+	timeline := coordinator.timeline(item, conversation)
+	steering, err := coordinator.tellRefusals(ctx, item, timeline)
+	if err != nil {
+		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
+	}
 	return WorkItemPage{
-		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
-		Description:   coordinator.redact(item.Texts[len(item.Texts)-1].Description),
-		Timeline:      coordinator.timeline(item, conversation),
-		PlanRevisions: writtenPlans(item, conversation),
+		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
+		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
+		Timeline:        timeline,
+		PlanRevisions:   writtenPlans(item, conversation),
+		SteeringRefusal: steering,
 	}, nil
+}
+
+// tellRefusals sets the AmendmentRefusal of each human input in timeline, that of
+// item, and returns why item takes no steering, by the rules of GiveInput and
+// without the Code Host.
+func (coordinator *Coordinator) tellRefusals(ctx context.Context, item repository.WorkItem, timeline []TimelineEntry) (string, error) {
+	var restored definition.Definition
+	var state collaboration.State
+	if attempt, active := item.ActiveAttempt(); active {
+		var err error
+		if restored, err = coordinator.restore(ctx, attempt.Definition); err != nil {
+			return "", err
+		}
+		if state, err = coordinator.config.Repositories.Collaboration.Get(ctx, item.ID); err != nil {
+			return "", fmt.Errorf("read the collaboration of Work Item %s: %w", item.ID, err)
+		}
+	}
+	refusal := inputRefusals(item, restored, state, coordinator.config.Now())
+	// Nobody sent anything yet that was not queued.
+	tell := func(command, target string) string {
+		return coordinator.redact(strings.TrimPrefix(refusal(command, target), "Not queued: "))
+	}
+	for index := range timeline {
+		if entry := &timeline[index]; entry.Kind == TimelineAnswer || entry.Kind == TimelineAmendment || entry.Kind == TimelineSteering {
+			entry.AmendmentRefusal = tell(ActionAmend, entry.Reference)
+		}
+	}
+	return tell(ActionSteer, ""), nil
 }
 
 // writtenPlans are the plan revisions of item, from P1 on, with the times of

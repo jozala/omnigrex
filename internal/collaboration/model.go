@@ -162,6 +162,9 @@ type Receipt struct {
 	Source              Source               `json:"source"`
 	ResponseID          string               `json:"response_id,omitempty"`
 	Feedback            string               `json:"feedback"`
+	// Later tells that the accepted input addresses a Participant that does not
+	// run now, so it is delivered when that one next runs.
+	Later bool `json:"later,omitempty"`
 }
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
@@ -477,7 +480,8 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
 		}
 		if found.SupersededBy != "" {
-			return reject("That round has been replaced. Please use the short reference in the latest questions.")
+			return reject(inWords("That round has been replaced. Please use the short reference in the latest questions.",
+				"Newer questions replaced these. Answer those instead."))
 		}
 		if found.Retired || a.RoundsRetired {
 			// The round's Attempt ended with its Issue's closure, and an
@@ -502,8 +506,12 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		roundID, participant = found.RoundID, found.ParticipantID
 		// An amendment of an input whose round retired with an earlier
 		// Attempt is admitted retired with it, so it never reaches a Turn
-		// of a later Attempt (V7 r4 Q4).
+		// of a later Attempt (V7 r4 Q4). In Omnigrex it is refused, as an
+		// answer to that round is, so nobody takes it for one that an agent reads.
 		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
+		if retired && a.Source.Channel == ChannelOmnigrex {
+			return Receipt{}
+		}
 	case "steer":
 		if c.Target != "" {
 			return reject(inWords("Rejected: /omnigrex steer does not take a target.", "Rejected: steering goes to the agent that works now, and names no questions and no earlier input."))
@@ -515,7 +523,8 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`." + triggerCommandList(a.TriggerCommands))
 	}
 	if a.Refusal != "" && participant == a.ParticipantID {
-		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
+		// Omnigrex shows no form for a question whose agent does not wait now.
+		if a.Routed && !a.RoundsRetired && a.Source.Channel != ChannelOmnigrex && s.answerableElsewhere(a.ParticipantID) {
 			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
 		}
 		return reject(a.Refusal)
@@ -534,6 +543,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	receipt.ResponseID = id
 	receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent to consider.", input.Reference)
 	if a.Routed && participant != a.ParticipantID {
+		receipt.Later = true
 		receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent it addresses, which is not running now; it is delivered when that agent next runs on this Work Item.", input.Reference)
 	}
 	s.Receipts = append(s.Receipts, receipt)
