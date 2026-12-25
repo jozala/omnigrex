@@ -581,7 +581,7 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 	keepsOpen := func(workflow string) string {
 		return strings.Replace(workflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
 	}
-	const newWork = "was merged, so no Stage works on it again. Further work needs a new Work Item."
+	const newWork = " works on it again. Further work needs a new Work Item."
 	const unread = "the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
 	for name, tc := range map[string]struct {
 		workflow, state          string

@@ -316,7 +316,12 @@ func refusalReason(refusal integration.Refusal) string {
 		if refusal.ChangeProposal != 0 {
 			proposal = fmt.Sprintf("the Change Proposal #%d", refusal.ChangeProposal)
 		}
-		return proposal + " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
+		works := "Stage"
+		if refusal.Attempt != 0 {
+			// While the Attempt is active, a Stage without an agent may still start.
+			works = "agent"
+		}
+		return fmt.Sprintf("%s of the Work Item was merged, so no %s works on it again. Further work needs a new Work Item.", proposal, works)
 	case integration.RefusedAbandoned:
 		return fmt.Sprintf("the Change Proposal #%d of the Work Item was closed without being merged, so no Stage works on it. Reopen it to work on it again.", refusal.ChangeProposal)
 	}
@@ -608,7 +613,9 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 		}
 	}
 	if merged(item) && !worksAfterMerge(coordinator.wouldStart(item, event, subscription)) {
-		return refusing(integration.Refusal{Cause: integration.RefusedMerged}), nil
+		refusal := closedRefusal(event, item)
+		refusal.Attempt = latest.Number
+		return refusing(refusal), nil
 	}
 	// While an activation is active, no request is dequeued, so only live needs the
 	// head, and an outage of the Code Host stops no other action (UI-Q41).
@@ -681,7 +688,7 @@ func (coordinator *Coordinator) admitStart(ctx context.Context, reads integratio
 	}
 	if attempt, active := item.ActiveAttempt(); active {
 		if merged(item) {
-			return refusing(integration.Refusal{Cause: integration.RefusedMerged}), nil
+			return refusing(integration.Refusal{Cause: integration.RefusedMerged, Attempt: attempt.Number}), nil
 		}
 		return refusing(integration.Refusal{Cause: integration.RefusedActive, Active: item.Workflow, Attempt: attempt.Number}), nil
 	}
@@ -1315,7 +1322,8 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 }
 
 // closedRefusal is the refusal of a human trigger that would start an Attempt
-// of a Work Item whose subject is closed (Q12, V7 r2 M6), reported once
+// of a Work Item whose subject is closed (Q12, V7 r2 M6), or a Stage of an active
+// Attempt that does nothing after the merge (UI-Q55), reported once
 // per refused delivery, and, as for a closed Change Proposal, once per kind
 // of trigger and Attempt for the reviews and pushes, however many of them
 // arrive (V5 r4 K3); a label, command, or resume made on the Change

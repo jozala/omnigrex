@@ -483,9 +483,9 @@ type Refusal struct {
 	Reason string
 	// Active is the Workflow whose Attempt is active, for RefusedActive.
 	Active string
-	// Attempt is the active Attempt, for RefusedActive, and for
-	// RefusedFinishing the one whose stopped Turn is still finishing, with
-	// Closure when a closure ended it.
+	// Attempt is the active Attempt, for RefusedActive and, when there is one,
+	// for RefusedMerged, and for RefusedFinishing the one whose stopped Turn is
+	// still finishing, with Closure when a closure ended it.
 	Attempt int
 	Closure bool
 	// ChangeProposal is the number of the Change Proposal, for

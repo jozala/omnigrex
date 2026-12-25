@@ -102,8 +102,8 @@ close_on_merge: false
         kind: plan_published
 `
 
-// noStage is why nothing that needs the Change Proposal starts after the merge.
-const noStage = "the Change Proposal of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
+// noAgent is why nothing that needs an agent starts after the merge.
+const noAgent = "the Change Proposal of the Work Item was merged, so no agent works on it again. Further work needs a new Work Item."
 
 // mergedScenario runs play on W-1 with an approved Change Proposal, a plan, and an idle
 // Attempt, once bob merged the Change Proposal.
@@ -164,11 +164,11 @@ func TestAPersonStillPublishesAndMergesAfterTheMerge(t *testing.T) {
 				continue
 			}
 			works := slices.Contains([]string{"merge", "publish", "look"}, action.Name)
-			if action.Admissible != works || action.Merged == works || strings.HasSuffix(action.Reason, " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item.") == works {
+			if action.Admissible != works || action.Merged == works || strings.HasSuffix(action.Reason, " works on it again. Further work needs a new Work Item.") == works {
 				t.Errorf("the action %+v, want it possible: %t, or else refused with the merge as the reason", action, works)
 			}
 		}
-		run.wantReviewStarts("after the merge", reviewStart{Stage: "publish"}, reviewStart{Reason: noStage}, reviewStart{Reason: "no Stage of the Workflow"})
+		run.wantReviewStarts("after the merge", reviewStart{Stage: "publish"}, reviewStart{Reason: noAgent}, reviewStart{Reason: "no Stage of the Workflow"})
 		if !strings.Contains(listed.ReviewUnread, "so no agent would read this") {
 			t.Errorf("a Review is read by nobody because %q, want the merge", listed.ReviewUnread)
 		}
@@ -216,6 +216,14 @@ func TestAPersonStillPublishesAndMergesAfterTheMerge(t *testing.T) {
 		if told("Not queued: the Change Proposal of the Work Item was merged, so no agent would read this.") != 1 {
 			t.Error("the instruction is not refused with the merge as the reason")
 		}
+		for _, file := range []string{"one.md", "two.md"} {
+			run.PushBranch(run.bob, changeProposalBranch, map[string]string{file: "Greetings from bob.\n"})
+			run.Step()
+		}
+		run.wantRan("ci")
+		if reasons := told("was merged, so no Stage works on it again"); reasons != 3 {
+			t.Errorf("%d comments on the Issue give the merge as the reason after two pushes, want one more", reasons)
+		}
 	})
 }
 
@@ -235,7 +243,7 @@ func TestNothingStartsBehindAQuestionAfterTheMerge(t *testing.T) {
 		if index := slices.IndexFunc(listed.Actions, func(action listedAction) bool { return action.Name == "publish" }); listed.Actions[index].Note != behind {
 			t.Errorf("the note of publish = %q, want %q", listed.Actions[index].Note, behind)
 		}
-		run.wantReviewStarts("behind a question", reviewStart{Stage: "publish", Note: behind}, reviewStart{Reason: noStage}, reviewStart{Reason: "no Stage of the Workflow"})
+		run.wantReviewStarts("behind a question", reviewStart{Stage: "publish", Note: behind}, reviewStart{Reason: noAgent}, reviewStart{Reason: "no Stage of the Workflow"})
 	})
 }
 
