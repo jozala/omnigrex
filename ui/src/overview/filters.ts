@@ -11,7 +11,10 @@ export const states: Record<StateFilter, { label: string; meaning: string }> = {
   active: { label: 'Active', meaning: 'Running, waiting for input, or idle.' },
   running: { label: 'Running', meaning: 'A Stage runs or is queued.' },
   waiting_for_input: { label: 'Waiting for input', meaning: 'An agent asked a question and waits for an answer.' },
-  idle: { label: 'Idle', meaning: 'Nothing runs or is queued until somebody starts the next Stage.' },
+  idle: {
+    label: 'Idle',
+    meaning: 'Nothing runs or is queued until somebody, or a Work Item that this one started, starts the next Stage.',
+  },
   human_handoff: {
     label: 'Human Handoff',
     meaning: 'Omnigrex stopped working on it, and a person has to take over.',
