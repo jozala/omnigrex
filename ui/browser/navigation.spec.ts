@@ -65,3 +65,15 @@ test('a plan revision that does not exist is not found', async ({ page }) => {
   await page.goto('/work-items/W-1?plan=P9');
   await expect(page.getByRole('alert')).toContainText('There is no plan revision P9.');
 });
+
+test('a long name of the person has a line of its own on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const name = 'Anna Maria Nowak-Wiśniewska of the documentation team';
+  await answer(page, { me: { user: 'ann', name, first_seen_at: at } });
+  await page.goto('/');
+
+  const person = await page.getByText(`Signed in as ${name}`).boundingBox();
+  const links = await page.getByRole('navigation').boundingBox();
+  expect(person?.y).toBeGreaterThanOrEqual((links?.y ?? 0) + (links?.height ?? Number.POSITIVE_INFINITY));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
