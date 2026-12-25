@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,8 +78,8 @@ func TestTheUsageGrowsOnTheOpenPage(t *testing.T) {
 			finished("first", solModel, "0.1", tokens{Input: 100}),
 			whileLive(func() {
 				// It is stored beside the Turn.
-				if !eventually(func() bool { used, _, _ := run.usageOf("W-1", "running"); return used != nil }) {
-					t.Fatal("the page tells no usage of the running Turn")
+				if !eventually(func() bool { return strings.Contains(open.answers(workItemsPath)[workItemsPath], `"usage"`) }) {
+					t.Fatal("the overview tells no usage of the running Turn")
 				}
 				open.wantCurrent("the first call")
 			}),
