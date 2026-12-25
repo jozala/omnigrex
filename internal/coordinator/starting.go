@@ -45,12 +45,15 @@ func (coordinator *Coordinator) CreateWorkItem(ctx context.Context, wanted NewWo
 	if err != nil {
 		return CreatedWorkItem{}, err
 	}
-	item, err := coordinator.submittedWorkItem(ctx, wanted, submission)
+	item, repeated, err := coordinator.submittedWorkItem(ctx, wanted, submission)
 	if err != nil {
-		refused, err := resultOf(repository.Person{}, err)
+		refused, err := resultOf(ActionResult{}, err)
 		return CreatedWorkItem{ActionResult: refused}, err
 	}
-	created := CreatedWorkItem{ActionResult: ActionResult{Accepted: true, By: item.Texts[0].Author}, Reference: repository.WorkItemName(item.Number)}
+	created := CreatedWorkItem{ActionResult: ActionResult{Accepted: true, By: submission.By}, Reference: repository.WorkItemName(item.Number)}
+	if repeated {
+		created.ActionResult = repeatOf(item.Texts[0].Author, submission.By)
+	}
 	if wanted.Mirror {
 		submission.Key = "created"
 		result, err := coordinator.CreateIssue(ctx, item.ID, submission)
@@ -65,26 +68,26 @@ func (coordinator *Coordinator) CreateWorkItem(ctx context.Context, wanted NewWo
 }
 
 // submittedWorkItem is the Work Item of the submission's key, which it creates as wanted
-// if there is none.
-func (coordinator *Coordinator) submittedWorkItem(ctx context.Context, wanted NewWorkItem, submission Submission) (repository.WorkItem, error) {
+// if there is none. It reports whether an equal submission created it before.
+func (coordinator *Coordinator) submittedWorkItem(ctx context.Context, wanted NewWorkItem, submission Submission) (repository.WorkItem, bool, error) {
 	id := uuid.NewSHA1(integration.Identities, []byte("submitted-work-item:"+submission.Key)).String()
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 	if err == nil {
-		return item, nil
+		return item, true, nil
 	}
 	if !errors.Is(err, repository.ErrNotFound) {
-		return repository.WorkItem{}, fmt.Errorf("read Work Item %s: %w", id, err)
+		return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
 	title := strings.TrimSpace(wanted.Title)
 	if err := errors.Join(coordinator.checkTitle(title), checkDescription(wanted.Description)); err != nil {
-		return repository.WorkItem{}, err
+		return repository.WorkItem{}, false, err
 	}
 	in, err := coordinator.installedRepository(ctx, wanted.Repository)
 	if errors.Is(err, ErrNoRepository) {
-		return repository.WorkItem{}, refusal("Omnigrex is not installed on the repository %s.", wanted.Repository)
+		return repository.WorkItem{}, false, refusal("Omnigrex is not installed on the repository %s.", wanted.Repository)
 	}
 	if err != nil {
-		return repository.WorkItem{}, err
+		return repository.WorkItem{}, false, err
 	}
 	stored, err := coordinator.config.Repositories.WorkItems.Create(ctx, repository.WorkItem{
 		ID: id, Repository: in,
@@ -92,13 +95,13 @@ func (coordinator *Coordinator) submittedWorkItem(ctx context.Context, wanted Ne
 	})
 	if errors.Is(err, repository.ErrExists) {
 		// An equal submission came first.
-		return stored, nil
+		return stored, true, nil
 	}
 	if err != nil {
-		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", id, err)
+		return repository.WorkItem{}, false, fmt.Errorf("create Work Item %s: %w", id, err)
 	}
 	coordinator.config.Logger.InfoContext(ctx, "a person created a Work Item", "work_item", stored.ID)
-	return stored, nil
+	return stored, false, nil
 }
 
 // besideCreation is the result of what a person asked for with the creation of

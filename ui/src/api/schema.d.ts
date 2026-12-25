@@ -322,6 +322,11 @@ export interface components {
             reason?: string;
             /** @description Who created it, for a repeated key the person who did first, absent when there is none. */
             by?: components["schemas"]["Author"];
+            /**
+             * @description Whose earlier submission with the same key created it, so that this one created nothing, absent when this one did.
+             * @enum {string}
+             */
+            repeated?: "by_you" | "by_somebody_else";
             /** @description The reference of the Work Item, such as W-12, absent when there is none. */
             reference?: string;
             /** @description What became of the start of the Workflow, absent when the request named none. */
@@ -349,6 +354,11 @@ export interface components {
             reason?: string;
             /** @description Who acted, for a repeated key the person who acted first, absent when it was refused. */
             by?: components["schemas"]["Author"];
+            /**
+             * @description Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.
+             * @enum {string}
+             */
+            repeated?: "by_you" | "by_somebody_else";
         };
         /** @description What mirrors the Work Item on the Code Host. Without a name nothing does yet. */
         Mirror: {

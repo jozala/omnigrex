@@ -424,6 +424,7 @@ components:
         by:
           $ref: "#/components/schemas/Author"
           description: Who created it, for a repeated key the person who did first, absent when there is none.
+        repeated: {type: string, description: "Whose earlier submission with the same key created it, so that this one created nothing, absent when this one did.", enum: [by_you, by_somebody_else]}
         reference: {type: string, description: "The reference of the Work Item, such as W-12, absent when there is none."}
         start:
           $ref: "#/components/schemas/ActionResult"
@@ -460,6 +461,7 @@ components:
         by:
           $ref: "#/components/schemas/Author"
           description: Who acted, for a repeated key the person who acted first, absent when it was refused.
+        repeated: {type: string, description: "Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.", enum: [by_you, by_somebody_else]}
     Mirror:
       type: object
       additionalProperties: false

@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
-import { type ActionResult, api } from './api/client';
-import { type Answer, dataOf, useLoaded } from './useLoaded';
+import type { ActionResult } from './api/client';
+import { type Answer, dataOf } from './useLoaded';
 
 /**
- * What became of a write: Omnigrex accepted it, somebody else, whom `by` names, did the same before, Omnigrex
- * refused it, or nobody knows, since the request failed.
+ * What became of a write: Omnigrex accepted it, or it was done before and this one changed nothing, by somebody else or
+ * by the person (`you`) with something else than what is on the page now, or Omnigrex refused it, or nobody knows,
+ * since the request failed. What the person wrote was only taken when it was accepted.
  */
 export type Decision =
-  | { status: 'accepted' }
-  | { status: 'done_before'; by: string }
+  | { status: 'accepted'; by?: string }
+  | { status: 'done_before'; by: string; you: boolean }
   | { status: 'refused'; reason: string }
   | { status: 'failed'; reason: string };
 
@@ -22,18 +23,22 @@ export function useWrites() {
   const [sending, setSending] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const busy = useRef(false);
-  const me = useLoaded('me', (signal) => api.GET('/api/me', { signal }));
   const submitted = useRef<{ content: string; key: string }>(undefined);
+  // What was sent with a key while no answer came, so that a later answer may be about it.
+  const unanswered = useRef<{ key: string; contents: string[] }>(undefined);
 
-  /** Returns what became of the write, or nothing when another one is on its way. */
-  async function write(key: string, send: Send): Promise<Decision | undefined> {
+  /** Returns what became of the write of content, or nothing when another one is on its way. */
+  async function write(key: string, send: Send, content?: unknown): Promise<Decision | undefined> {
     if (busy.current) {
       return undefined;
     }
     busy.current = true;
     setSending(true);
     setDecision(undefined);
-    const decided = await decisionOf(send(key), me.status === 'loaded' ? me.data.name : undefined);
+    const text = JSON.stringify(content) ?? '';
+    const contents = unanswered.current?.key === key ? unanswered.current.contents : [];
+    const decided = decisionOf(await dataOf(send(key)), contents.length > 0 && contents.every((sent) => sent === text));
+    unanswered.current = decided.status === 'failed' ? { key, contents: [...contents, text] } : undefined;
     busy.current = false;
     setSending(false);
     setDecision(decided);
@@ -52,7 +57,7 @@ export function useWrites() {
     if (submitted.current?.content !== text) {
       submitted.current = { content: text, key: newKey() };
     }
-    const decided = await write(submitted.current.key, send);
+    const decided = await write(submitted.current.key, send, content);
     if (decided?.status === 'accepted') {
       submitted.current = undefined;
     }
@@ -62,16 +67,19 @@ export function useWrites() {
   return { sending, decision, write, submit };
 }
 
-async function decisionOf(answer: Promise<Answer<ActionResult>>, me: string | undefined): Promise<Decision> {
-  const result = await dataOf(answer);
-  if ('reason' in result) {
-    return { status: 'failed', reason: result.reason };
+/** What answer tells. `sentBefore` is whether the same was sent with the key before and no answer came. */
+function decisionOf(answer: { data: ActionResult } | { reason: string }, sentBefore: boolean): Decision {
+  if ('reason' in answer) {
+    return { status: 'failed', reason: answer.reason };
   }
-  const { accepted, by, reason = 'Omnigrex refused this.' } = result.data;
+  const { accepted, by, repeated, reason = 'Omnigrex refused this.' } = answer.data;
   if (!accepted) {
     return { status: 'refused', reason };
   }
-  return by && me !== undefined && by.name !== me ? { status: 'done_before', by: by.name } : { status: 'accepted' };
+  if (repeated === undefined || (repeated === 'by_you' && sentBefore)) {
+    return { status: 'accepted', by: by?.name };
+  }
+  return { status: 'done_before', by: by?.name ?? 'Somebody', you: repeated === 'by_you' };
 }
 
 /** A new Idempotency-Key. crypto.randomUUID is missing where Omnigrex is served without TLS. */

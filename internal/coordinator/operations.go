@@ -48,11 +48,11 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, titl
 		return ActionResult{}, err
 	}
 	title = strings.TrimSpace(title)
-	by := submission.By
+	result := ActionResult{}
 	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
-		by = submission.By
+		result = ActionResult{Accepted: true, By: submission.By}
 		if index := slices.IndexFunc(item.Texts, func(revision repository.TextRevision) bool { return revision.Operation == operation }); index >= 0 {
-			by = item.Texts[index].Author
+			result = repeatOf(item.Texts[index].Author, submission.By)
 			return errUnchanged
 		}
 		if err := coordinator.checkTitle(title); err != nil {
@@ -68,11 +68,11 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, titl
 				return err
 			}
 		}
-		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: by, At: coordinator.config.Now(), Operation: operation})
+		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: submission.By, At: coordinator.config.Now(), Operation: operation})
 		coordinator.requestIssueWrite(item)
 		return nil
 	})
-	return resultOf(by, err)
+	return resultOf(result, err)
 }
 
 // checkTitle refuses a title that no Work Item can have when a person writes it.
@@ -93,8 +93,8 @@ func checkDescription(description string) error {
 	return nil
 }
 
-// resultOf is the result of an operation that by did, or that failed with err.
-func resultOf(by repository.Person, err error) (ActionResult, error) {
+// resultOf is result, unless the operation was refused or failed with err.
+func resultOf(result ActionResult, err error) (ActionResult, error) {
 	var reason notAdmitted
 	if errors.As(err, &reason) {
 		return ActionResult{Reason: string(reason)}, nil
@@ -102,7 +102,7 @@ func resultOf(by repository.Person, err error) (ActionResult, error) {
 	if err != nil {
 		return ActionResult{}, err
 	}
-	return ActionResult{Accepted: true, By: by}, nil
+	return result, nil
 }
 
 // operate applies the operation action to the Work Item once: apply changes it now
@@ -113,32 +113,32 @@ func (coordinator *Coordinator) operate(ctx context.Context, workItem, action st
 	if err != nil {
 		return ActionResult{}, err
 	}
-	by := submission.By
+	result := ActionResult{}
 	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
 		// The Work Item is read before its conversation, as in move.
 		text, now, err := "", coordinator.config.Now(), error(nil)
-		first, repeated, failure := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
+		first, repeated, failure := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By)
 		if failure == nil && !repeated {
 			if text, err = apply(item, now); err != nil {
 				// Looked up again: what an equal submission did since may be the
 				// reason of this refusal.
-				first, repeated, failure = coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
+				first, repeated, failure = coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By)
 			}
 		}
 		switch {
 		case failure != nil:
 			return failure
 		case repeated:
-			by = first.By
+			result = first
 			return errUnchanged
 		case err != nil:
 			return err
 		}
-		by = submission.By
-		item.Entries = append(item.Entries, humanAction(by, now, operation, text)...)
+		result = ActionResult{Accepted: true, By: submission.By}
+		item.Entries = append(item.Entries, humanAction(submission.By, now, operation, text)...)
 		return nil
 	})
-	return resultOf(by, err)
+	return resultOf(result, err)
 }
 
 // Close closes the Work Item, which ends its Attempt as closing its Linked

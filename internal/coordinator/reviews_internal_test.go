@@ -209,6 +209,31 @@ func TestACoreReviewJudgesNoReplacedChangeProposal(t *testing.T) {
 	}
 }
 
+// unansweredSaves stores each Work Item and says that nobody knows whether it did.
+type unansweredSaves struct{ repository.WorkItems }
+
+func (items unansweredSaves) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	if _, err := items.WorkItems.Save(ctx, item); err != nil {
+		return repository.WorkItem{}, err
+	}
+	return repository.WorkItem{}, repository.ErrOutcomeUnknown
+}
+
+// A Review that finds itself after its save was not answered is no repetition.
+func TestAReviewWhoseSaveWasNotAnsweredIsNoRepetition(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.config.Repositories.WorkItems = unansweredSaves{run.config.Repositories.WorkItems}
+	run.config.Provider = &reviewedProvider{}
+	give := func() ActionResult {
+		result, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: "k1"}, definition.ReviewApproved, nil)
+		run.must(err)
+		return result
+	}
+	if first, again := give(), give(); first != (ActionResult{Accepted: true, By: ann}) || again.Repeated != RepeatedByYou {
+		t.Errorf("the Review = %+v, and once more %+v, want only the second one repeated", first, again)
+	}
+}
+
 // While the Code Host cannot tell whether a Work Item without an association
 // has a Change Proposal, a Review is an error and records nothing, instead of a
 // Review that judged none (UI-Q41).

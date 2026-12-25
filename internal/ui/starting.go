@@ -125,7 +125,7 @@ func submissionOf(response http.ResponseWriter, request *http.Request, body any)
 
 // decided shows what the core decided.
 func (handler handler) decided(result coordinator.ActionResult) actionResult {
-	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason)}
+	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated)}
 	if result.By.Name != "" {
 		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
 	}
