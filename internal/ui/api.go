@@ -81,6 +81,16 @@ func (handler handler) workItems(response http.ResponseWriter, request *http.Req
 	answer(response, http.StatusOK, list)
 }
 
+// workItemPage answers getWorkItem.
+func (handler handler) workItemPage(response http.ResponseWriter, _ *http.Request) {
+	refuse(response, http.StatusNotImplemented, "Omnigrex cannot show a Work Item yet.")
+}
+
+// planRevision answers getPlanRevision.
+func (handler handler) planRevision(response http.ResponseWriter, _ *http.Request) {
+	refuse(response, http.StatusNotImplemented, "Omnigrex cannot show a plan revision yet.")
+}
+
 // storable tells whether text is one that PostgreSQL can compare with a stored
 // text.
 func storable(text string) bool { return utf8.ValidString(text) && !strings.ContainsRune(text, 0) }

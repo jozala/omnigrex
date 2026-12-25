@@ -54,10 +54,57 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
         "401": {$ref: "#/components/responses/Refused"}
         "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}:
+    get:
+      operationId: getWorkItem
+      summary: One Work Item with its timeline and its plan revisions
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+      responses:
+        "200":
+          description: The Work Item as it is now, with all of its timeline.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkItemPage"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/plan-revisions/{revision}:
+    get:
+      operationId: getPlanRevision
+      summary: The text of one plan revision of a Work Item
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - name: revision
+          in: path
+          required: true
+          description: The reference of the plan revision, such as P1.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The plan revision in full. It never changes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlanText"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
 components:
+  parameters:
+    Reference:
+      name: reference
+      in: path
+      required: true
+      description: The reference of the Work Item, such as W-12.
+      schema: {type: string}
   responses:
     Refused:
       description: The request names no person.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    NotFound:
+      description: There is no Work Item, or no plan revision of it, with the reference.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -122,3 +169,162 @@ components:
       type: string
       description: What the checks of the Change Proposal last came to, absent until its first ones ended.
       enum: [passed, failed, timed_out]
+    WorkItemPage:
+      type: object
+      additionalProperties: false
+      required: [work_item, timeline, plan_revisions]
+      properties:
+        work_item: {$ref: "#/components/schemas/WorkItem"}
+        description: {type: string, description: "The current description, as Markdown, absent when it is empty."}
+        timeline:
+          type: array
+          description: >-
+            The conversation and the state changes of the Stages and Attempts in one list by time, the oldest first.
+            What one of its entries refers to, such as the round of an answer, is in the same list.
+          items: {$ref: "#/components/schemas/TimelineEntry"}
+        plan_revisions:
+          type: array
+          description: The plan revisions, from P1 on, without their texts.
+          items: {$ref: "#/components/schemas/PlanRevision"}
+    PlanRevision:
+      type: object
+      additionalProperties: false
+      required: [reference, written_at, published]
+      properties:
+        reference: {type: string, description: "The reference of the plan revision, such as P1."}
+        written_at: {type: string, format: date-time}
+        published: {type: boolean, description: "Whether a Stage published this revision."}
+    PlanText:
+      type: object
+      additionalProperties: false
+      required: [reference, text]
+      properties:
+        reference: {type: string, description: "The reference of the plan revision, such as P1."}
+        text: {type: string, description: "The whole plan, as Markdown."}
+    TimelineEntry:
+      type: object
+      additionalProperties: false
+      required: [kind, at]
+      description: >-
+        One entry of the conversation, which has an author, or one state change, which has none.
+        A text is Markdown that comes from agents and from people outside of the deployment.
+      properties:
+        kind: {$ref: "#/components/schemas/TimelineEntryKind"}
+        at: {type: string, format: date-time, description: "When it was said, or when the state changed."}
+        author: {$ref: "#/components/schemas/Author"}
+        text:
+          type: string
+          description: >-
+            What the entry says now, such as a message, the summary of an outcome, the introduction of a question round, or the detail of a Human Handoff.
+            Absent when there is none, as for a state change, a deleted entry, and a plan revision, which has an operation of its own.
+        url: {type: string, format: uri, description: "The link to the entry on the Code Host, always present for one that was written there."}
+        edited: {type: boolean, description: "Whether the text was changed on the Code Host since it was written there, absent when it was not."}
+        deleted: {type: boolean, description: "Whether the entry was deleted on the Code Host, absent when it was not."}
+        attempt: {type: integer, description: "The number of the Workflow Attempt that started or ended."}
+        stage: {type: string, description: "The Stage that started or ended, or that declared the outcome or the Stage output."}
+        outcome: {type: string, description: "The name of the outcome that was declared."}
+        plan_revision: {type: string, description: "The reference of the plan revision that the Stage output is, such as P1, absent for any other output."}
+        cause: {type: string, description: "Why Omnigrex stopped the work with a Human Handoff, for a person to read."}
+        reference: {type: string, description: "The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1."}
+        target: {type: string, description: "The reference of the round that was answered, or of the input that was amended."}
+        questions:
+          type: array
+          description: The questions of a question round.
+          items: {$ref: "#/components/schemas/Question"}
+        answers:
+          type: array
+          description: The answers to single questions of the round, in place of a text for the whole round.
+          items: {$ref: "#/components/schemas/Answer"}
+        review: {$ref: "#/components/schemas/Review"}
+    TimelineEntryKind:
+      type: string
+      description: >-
+        The kinds of the conversation come first.
+        An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does.
+        The last five are the state changes.
+      enum:
+        - message
+        - answer
+        - amendment
+        - steering
+        - human_action
+        - question_round
+        - outcome
+        - stage_output
+        - human_handoff
+        - refusal
+        - review
+        - attempt_started
+        - attempt_completed
+        - attempt_cancelled
+        - stage_started
+        - stage_ended
+    Author:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          description: >-
+            user is a person in Omnigrex, code_host_user a person on the Code Host, agent an agent, omnigrex Omnigrex itself, and bot another program on the Code Host.
+            A user and a code_host_user are never known to be the same person.
+          enum: [user, code_host_user, agent, omnigrex, bot]
+        name: {type: string, description: "The display name of a user, the login on the Code Host, or the Agent Profile."}
+    Question:
+      type: object
+      additionalProperties: false
+      required: [id, text]
+      properties:
+        id: {type: string}
+        text: {type: string}
+        options:
+          type: array
+          description: The answers that the question offers, absent when it offers none.
+          items: {$ref: "#/components/schemas/Option"}
+        recommended: {type: string, description: "The ID of the option that the agent recommends, absent when it recommends none."}
+    Option:
+      type: object
+      additionalProperties: false
+      required: [id, label]
+      properties:
+        id: {type: string}
+        label: {type: string}
+    Answer:
+      type: object
+      additionalProperties: false
+      required: [question]
+      description: The answer to one question, with a chosen option, a text, or both.
+      properties:
+        question: {type: string, description: "The ID of the question."}
+        option: {type: string, description: "The ID of the chosen option."}
+        text: {type: string}
+    Review:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      properties:
+        verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
+        commit: {type: string, description: "The commit that the Review judged, absent when there was no Change Proposal."}
+        comments:
+          type: array
+          description: The inline comments, absent when there are none.
+          items: {$ref: "#/components/schemas/InlineComment"}
+    InlineComment:
+      type: object
+      additionalProperties: false
+      required: [path, side, text]
+      description: A comment on the lines from start_line to line of a file, which are equal for one line, or on the whole file without both.
+      properties:
+        path: {type: string}
+        start_line: {type: integer}
+        line: {type: integer}
+        side: {$ref: "#/components/schemas/DiffSide"}
+        start_side: {$ref: "#/components/schemas/DiffSide"}
+        text: {type: string}
+    DiffSide:
+      type: string
+      description: >-
+        Whether the lines are those of the file before the change or after it.
+        start_side is that of start_line, absent when it is the side of line.
+      enum: [before, after]

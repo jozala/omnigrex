@@ -1118,8 +1118,8 @@ func (server *Server) commentTime() time.Time {
 }
 
 // UseCommentClock stamps every comment posted from now on, on an Issue or
-// Pull Request or inline in a review, the creation of every Issue and Pull
-// Request from now on, and every change of a branch that the repository
+// Pull Request or inline in a review, every review, the creation of every
+// Issue and Pull Request from now on, and every change of a branch that the repository
 // activity records and every commit from now on, with now instead of the
 // scenario clock. A target whose platform records times with a clock of
 // its own, such as the PostgreSQL target's real-time coordinator, uses it so a
@@ -1133,8 +1133,8 @@ func (server *Server) UseCommentClock(now func() time.Time) {
 	server.commentNow = now
 }
 
-// ShiftCommentTimes moves the time of every comment, the creation of every
-// Issue and Pull Request, the time of every recorded change of a branch,
+// ShiftCommentTimes moves the time of every comment and review, the creation
+// of every Issue and Pull Request, the time of every recorded change of a branch,
 // and the committer date of every commit back by d, as a target that moves its persisted times back to
 // advance its clock moves them.
 func (server *Server) ShiftCommentTimes(d time.Duration) {
@@ -1161,6 +1161,7 @@ func (server *Server) ShiftCommentTimes(d time.Duration) {
 			continue
 		}
 		for _, submitted := range target.pull.reviews {
+			submitted.submittedAt = submitted.submittedAt.Add(-d)
 			for _, inline := range submitted.comments {
 				inline.createdAt = inline.createdAt.Add(-d)
 			}
@@ -1234,7 +1235,7 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	if server.commits[commitID] == nil {
 		return nil, fmt.Errorf("fakegithub: unknown review commit %q", commitID)
 	}
-	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now(), comments: comments}
+	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.commentTime(), comments: comments}
 	for _, comment := range comments {
 		comment.id, comment.createdAt = server.newID(reviewCommentIDs), server.commentTime()
 	}
