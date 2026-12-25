@@ -49,12 +49,41 @@ type Submission struct {
 
 // ActionResult is what became of a Human Action: whether it was accepted, or
 // the Reason why not, for the person to read. By is who acted: for a repeated
-// key the person whose submission was accepted first. A refused action changes
-// nothing, and its key may be submitted again.
+// key the person whose submission was accepted first, and Repeated tells that this
+// one did nothing. A refused action changes nothing, and its key may be submitted
+// again.
 type ActionResult struct {
 	Accepted bool
 	Reason   string
 	By       repository.Person
+	Repeated Repeated
+}
+
+// Repeated is whose submission with the same key acted before, or "" when none did.
+// Two people may have one name, so only the core can tell them apart.
+type Repeated string
+
+const (
+	RepeatedByYou          Repeated = "by_you"
+	RepeatedBySomebodyElse Repeated = "by_somebody_else"
+)
+
+// unlessOwn is result for a submission that may have been stored without an answer:
+// what its key did by the same person is then what it did itself.
+func (result ActionResult) unlessOwn(stored bool) ActionResult {
+	if stored && result.Repeated == RepeatedByYou {
+		result.Repeated = ""
+	}
+	return result
+}
+
+// repeatOf is the result of a submission of by whose key acted before, for first.
+func repeatOf(first, by repository.Person) ActionResult {
+	result := ActionResult{Accepted: true, By: first, Repeated: RepeatedBySomebodyElse}
+	if first.Kind == by.Kind && first.ExternalID == by.ExternalID {
+		result.Repeated = RepeatedByYou
+	}
+	return result
 }
 
 // AvailableAction is one Human Action of a Work Item (UI-Q12): a Declared one,
@@ -130,10 +159,9 @@ func storableText(text string) string {
 	return text
 }
 
-// acted is the result of the submission whose entry of kind has operation, if
-// one was accepted: a repeated key returns it whatever the new submission
-// says.
-func (coordinator *Coordinator) acted(ctx context.Context, workItem string, kind repository.EntryKind, operation string) (ActionResult, bool, error) {
+// acted is the result of a submission of by when one was accepted whose entry of
+// kind has operation: a repeated key returns it whatever the new submission says.
+func (coordinator *Coordinator) acted(ctx context.Context, workItem string, kind repository.EntryKind, operation string, by repository.Person) (ActionResult, bool, error) {
 	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
 	if err != nil {
 		return ActionResult{}, false, err
@@ -142,7 +170,7 @@ func (coordinator *Coordinator) acted(ctx context.Context, workItem string, kind
 	if index < 0 {
 		return ActionResult{}, false, nil
 	}
-	return ActionResult{Accepted: true, By: entries[index].Author}, true, nil
+	return repeatOf(entries[index].Author, by), true, nil
 }
 
 // move applies event, an action that moves the Workflow, as admit decides it.
@@ -155,6 +183,8 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		return ActionResult{}, err
 	}
 	event.delivery, event.actor, event.text = operation, submission.By, submission.Text
+	// stored is whether an earlier round of the loop may have stored the action.
+	stored := false
 	for range staleRetries {
 		// The Work Item is read before its conversation: an action with the
 		// same key that is stored in between makes the save stale.
@@ -162,8 +192,8 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if err != nil {
 			return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
-		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation); err != nil || repeated {
-			return first, err
+		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By); err != nil || repeated {
+			return first.unlessOwn(stored), err
 		}
 		if len(item.Attempts) == 0 && event.kind != triggerBinding {
 			return ActionResult{Reason: notStarted}, nil
@@ -179,13 +209,14 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if !admitted.admits() {
 			// Looked up again: an equal submission may have been accepted since,
 			// and what it did be the reason of this refusal.
-			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation); err != nil || repeated {
+			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By); err != nil || repeated {
 				return first, err
 			}
 			return ActionResult{Reason: admitted.reason}, nil
 		}
 		err = coordinator.commit(ctx, event, item, admitted)
 		if errors.Is(err, repository.ErrStale) || errors.Is(err, repository.ErrOutcomeUnknown) {
+			stored = stored || errors.Is(err, repository.ErrOutcomeUnknown)
 			continue
 		}
 		if err != nil {
@@ -210,7 +241,7 @@ func (coordinator *Coordinator) Comment(ctx context.Context, workItem string, su
 	if err != nil {
 		return ActionResult{}, err
 	}
-	if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryMessage, operation); err != nil || repeated {
+	if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryMessage, operation, submission.By); err != nil || repeated {
 		return first, err
 	}
 	if submission.Text == "" {
@@ -247,11 +278,11 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
 	source := collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: operation}
-	input, accepted, err := coordinator.acceptedInput(ctx, workItem, source)
+	input, repeated, err := coordinator.acceptedInput(ctx, workItem, source)
 	if err != nil {
 		return ActionResult{}, err
 	}
-	if !accepted {
+	if !repeated {
 		refusal, err := coordinator.admitInput(ctx, item, collaboration.HumanInput{
 			WorkItemID: workItem, Command: collaboration.Command{Kind: command, Target: target, Body: submission.Text, Answers: submission.Answers},
 			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: coordinator.config.Now(), Repeatable: true,
@@ -261,6 +292,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		}
 		// Read again also after a refusal: an equal submission may have been
 		// accepted since, and its Turn have ended the Attempt.
+		var accepted bool
 		if input, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil {
 			return ActionResult{}, err
 		}
@@ -274,6 +306,9 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: input.Actor.Name, ExternalID: input.Actor.ID}
 	if err := coordinator.Record(ctx, workItem, repository.Entry{Kind: kind, Author: by, At: input.AcceptedAt, Operation: operation, Input: input.ID}); err != nil {
 		return ActionResult{}, err
+	}
+	if repeated {
+		return repeatOf(by, submission.By), nil
 	}
 	return ActionResult{Accepted: true, By: by}, nil
 }

@@ -391,7 +391,8 @@ func TestAUsedKeyOutlivesARestart(t *testing.T) {
 	if err := composed.restart(nil); err != nil {
 		t.Fatal(err)
 	}
-	if again := act("jan"); first != again || first != (coordinator.ActionResult{Accepted: true, By: person("ala")}) {
+	repeated := coordinator.ActionResult{Accepted: true, By: person("ala"), Repeated: coordinator.RepeatedBySomebodyElse}
+	if again := act("jan"); again != repeated || first != (coordinator.ActionResult{Accepted: true, By: person("ala")}) {
 		t.Errorf("results before and after the restart = %+v and %+v, want ala's action accepted twice", first, again)
 	}
 	settle(run)

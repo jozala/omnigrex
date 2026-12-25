@@ -1201,9 +1201,9 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 
 // A repeated submission of an operation changes nothing and returns who acted
 // first, also late, when somebody undid what it did or wrote something newer
-// (UI-Q12).
+// (UI-Q12). It tells the same person from another one of the same name.
 func TestARepeatedOperationActsOnce(t *testing.T) {
-	carl := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Carl", ExternalID: "carl@corp.example"}
+	namesake := repository.Person{Kind: repository.PersonOmnigrexUser, Name: ann.Name, ExternalID: "ann.other@corp.example"}
 	for name, test := range map[string]struct {
 		linked bool
 		act    func(run *mirroringRun, submission Submission) (ActionResult, error)
@@ -1214,13 +1214,13 @@ func TestARepeatedOperationActsOnce(t *testing.T) {
 			return run.Close(t.Context(), run.reference.ID, submission)
 		}, func(run *mirroringRun) { run.did(run.Reopen(t.Context(), run.reference.ID, run.anew())) }},
 		"a reopening": {true, func(run *mirroringRun, submission Submission) (ActionResult, error) {
-			if submission.By == ann {
+			if !run.item().Closed {
 				run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
 			}
 			return run.Reopen(t.Context(), run.reference.ID, submission)
 		}, func(run *mirroringRun) { run.did(run.Close(t.Context(), run.reference.ID, run.anew())) }},
 		"an edit": {true, func(run *mirroringRun, submission Submission) (ActionResult, error) {
-			return run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello from "+submission.By.Name, submission)
+			return run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello from "+submission.By.ExternalID, submission)
 		}, func(run *mirroringRun) {
 			run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet", "Hello all", run.anew()))
 			run.deliver(run.onIssue("Welcome", "", 7200))
@@ -1239,9 +1239,11 @@ func TestARepeatedOperationActsOnce(t *testing.T) {
 			test.since(run)
 		}
 		before := run.item()
-		result, err := test.act(run, Submission{By: carl, Key: "key-1"})
-		if err != nil || result != (ActionResult{Accepted: true, By: ann}) {
-			t.Errorf("%s repeated = %+v, %v, want what Ann did", name, result, err)
+		for repeated, by := range map[Repeated]repository.Person{RepeatedByYou: ann, RepeatedBySomebodyElse: namesake} {
+			result, err := test.act(run, Submission{By: by, Key: "key-1"})
+			if err != nil || result != (ActionResult{Accepted: true, By: ann, Repeated: repeated}) {
+				t.Errorf("%s repeated by %s = %+v, %v, want what Ann did, repeated %s", name, by.ExternalID, result, err, repeated)
+			}
 		}
 		if after := run.item(); after.Revision != before.Revision {
 			t.Errorf("%s repeated changed %+v to %+v, want no change", name, before, after)
@@ -1485,7 +1487,7 @@ func TestAnOvertakenSubmissionIsARepeat(t *testing.T) {
 	}
 	second := first
 	second.By = repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Carl", ExternalID: "carl"}
-	if result, err := run.LinkIssue(t.Context(), run.reference.ID, 7, second); err != nil || result != (ActionResult{Accepted: true, By: ann}) {
+	if result, err := run.LinkIssue(t.Context(), run.reference.ID, 7, second); err != nil || result != (ActionResult{Accepted: true, By: ann, Repeated: RepeatedBySomebodyElse}) {
 		t.Errorf("the overtaken submission = %+v, %v, want it accepted as Ann's", result, err)
 	}
 }

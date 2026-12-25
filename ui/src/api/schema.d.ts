@@ -268,6 +268,11 @@ export interface components {
             reason?: string;
             /** @description Who acted, for a repeated key the person who acted first, absent when it was refused. */
             by?: components["schemas"]["Author"];
+            /**
+             * @description Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.
+             * @enum {string}
+             */
+            repeated?: "by_you" | "by_somebody_else";
         };
         WorkItemPage: {
             work_item: components["schemas"]["WorkItem"];

@@ -41,6 +41,8 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 	if err != nil {
 		return ActionResult{}, err
 	}
+	// stored is whether an earlier round of the loop may have stored the Review.
+	stored := false
 	for range staleRetries {
 		// The Work Item is read before its conversation: a Review with the same
 		// key that is stored in between makes the save stale.
@@ -48,8 +50,8 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		if err != nil {
 			return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
-		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation); err != nil || repeated {
-			return first, err
+		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation, submission.By); err != nil || repeated {
+			return first.unlessOwn(stored), err
 		}
 		if submission.Text == "" && len(comments) == 0 && verdict != definition.ReviewApproved {
 			return ActionResult{Reason: "a Review that does not approve needs a text or a comment."}, nil
@@ -68,6 +70,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		}
 		err = coordinator.commit(ctx, event, item, admitted)
 		if errors.Is(err, repository.ErrStale) || errors.Is(err, repository.ErrOutcomeUnknown) {
+			stored = stored || errors.Is(err, repository.ErrOutcomeUnknown)
 			continue
 		}
 		if err != nil {

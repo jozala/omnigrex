@@ -23,6 +23,7 @@ type actionResult struct {
 	Accepted bool    `json:"accepted"`
 	Reason   string  `json:"reason,omitempty"`
 	By       *author `json:"by,omitempty"`
+	Repeated string  `json:"repeated,omitempty"`
 }
 
 // write runs act for the person of request, with the ID of the Work Item that its
@@ -50,7 +51,7 @@ func (handler handler) write(response http.ResponseWriter, request *http.Request
 		handler.refuseWrite(response, request, err)
 		return
 	}
-	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason)}
+	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated)}
 	if result.By.Name != "" {
 		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
 	}
