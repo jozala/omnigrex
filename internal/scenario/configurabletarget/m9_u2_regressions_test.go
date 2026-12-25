@@ -44,6 +44,7 @@ const actedWorkflow = `version: 1
     triggers:
       - omnigrex_action: again
         description: Looks at it again.
+      - github_label: omnigrex:look
     outcomes:
       planned:
         kind: plan_published
@@ -114,9 +115,14 @@ func TestTheTimelineTellsAnActionBeforeWhatItCaused(t *testing.T) {
 			issue := run.openIssueAfter(run.GitHub(), 0, unlinkedTitle, unlinkedDescription)
 			run.Script(baseline.Developer, publishes...)
 			run.bind(run.GitHub(), issue, "omnigrex:workflow:delivery")
+			run.Script(planner, planned("The plan."))
+			run.must(run.GitHub().AddLabel(run.bob, issue, "omnigrex:look"))
+			run.Step()
 			ends(run, issue)
 			run.Step()
-			run.wantCauses("closed", append(slices.Clone(started), "human_action", "attempt_cancelled")...)
+			run.wantCauses("closed", append(slices.Clone(started),
+				"human_action", "stage_started look", "outcome look", "stage_output look", "stage_ended look",
+				"human_action", "attempt_cancelled")...)
 		})
 	}
 }
@@ -136,16 +142,16 @@ func TestTheAPIAnswersNoCredential(t *testing.T) {
 		places = nil
 		run.create()
 		run.must(run.core.EditTexts(t.Context(), ann, "W-1", leaks("title"), leaks("description")))
-		question := leaks("question-id")
+		question, option := leaks("question-id"), leaks("option-id")
 		run.Script(baseline.Developer, scriptedagent.Invoke(postMessage, map[string]any{"body": leaks("message")}),
 			scriptedagent.Invoke("request_clarification", map[string]any{"introduction": leaks("introduction"), "questions": []any{map[string]any{
-				"id": question, "body": leaks("question"), "options": []any{map[string]any{"id": "a", "label": leaks("option")}}, "recommended": "a",
+				"id": question, "body": leaks("question"), "options": []any{map[string]any{"id": option, "label": leaks("option")}}, "recommended": option,
 			}}}), scriptedagent.Finish("waiting", leaks("summary")))
 		run.acts(configurabletarget.ActionStart, "delivery", "")
 		run.Script(baseline.Developer, scriptedagent.AssessInputUnresolved("Read the answer."),
 			scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.FinishWithOutput("published", "Added.", leaks("output")))
 		answered, err := configurabletarget.AnswerRound(t.Context(), run.observed, "W-1", configurabletarget.RoundAnswer{
-			Round: "R1", By: ann, Key: "answer-1", Questions: []configurabletarget.QuestionAnswer{{Question: question, Option: "a", Text: leaks("answer")}},
+			Round: "R1", By: ann, Key: "answer-1", Questions: []configurabletarget.QuestionAnswer{{Question: question, Option: option, Text: leaks("answer")}},
 		})
 		if run.must(err); !answered.Accepted {
 			t.Fatalf("the answer = %+v, want it accepted", answered)
@@ -189,8 +195,9 @@ func TestTheAPIAnswersNoCredential(t *testing.T) {
 			return page.Timeline[index]
 		}
 		round, answer, handoff := at("question_round"), at("answer"), at("human_handoff")
-		if round.Text != "introduction "+redacted || round.Questions[0].Recommended != "a" || answer.Answers[0].Question != round.Questions[0].ID {
-			t.Errorf("the round is %+v with the answer %+v, want its introduction, the recommended option, and the answer to its question", round, answer)
+		if round.Text != "introduction "+redacted || round.Questions[0].Recommended != round.Questions[0].Options[0].ID ||
+			answer.Answers[0].Question != round.Questions[0].ID || answer.Answers[0].Option != round.Questions[0].Options[0].ID {
+			t.Errorf("the round is %+v with the answer %+v, want its introduction, and its option recommended and chosen for its question", round, answer)
 		}
 		if handoff.Cause != "The agent is blocked and needs a person." {
 			t.Errorf("the cause of the Human Handoff is %q, want a sentence for a person", handoff.Cause)

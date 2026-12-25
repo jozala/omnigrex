@@ -60,7 +60,8 @@ func (provider *Integration) texts(ctx context.Context, issue githubapi.Issue) (
 }
 
 // commentEntry is the entry that ingests comment, and, for a comment that an
-// Omnigrex App posted, the Work Item that its marker names.
+// Omnigrex App posted, the Work Item that its marker names. Its time is that of
+// GitHub, as a Review's is, also when GitHub's clock is ahead (UI-Q42).
 func (provider *Integration) commentEntry(ctx context.Context, comment githubapi.IssueComment) (repository.Entry, string, error) {
 	author, text, origin, err := provider.written(ctx, comment.User, comment.Body)
 	if err != nil {
