@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -14,8 +15,8 @@ import (
 
 // What every write of the API has in common: its key, its body, and its answer.
 
-// maxBody bounds the body of a write, in bytes.
-const maxBody = 1 << 20
+// maxBody bounds the body of a write, in bytes, as the contract says.
+const maxBody = 256 << 10
 
 // actionResult is the schema of what Omnigrex decided.
 type actionResult struct {
@@ -30,7 +31,7 @@ type actionResult struct {
 // decided. What is no valid input of the contract runs nothing.
 func (handler handler) write(response http.ResponseWriter, request *http.Request, body any, act func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error)) {
 	key := request.Header.Get("Idempotency-Key")
-	if key == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
+	if strings.TrimSpace(key) == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
 		refuse(response, http.StatusBadRequest, fmt.Sprintf("A write needs an Idempotency-Key of at most %d bytes.", coordinator.MaxSubmissionKey))
 		return
 	}
