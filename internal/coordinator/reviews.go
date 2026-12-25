@@ -15,17 +15,12 @@ import (
 // actionReview is the action of a Review in Omnigrex.
 const actionReview = "review"
 
-// ReviewCommit is the commit that a Review given now judges, the head of the Work
-// Item's Change Proposal, or "" when there is none to judge. While the Code Host
-// cannot be read, unknown is why nobody can tell (UI-Q41).
-func (coordinator *Coordinator) ReviewCommit(ctx context.Context, workItem string) (commit, unknown string, err error) {
-	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
-	if err != nil {
-		return "", "", fmt.Errorf("read Work Item %s: %w", workItem, err)
-	}
-	_, proposal, err := judged(ctx, coordinator.readsWhenNeeded(ctx, item), item)
+// reviewCommit is the commit that a Review of item given now judges, or why nobody
+// can tell (Available).
+func (coordinator *Coordinator) reviewCommit(ctx context.Context, reads integration.Reads, item repository.WorkItem) (commit, unknown string, err error) {
+	_, proposal, err := judged(ctx, reads, item)
 	if unknown, failed := unread(err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
-		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so the commit that a Review judges is not known", "work_item", workItem, "error", err)
+		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so the commit that a Review judges is not known", "work_item", item.ID, "error", err)
 		return "", unknown, nil
 	}
 	return proposal.Head, "", err
@@ -49,7 +44,7 @@ func judged(ctx context.Context, reads integration.Reads, item repository.WorkIt
 // SubmitReview records the review that a person gives in Omnigrex (UI-Q26), with
 // the submission's text: its verdict, one of definition.ReviewApproved,
 // ReviewChangesRequested, and ReviewCommented, on its commit, which the person
-// saw (ReviewCommit), with its comments. A Review of another commit than the
+// saw (Available.ReviewCommit), with its comments. A Review of another commit than the
 // head of the Work Item's Change Proposal is refused, since it says nothing about
 // what there is now. A verdict fires the review trigger by the
 // rules that a review on the Code Host does, but for the role of the person. A
@@ -102,7 +97,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 			// Looked up again: an equal submission may have been accepted since, and
 			// what it started have moved the Change Proposal.
 			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation, submission.By); err != nil || repeated {
-				return first, err
+				return first.unlessOwn(stored), err
 			}
 			return ActionResult{Reason: string(reason)}, nil
 		}

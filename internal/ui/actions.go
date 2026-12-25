@@ -66,8 +66,10 @@ func (handler handler) actionList(request *http.Request) (actionList, error) {
 	if err != nil {
 		return actionList{}, err
 	}
-	list := actionList{Actions: []action{}}
-	for _, offered := range available {
+	list := actionList{
+		Actions: []action{}, ReviewCommit: available.ReviewCommit, ReviewUnavailable: handler.coordinator.Redacted(available.ReviewUnknown),
+	}
+	for _, offered := range available.Actions {
 		shown := action{Kind: offered.Name, Admissible: offered.Admissible, Reason: handler.coordinator.Redacted(offered.Reason), Key: offered.Key}
 		switch {
 		case offered.Declared && offered.Name == "":
@@ -80,9 +82,7 @@ func (handler handler) actionList(request *http.Request) (actionList, error) {
 		}
 		list.Actions = append(list.Actions, shown)
 	}
-	commit, unknown, err := handler.coordinator.ReviewCommit(ctx, workItem)
-	list.ReviewCommit, list.ReviewUnavailable = commit, handler.coordinator.Redacted(unknown)
-	return list, err
+	return list, nil
 }
 
 // runAction answers runAction.

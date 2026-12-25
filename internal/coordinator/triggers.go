@@ -566,11 +566,13 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 			return refusing(noChangeProposal(stage)), nil
 		}
 	}
-	head, err := coordinator.queueHead(ctx, item, revision != "" || live || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
-		return activation.State == repository.ActivationPending && activation.Revision != ""
-	}))
-	if err != nil {
-		return admission{}, err
+	// While an activation is active, no request is dequeued, so only live needs the
+	// head, and an outage of the Code Host stops no other action (UI-Q41).
+	head := ""
+	if live || !slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool { return activation.State == repository.ActivationActive }) {
+		if head, err = coordinator.queueHead(ctx, reads, item, live || revision != ""); err != nil {
+			return admission{}, err
+		}
 	}
 	if live {
 		if head == "" {
@@ -943,7 +945,7 @@ func resumedStage(attempt repository.Attempt) string {
 // Work Item has a Change Proposal and a revision may be checked: a request
 // carries one, or a queued one does. It is "" otherwise, and for a Change
 // Proposal that was replaced, whose Turns fail anyway.
-func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.WorkItem, revision bool) (string, error) {
+func (coordinator *Coordinator) queueHead(ctx context.Context, reads integration.Reads, item repository.WorkItem, revision bool) (string, error) {
 	if len(item.ChangeProposal) == 0 {
 		return "", nil
 	}
@@ -952,7 +954,7 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 	})) {
 		return "", nil
 	}
-	read, err := coordinator.readsWhenNeeded(ctx, item).ChangeProposal(ctx, item.ChangeProposal)
+	read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
 	if err != nil || read.State == integration.ChangeProposalReplaced {
 		return "", err
 	}
@@ -1044,7 +1046,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	// Proposal's head starts nothing, as a queued one is dropped at dequeue
 	// (Q15, V5 r1 D1).
 	if event.revision != "" {
-		head, err := coordinator.queueHead(ctx, next, true)
+		head, err := coordinator.queueHead(ctx, reads, next, true)
 		if err != nil {
 			return admission{}, err
 		}
@@ -1061,7 +1063,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	// needs none (M7-Q66).
 	evaluated := event.revision
 	if stage.Evaluated() && stage.OutcomesVerifyHead() && evaluated == "" {
-		if evaluated, err = coordinator.queueHead(ctx, next, true); err != nil {
+		if evaluated, err = coordinator.queueHead(ctx, reads, next, true); err != nil {
 			return admission{}, err
 		}
 		if evaluated == "" {

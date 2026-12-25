@@ -102,7 +102,7 @@ type ReviewSubmission struct {
 // runs the workers itself, so the operation waits neither for the comment that
 // shows the Review on the pull request nor for a Stage that it starts. The person
 // saw the Work Item as it is now, so the Review names the commit that
-// coordinator.ReviewCommit tells.
+// coordinator.AvailableActions tells.
 func (observed *Intake) SubmitReview(ctx context.Context, reference string, submission ReviewSubmission) (Review, error) {
 	observed.mutex.Lock()
 	adapter := observed.adapter
@@ -127,11 +127,11 @@ func (observed *Intake) SubmitReview(ctx context.Context, reference string, subm
 		}
 	}
 	// Without the Code Host the submission fails for that, too.
-	commit, _, err := adapter.Coordinator().ReviewCommit(ctx, id)
+	available, err := adapter.Coordinator().AvailableActions(ctx, id)
 	if err != nil {
 		return Review{}, err
 	}
-	review := repository.Review{Verdict: verdict, Commit: commit}
+	review := repository.Review{Verdict: verdict, Commit: available.ReviewCommit}
 	for _, comment := range submission.Comments {
 		review.Comments = append(review.Comments, repository.InlineComment{
 			Path: comment.Path, StartLine: comment.StartLine, Line: comment.Line, Side: comment.Side, Text: comment.Text,
