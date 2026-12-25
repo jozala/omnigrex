@@ -49,13 +49,15 @@ const everything = {
   ],
 };
 
-/** What the row whose header names what tells, each value under what a person reads above or beside it. */
-async function told(page: Page, what: string): Promise<Record<string, string>> {
+/**
+ * What the row whose header names what tells, each value under what a person reads: the header of its column, or in the
+ * cards of a phone the label beside it.
+ */
+async function told(page: Page, what: string, inCards: boolean): Promise<Record<string, string>> {
   const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: what }) });
   await expect(row).toBeVisible();
-  return row.evaluate((element) => {
+  return row.evaluate((element, inCards) => {
     const headers = [...(element.closest('table')?.querySelectorAll('thead th') ?? [])];
-    const inCards = getComputedStyle(headers[0]?.closest('thead') ?? element).display === 'none';
     return Object.fromEntries(
       [...element.children].flatMap((cell, index) => {
         const label = inCards
@@ -64,7 +66,7 @@ async function told(page: Page, what: string): Promise<Record<string, string>> {
         return cell.matches('td') ? [[label, cell.textContent ?? '']] : [];
       }),
     );
-  });
+  }, inCards);
 }
 
 const figures = (first: number, cost: string) => ({
@@ -77,19 +79,20 @@ const figures = (first: number, cost: string) => ({
 
 for (const [size, viewport] of Object.entries({ desktop, phone })) {
   test(`each number stands under its name, and a model without a price is named, on a ${size}`, async ({ page }) => {
+    const inCards = viewport === phone;
     await page.setViewportSize(viewport);
     await answer(page, everything);
 
     await page.goto('/usage');
-    expect(await told(page, 'acme/widgets')).toEqual(figures(500, without));
-    expect(await told(page, 'W-1')).toEqual({ Repository: 'acme/widgets', ...figures(100, '$4.20') });
+    expect(await told(page, 'acme/widgets', inCards)).toEqual(figures(500, without));
+    expect(await told(page, 'W-1', inCards)).toEqual({ Repository: 'acme/widgets', ...figures(100, '$4.20') });
 
     await page.goto('/work-items/W-1');
-    expect(await told(page, 'develop')).toEqual(figures(100, '$4.20'));
-    expect(await told(page, 'In all')).toEqual(figures(500, without));
+    expect(await told(page, 'develop', inCards)).toEqual(figures(100, '$4.20'));
+    expect(await told(page, 'In all', inCards)).toEqual(figures(500, without));
 
     await page.goto('/');
-    expect((await told(page, 'W-1'))['Estimated cost']).toBe(without);
+    expect((await told(page, 'W-1', inCards))['Estimated cost']).toBe(without);
   });
 }
 
