@@ -6,6 +6,10 @@
 
 Restore only a PostgreSQL dump, runtime-state archive, and applicable native journal from the same stopped-orchestrator [backup window](backup.md).
 The procedure below replaces current operational and Session state.
+**What people did in the UI after the backup is lost for good**: new Work Items, answers, comments, instructions, edits, and Reviews.
+Only Omnigrex has a complete record of them, so no webhook brings them back.
+What Omnigrex mirrored to a Linked Issue or a pull request can still be read there.
+If the current installation still runs, first copy what matters from its pages.
 Use the original deployment `COMPOSE_FILE` with matching storage overrides and logical namespaces.
 
 Restore matching `.env`, secrets, revision, compatibility artifacts, and every exact Runtime Profile image first.
@@ -88,6 +92,7 @@ Never use `docker compose down --volumes` for ordinary deployment, backup, or re
 ## Remove leftover branches
 
 Work Items created after the backup are lost, and new ones get their numbers again.
+So a link on GitHub to a lost one, such as `W-12`, can later lead to another Work Item.
 Only PostgreSQL runs now; before you start the orchestrator, read the highest number of the restored Work Items:
 
 ```sh
@@ -114,6 +119,7 @@ Preserve the original logical namespace instead of remapping state to new names.
 
 Omnigrex learns of comments, of edits of an Issue, and of the reviews of people and bots only from webhooks, so what they wrote after the backup or while ingress was closed is missing from the [conversations](../reference/repository-configuration.md#the-conversation-of-a-work-item) and stays missing.
 Redeliver those webhooks, `issue_comment`, `issues`, and `pull_request_review`, from the Developer App's **Recent deliveries** while GitHub still lists them, or ask people to repeat what matters in a new comment.
+Nothing can be redelivered of what people did in the UI after the backup, so ask them to do it again there.
 
 ### Actions that people repeat
 

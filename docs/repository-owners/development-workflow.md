@@ -93,6 +93,7 @@ The instructions of the Stage speak of "the review that the event reports", so l
 
 A Review that only comments never starts a Stage, and `review: approved` works in the same way for an approval.
 On GitHub the trigger needs repository write permission, or the `actor` that you name; [in the UI it needs none](../reference/repository-configuration.md#reviews).
+An approval in the UI can start a Stage, but it is a comment on the pull request and never counts for a branch that requires approving reviews: people give that approval on GitHub.
 
 ## Change budgets
 

@@ -17,7 +17,7 @@ The address of the page keeps your choice, so you can bookmark it or send it to 
 | --- | --- |
 | Running | A Stage runs or is about to run |
 | Waiting for input | An agent asked a question and waits for the answer |
-| Idle | The Workflow waits for somebody to choose its next step, such as after a plan |
+| Idle | Nothing runs: the Workflow waits for somebody to choose its next step, such as after a plan, or a [milestone](#a-milestone-in-the-inbox) waits for its slices |
 | Human Handoff | The work stopped, and a person has to take over |
 | Completed | The Workflow ended with its result |
 | Cancelled | The Workflow was cancelled before its end |
@@ -35,12 +35,19 @@ The inbox lists every Work Item that needs a person, the one that waits longest 
 
 - an agent asked a question,
 - the work is in Human Handoff,
-- the Workflow is idle and waits for its next step, or
+- the Workflow is idle, or
 - the work is completed and its Pull Request is still open.
 
 Each entry says what it needs and leads there.
 **Only Work Items involving me** leaves those that you created or acted on in the UI; it does not know what you did on GitHub.
 The inbox sends no messages, so look into it now and then.
+
+### A milestone in the inbox
+
+A [milestone](../repository-owners/deliver-a-milestone.md) is also idle while it waits for its slices, so it stands in the inbox although nobody has to do anything.
+Its entry then shows what the Dispatcher said last, such as which slices it started, and not a new plan.
+You need neither `dispatch` nor `redesign` in that case: the milestone goes on by itself when a slice finishes, stops, or asks.
+Look at the slices instead: one that needs you has an entry of its own.
 
 ## The page of a Work Item
 
@@ -63,6 +70,7 @@ From top to bottom:
 - **Usage**: the tokens and the estimated cost, by Stage.
 - **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
   The Review is of the commit that the page names.
+  Omnigrex posts it on the Pull Request as a comment, which GitHub never counts as an approval: where GitHub requires one before the merge, approve on GitHub.
   Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); agents read it in any case when they next work on the Work Item.
   The form says beside each verdict which Stage it starts, if any.
   A closed Work Item offers no Review.

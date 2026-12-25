@@ -74,7 +74,8 @@ With a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) again
 Let the repository owners merge their prepared changes, and require readiness and a repository doctor with every line `PASS` for each managed repository.
 Then reopen ingress, write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
 Do not redeliver a webhook from before the cutover, because an old one of a label could start work.
-Then ask each repository's users to start one small Work Item with its binding label, as [Your first Work Item](../users/first-work-item.md) describes.
+Turn [the UI](omnigrex-ui.md) on, if people are to work in it.
+Then ask each repository's users to start one small Work Item, in the UI or with the binding label on an Issue, as [Your first Work Item](../users/first-work-item.md) describes.
 
 ## Prepare the repositories
 
@@ -92,10 +93,11 @@ The [planned-development Workflow](../repository-owners/planning-workflow.md) ad
 
 The new installation has no record of legacy Workflows.
 Labels, commands, reviews, and pushes on a legacy Issue or Pull Request start nothing, and the legacy labels stay until a person removes them.
-Users now start work by adding the binding label `omnigrex:workflow:<name>`; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
-To continue unfinished legacy work, close its legacy Pull Request without merging it, because the new Work Item never adopts it, then add the binding label to the Issue.
-The new Work Item starts on a new branch `omnigrex/w-<n>` from the default branch, opens a new Pull Request from it, and does not use the legacy branch; to keep commits of the legacy branch, name it in the Issue.
-For further work on a legacy change that was already merged, open a new Issue instead of binding the old one.
+Users now start work [in the UI](../users/first-work-item.md), if you turned it on, or by adding the binding label `omnigrex:workflow:<name>` to an Issue.
+**Resume** in the UI, or the label `omnigrex:run`, resumes a Work Item in Human Handoff or restarts a dormant one.
+To continue unfinished legacy work, close its legacy Pull Request without merging it, because the new Work Item never adopts it, then add the binding label to the Issue, or describe what is left in a new Work Item in the UI.
+The new Work Item starts on a new branch `omnigrex/w-<n>` from the default branch, opens a new Pull Request from it, and does not use the legacy branch; to keep commits of the legacy branch, name it in the description.
+For further work on a legacy change that was already merged, create a new Work Item or Issue instead of binding the old one.
 
 ## Roll back
 

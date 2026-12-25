@@ -42,7 +42,8 @@ The Developer starts to implement at once, so decide the important questions bef
 If you want to agree on a plan first, see [Planning](planning.md).
 
 You are now on the page of your Work Item, which has a reference such as `W-1`.
-If the Workflow did not start, the page says why; choose it under **Start a Workflow** once the reason is gone.
+If the Workflow could not start, you stay on the form, which says why and links to the Work Item.
+Follow the link, and choose the Workflow under **Start a Workflow** once the reason is gone.
 
 ## 2. Follow the work
 
@@ -102,6 +103,7 @@ A Review that you give under **Give a Review** goes to the Pull Request under yo
 ## 6. Merge on GitHub
 
 Merge the Pull Request on GitHub, as you merge any other.
+If GitHub asks for an approval first, a person gives it on GitHub: **Approve** in the UI is only a comment there.
 A few moments later the Work Item is **Closed** and gone from the inbox.
 You have delivered your first Work Item.
 

@@ -25,6 +25,7 @@ The names can be [changed](../reference/deployment-configuration.md#the-ui-liste
 **Omnigrex believes these headers, so whoever reaches the UI around the proxy can claim to be anybody.**
 
 Everyone who gets through may do everything that the UI offers, in every repository, whatever their role on GitHub is.
+That includes starting agents, whose work costs money, and by default [no limit of steps](../reference/agent-step-budgets.md) stops an agent that goes on for long.
 So let in only the people who may do that.
 
 ### An example with Caddy and Authelia
@@ -32,6 +33,9 @@ So let in only the people who may do that.
 [Caddy](https://caddyserver.com/docs/) gets the certificates and forwards the requests, and [Authelia](https://www.authelia.com/) signs people in.
 The example runs beside Omnigrex on the same host, for the names `omnigrex.example.com` and `auth.example.com`.
 Both names have to lead to the host, and its ports 80 and 443 have to be open.
+
+This proxy takes the place of the one that you set up for the [webhook](installation.md#https-ingress), and serves the webhook at the same address, so the setting of the Developer App stays as it is.
+If your first proxy serves other sites, too, keep it instead, and extend it as [Another proxy](#another-proxy) says.
 
 1. Turn the UI on in the `.env` of Omnigrex:
 
@@ -41,7 +45,7 @@ Both names have to lead to the host, and its ports 80 and 443 have to be open.
    OMNIGREX_HTTP_PORT=127.0.0.1:8080
    ```
 
-   The last line takes the webhook port off the public interfaces, because Caddy serves the webhook, too.
+   You may have the last line already: it keeps the webhook port off the public interfaces, because Caddy serves the webhook, too.
    Recreate the orchestrator:
 
    ```sh
@@ -123,10 +127,11 @@ Both names have to lead to the host, and its ports 80 and 443 have to be open.
      rules:
        - domain: omnigrex.example.com
          subject: "group:omnigrex"
-         policy: one_factor
+         policy: two_factor
    session:
      inactivity: 12h
      expiration: 12h
+     remember_me: -1
      cookies:
        - domain: example.com
          authelia_url: https://auth.example.com
@@ -140,8 +145,9 @@ Both names have to lead to the host, and its ports 80 and 443 have to be open.
    ```
 
    Only members of the group `omnigrex` get in.
-   Use `policy: two_factor` for an installation that is open to the internet.
-   Authelia then needs a [notifier that sends mail](https://www.authelia.com/configuration/notifications/introduction/), because people confirm their second device with a code from it.
+   They need their password and a code from an app on their phone, because everybody on the internet reaches the sign-in.
+   `policy: one_factor` asks for the password alone, which is weaker; take it only if the proxy cannot be reached from the internet.
+   `remember_me: -1` takes away "Remember me", which would keep a sign-in for a month.
 
 5. Create the secrets, and the hash of a password:
 
@@ -165,22 +171,48 @@ Both names have to lead to the host, and its ports 80 and 443 have to be open.
    Omnigrex shows `displayname` as the name of the person, also on GitHub when it mirrors what they did.
    Keep this directory out of version control.
 
-6. Start the proxy, after Omnigrex, whose network it joins:
+6. Stop your first proxy, which holds the ports 80 and 443.
+   For Caddy as a service of the host, that is:
+
+   ```sh
+   sudo systemctl disable --now caddy
+   ```
+
+   Until the next step is done, GitHub cannot deliver webhooks, and it does not repeat them by itself.
+   [Redeliver](installation.md#7-verify-and-hand-over) those that failed.
+
+7. Start the new one, after Omnigrex, whose network it joins:
 
    ```sh
    docker compose up -d
    ```
+
+8. Give each person their second factor:
+
+   ```sh
+   docker compose exec authelia authelia storage user totp generate ann --path /config/ann.png
+   ```
+
+   Ann scans the picture `authelia/ann.png` with an authenticator app.
+   Then delete it, because whoever has it can make her codes:
+
+   ```sh
+   docker compose exec authelia rm /config/ann.png
+   ```
+
+Authelia makes `root` the owner of its directory, so you need `sudo` to add a person to `users.yml` later.
 
 Then [check it](#check-it).
 
 ### What was tested
 
 The three files above ran on Linux with Docker, Caddy 2.11.9, and Authelia 4.39.28, in front of the UI with scripted agents.
-Only the certificates, which were Caddy's own, and the ports of the host differed.
+Only the certificates, which were Caddy's own, and the ports of the host differed, and a program that only answers stood in for the webhook.
 In a browser and with `curl`, this worked: signing in, creating a Work Item, an open page that updates by itself over HTTP/2 for 100 seconds, and being led back to the sign-in after it ended.
+The password alone led back to the sign-in, and the code from the second factor opened the UI.
 Forged headers were replaced, a person outside the group got status 403, and the path of the webhook asked for no sign-in.
 
-Not tested here, and taken from the documentation of the two products: public certificates, `two_factor`, sending mail, and typing the password when the hash is made.
+Not tested here, and taken from the documentation of the two products: public certificates, stopping a Caddy that is a service of the host, scanning the picture with a phone, and typing the password when the hash is made.
 
 Use Caddy 2.11.2 or newer.
 Earlier versions from 2.10.0 on let a browser's own `Remote-` headers through `copy_headers` ([CVE-2026-30851](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)); the three `request_header` lines guard against that as well.
@@ -201,13 +233,16 @@ It does not buffer the stream because Omnigrex sends `X-Accel-Buffering: no`, so
 
 A proxy in a container joins the network `omnigrex-ui` and forwards to `omnigrex-ui:8082`.
 A proxy on the host needs the port on the loopback of the host, with the override [below](#one-person-without-a-proxy) but without the single-user name, and forwards to `127.0.0.1:8082`.
+Do not do this with Docker Desktop either, where every container reaches that port and could claim to be anybody.
 
 ## One person without a proxy
 
-If you run Omnigrex for yourself, give the UI your name instead of a proxy:
+If you run Omnigrex for yourself, give the UI your name instead of a proxy.
+Omnigrex puts `OMNIGREX_UI_URL` into its links on GitHub, which then work only on your computer:
 
 ```dotenv
 OMNIGREX_UI_ADDR=omnigrex-ui:8082
+OMNIGREX_UI_URL=http://localhost:8082
 OMNIGREX_UI_SINGLE_USER=Ann Nowak
 ```
 
@@ -272,3 +307,4 @@ Agents that started on the earlier image keep it, so they report nothing until n
 Omnigrex stores the user, the name, and the email address of everyone who opened the UI, and what they did there under their name.
 It writes none of them to its logs or telemetry.
 With GitHub collaboration, their names appear on the Linked Issue beside what they did.
+A Review that somebody gives in the UI appears on the pull request with their name, also without GitHub collaboration.

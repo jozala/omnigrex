@@ -5,7 +5,8 @@
 ## Recovery-set requirements
 
 PostgreSQL and the runtime-state volume form one coordinated recovery set, plus the protected native journal for Microsandbox.
-The ledger contains canonical Runtime Profile contracts and immutable backend/image ownership.
+PostgreSQL holds the only complete record of Work Items and their conversations, whether or not they have an Issue ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
+It also contains canonical Runtime Profile contracts and immutable backend/image ownership.
 Runtime state contains Pi Session data and sealed Workspace Captures under `workspace-captures`, mounted only into the orchestrator at `/var/lib/omnigrex/runtime-state/workspace-captures`.
 Captures preserve publication and terminal evidence after the original execution and live workspace disappear.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) are optional diagnostic evidence under Participant `runtime-logs` siblings.
@@ -117,6 +118,7 @@ Archive disposable resources separately only if local policy requires a complete
 
 Back up `.env`, secrets, compatibility artifacts, deployed commit, and every referenced image digest separately in encrypted storage.
 Include the orchestrator-only subscription credential directory using [its stopped-writer backup procedure](provider-authentication.md#renewal-and-storage).
+Include the directory of the [proxy of the UI](omnigrex-ui.md#turn-it-on-behind-a-proxy), with its configuration, users, and secrets; with Authelia stopped, its `db.sqlite3`, which holds the second factors, is copied whole.
 Do not put them in the same unencrypted directory as operational exports.
 
 When a procedure that replaces the installation sent you here, go back to it now and do not restart.
