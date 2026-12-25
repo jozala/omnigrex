@@ -75,6 +75,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/work-items/{reference}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a person can do now to move the Work Item forward
+         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. One that Omnigrex would refuse now is in the list, too, with the reason. The list is whole or it is an error: while the Code Host cannot be reached, there is none.
+         */
+        get: operations["listActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run an action that the Workflow declares */
+        post: operations["runAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume the work, such as after a Human Handoff */
+        post: operations["resumeWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close the Work Item, which cancels its active Workflow Attempt */
+        post: operations["closeWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen the closed Work Item, on which nothing runs until somebody starts it */
+        post: operations["reopenWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a Review
+         * @description A verdict starts the Stage that waits for it. The Review is refused when the Change Proposal is no longer at the commit that the person reviewed.
+         */
+        post: operations["submitReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -259,8 +367,98 @@ export interface components {
          * @enum {string}
          */
         DiffSide: "before" | "after";
+        ActionList: {
+            /** @description The declared actions first, by their Stages, and then resume, close, and reopen. */
+            actions: components["schemas"]["Action"][];
+            /** @description The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none. */
+            review_commit?: string;
+        };
+        Action: {
+            /**
+             * @description declared is an action that the Workflow declares.
+             * @enum {string}
+             */
+            kind: "declared" | "resume" | "close" | "reopen";
+            /** @description The name of a declared action, which is the label of its button. */
+            name?: string;
+            /** @description What a declared action does, as the Workflow says it. */
+            description?: string;
+            /**
+             * @description Whether a declared action takes a text.
+             * @enum {string}
+             */
+            input?: "none" | "optional" | "required";
+            /** @description Whether Omnigrex would accept the action now. One that requires a text is admissible when only the text is missing. */
+            admissible: boolean;
+            /** @description Why the action is not admissible, for a person to read, absent for an admissible one. */
+            reason?: string;
+            /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
+            key: string;
+        };
+        ActionResult: {
+            accepted: boolean;
+            /** @description Why it was not accepted, for a person to read, absent when it was. */
+            reason?: string;
+            by?: components["schemas"]["Author"];
+        };
+        ActionInput: {
+            /** @description What the person gives the action. */
+            text?: string;
+        };
+        Resumption: {
+            /** @description What the agent gets in its next Turn. */
+            note?: string;
+        };
+        ReviewSubmission: {
+            /**
+             * @description commented is a Review without a verdict.
+             * @enum {string}
+             */
+            verdict: "approved" | "changes_requested" | "commented";
+            /** @description What the person says, as Markdown. A Review that does not approve needs a text or a comment. */
+            text?: string;
+            /** @description The commit that the person reviewed, as listActions gave it, absent when there was none. */
+            commit?: string;
+            comments?: components["schemas"]["InlineComment"][];
+        };
     };
     responses: {
+        /** @description What Omnigrex decided, which can be a refusal. A repeated key changes nothing and returns who acted first. */
+        Decided: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ActionResult"];
+            };
+        };
+        /** @description The request is no valid input, such as one without a usable Idempotency-Key, or with a field that there is not. */
+        Invalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The write comes from another origin. */
+        ForeignOrigin: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The Code Host cannot be reached now. Nothing changed, and the request can be sent again with its key. */
+        Unreachable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The request names no person. */
         Refused: {
             headers: {
@@ -292,6 +490,8 @@ export interface components {
     parameters: {
         /** @description The reference of the Work Item, such as W-12. */
         Reference: string;
+        /** @description What makes a repeated write act once, of at most 200 bytes. For an action it is the key that listActions gives, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+        IdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -411,6 +611,165 @@ export interface operations {
             401: components["responses"]["Refused"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
+        };
+    };
+    listActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The actions of the Work Item as it is now, with the commit that a Review judges. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionList"];
+                };
+            };
+            401: components["responses"]["Refused"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    runAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of at most 200 bytes. For an action it is the key that listActions gives, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+                /** @description The name of the declared action. */
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    resumeWork: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of at most 200 bytes. For an action it is the key that listActions gives, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Resumption"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    closeWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of at most 200 bytes. For an action it is the key that listActions gives, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    reopenWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of at most 200 bytes. For an action it is the key that listActions gives, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    submitReview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of at most 200 bytes. For an action it is the key that listActions gives, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSubmission"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
         };
     };
 }

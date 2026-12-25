@@ -10,7 +10,7 @@ import (
 // errors and lost responses do, so a scenario can prove that a client
 // retries and that its retries are idempotent. A call matches when its
 // method is Method, its request path is Path, and its JSON body contains
-// Body. The fake answers the next Times matching calls with Status, and
+// Body; a fault without a Method or a Path matches every one. The fake answers the next Times matching calls with Status, and
 // every matching call when Times is negative: before it applies the call,
 // so GitHub's state, the mutation log, and the webhooks stay unchanged, or,
 // with AfterApply, after it applied the call, as a response lost after a
@@ -87,7 +87,7 @@ func (server *Server) takeHook(method, path string) func() {
 // nil. The caller holds the mutex.
 func (server *Server) matchFault(method, path, actor string, body []byte) *injectedFault {
 	for _, fault := range server.faults {
-		if fault.Method != method || fault.Path != path || !bytes.Contains(body, []byte(fault.Body)) || fault.Actor != "" && fault.Actor != actor {
+		if fault.Method != "" && fault.Method != method || fault.Path != "" && fault.Path != path || !bytes.Contains(body, []byte(fault.Body)) || fault.Actor != "" && fault.Actor != actor {
 			continue
 		}
 		if fault.Times >= 0 && fault.hits >= fault.Times {
