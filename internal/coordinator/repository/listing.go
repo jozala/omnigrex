@@ -17,9 +17,9 @@ const (
 	StandingNotStarted Standing = "NOT_STARTED"
 )
 
-// ListFilter narrows a list of Work Items (WorkItems.List) to those that stand
-// as Standing says, and, unless they are "", to those of Repository, as
-// owner/name, and to those whose latest Workflow is Workflow.
+// ListFilter narrows a list of Work Items (WorkItems.List), unless they are "",
+// to those that stand as Standing says, to those of Repository, as owner/name,
+// and to those whose latest Workflow is Workflow.
 type ListFilter struct {
 	Standing             Standing
 	Repository, Workflow string

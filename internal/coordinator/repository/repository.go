@@ -59,6 +59,7 @@ type Repositories struct {
 	Conversation     Conversation
 	Mirroring        Mirroring
 	Users            Users
+	ModelCalls       ModelCalls
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an

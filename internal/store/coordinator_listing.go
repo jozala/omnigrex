@@ -37,7 +37,7 @@ LEFT JOIN LATERAL (
     WHERE candidate.work_item_id = item.id AND candidate.attempt_number = attempt.number AND candidate.state IN ('ACTIVE', 'PENDING')
     ORDER BY candidate.state = 'ACTIVE' DESC, candidate."position" LIMIT 1
 ) AS activation ON attempt.state = 'ACTIVE'
-WHERE CASE WHEN item.closed THEN 'CLOSED' WHEN item.dormant THEN 'DORMANT' ELSE COALESCE(attempt.state, 'NOT_STARTED') END = $1
+WHERE ($1 = '' OR CASE WHEN item.closed THEN 'CLOSED' WHEN item.dormant THEN 'DORMANT' ELSE COALESCE(attempt.state, 'NOT_STARTED') END = $1)
   AND ($2 = '' OR repository.owner || '/' || repository.name = $2)
   AND ($3 = '' OR item.workflow = $3)
 ORDER BY item.number DESC`,

@@ -13,7 +13,7 @@ func (items workItems) List(_ context.Context, filter repository.ListFilter) ([]
 	defer items.store.mutex.Unlock()
 	var found []repository.ListedWorkItem
 	for _, item := range items.store.workItems {
-		if repository.StandingOf(item) == filter.Standing && (filter.Workflow == "" || filter.Workflow == item.Workflow) &&
+		if (filter.Standing == "" || filter.Standing == repository.StandingOf(item)) && (filter.Workflow == "" || filter.Workflow == item.Workflow) &&
 			(filter.Repository == "" || filter.Repository == item.Repository.Owner+"/"+item.Repository.Name) {
 			found = append(found, repository.Listed(item))
 		}

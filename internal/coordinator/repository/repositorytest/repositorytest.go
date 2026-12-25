@@ -496,6 +496,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runStateTimes(t, binding)
 	runListing(t, binding)
 	runUsers(t, binding)
+	runModelCalls(t, binding)
 }
 
 // runWorkItemInvariants checks that Save rejects every change that breaks an

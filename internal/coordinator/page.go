@@ -26,6 +26,8 @@ type WorkItemPage struct {
 	Timeline []TimelineEntry
 	// PlanRevisions are the plan revisions, from P1 on.
 	PlanRevisions []PlanRevision
+	// StageUsage is what the Turns of each Stage used that reported any.
+	StageUsage []StageUsage
 }
 
 // PlanRevision is a plan revision without its text, such as P1, with whether a
@@ -107,11 +109,17 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
+	listed := repository.Listed(item)
+	used, err := coordinator.usedBy(ctx, []repository.ListedWorkItem{listed})
+	if err != nil {
+		return WorkItemPage{}, err
+	}
 	return WorkItemPage{
-		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
+		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), listed, used[item.Number]),
 		Description:   coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:      coordinator.timeline(item, conversation),
 		PlanRevisions: writtenPlans(item, conversation),
+		StageUsage:    stageUsage(item, used[item.Number]),
 	}, nil
 }
 

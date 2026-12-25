@@ -14,6 +14,16 @@ The runner passes on the usage and cost of each finished model call.
 Omnigrex stores their sum per Turn and model, whatever the Turn's outcome, and sums them per Stage, Work Item, and repository.
 The UI calls the amount an estimate.
 
+## Amendment (2026-12-25)
+Omnigrex keeps each finished model call instead of a sum per Turn and model, and adds the calls up when somebody reads them.
+An agent event can be read again, and only the identity of each call, which the runner gives once, lets the store count it once; a sum cannot tell whether it holds a call already.
+A call belongs to the Turn that Omnigrex claimed, whatever the Runtime Process says, and is stored when it is reported, also after the Turn was cancelled or lost its lease.
+A failure to store it is logged and neither fails nor holds up the Turn.
+The calls refer to no Agent Session and no Turn, so retention removes none of them.
+A number that cannot be, such as a negative one, is dropped with a log line.
+A model without a price has tokens and no cost, and the UI names it beside an amount that leaves it out.
+Pi reports no usage of a summary that failed or was aborted, so the amount leaves that out.
+
 ## Rationale
 Reading usage from the retained Sessions was rejected, because retention deletes them and the history of a Work Item is kept forever.
 Prices of Omnigrex's own were rejected, because Pi already has a price list.

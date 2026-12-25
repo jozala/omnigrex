@@ -274,9 +274,11 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 			if stepBudget != nil {
 				telemetry.AddAttributes(promptCtx, attribute.String("configured_step_budget", stepBudget.String()))
 			}
-			observer := telemetry.NewAgentTurnObserver(description.Role, stepBudget, worker.agentEventSink)
+			usage := startUsageRecorder(promptCtx, worker.agentEventSink, description.RecordUsage, turn.Authority().Key.AgentTurnID)
+			observer := telemetry.NewAgentTurnObserver(description.Role, stepBudget, usage)
 			promptStarted := time.Now()
 			outcome, promptErr := runtime.AgentConnection().Prompt(promptCtx, promptSession, content, observer)
+			usage.finish()
 			telemetry.RecordPromptDuration(context.WithoutCancel(promptCtx), time.Since(promptStarted), promptErr == nil && (outcome.Status == agent.Completed || outcome.Status == agent.Failed || outcome.Status == agent.Aborted))
 			termination := "unknown"
 			switch outcome.Status {
