@@ -20,7 +20,10 @@ export function Decided({ sending, decision }: { sending: boolean; decision?: De
 function Outcome({ role, children }: { role: 'alert' | 'status'; children: ReactNode }) {
   const shown = useRef<HTMLParagraphElement>(null);
   // On a phone the page is longer than the screen.
-  useEffect(() => shown.current?.scrollIntoView({ block: 'nearest' }), []);
+  useEffect(() => {
+    // Chromium returns a promise, which is no function that cleans up.
+    shown.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
   return (
     <p ref={shown} role={role} className={`outcome reason ${role}`}>
       {children}
