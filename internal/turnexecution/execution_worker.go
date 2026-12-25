@@ -179,6 +179,7 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 
 func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartbeat *executionHeartbeat, claim Claim, secrets *[]string) (bool, error) {
 	turn, application := claim.Turn, claim.Application
+	defer worker.tellEnd(leaseCtx, turn)
 	// A cancellation request may end the work before or while the Turn is
 	// described. The execution still holds its lease, so it reads its fenced
 	// description under the lease and finalizes as cancelled without launch.
@@ -344,6 +345,19 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 	cause := context.Cause(workCtx)
 	cancelled := errors.Is(cause, ErrCancellationRequested) || errors.Is(cause, context.Canceled)
 	return worker.finalize(leaseCtx, turn, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr, cancelled)
+}
+
+// tellEnd tells the Agent Event sink that the execution of turn ended, after which
+// nothing of it runs here.
+func (worker *ExecutionWorker) tellEnd(ctx context.Context, turn Turn) {
+	if nilDependency(worker.agentEventSink) {
+		return
+	}
+	key := turn.Authority().Key
+	_ = worker.agentEventSink.Emit(context.WithoutCancel(ctx), agentevent.AgentEvent{
+		WorkflowID: turn.Correlation().WorkflowID, AssignmentID: key.AssignmentID, AgentSessionID: key.AgentSessionID,
+		TurnID: key.AgentTurnID, ExecutionEpoch: uint64(key.ExecutionEpoch), Kind: agentevent.TurnEnded,
+	})
 }
 
 // cancellationRequested reports whether a coordinator's cancellation request

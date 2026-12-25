@@ -191,6 +191,8 @@ type Coordinator struct {
 	// resumptions backs off the Work Items whose resumption failed in the
 	// effect worker.
 	resumptions *resumptionBackoff
+	// activity is what goes on now, for the UI.
+	activity *activity
 	// finding is held while FindRepositories runs.
 	finding sync.Mutex
 	// found is whether FindRepositories read the whole list since the start.
@@ -225,6 +227,7 @@ func New(config Config) (*Coordinator, error) {
 		definitions: definition.NewLoader(config.Policies, config.Provider.DefinitionProvider()),
 		profiles:    agentprofile.NewLoader(config.Policies, config.PathEnvironmentAllowlist...),
 		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
+		activity:    newActivity(config.Repositories),
 	}, nil
 }
 
