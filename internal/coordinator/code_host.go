@@ -16,27 +16,31 @@ import (
 // tries it.
 type codeHostReads struct {
 	open func() (integration.Reads, error)
-	// explain is why a read failed with err, if there is more to say of it than err.
+	// explain is why a read failed with err, if there is more to say of it than err,
+	// and reached learns that the first one did not.
 	explain func(err error) error
+	reached func()
 	opened  integration.Reads
 	away    error
 }
 
 // readsWhenNeeded are the reads of item's subject.
 func (coordinator *Coordinator) readsWhenNeeded(ctx context.Context, item repository.WorkItem) integration.Reads {
-	return coordinator.readsOf(ctx, coordinator.referenceOf(item), nil)
+	return coordinator.readsOf(ctx, coordinator.referenceOf(item))
 }
 
 // readsForPerson are the reads of subject for a person, who learns when Omnigrex is
-// not installed on its repository any more: that failure is a refusal, too.
+// not installed on its repository any more: that failure is a refusal, too
+// (unlessInstalled). A read that succeeds corrects the stored list (reached).
 func (coordinator *Coordinator) readsForPerson(ctx context.Context, subject integration.WorkItemReference) integration.Reads {
-	return coordinator.readsOf(ctx, subject, func(err error) error {
-		return coordinator.unlessInstalled(ctx, subject.Repository, err)
-	})
+	reads := coordinator.readsOf(ctx, subject)
+	reads.explain = func(err error) error { return coordinator.unlessInstalled(ctx, subject.Repository, err) }
+	reads.reached = func() { coordinator.reached(ctx, subject.Repository) }
+	return reads
 }
 
-func (coordinator *Coordinator) readsOf(ctx context.Context, subject integration.WorkItemReference, explain func(error) error) integration.Reads {
-	return &codeHostReads{explain: explain, open: func() (integration.Reads, error) { return coordinator.reads(ctx, "", subject) }}
+func (coordinator *Coordinator) readsOf(ctx context.Context, subject integration.WorkItemReference) *codeHostReads {
+	return &codeHostReads{open: func() (integration.Reads, error) { return coordinator.reads(ctx, "", subject) }}
 }
 
 // codeHostFailure is that the Code Host could not be read, in contrast to a failure
@@ -107,6 +111,10 @@ func readCodeHost[Value any](reads *codeHostReads, read func(integration.Reads) 
 	value, err := read(reads.opened)
 	if err != nil {
 		return fail(err)
+	}
+	if reads.reached != nil {
+		reads.reached()
+		reads.reached = nil
 	}
 	return value, nil
 }

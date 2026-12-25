@@ -126,9 +126,7 @@ export function NewWorkItem() {
               Create a new {offered.data.mirror_kind} for it
             </label>
           )}
-          <button type="submit" disabled={sending}>
-            Create Work Item
-          </button>
+          <button type="submit">Create Work Item</button>
           <Decided sending={sending} decision={decision} />
           {decision?.status === 'failed' && (
             <p>

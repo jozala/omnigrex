@@ -195,8 +195,10 @@ type Coordinator struct {
 	activity *activity
 	// finding is held while FindRepositories runs.
 	finding sync.Mutex
-	// found is whether FindRepositories read the whole list since the start.
-	found atomic.Bool
+	// gaps are the owners of whom the stored list may lack repositories, since
+	// FindRepositories could not read theirs. It is nil until this process listed
+	// them, and changes only while finding is held.
+	gaps atomic.Pointer[[]integration.UnreadRepositories]
 }
 
 // New validates config and returns the coordinator.

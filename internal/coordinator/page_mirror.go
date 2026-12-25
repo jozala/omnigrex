@@ -85,8 +85,11 @@ func (coordinator *Coordinator) mirroringOf(ctx context.Context, item repository
 	case item.Issue.ID != 0:
 		mirror.Name, mirror.URL = coordinator.config.Provider.NameSubject(item.Issue), coordinator.config.Provider.SubjectURL(item.Repository, item.Issue)
 	case !pending:
-		if mirror.Reason, err = coordinator.linkRefusal(ctx, item, lanes); err != nil {
+		mirror.Reason = coordinator.linkRefusal(item, lanes)
+		if gone, err := coordinator.uninstalled(ctx, item.Repository); err != nil {
 			return nil, nil, err
+		} else if gone && mirror.Reason == "" {
+			mirror.Reason = notInstalledOn(item.Repository.FullName()).Error()
 		}
 		if mirror.Reason == "" {
 			mirror.Key = linkKey(item)

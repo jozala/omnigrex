@@ -3,6 +3,8 @@ package github_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -75,8 +77,27 @@ func TestAnInstallationThatFailsKeepsItsRepositories(t *testing.T) {
 		{ID: 10, Owner: "zebra", Name: "app"}, {ID: 11, Owner: "zebra", Name: "from-zebra"},
 	}
 	want := []repository.CodeRepository{{ID: 7, Owner: "acme", Name: "gizmos"}, {ID: 11, Owner: "acme", Name: "from-zebra"}, {ID: 10, Owner: "zebra", Name: "app"}}
-	if found, err := provider.InstalledRepositories(t.Context(), last); err != nil || !slices.Equal(found.Repositories, want) || !errors.Is(found.Unread, refused) {
+	if found, err := provider.InstalledRepositories(t.Context(), last); err != nil || !slices.Equal(found.Repositories, want) || len(found.Unread) != 1 || found.Unread[0].Owner != "Zebra" || !errors.Is(found.Unread[0].Err, refused) {
 		t.Errorf("InstalledRepositories() = %+v, %v, want %+v and why a part is not read", found, err, want)
+	}
+}
+
+// A person learns that Omnigrex is not installed on a repository when GitHub gives the
+// Developer App no access to it, and only then (UI-Q4).
+func TestGitHubTellsThatTheAppIsNotInstalled(t *testing.T) {
+	for status, want := range map[int]bool{http.StatusNotFound: true, http.StatusUnprocessableEntity: true, http.StatusForbidden: false, http.StatusServiceUnavailable: false} {
+		config := completeConfig(t)
+		config.Credential = func(context.Context, string, string, int64) (string, error) {
+			return "", fmt.Errorf("resolve it: %w", &githubapi.APIError{StatusCode: status})
+		}
+		provider, err := githubprovider.New(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.ReadIssue(t.Context(), repository.CodeRepository{ID: 7, Owner: "acme", Name: "widgets"}, 4)
+		if errors.Is(err, integration.ErrNotInstalled) != want || err == nil {
+			t.Errorf("after the answer %d the failure is %v, want that Omnigrex is not installed: %t", status, err, want)
+		}
 	}
 }
 

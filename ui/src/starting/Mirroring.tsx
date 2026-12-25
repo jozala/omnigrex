@@ -54,7 +54,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
       {mirror.pending && <p>The {mirror.kind} is being created.</p>}
       {!mirror.url && !mirror.pending && (
         <>
-          <button type="button" disabled={sending || refused} onClick={create}>
+          <button type="button" disabled={refused} onClick={create}>
             Create a new {mirror.kind}
           </button>
           <form
@@ -75,7 +75,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
                 onChange={(event) => setNumber(event.target.value)}
               />
             </label>
-            <button type="submit" disabled={sending || refused}>
+            <button type="submit" disabled={refused}>
               Link this {mirror.kind}
             </button>
           </form>

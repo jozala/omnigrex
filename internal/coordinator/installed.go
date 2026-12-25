@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -25,24 +26,40 @@ func (coordinator *Coordinator) FindRepositories(ctx context.Context) error {
 	// A list that is read later is not older when it is stored later.
 	coordinator.finding.Lock()
 	defer coordinator.finding.Unlock()
+	return coordinator.findRepositories(ctx)
+}
+
+// findRepositories is FindRepositories while finding is held.
+func (coordinator *Coordinator) findRepositories(ctx context.Context) error {
 	last, err := coordinator.config.Repositories.Installed.List(ctx)
 	if err != nil {
 		return fmt.Errorf("read the repositories that Omnigrex was installed on: %w", err)
 	}
 	found, err := coordinator.config.Provider.InstalledRepositories(ctx, last)
 	if err != nil {
-		return fmt.Errorf("list the repositories that Omnigrex is installed on: %w", err)
+		return codeHostFailure{fmt.Errorf("list the repositories that Omnigrex is installed on: %w", err)}
 	}
 	if err := coordinator.config.Repositories.Installed.Replace(ctx, found.Repositories); err != nil {
 		return fmt.Errorf("store the repositories that Omnigrex is installed on: %w", err)
 	}
-	switch {
-	case found.Unread == nil:
-		coordinator.found.Store(true)
-	case integration.Unreachable(found.Unread):
-		return fmt.Errorf("list a part of the repositories that Omnigrex is installed on: %w", found.Unread)
-	default:
-		coordinator.config.Logger.WarnContext(ctx, "a part of the repositories that Omnigrex is installed on cannot be listed, and the last list of it stays", "error", found.Unread)
+	// What the last list has of an owner stays, and was read whole if it was then.
+	gaps := slices.DeleteFunc(slices.Clone(found.Unread), func(unread integration.UnreadRepositories) bool {
+		return coordinator.gapOf(unread.Owner) == nil && slices.ContainsFunc(last, func(listed repository.CodeRepository) bool { return strings.EqualFold(listed.Owner, unread.Owner) })
+	})
+	coordinator.gaps.Store(&gaps)
+	var outage, lasting error
+	for _, unread := range found.Unread {
+		if integration.Unreachable(unread.Err) {
+			outage = errors.Join(outage, unread.Err)
+		} else {
+			lasting = errors.Join(lasting, unread.Err)
+		}
+	}
+	if lasting != nil {
+		coordinator.config.Logger.WarnContext(ctx, "a part of the repositories that Omnigrex is installed on cannot be listed, and the last list of it stays", "error", lasting)
+	}
+	if outage != nil {
+		return codeHostFailure{fmt.Errorf("list a part of the repositories that Omnigrex is installed on: %w", outage)}
 	}
 	return nil
 }
@@ -62,22 +79,63 @@ func (coordinator *Coordinator) InstalledRepositories(ctx context.Context) ([]st
 	return names, coordinator.listed(installed), nil
 }
 
-// listed reports whether installed, the stored list, was ever read on the Code
-// Host: by this process, or by an earlier one that found any repository.
+// listed reports whether installed, the stored list, tells anything: it was read
+// whole on the Code Host by this process, or has any repository.
 func (coordinator *Coordinator) listed(installed []repository.CodeRepository) bool {
-	return coordinator.found.Load() || len(installed) != 0
+	gaps := coordinator.gaps.Load()
+	return len(installed) != 0 || gaps != nil && len(*gaps) == 0
 }
 
-// installedRepository is the installed repository name, or ErrNoRepository.
+// gapOf is why the stored list may lack a repository of owner on which Omnigrex is
+// installed, or nil when this process read all of them. An earlier process does not
+// count, since nobody knows what it could read.
+func (coordinator *Coordinator) gapOf(owner string) error {
+	gaps := coordinator.gaps.Load()
+	if gaps == nil {
+		return errors.New("the installed repositories are not listed yet")
+	}
+	for _, gap := range *gaps {
+		if strings.EqualFold(gap.Owner, owner) {
+			return gap.Err
+		}
+	}
+	return nil
+}
+
+// installedRepository is the installed repository name, as owner/name, or
+// ErrNoRepository. That the stored list lacks it is no reason by itself, so the list
+// is read again then. When that fails, the last list decides if it was read whole,
+// and otherwise the failure is that of the Code Host.
 func (coordinator *Coordinator) installedRepository(ctx context.Context, name string) (repository.CodeRepository, error) {
+	named := func(listed repository.CodeRepository) bool { return listed.FullName() == name }
+	in, err := coordinator.storedRepository(ctx, named)
+	if !errors.Is(err, ErrNoRepository) {
+		return in, err
+	}
+	failure := coordinator.FindRepositories(ctx)
+	if in, err = coordinator.storedRepository(ctx, named); !errors.Is(err, ErrNoRepository) {
+		return in, err
+	}
+	owner, _, _ := strings.Cut(name, "/")
+	gap := coordinator.gapOf(owner)
+	if gap == nil {
+		return repository.CodeRepository{}, ErrNoRepository
+	}
+	if failure == nil {
+		failure = codeHostFailure{gap}
+	}
+	return repository.CodeRepository{}, failure
+}
+
+// storedRepository is the first repository of the stored list that is wanted, or
+// ErrNoRepository.
+func (coordinator *Coordinator) storedRepository(ctx context.Context, wanted func(repository.CodeRepository) bool) (repository.CodeRepository, error) {
 	installed, err := coordinator.config.Repositories.Installed.List(ctx)
 	if err != nil {
 		return repository.CodeRepository{}, err
 	}
-	for _, listed := range installed {
-		if listed.FullName() == name {
-			return listed, nil
-		}
+	if index := slices.IndexFunc(installed, wanted); index >= 0 {
+		return installed[index], nil
 	}
 	return repository.CodeRepository{}, ErrNoRepository
 }
@@ -85,26 +143,55 @@ func (coordinator *Coordinator) installedRepository(ctx context.Context, name st
 // notInstalledOn is why a person can do nothing that needs the repository name.
 func notInstalledOn(name string) error { return refusal("Omnigrex is not installed on %s.", name) }
 
-// uninstalled reports whether Omnigrex is known to be installed on in no more: it is
-// not in the stored list.
-func (coordinator *Coordinator) uninstalled(ctx context.Context, in repository.CodeRepository) (bool, error) {
-	installed, err := coordinator.config.Repositories.Installed.List(ctx)
-	if err != nil {
-		return false, err
+// unlisted reports whether the stored list lacks in.
+func (coordinator *Coordinator) unlisted(ctx context.Context, in repository.CodeRepository) (bool, error) {
+	_, err := coordinator.storedRepository(ctx, func(listed repository.CodeRepository) bool { return listed.ID == in.ID })
+	if errors.Is(err, ErrNoRepository) {
+		return true, nil
 	}
-	return coordinator.listed(installed) && !slices.ContainsFunc(installed, func(listed repository.CodeRepository) bool { return listed.ID == in.ID }), nil
+	return false, err
+}
+
+// uninstalled reports whether the stored list tells that Omnigrex is not installed on
+// in: it lacks it, and was read whole. Only the page of a Work Item, which reads
+// nothing on the Code Host, and a read there that failed rely on that.
+func (coordinator *Coordinator) uninstalled(ctx context.Context, in repository.CodeRepository) (bool, error) {
+	unlisted, err := coordinator.unlisted(ctx, in)
+	return unlisted && coordinator.gapOf(in.Owner) == nil, err
 }
 
 // unlessInstalled is err, for which something in the repository in failed on the Code
-// Host, or that Omnigrex is not installed there, which no trying again helps. An
-// outage tells nothing of that.
+// Host, or that Omnigrex is not installed there, which no trying again helps: the Code
+// Host says so, or the stored list does (uninstalled). Without either, an outage is
+// one, and a lasting failure too.
 func (coordinator *Coordinator) unlessInstalled(ctx context.Context, in repository.CodeRepository, err error) error {
-	if integration.Unreachable(err) {
-		return err
-	}
-	if gone, failure := coordinator.uninstalled(ctx, in); failure != nil || !gone {
-		return err
+	if !errors.Is(err, integration.ErrNotInstalled) {
+		if gone, failure := coordinator.uninstalled(ctx, in); failure != nil || !gone {
+			return err
+		}
 	}
 	coordinator.config.Logger.InfoContext(ctx, "a person asked for something in a repository that Omnigrex is not installed on", "repository", in.FullName(), "error", err)
 	return notInstalledOn(in.FullName())
+}
+
+// reached takes note that the Code Host answered for the repository in. If the stored
+// list says that Omnigrex is not installed there, it is wrong, such as after a lost
+// webhook: nobody relies on it for that owner any more, and it is read again. A list
+// that was not read whole claims nothing, and is read again anyway.
+func (coordinator *Coordinator) reached(ctx context.Context, in repository.CodeRepository) {
+	if wrong, err := coordinator.uninstalled(ctx, in); err != nil || !wrong {
+		return
+	}
+	coordinator.finding.Lock()
+	defer coordinator.finding.Unlock()
+	// Another request may have read it since.
+	if wrong, err := coordinator.uninstalled(ctx, in); err != nil || !wrong {
+		return
+	}
+	gaps := append(slices.Clone(*coordinator.gaps.Load()), integration.UnreadRepositories{Owner: in.Owner, Err: errors.New("the last list lacks a repository that Omnigrex is installed on")})
+	coordinator.gaps.Store(&gaps)
+	// The list is everybody's, so it is read also when the person leaves meanwhile.
+	if err := coordinator.findRepositories(context.WithoutCancel(ctx)); err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the list of the repositories that Omnigrex is installed on lacks one, and cannot be read again now", "repository", in.FullName(), "error", err)
+	}
 }
