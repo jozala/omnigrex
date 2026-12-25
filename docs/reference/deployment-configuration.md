@@ -105,6 +105,7 @@ The database keeps what people wrote, and the summary and the output that an age
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
 The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
 The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
+Calls can be missing from these figures, and the log then says so: Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
 Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
 An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
 Every page is as of the time when it was opened; open it again to see what is new.
