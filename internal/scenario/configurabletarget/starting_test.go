@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
 // A creation repeated with its key does what the first one could not (UI-Q12): it
@@ -69,5 +72,37 @@ func TestWorkflowsThatCannotRunAreNotOffered(t *testing.T) {
 				t.Errorf("%s = %+v, want no Workflow and a reason that names %s", path, list, broken)
 			}
 		}
+	})
+}
+
+// A Workflow that is not for people is offered on the Work Item alone that a
+// Dispatcher started into it, which a person may start over once it is dormant
+// (M7-Q71, UI-Q38).
+func TestAStartedWorkItemOffersItsWorkflow(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-created-not-started/started by a Dispatcher", m7Files(startedBy(byMilestone), nil), "", func(t *testing.T, run *startRun) {
+		run.Script(dispatcher, createSlice(), scriptedagent.Finish("dispatched", dispatchedSum))
+		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented the slice."))
+		milestone := greeting
+		milestone.Workflow = "milestone"
+		run.creates(milestone, "W-1")
+		run.Step()
+		settle(run.Run)
+
+		if starts := run.startable("W-1"); len(starts) != 1 || starts["milestone"].Name == "" {
+			t.Errorf("W-1 offers %+v, want milestone alone", starts)
+		}
+		run.must(run.core.Close(t.Context(), ann, "W-2"))
+		run.must(run.core.Reopen(t.Context(), ann, "W-2"))
+		run.Step()
+		again := run.startable("W-2")["slice"]
+		if !again.Admissible {
+			t.Fatalf("W-2 offers slice as %+v, want it admissible", again)
+		}
+		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented it again."))
+		var result decided
+		run.submits(workItemsPath+"/W-2/start", again.Key, annSigned, map[string]string{"workflow": "slice"}, &result)
+		run.wantAccepted("starting slice over", &result, byAnn)
+		run.Step()
 	})
 }
