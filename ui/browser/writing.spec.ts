@@ -157,3 +157,186 @@ test('an amendment is not replaced by another one, and blanks are not sent', asy
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('button', { name: 'Amend A1' })).toBeFocused();
 });
+
+const inputs: Schemas['TimelineEntry'][] = [
+  { kind: 'answer', at, author: ann, reference: 'A1', target: 'R1', text: 'Warm.' },
+  { kind: 'amendment', at, author: ann, reference: 'A2', target: 'A1', text: 'Very warm.' },
+  { ...steered, reference: 'A3' },
+];
+
+test('what Omnigrex would refuse is disabled, with the reason', async ({ page }) => {
+  const nobody = 'no Stage is running on this Work Item right now.';
+  const ended = 'the work that this belongs to has ended.';
+  await answer(page, {
+    pages: [
+      {
+        work_item: farewell,
+        timeline: inputs.map((entry) => (entry.reference === 'A1' ? { ...entry, amendment_refusal: ended } : entry)),
+        plan_revisions: [],
+        steering_refusal: nobody,
+      },
+    ],
+  });
+  await page.goto('/work-items/W-3');
+  const instruction = page.getByRole('button', { name: 'Send instruction' });
+  await expect(instruction).toBeDisabled();
+  await expect(instruction).toHaveAccessibleDescription(`No instruction now: ${nobody}`);
+  await expect(page.getByRole('button', { name: 'Send comment' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Amend A1' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Amend A1' })).toHaveAccessibleDescription(
+    `No amendment now: ${ended}`,
+  );
+  // A person can amend each of their inputs, also an amendment.
+  for (const reference of ['A2', 'A3']) {
+    await page.getByRole('button', { name: `Amend ${reference}` }).click();
+    await expect(page.getByRole('textbox', { name: `Amendment of ${reference}` })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
+
+test('a refusal shows what is new and keeps the draft', async ({ page }) => {
+  const reason = 'Newer questions replaced these. Answer those instead.';
+  const replaced = { ...round, open: undefined };
+  const next = { ...round, reference: 'R2', questions: [{ id: 'q-length', text: 'How long?' }] };
+  const refusal = 'the work has ended.';
+  const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
+  for (const { path, field, name, opened } of [
+    { path: 'answers', field: tone, name: 'Send answers' },
+    { path: 'steering', field: page.getByRole('textbox', { name: 'instruction' }), name: 'Send instruction' },
+    {
+      path: 'amendments',
+      field: page.getByRole('textbox', { name: 'Amendment' }),
+      name: 'Send amendment',
+      opened: true,
+    },
+  ]) {
+    await answer(page, pageWith(steered, round));
+    await decides(page, `W-3/${path}`, async () => {
+      await answer(page, {
+        pages: [
+          {
+            work_item: farewell,
+            timeline: [{ ...steered, amendment_refusal: refusal }, replaced, next],
+            plan_revisions: [],
+            steering_refusal: refusal,
+          },
+        ],
+      });
+      return { accepted: false, reason };
+    });
+    await page.goto('/work-items/W-3');
+    if (opened) {
+      await page.getByRole('button', { name: 'Amend A1' }).click();
+    }
+    await field.fill('Be warm.');
+    await page.getByRole('button', { name }).click();
+    await expect(page.getByRole('group', { name: 'How long?' }), name).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText(reason);
+    await expect(field, name).toHaveValue('Be warm.');
+    if (path !== 'answers') {
+      await expect(page.getByRole('button', { name })).toBeDisabled();
+    }
+  }
+});
+
+test('answers need at least one, and what is left out is named before', async ({ page }) => {
+  const questions = [
+    ...(round.questions ?? []),
+    { id: 'q-length', text: 'How long?' },
+    { id: 'q-file', text: 'Which file?' },
+  ];
+  await answer(page, pageWith({ ...round, questions }));
+  await page.goto('/work-items/W-3');
+  const send = page.getByRole('button', { name: 'Send answers' });
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('Answer at least one question.');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('group', { name: 'How long?' }).getByRole('textbox').fill('Short.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await send.click();
+  await expect(page.getByRole('dialog').getByRole('listitem')).toHaveText(['Which tone?', 'Which file?']);
+});
+
+test('the page says when the agent reads later what a person wrote', async ({ page }) => {
+  await answer(page, pageWith(...inputs));
+  await decides(page, 'W-3/amendments', () => ({ accepted: true, by: ann, delivered_later: true }));
+  await decides(page, 'W-3/comments', () => ({ accepted: true, by: ann }));
+  await page.goto('/work-items/W-3');
+  const later = page.getByText('The agent that this is for does not run now.');
+  await page.getByRole('textbox', { name: 'Comment' }).fill('Hello.');
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' })).toBeVisible();
+  await expect(later).toHaveCount(0);
+  await page.getByRole('button', { name: 'Amend A1' }).click();
+  await page.getByRole('textbox', { name: 'Amendment' }).fill('Cold.');
+  await page.getByRole('button', { name: 'Send amendment' }).click();
+  await expect(later).toBeVisible();
+});
+
+test('a text that was not taken stays, and tells whose was', async ({ page }) => {
+  const carl: Schemas['Author'] = { kind: 'user', name: 'Carl Berg' };
+  const comment = page.getByRole('textbox', { name: 'Comment' });
+  const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
+  const amendment = page.getByRole('textbox', { name: 'Amendment' });
+  for (const { path, field, name, opened } of [
+    { path: 'comments', field: comment, name: 'Send comment' },
+    { path: 'answers', field: tone, name: 'Send answers' },
+    { path: 'amendments', field: amendment, name: 'Send amendment', opened: true },
+  ]) {
+    for (const { by, repeated, says } of [
+      { by: ann, repeated: 'by_you', says: 'You did this before' },
+      { by: carl, repeated: 'by_somebody_else', says: 'Carl Berg did this before you' },
+    ] as const) {
+      await answer(page, pageWith(steered, round));
+      await decides(page, `W-3/${path}`, () => ({ accepted: true, by, repeated }));
+      await page.goto('/work-items/W-3');
+      if (opened) {
+        await page.getByRole('button', { name: 'Amend A1' }).click();
+      }
+      await field.fill('Be warm.');
+      await page.getByRole('button', { name }).click();
+      await expect(page.getByRole('main')).toContainText(says);
+      await expect(field, `${name}, ${repeated}`).toHaveValue('Be warm.');
+    }
+  }
+});
+
+test('two equal comments in a row are two writes', async ({ page }) => {
+  await answer(page, pageWith(steered));
+  const writes = await decides(page, 'W-3/comments', () => ({ accepted: true, by: ann }));
+  await page.goto('/work-items/W-3');
+  const comment = page.getByRole('textbox', { name: 'Comment' });
+  for (const count of [1, 2]) {
+    await comment.fill('Thank you.');
+    await page.getByRole('button', { name: 'Send comment' }).click();
+    await expect.poll(() => writes.length).toBe(count);
+    await expect(comment).toHaveValue('');
+  }
+  expect(writes[0]?.key).not.toBe(writes[1]?.key);
+});
+
+test('a page that cannot be read again keeps what the person writes', async ({ page }) => {
+  await answer(page, pageWith(steered, round));
+  await decides(page, 'W-3/comments', async () => {
+    await page.route('**/api/work-items/W-3', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
+    return { accepted: true, by: ann };
+  });
+  await page.goto('/work-items/W-3');
+  const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
+  await tone.fill('Be warm.');
+  await page.getByRole('textbox', { name: 'Comment' }).fill('Hello.');
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(page.getByText('The Work Item could not be loaded')).toBeVisible();
+  await expect(tone).toHaveValue('Be warm.');
+});
+
+test('an inbox that cannot be read does not look empty, and an entry leads to its round', async ({ page }) => {
+  await answer(page, {});
+  await page.route('**/api/inbox*', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
+  await page.goto('/inbox');
+  await expect(page.getByText('The inbox could not be loaded')).toBeVisible();
+  await expect(page.getByText('Nothing waits for a person')).toHaveCount(0);
+  await answer(page, { inbox: [{ work_item: farewell, needed: [round] }] });
+  await page.goto('/inbox');
+  await expect(page.getByRole('link', { name: 'Add a farewell' })).toHaveAttribute('href', '/work-items/W-3#R1');
+});

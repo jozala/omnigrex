@@ -1,19 +1,27 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { ActionResult } from '../api/client';
 import { Decided } from '../Decided';
+import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
 import type { Answer } from '../useLoaded';
-import { useWrites } from '../writes';
+import { type Decision, useWrites } from '../writes';
 
-/** One way to send the text of a form. `name` is what the text then is, such as `comment`. */
-export type Sending = { name: string; send: (text: string, key: string) => Promise<Answer<ActionResult>> };
+/**
+ * One way to send the text of a form. `name` is what the text then is, such as `comment`, and `refusal` why Omnigrex
+ * does not take it now.
+ */
+export type Sending = {
+  name: string;
+  refusal?: string;
+  send: (text: string, key: string) => Promise<Answer<ActionResult>>;
+};
 
 type Props = {
   label: string;
   hint: string;
   sendings: Sending[];
-  /** Called when something was done with the key of the text. `finished` is whether nothing is left to send. */
-  onSent: (finished: boolean) => void;
+  /** Called with what Omnigrex decided, also to refuse. `finished` is whether nothing is left to send. */
+  onSent: (finished: boolean, decision: Decision) => void;
   /** Whether the person asked for the form, so that it takes the focus. */
   asked?: boolean;
   /** More buttons. */
@@ -25,6 +33,8 @@ export function MessageForm({ label, hint, sendings, onSent, asked = false, chil
   const [text, setText] = useState('');
   const field = useRef<HTMLTextAreaElement>(null);
   const { sending, decision, submit } = useWrites();
+  const id = useId();
+  const refused = sendings.filter(({ refusal }) => refusal);
   useEffect(() => {
     if (asked) {
       field.current?.focus();
@@ -41,8 +51,8 @@ export function MessageForm({ label, hint, sendings, onSent, asked = false, chil
     if (finished) {
       setText('');
     }
-    if (decided?.status === 'accepted' || decided?.status === 'done_before') {
-      onSent(finished);
+    if (decided && decided.status !== 'failed') {
+      onSent(finished, decided);
     }
   }
 
@@ -64,12 +74,23 @@ export function MessageForm({ label, hint, sendings, onSent, asked = false, chil
       <p className="meaning">{hint}</p>
       <div className="buttons">
         {sendings.map((candidate) => (
-          <button key={candidate.name} type="button" onClick={() => sendAs(candidate)}>
+          <button
+            key={candidate.name}
+            type="button"
+            disabled={!!candidate.refusal}
+            aria-describedby={candidate.refusal && `${id}-${candidate.name}`}
+            onClick={() => sendAs(candidate)}
+          >
             Send {candidate.name}
           </button>
         ))}
         {children}
       </div>
+      {refused.map(({ name, refusal = '' }) => (
+        <p key={name} id={`${id}-${name}`} className="meaning">
+          No {name} now: <Words text={refusal} />
+        </p>
+      ))}
       <Decided sending={sending} decision={decision} />
     </form>
   );

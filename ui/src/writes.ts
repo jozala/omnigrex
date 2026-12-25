@@ -5,10 +5,11 @@ import { type Answer, dataOf } from './useLoaded';
 /**
  * What became of a write: Omnigrex accepted it, or it was done before and this one changed nothing, by somebody else or
  * by the person (`you`) with something else than what is on the page now, or Omnigrex refused it, or nobody knows,
- * since the request failed. What the person wrote was only taken when it was accepted.
+ * since the request failed. What the person wrote was only taken when it was accepted. The agent that it is for reads it
+ * `later`, when it does not run now.
  */
 export type Decision =
-  | { status: 'accepted'; by?: string }
+  | { status: 'accepted'; by?: string; later: boolean }
   | { status: 'done_before'; by: string; you: boolean }
   | { status: 'refused'; reason: string }
   | { status: 'failed'; reason: string };
@@ -72,12 +73,12 @@ function decisionOf(answer: { data: ActionResult } | { reason: string }, sentBef
   if ('reason' in answer) {
     return { status: 'failed', reason: answer.reason };
   }
-  const { accepted, by, repeated, reason = 'Omnigrex refused this.' } = answer.data;
+  const { accepted, by, repeated, reason = 'Omnigrex refused this.', delivered_later: later = false } = answer.data;
   if (!accepted) {
     return { status: 'refused', reason };
   }
   if (repeated === undefined || (repeated === 'by_you' && sentBefore)) {
-    return { status: 'accepted', by: by?.name };
+    return { status: 'accepted', by: by?.name, later };
   }
   return { status: 'done_before', by: by?.name ?? 'Somebody', you: repeated === 'by_you' };
 }

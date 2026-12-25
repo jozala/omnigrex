@@ -1,5 +1,8 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { api, type TimelineEntry, type TimelineEntryKind } from '../api/client';
+import { Decided } from '../Decided';
+import { Words } from '../Markdown';
+import type { Decision } from '../writes';
 import { AnswerForm } from './AnswerForm';
 import { ConversationEntry } from './ConversationEntry';
 import { MessageForm } from './MessageForm';
@@ -9,7 +12,9 @@ type Props = {
   entries: TimelineEntry[];
   /** The reference of the Work Item. */
   workItem: string;
-  /** Called when Omnigrex has something that the person wrote. */
+  /** Why no agent takes an instruction now. */
+  steeringRefusal?: string;
+  /** Called when Omnigrex decided about something that the person wrote, also to refuse it. */
   onSent: () => void;
 };
 
@@ -17,15 +22,16 @@ type Props = {
  * What people and agents said, and how the state changed, the oldest first, and what a person can write to it. Only
  * one form for a text is there at a time, so that the page stays readable on a phone.
  */
-export function Timeline({ entries, workItem, onSent }: Props) {
+export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) {
   const [amended, setAmended] = useState<string>();
-  const [left, setLeft] = useState<string>();
+  // The entry whose form went, and what became of the amendment, if one was sent.
+  const [left, setLeft] = useState<{ reference: string; decision?: Decision }>();
   const rounds = new Map(
     entries.filter((entry) => entry.kind === 'question_round').map((entry) => [entry.reference, entry.questions]),
   );
 
   /** What a person can do with an entry: answer it, or amend it. */
-  function writing({ kind, open = false, reference, questions }: TimelineEntry): ReactNode {
+  function writing({ kind, open = false, reference, questions, amendment_refusal }: TimelineEntry): ReactNode {
     if (reference === undefined) {
       return null;
     }
@@ -37,26 +43,35 @@ export function Timeline({ entries, workItem, onSent }: Props) {
     }
     if (amended === undefined) {
       return (
-        <button
-          ref={left === reference ? focus : undefined}
-          type="button"
-          className="quiet"
-          aria-label={`Amend ${reference}`}
-          onClick={() => setAmended(reference)}
-        >
-          Amend
-        </button>
+        <AmendButton
+          target={reference}
+          refusal={amendment_refusal}
+          focused={left?.reference === reference}
+          decision={left?.reference === reference ? left.decision : undefined}
+          onClick={() => {
+            setAmended(reference);
+            setLeft(undefined);
+          }}
+        />
       );
     }
     // Another amendment would take the place of the one that the person writes.
     if (amended !== reference) {
       return null;
     }
-    const close = () => {
+    const close = (decision?: Decision) => {
       setAmended(undefined);
-      setLeft(reference);
+      setLeft({ reference, decision });
     };
-    return <AmendmentForm workItem={workItem} target={reference} onClose={close} onSent={onSent} />;
+    return (
+      <AmendmentForm
+        workItem={workItem}
+        target={reference}
+        refusal={amendment_refusal}
+        onClose={close}
+        onSent={onSent}
+      />
+    );
   }
 
   return (
@@ -84,7 +99,7 @@ export function Timeline({ entries, workItem, onSent }: Props) {
       {/* What the person began to write here is there again after an amendment. */}
       <section aria-labelledby="write" hidden={amended !== undefined}>
         <h2 id="write">Write</h2>
-        <CommentForm workItem={workItem} onSent={onSent} />
+        <CommentForm workItem={workItem} steeringRefusal={steeringRefusal} onSent={onSent} />
       </section>
     </>
   );
@@ -98,7 +113,42 @@ function focus(button: HTMLButtonElement | null) {
   button?.focus();
 }
 
-function CommentForm({ workItem, onSent }: { workItem: string; onSent: () => void }) {
+/** Opens the form for an amendment of target, unless Omnigrex refuses one now, and says why. */
+function AmendButton(props: {
+  target: string;
+  refusal?: string;
+  focused: boolean;
+  /** What became of the last amendment. */
+  decision?: Decision;
+  onClick: () => void;
+}) {
+  const { target, refusal, focused, decision, onClick } = props;
+  const id = useId();
+  return (
+    <div className="amend">
+      <button
+        ref={focused ? focus : undefined}
+        type="button"
+        className="quiet"
+        disabled={!!refusal}
+        aria-label={`Amend ${target}`}
+        aria-describedby={refusal && id}
+        onClick={onClick}
+      >
+        Amend
+      </button>
+      {refusal && (
+        <p id={id} className="meaning">
+          No amendment now: <Words text={refusal} />
+        </p>
+      )}
+      <Decided sending={false} decision={decision} />
+    </div>
+  );
+}
+
+function CommentForm(props: { workItem: string; steeringRefusal?: string; onSent: () => void }) {
+  const { workItem, steeringRefusal, onSent } = props;
   const params = (key: string) => ({ path: { reference: workItem }, header: { 'Idempotency-Key': key } });
   return (
     <MessageForm
@@ -112,6 +162,7 @@ function CommentForm({ workItem, onSent }: { workItem: string; onSent: () => voi
         },
         {
           name: 'instruction',
+          refusal: steeringRefusal,
           send: (text, key) =>
             api.POST('/api/work-items/{reference}/steering', { params: params(key), body: { text } }),
         },
@@ -121,15 +172,22 @@ function CommentForm({ workItem, onSent }: { workItem: string; onSent: () => voi
   );
 }
 
-function AmendmentForm(props: { workItem: string; target: string; onClose: () => void; onSent: () => void }) {
-  const { workItem, target, onClose, onSent } = props;
+function AmendmentForm(props: {
+  workItem: string;
+  target: string;
+  refusal?: string;
+  onClose: (decision?: Decision) => void;
+  onSent: () => void;
+}) {
+  const { workItem, target, refusal, onClose, onSent } = props;
   return (
     <MessageForm
       label={`Amendment of ${target}`}
-      hint="It reaches the agent that works or waits now."
+      hint={`It goes to the agent that ${target} was for. When that agent does not run now, it reads it when it next runs.`}
       sendings={[
         {
           name: 'amendment',
+          refusal,
           send: (text, key) =>
             api.POST('/api/work-items/{reference}/amendments', {
               params: { path: { reference: workItem }, header: { 'Idempotency-Key': key } },
@@ -137,15 +195,15 @@ function AmendmentForm(props: { workItem: string; target: string; onClose: () =>
             }),
         },
       ]}
-      onSent={(finished) => {
+      onSent={(finished, decision) => {
         if (finished) {
-          onClose();
+          onClose(decision);
         }
         onSent();
       }}
       asked
     >
-      <button type="button" className="quiet" onClick={onClose}>
+      <button type="button" className="quiet" onClick={() => onClose()}>
         Cancel
       </button>
     </MessageForm>

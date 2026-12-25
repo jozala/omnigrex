@@ -48,7 +48,12 @@ export function WorkItemPage({ reference }: { reference: string }) {
             )}
           </section>
           {data.plan_revisions.length > 0 && <PlanRevisions revisions={data.plan_revisions} />}
-          <Timeline entries={data.timeline} workItem={reference} onSent={() => setVersion((before) => before + 1)} />
+          <Timeline
+            entries={data.timeline}
+            workItem={reference}
+            steeringRefusal={data.steering_refusal}
+            onSent={() => setVersion((before) => before + 1)}
+          />
         </>
       )}
     </>

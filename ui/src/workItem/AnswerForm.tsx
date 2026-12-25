@@ -11,7 +11,7 @@ type Props = {
   questions: Question[];
   /** Whether the round waits for an answer now. */
   open: boolean;
-  /** Called when something was done with the answers. */
+  /** Called when Omnigrex decided about the answers, also to refuse them. */
   onSent: () => void;
 };
 
@@ -24,6 +24,7 @@ type Given = Omit<Answer, 'question'>;
 export function AnswerForm({ workItem, round, questions, open, onSent }: Props) {
   const [given, setGiven] = useState<Record<string, Given>>({});
   const [taken, setTaken] = useState<typeof given>();
+  const [sentNothing, setSentNothing] = useState(false);
   const confirmation = useRef<HTMLDialogElement>(null);
   const confirmed = useId();
   const { sending, decision, submit } = useWrites();
@@ -31,6 +32,15 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
   const answers = questions.flatMap(({ id }) => answerOf(id, given[id]));
   const unanswered = questions.filter(({ id }) => !answers.some(({ question }) => question === id));
   const unsent = answers.length > 0 && given !== taken;
+
+  function begin() {
+    setSentNothing(answers.length === 0);
+    if (answers.length > 0 && unanswered.length > 0) {
+      confirmation.current?.showModal();
+    } else if (answers.length > 0) {
+      send();
+    }
+  }
 
   async function send() {
     confirmation.current?.close();
@@ -43,7 +53,7 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
     if (decided?.status === 'accepted') {
       setTaken(given);
     }
-    if (decided?.status === 'accepted' || decided?.status === 'done_before') {
+    if (decided && decided.status !== 'failed') {
       onSent();
     }
   }
@@ -62,14 +72,15 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
             />
           ))}
           <div className="buttons">
-            <button
-              type="button"
-              disabled={given === taken}
-              onClick={() => (unanswered.length === 0 ? send() : confirmation.current?.showModal())}
-            >
+            <button type="button" disabled={given === taken} onClick={begin}>
               Send answers
             </button>
           </div>
+          {sentNothing && answers.length === 0 && (
+            <p role="alert" className="decided reason alert">
+              Answer at least one question.
+            </p>
+          )}
         </form>
       ) : (
         <Questions questions={questions} />

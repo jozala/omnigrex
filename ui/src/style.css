@@ -128,7 +128,8 @@ button {
 }
 
 button:disabled {
-  cursor: default;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .check {
@@ -404,12 +405,11 @@ textarea {
 }
 
 .writing button,
-.entry > button {
+.amend button {
   min-height: 2.75rem;
 }
 
-.entry > button {
-  justify-self: start;
+.amend button {
   padding: 0;
 }
 
