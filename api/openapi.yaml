@@ -8,6 +8,7 @@ info:
     The API of the Omnigrex UI. It is unstable and may change with every release.
     The authentication proxy signs people in and names the person of a request in its headers;
     a request without a person is refused, and so is a write from another origin.
+    A write is JSON of at most 256 KiB without members that its schema does not name.
 paths:
   /api/me:
     get:
@@ -20,6 +21,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Person"}
         "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "500": {$ref: "#/components/responses/Failed"}
   /api/work-items:
     get:
@@ -53,6 +55,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "500": {$ref: "#/components/responses/Failed"}
   /api/work-items/{reference}:
     get:
@@ -67,6 +70,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/WorkItemPage"}
         "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
   /api/work-items/{reference}/plan-revisions/{revision}:
@@ -87,10 +91,126 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/PlanText"}
         "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/inbox:
+    get:
+      operationId: getInbox
+      summary: The Work Items of all repositories that need a person
+      description: >-
+        They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open.
+        Their state tells which of these it is.
+      parameters:
+        - name: involving_me
+          in: query
+          description: Whether to list only the Work Items that the person of the request created or acted on in Omnigrex.
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: The Work Items that need a person, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Inbox"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/comments:
+    post:
+      operationId: writeComment
+      summary: Add a comment to the conversation
+      description: >-
+        It is accepted whatever the state of the Work Item is. An agent reads it when its next work starts.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Message"}
+      responses:
+        "200": {$ref: "#/components/responses/Acted"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/answers:
+    post:
+      operationId: answerRound
+      summary: Answer a question round
+      description: >-
+        One submission answers the round. The questions that it leaves out stay open.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoundAnswer"}
+      responses:
+        "200": {$ref: "#/components/responses/Acted"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/amendments:
+    post:
+      operationId: amendInput
+      summary: Amend an accepted answer, amendment, or instruction
+      description: >-
+        It is refused when no agent would read it.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Amendment"}
+      responses:
+        "200": {$ref: "#/components/responses/Acted"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/steering:
+    post:
+      operationId: steerAgent
+      summary: Give an instruction to the agent that works on the Work Item
+      description: >-
+        It is refused when no agent would read it.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Message"}
+      responses:
+        "200": {$ref: "#/components/responses/Acted"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "500": {$ref: "#/components/responses/Failed"}
 components:
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        The key of the submission, of 1 to 200 bytes.
+        A repeated key changes nothing and answers with the first result, whoever repeats it.
+        The key of a refused submission is still free.
+      schema: {type: string}
     Reference:
       name: reference
       in: path
@@ -98,6 +218,23 @@ components:
       description: The reference of the Work Item, such as W-12.
       schema: {type: string}
   responses:
+    Acted:
+      description: What Omnigrex decided about the action.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ActionResult"}
+    Invalid:
+      description: The request is no valid input, such as a write without a usable key or with a member that its schema does not name.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Forbidden:
+      description: >-
+        The request is a write from another origin, or, in the single-user mode, it names a host that is not Omnigrex:
+        neither localhost, nor an IP address, nor the host of the configured address of the UI.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
     Refused:
       description: The request names no person.
       content:
@@ -169,6 +306,59 @@ components:
       type: string
       description: What the checks of the Change Proposal last came to, absent until its first ones ended.
       enum: [passed, failed, timed_out]
+    Inbox:
+      type: object
+      additionalProperties: false
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/InboxEntry"}
+    InboxEntry:
+      type: object
+      additionalProperties: false
+      required: [work_item, needed]
+      properties:
+        work_item: {$ref: "#/components/schemas/WorkItem"}
+        needed:
+          type: array
+          description: >-
+            The entries of the timeline that tell what the person has to do, as the timeline has them:
+            the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed.
+          items: {$ref: "#/components/schemas/TimelineEntry"}
+    Message:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, description: "What the person says, as Markdown."}
+    RoundAnswer:
+      type: object
+      additionalProperties: false
+      required: [target, answers]
+      properties:
+        target: {type: string, description: "The reference of the question round, such as R1."}
+        answers:
+          type: array
+          description: The answers to the questions of the round. A question without one stays open.
+          items: {$ref: "#/components/schemas/Answer"}
+    Amendment:
+      type: object
+      additionalProperties: false
+      required: [target, text]
+      properties:
+        target: {type: string, description: "The reference of the accepted input, such as A1."}
+        text: {type: string, description: "What the person says now, as Markdown."}
+    ActionResult:
+      type: object
+      additionalProperties: false
+      required: [accepted]
+      properties:
+        accepted: {type: boolean, description: "Whether Omnigrex accepted the action. A refused one changed nothing."}
+        reason: {type: string, description: "Why it was refused, for a person to read, absent when it was accepted."}
+        by:
+          $ref: "#/components/schemas/Author"
+          description: Who acted, for a repeated key the person who acted first, absent when it was refused.
     WorkItemPage:
       type: object
       additionalProperties: false
@@ -227,6 +417,7 @@ components:
         cause: {type: string, description: "Why Omnigrex stopped the work with a Human Handoff, for a person to read."}
         reference: {type: string, description: "The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1."}
         target: {type: string, description: "The reference of the round that was answered, or of the input that was amended."}
+        open: {type: boolean, description: "Whether the Work Item waits for an answer to the question round now, absent when it does not."}
         questions:
           type: array
           description: The questions of a question round.

@@ -506,7 +506,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		},
 		func(ctx context.Context) error {
 			return serveUI(ctx, settings, logger, ui.NewHandler(ui.Config{
-				Coordinator: configurable, Identity: uiIdentity(settings), Application: ui.EmbeddedApplication(), Logger: logger,
+				Coordinator: configurable, Identity: uiIdentity(settings), URL: settings.UIURL, Application: ui.EmbeddedApplication(), Logger: logger,
 			}))
 		},
 		webhookProcessor.Run,

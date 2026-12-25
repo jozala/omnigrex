@@ -29,6 +29,9 @@ type Identity struct {
 type Config struct {
 	Coordinator *coordinator.Coordinator
 	Identity    Identity
+	// URL is the address at which people open the UI (OMNIGREX_UI_URL), or "".
+	// The single-user mode, which has no proxy in front of it, accepts its host.
+	URL string
 	// Application is the built application, with its index.html at the root,
 	// or nil when the binary was built without it.
 	Application fs.FS
@@ -56,6 +59,15 @@ func NewHandler(config Config) http.Handler {
 	mux.HandleFunc("GET /api/work-items", handler.workItems)
 	mux.HandleFunc("GET /api/work-items/{reference}", handler.workItemPage)
 	mux.HandleFunc("GET /api/work-items/{reference}/plan-revisions/{revision}", handler.planRevision)
+	// The operations of M9 slice U3 that are not implemented yet.
+	for _, operation := range []string{
+		"GET /api/inbox", "POST /api/work-items/{reference}/comments", "POST /api/work-items/{reference}/answers",
+		"POST /api/work-items/{reference}/amendments", "POST /api/work-items/{reference}/steering",
+	} {
+		mux.HandleFunc(operation, func(response http.ResponseWriter, _ *http.Request) {
+			refuse(response, http.StatusNotImplemented, "Omnigrex cannot do this yet.")
+		})
+	}
 	mux.HandleFunc("GET /api/", func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusNotFound, "The API has no such path.")
 	})

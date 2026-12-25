@@ -10,6 +10,9 @@ type Answers = {
   pages: Schemas['WorkItemPage'][];
   /** The texts of the plan revisions of each of the pages, by their references. */
   plans: Record<string, string>;
+  inbox: Schemas['InboxEntry'][];
+  /** The references of the Work Items that involve the person. */
+  involved: string[];
 };
 
 const ann: Schemas['Person'] = {
@@ -24,13 +27,18 @@ const active: Schemas['WorkItemState'][] = ['running', 'waiting_for_input', 'idl
 /** Answers the API of page with answers, and filters the Work Items by their state as Omnigrex does. What there is not is not found. */
 export async function answer(
   page: Page,
-  { me = ann, workItems = [], pages = [], plans = {} }: Partial<Answers>,
+  { me = ann, workItems = [], pages = [], plans = {}, inbox = [], involved = [] }: Partial<Answers>,
 ): Promise<void> {
   await page.route('**/api/me', (route) => route.fulfill({ json: me satisfies Schemas['Person'] }));
   await page.route('**/api/work-items*', (route) => {
     const state = new URL(route.request().url()).searchParams.get('state');
     const listed = workItems.filter((item) => (state === null ? active.includes(item.state) : item.state === state));
     return route.fulfill({ json: { work_items: listed } satisfies Schemas['WorkItemList'] });
+  });
+  await page.route('**/api/inbox*', (route) => {
+    const mine = new URL(route.request().url()).searchParams.get('involving_me') === 'true';
+    const entries = inbox.filter(({ work_item }) => !mine || involved.includes(work_item.reference));
+    return route.fulfill({ json: { entries } satisfies Schemas['Inbox'] });
   });
   await page.route(/\/api\/work-items\/[^/]+(\/plan-revisions\/[^/]+)?$/, (route) => {
     const [reference = '', , revision] = new URL(route.request().url()).pathname.split('/').slice(3);
@@ -46,6 +54,29 @@ export async function answer(
       ? route.fulfill({ status: 404, json: missing(`plan revision ${revision}`) })
       : route.fulfill({ json: { reference: revision, text } satisfies Schemas['PlanText'] });
   });
+}
+
+/** A write that the page sent: its idempotency key and its body. */
+export type Write = { key: string | undefined; body: unknown };
+
+/**
+ * Decides the writes that page sends to `/api/work-items/${path}`, and returns them in their order. `decide` gets the
+ * number of the write, from 1 on. The answer to a write that it decides as 'lost' never comes.
+ */
+export async function decides(
+  page: Page,
+  path: string,
+  decide: (write: number) => Schemas['ActionResult'] | 'lost' | Promise<Schemas['ActionResult'] | 'lost'>,
+): Promise<Write[]> {
+  const writes: Write[] = [];
+  await page.route(`**/api/work-items/${path}`, async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('POST');
+    writes.push({ key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+    const result = await decide(writes.length);
+    return result === 'lost' ? route.abort() : route.fulfill({ json: result satisfies Schemas['ActionResult'] });
+  });
+  return writes;
 }
 
 function missing(what: string): Schemas['Error'] {

@@ -75,6 +75,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Work Items of all repositories that need a person
+         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. Their state tells which of these it is.
+         */
+        get: operations["getInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a comment to the conversation
+         * @description It is accepted whatever the state of the Work Item is. An agent reads it when its next work starts.
+         */
+        post: operations["writeComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question round
+         * @description One submission answers the round. The questions that it leaves out stay open.
+         */
+        post: operations["answerRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/amendments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Amend an accepted answer, amendment, or instruction
+         * @description It is refused when no agent would read it.
+         */
+        post: operations["amendInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/steering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give an instruction to the agent that works on the Work Item
+         * @description It is refused when no agent would read it.
+         */
+        post: operations["steerAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -137,6 +237,38 @@ export interface components {
          * @enum {string}
          */
         CIOutcome: "passed" | "failed" | "timed_out";
+        Inbox: {
+            entries: components["schemas"]["InboxEntry"][];
+        };
+        InboxEntry: {
+            work_item: components["schemas"]["WorkItem"];
+            /** @description The entries of the timeline that tell what the person has to do, as the timeline has them: the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed. */
+            needed: components["schemas"]["TimelineEntry"][];
+        };
+        Message: {
+            /** @description What the person says, as Markdown. */
+            text: string;
+        };
+        RoundAnswer: {
+            /** @description The reference of the question round, such as R1. */
+            target: string;
+            /** @description The answers to the questions of the round. A question without one stays open. */
+            answers: components["schemas"]["Answer"][];
+        };
+        Amendment: {
+            /** @description The reference of the accepted input, such as A1. */
+            target: string;
+            /** @description What the person says now, as Markdown. */
+            text: string;
+        };
+        ActionResult: {
+            /** @description Whether Omnigrex accepted the action. A refused one changed nothing. */
+            accepted: boolean;
+            /** @description Why it was refused, for a person to read, absent when it was accepted. */
+            reason?: string;
+            /** @description Who acted, for a repeated key the person who acted first, absent when it was refused. */
+            by?: components["schemas"]["Author"];
+        };
         WorkItemPage: {
             work_item: components["schemas"]["WorkItem"];
             /** @description The current description, as Markdown, absent when it is empty. */
@@ -194,6 +326,8 @@ export interface components {
             reference?: string;
             /** @description The reference of the round that was answered, or of the input that was amended. */
             target?: string;
+            /** @description Whether the Work Item waits for an answer to the question round now, absent when it does not. */
+            open?: boolean;
             /** @description The questions of a question round. */
             questions?: components["schemas"]["Question"][];
             /** @description The answers to single questions of the round, in place of a text for the whole round. */
@@ -261,6 +395,33 @@ export interface components {
         DiffSide: "before" | "after";
     };
     responses: {
+        /** @description What Omnigrex decided about the action. */
+        Acted: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ActionResult"];
+            };
+        };
+        /** @description The request is no valid input, such as a write without a usable key or with a member that its schema does not name. */
+        Invalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request is a write from another origin, or, in the single-user mode, it names a host that is not Omnigrex: neither localhost, nor an IP address, nor the host of the configured address of the UI. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The request names no person. */
         Refused: {
             headers: {
@@ -290,6 +451,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The key of the submission, of 1 to 200 bytes. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. */
+        IdempotencyKey: string;
         /** @description The reference of the Work Item, such as W-12. */
         Reference: string;
     };
@@ -318,6 +481,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["Failed"];
         };
     };
@@ -356,6 +520,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["Failed"];
         };
     };
@@ -381,6 +546,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
         };
@@ -409,6 +575,142 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    getInbox: {
+        parameters: {
+            query?: {
+                /** @description Whether to list only the Work Items that the person of the request created or acted on in Omnigrex. */
+                involving_me?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Work Items that need a person, or an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
+                };
+            };
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    writeComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The key of the submission, of 1 to 200 bytes. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Message"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Acted"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    answerRound: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The key of the submission, of 1 to 200 bytes. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoundAnswer"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Acted"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    amendInput: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The key of the submission, of 1 to 200 bytes. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Amendment"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Acted"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    steerAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The key of the submission, of 1 to 200 bytes. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Message"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Acted"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
         };
