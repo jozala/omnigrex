@@ -36,15 +36,16 @@ type usageRecorder struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
+	// warned holds the messages of warnOnce that the log has.
+	warned sync.Map
 
 	mutex    sync.Mutex
 	calls    chan agentevent.ModelUsage
 	accepted int
 	// models are the models of the accepted calls.
-	models        map[string]bool
-	modelsDropped bool
-	finished      bool
-	expired       <-chan time.Time
+	models   map[string]bool
+	finished bool
+	expired  <-chan time.Time
 }
 
 // startUsageRecorder returns the recorder of the Turn turnID, to which every event
@@ -72,7 +73,7 @@ func (recorder *usageRecorder) recordOne(usage agentevent.ModelUsage) {
 	ctx, cancel := context.WithTimeout(recorder.ctx, usageTimeout)
 	defer cancel()
 	if err := recorder.record(ctx, usage); err != nil {
-		recorder.logger.WarnContext(ctx, "record the usage of a model call", "error", err)
+		recorder.warnOnce("could not record the usage of a model call, and tells no further failure of this Turn", "error", err)
 	}
 }
 
@@ -89,19 +90,17 @@ func (recorder *usageRecorder) Emit(ctx context.Context, event agentevent.AgentE
 func (recorder *usageRecorder) accept(usage agentevent.ModelUsage) {
 	recorder.mutex.Lock()
 	defer recorder.mutex.Unlock()
-	if recorder.finished || recorder.accepted > usageCallLimit {
+	if recorder.finished {
 		return
 	}
-	if recorder.accepted++; recorder.accepted > usageCallLimit {
-		recorder.logger.Warn("the Turn reports too many model calls, and no further one is recorded", "limit", usageCallLimit)
+	if recorder.accepted == usageCallLimit {
+		recorder.warnOnce("the Turn reports too many model calls, and no further one is recorded", "limit", usageCallLimit)
 		return
 	}
+	recorder.accepted++
 	if !recorder.models[usage.Model] {
 		if len(recorder.models) == usageModelLimit {
-			if !recorder.modelsDropped {
-				recorder.modelsDropped = true
-				recorder.logger.Warn("the Turn reports too many different models, and the calls of no further one are recorded", "limit", usageModelLimit)
-			}
+			recorder.warnOnce("the Turn reports too many different models, and the calls of no further one are recorded", "limit", usageModelLimit)
 			return
 		}
 		recorder.models[usage.Model] = true
@@ -109,7 +108,15 @@ func (recorder *usageRecorder) accept(usage agentevent.ModelUsage) {
 	select {
 	case recorder.calls <- usage:
 	default:
-		recorder.logger.Warn("dropped the usage of a model call, because recording is too slow")
+		recorder.warnOnce("dropped the usage of a model call, because recording is too slow, and drops further ones of this Turn without a word")
+	}
+}
+
+// warnOnce logs message once for the Turn, because the runtime decides how many
+// calls it reports.
+func (recorder *usageRecorder) warnOnce(message string, attributes ...any) {
+	if _, warned := recorder.warned.LoadOrStore(message, true); !warned {
+		recorder.logger.Warn(message, attributes...)
 	}
 }
 
@@ -131,6 +138,12 @@ func (recorder *usageRecorder) close() {
 func (recorder *usageRecorder) wait() {
 	recorder.close()
 	defer recorder.cancel()
+	// The end of the Turn may have taken longer than the store.
+	select {
+	case <-recorder.done:
+		return
+	default:
+	}
 	select {
 	case <-recorder.done:
 	case <-recorder.expired:
