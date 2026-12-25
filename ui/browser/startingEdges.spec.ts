@@ -291,6 +291,32 @@ test('what became of a creation has the focus, and tells what is left to do', as
   await expect(page.getByRole('alert')).toContainText('The Workflow was not started');
 });
 
+test('the page of a started Work Item does not hide that its Ticket was refused', async ({ page }) => {
+  await answer(page, {
+    repositories: { repositories: [{ name: 'acme/widgets' }], mirror_kind: 'Ticket' },
+    workflows: { 'acme/widgets': ['delivery'] },
+    writes: {
+      '/api/work-items': () => ({
+        accepted: true,
+        by: ann,
+        reference: 'W-5',
+        start: { accepted: true, by: ann },
+        mirror: { accepted: false, reason: 'No Ticket can be created now.' },
+      }),
+    },
+  });
+  await page.goto('/work-items/new');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  await page.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await page.getByRole('checkbox', { name: /Ticket/ }).check();
+  await page.getByRole('button', { name: 'Create Work Item' }).click();
+  await expect(page.getByRole('alert')).toContainText('The Ticket was not created');
+  await expect(page.getByRole('alert')).toContainText('No Ticket can be created now.');
+  await expect(page.getByRole('status')).toContainText('W-5 was created.');
+  await expect(page).toHaveURL('/work-items/new');
+});
+
 test('a start that somebody else made first says so, and a refused one reads the page again', async ({ page }) => {
   const pages = [greeting];
   const refusal = 'The Attempt of delivery is active.';
