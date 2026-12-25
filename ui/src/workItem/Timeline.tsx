@@ -173,7 +173,7 @@ function CommentForm(props: { workItem: string; steeringRefusal?: string; merged
       label="Comment or instruction"
       hint={
         merged
-          ? 'The Change Proposal was merged, so no agent reads this any more.'
+          ? 'No agent reads a comment any more.'
           : 'An agent reads a comment when its next work starts. An instruction reaches the agent that works or waits now.'
       }
       sendings={[

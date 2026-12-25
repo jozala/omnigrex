@@ -61,11 +61,11 @@ test('after the merge no page promises that an agent starts, goes on, or reads a
     await expect(main).toContainText('The Change Proposal was merged, so no agent starts work on it again.');
     await expect(main).toContainText('When nothing is left to do, close this Work Item.');
     await expect(main).not.toContainText('Waiting for input');
-    await expect(main).toContainText('so no agent reads this any more');
+    await expect(main).toContainText('No agent reads a comment any more.');
     await expect(main).not.toContainText(promise);
     await expect(page.getByRole('button', { name: 'Send answers' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Amend A1' }).click();
-    await expect(main.getByText('so no agent reads this any more')).toHaveCount(2);
+    await expect(main.getByText('so no agent reads this any more')).toHaveCount(1);
     await expect(main).not.toContainText(promise);
   }
 });
