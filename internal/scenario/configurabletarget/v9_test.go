@@ -1021,8 +1021,10 @@ func walkingSkeletonReads(t *testing.T, target newTarget, inputs string) map[str
 // whose development Stage takes no input, measured at 9d4aa9bd, the base of
 // V9, on the memory target with this test's harness, and the one read of the
 // Issue's comments at the binding, which starts the Work Item's conversation
-// (M8 slice S2, UI-Q16).
+// (M8 slice S2, UI-Q16), and the list of the installed repositories, which
+// Omnigrex reads once when it starts (M9 slice U5, UI-Q4).
 var walkingSkeletonBaseReads = map[string]int{
+	"/installation/repositories":                               1,
 	"/repos/acme/widgets":                                      2,
 	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 	"/repos/acme/widgets/collaborators/alice/permission":       1,

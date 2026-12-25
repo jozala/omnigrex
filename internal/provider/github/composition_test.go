@@ -74,6 +74,9 @@ func completeConfig(t *testing.T) githubprovider.Config {
 	}
 	return githubprovider.Config{
 		GitHub: client, Credential: credential,
+		Installed: func(context.Context) (githubapi.InstalledRepositories, error) {
+			return githubapi.InstalledRepositories{}, nil
+		},
 		Apps:           func(context.Context) ([]string, error) { return []string{"developer[bot]", "reviewer[bot]"}, nil },
 		DeveloperLogin: login("developer[bot]"),
 		Deliveries:     noDeliveries{}, RemoteBase: remote,
@@ -88,11 +91,12 @@ func TestNewRequiresWhatTheProviderOwns(t *testing.T) {
 		t.Fatalf("New() of a complete Config error = %v", err)
 	}
 	for name, remove := range map[string]func(*githubprovider.Config){
-		"GitHub":         func(config *githubprovider.Config) { config.GitHub = nil },
-		"the credential": func(config *githubprovider.Config) { config.Credential = nil },
-		"the Apps":       func(config *githubprovider.Config) { config.Apps = nil },
-		"DeveloperLogin": func(config *githubprovider.Config) { config.DeveloperLogin = nil },
-		"the deliveries": func(config *githubprovider.Config) { config.Deliveries = nil },
+		"GitHub":                                 func(config *githubprovider.Config) { config.GitHub = nil },
+		"the credential":                         func(config *githubprovider.Config) { config.Credential = nil },
+		"the list of the installed repositories": func(config *githubprovider.Config) { config.Installed = nil },
+		"the Apps":                               func(config *githubprovider.Config) { config.Apps = nil },
+		"DeveloperLogin":                         func(config *githubprovider.Config) { config.DeveloperLogin = nil },
+		"the deliveries":                         func(config *githubprovider.Config) { config.Deliveries = nil },
 		"the Git remote base": func(config *githubprovider.Config) {
 			config.RemoteBase = gitremote.BaseURL{}
 		},

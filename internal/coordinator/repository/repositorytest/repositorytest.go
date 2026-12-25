@@ -495,7 +495,9 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runPublishedRevision(t, binding)
 	runStateTimes(t, binding)
 	runListing(t, binding)
+	runInbox(t, binding)
 	runUsers(t, binding)
+	runInstalled(t, binding)
 	runModelCalls(t, binding)
 }
 

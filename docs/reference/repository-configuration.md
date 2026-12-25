@@ -485,15 +485,64 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-The Omnigrex UI only shows Work Items so far; in a later release, people do there what they do on GitHub today: start, answer, run actions, review, resume, and close.
+In the [Omnigrex UI](deployment-configuration.md#the-ui-listener) people create Work Items, start Workflows on them, edit their title and description, and create or link their Issue.
+On the page of a Work Item they also run the [actions that its Workflow declares](#declared-actions), resume, close, reopen, and give [Reviews](#reviews), and they answer question rounds, comment, give instructions, and amend what they said.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
-Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
+Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on GitHub.
+
+A new Work Item needs a repository [where the Developer App is installed](../operators/github-apps.md) and a title, and takes a description, a Workflow to start, and a new Issue.
+The person who creates it is its creator.
+It stays when its Workflow or its Issue is refused or GitHub cannot be reached: the page says what did not happen, and the person does it on the page of the Work Item.
+A Work Item that nobody started is only in the overview's filter "Not started".
+
+The page of a Work Item starts a Workflow on it, and says why when that is not possible now, such as while an Attempt is active.
+Both pages offer only the Workflows whose [`started_by`](#started-work-items) admits a person, and the one that a Dispatcher started the Work Item into, which a person may start over.
+While the Definitions of the default branch are invalid they offer none and show the reason.
+The Definitions are read from GitHub, so while GitHub cannot be reached no Workflow can be started and the page says so.
+
+An edit of the title or the description replaces only what the person changed, and the last write wins.
+A credential of the deployment shows as `[REDACTED]`, so saving an edit of such a text replaces the credential.
+
+A Work Item without a Linked Issue gets a new one, or takes an open Issue of the same repository by its number, which must belong to no other Work Item; see [mirroring](#mirroring-to-the-linked-issue).
+A closed one gets none, and the page says so.
+With GitHub collaboration [off](../operators/github-collaboration.md), the UI offers nothing about Issues.
+
+Each declared action has a button with its name and its description, and a field for the text that it takes.
+One that is not possible now is disabled and says why.
+After a Human Handoff the page shows why the work stopped, and beside that Resume, which takes an optional note for the agent.
+Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
+When two people see the same Work Item and use the same one of these buttons, start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
+While GitHub cannot be read, only what needs it is not possible, and the page says so and why: starting a Workflow, linking an Issue that exists, resuming, reviewing, and an action whose Stage works on the pull request.
+It tells the person to try again later during an outage only; when GitHub refuses Omnigrex the access, whoever runs Omnigrex has to act.
+Closing, reopening, asking for a new Issue, and the other actions of an active Attempt still work.
+What an action starts waits for GitHub for about two hours, and then the Work Item moves to Human Handoff.
+Without an active Attempt, the default branch tells which actions there are, so the page then says that they are missing.
+
+An open question round has its form where it stands in the timeline, with a button for each option and a field for words of your own.
+One submission answers the round: before it leaves a question out, the page names the unanswered ones and asks, and the agent then learns that they are open.
+It needs an answer to at least one question.
+A comment is accepted in every state, and an agent reads it when its next work starts.
+An instruction and an amendment do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do.
+While no agent would read them, the page disables their buttons and says why.
+An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
+When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
+Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
+Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
+
+Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
+With a [Linked Issue](#mirroring-to-the-linked-issue), all that people do and write in Omnigrex appears there under their names, but a [Review](#reviews) goes on the pull request when there is one.
+
+What Omnigrex refuses changes nothing, and the page says why and shows the Work Item as it is then.
+The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
+
+A Work Item stays when Omnigrex is uninstalled from its repository, but nothing on it that needs GitHub is possible then, nor a new Issue, and the page says why.
 
 ### Reviews
 
 A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
-A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), on the head that the Change Proposal has at that moment.
+A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), which needs no repository role, on the head of its Change Proposal; the form names that commit, and when the Change Proposal moved on before the person submitted the Review, Omnigrex refuses it, so that nobody judges a change that they did not see.
+The form takes comments on single lines of the new file.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
 A Dispatcher does not have that tool and reads them with `list_conversation`, which returns every Review too.
@@ -538,7 +587,7 @@ While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigr
 
 When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item for the same place meanwhile, so their order stays: Reviews on the pull request and entries on the Issue do not wait for each other.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
-The failure stays on the Work Item with its cause and time until mirroring works again; the operator finds it in the [log](../observability/application.md).
+The failure stays on the Work Item with its cause and time until mirroring works again: its page in the [Omnigrex UI](deployment-configuration.md#the-ui-listener) shows which part does not work and what to do about it, and the operator finds it in the [log](../observability/application.md).
 An entry that was given up stays off the Issue or the pull request; the conversation in Omnigrex is complete.
 
 ## Workflow triggers
@@ -611,6 +660,7 @@ Its name is a lowercase word of letters, digits, and inner hyphens of at most 32
 `description` is required and tells the person who chooses the action what it does, in at most 300 characters, which Omnigrex shows on one line.
 `input` says whether the action takes a text: `optional`, the default, `required`, or `none`.
 The text reaches the Stage as its `comment` input, cut to 4000 characters, and stands whole in the action's entry of the [conversation](#the-conversation-of-a-work-item).
+A Stage whose `inputs` have neither `comment` nor `work_item` does not get the text, so declare its action with `input: none`.
 A text given to an action with `input: none` does not stop the action and is no input of its Stage, but its entry in the conversation keeps it.
 A Stage that requires the `comment` input cannot declare an action with `input: none`.
 
@@ -707,7 +757,7 @@ Its Stages run in Agent Participants of the new Workflow, one per Agent Profile,
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
 The first agent Turn after a resume from Human Handoff receives the Human Handoff's cause and detail, and what humans wrote in the [conversation](#the-conversation-of-a-work-item) since the Work Item moved to Human Handoff: the newest whole texts that fit in 16000 characters, oldest first, each quoted and attributed to its author, without what agents, Apps and bots, and Omnigrex itself wrote.
 The comment of a command counts as written, and so does an action in Omnigrex that a person gave a text, while one without a text does not.
-The action, the command, or the Review in Omnigrex whose Stage had used up its budget, and which therefore moved the Work Item to Human Handoff, counts too.
+The action, the command, or the Review, in Omnigrex or on the Code Host, whose Stage had used up its budget, and which therefore moved the Work Item to Human Handoff, counts too.
 What counts is the order in which Omnigrex recorded the conversation and not the times of its entries, so a comment that reached Omnigrex after the Human Handoff counts.
 When the resumed Stage runs no agent, such as a `github_checks` Stage, that is the first Turn of the next agent Stage, whatever starts it.
 When the Work Item moves to Human Handoff again before any agent Turn, the first one after that receives what humans wrote since the first of these Human Handoffs, with the cause and detail of the one that was resumed last.

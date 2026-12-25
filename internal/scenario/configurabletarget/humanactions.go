@@ -120,8 +120,8 @@ func (actions HumanActions) Available(ctx context.Context, workItem string) ([]A
 	if err != nil {
 		return nil, err
 	}
-	shown := make([]AvailableAction, 0, len(available))
-	for _, action := range available {
+	shown := make([]AvailableAction, 0, len(available.Actions))
+	for _, action := range available.Actions {
 		kind, name := ActionKind(action.Name), ""
 		switch {
 		case action.Declared:
@@ -161,7 +161,7 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 	case ActionStart:
 		result, err = actions.startWorkflow(ctx, id, action.Name, submission)
 	case ActionEdit:
-		result, err = core.ReplaceTexts(ctx, id, action.Target, action.Text, submission)
+		result, err = core.ReplaceTexts(ctx, id, &action.Target, &action.Text, submission)
 	case ActionClose:
 		result, err = core.Close(ctx, id, submission)
 	case ActionReopen:

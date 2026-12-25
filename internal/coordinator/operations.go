@@ -40,42 +40,69 @@ func refusal(format string, arguments ...any) error {
 }
 
 // ReplaceTexts replaces the title and the description of the Work Item with a
-// revision by the submission's person (UI-Q5), which keeps the key. Texts that
-// the Work Item has already are accepted without a revision.
-func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, title, description string, submission Submission) (ActionResult, error) {
+// revision by the submission's person (UI-Q5), which keeps the key. One that is nil
+// stays as it is now, so an edit of the other one takes back nothing that changed
+// meanwhile. Texts that the Work Item has already are accepted without a revision.
+func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem string, title, description *string, submission Submission) (ActionResult, error) {
 	submission, operation, err := submission.checked("edit")
 	if err != nil {
 		return ActionResult{}, err
 	}
-	title = strings.TrimSpace(title)
-	by := submission.By
+	if title == nil && description == nil {
+		return ActionResult{}, fmt.Errorf("an edit has a title or a description: %w", repository.ErrInvalid)
+	}
+	result := ActionResult{}
 	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
-		by = submission.By
+		result = ActionResult{Accepted: true, By: submission.By}
 		if index := slices.IndexFunc(item.Texts, func(revision repository.TextRevision) bool { return revision.Operation == operation }); index >= 0 {
-			by = item.Texts[index].Author
+			result = repeatOf(item.Texts[index].Author, submission.By)
 			return errUnchanged
 		}
 		latest := item.Texts[len(item.Texts)-1]
-		switch {
-		case title == "" || utf8.RuneCountInString(title) > MaxTitle || strings.ContainsAny(title, "\x00\r\n"):
-			return refusal("a title has 1 to %d characters on one line.", MaxTitle)
-		case !coordinator.config.Provider.ShowsTitle(title):
-			return refusal("nothing of the title is left without Omnigrex's own marks and control characters.")
-		case latest.Title == title && latest.Description == description:
-			return errUnchanged
-		// A description from the Code Host may be longer, and a new title keeps it.
-		case latest.Description != description && (len(description) > MaxDescription || strings.ContainsRune(description, 0)):
-			return refusal("a description has at most %d bytes, without NUL characters.", MaxDescription)
+		edited := repository.TextRevision{Title: latest.Title, Description: latest.Description, Author: submission.By, At: coordinator.config.Now(), Operation: operation}
+		// A text from the Code Host may be one that nobody could write here, and stays.
+		if title != nil && strings.TrimSpace(*title) != latest.Title {
+			edited.Title = strings.TrimSpace(*title)
+			if err := coordinator.checkTitle(edited.Title); err != nil {
+				return err
+			}
 		}
-		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: by, At: coordinator.config.Now(), Operation: operation})
+		if description != nil && *description != latest.Description {
+			edited.Description = *description
+			if err := checkDescription(edited.Description); err != nil {
+				return err
+			}
+		}
+		if edited.Title == latest.Title && edited.Description == latest.Description {
+			return errUnchanged
+		}
+		item.Texts = append(item.Texts, edited)
 		coordinator.requestIssueWrite(item)
 		return nil
 	})
-	return resultOf(by, err)
+	return resultOf(result, err)
 }
 
-// resultOf is the result of an operation that by did, or that failed with err.
-func resultOf(by repository.Person, err error) (ActionResult, error) {
+// checkTitle refuses a title that no Work Item can have when a person writes it.
+func (coordinator *Coordinator) checkTitle(title string) error {
+	if title == "" || utf8.RuneCountInString(title) > MaxTitle || strings.ContainsAny(title, "\x00\r\n") {
+		return refusal("a title has 1 to %d characters on one line.", MaxTitle)
+	}
+	if !coordinator.config.Provider.ShowsTitle(title) {
+		return refusal("nothing of the title is left without Omnigrex's own marks and control characters.")
+	}
+	return nil
+}
+
+func checkDescription(description string) error {
+	if len(description) > MaxDescription || strings.ContainsRune(description, 0) {
+		return refusal("a description has at most %d bytes, without NUL characters.", MaxDescription)
+	}
+	return nil
+}
+
+// resultOf is result, unless the operation was refused or failed with err.
+func resultOf(result ActionResult, err error) (ActionResult, error) {
 	var reason notAdmitted
 	if errors.As(err, &reason) {
 		return ActionResult{Reason: string(reason)}, nil
@@ -83,7 +110,7 @@ func resultOf(by repository.Person, err error) (ActionResult, error) {
 	if err != nil {
 		return ActionResult{}, err
 	}
-	return ActionResult{Accepted: true, By: by}, nil
+	return result, nil
 }
 
 // operate applies the operation action to the Work Item once: apply changes it now
@@ -94,40 +121,40 @@ func (coordinator *Coordinator) operate(ctx context.Context, workItem, action st
 	if err != nil {
 		return ActionResult{}, err
 	}
-	by := submission.By
+	result := ActionResult{}
 	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
 		// The Work Item is read before its conversation, as in move.
 		text, now, err := "", coordinator.config.Now(), error(nil)
-		first, repeated, failure := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
+		first, repeated, failure := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By)
 		if failure == nil && !repeated {
 			if text, err = apply(item, now); err != nil {
 				// Looked up again: what an equal submission did since may be the
 				// reason of this refusal.
-				first, repeated, failure = coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation)
+				first, repeated, failure = coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By)
 			}
 		}
 		switch {
 		case failure != nil:
 			return failure
 		case repeated:
-			by = first.By
+			result = first
 			return errUnchanged
 		case err != nil:
 			return err
 		}
-		by = submission.By
-		item.Entries = append(item.Entries, humanAction(by, now, operation, text)...)
+		result = ActionResult{Accepted: true, By: submission.By}
+		item.Entries = append(item.Entries, humanAction(submission.By, now, operation, text)...)
 		return nil
 	})
-	return resultOf(by, err)
+	return resultOf(result, err)
 }
 
 // Close closes the Work Item, which ends its Attempt as closing its Linked
 // Issue does (close).
 func (coordinator *Coordinator) Close(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "close", submission, func(item *repository.WorkItem, now time.Time) (string, error) {
-		if item.Closed {
-			return "", refusal("%s is closed already.", repository.WorkItemName(item.Number))
+	return coordinator.operate(ctx, workItem, ActionClose, submission, func(item *repository.WorkItem, now time.Time) (string, error) {
+		if reason := closeRefusal(*item); reason != "" {
+			return "", notAdmitted(reason)
 		}
 		if _, err := coordinator.close(ctx, item, now, false, reasonCancelled); err != nil {
 			return "", err
@@ -137,12 +164,28 @@ func (coordinator *Coordinator) Close(ctx context.Context, workItem string, subm
 	})
 }
 
+// closeRefusal and reopenRefusal are why item cannot be closed and reopened, or
+// "".
+func closeRefusal(item repository.WorkItem) string {
+	if item.Closed {
+		return repository.WorkItemName(item.Number) + " is closed already."
+	}
+	return ""
+}
+
+func reopenRefusal(item repository.WorkItem) string {
+	if !item.Closed {
+		return repository.WorkItemName(item.Number) + " is not closed."
+	}
+	return ""
+}
+
 // Reopen reopens the closed Work Item, as reopening its Linked Issue does:
 // nothing runs until somebody starts it again.
 func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "reopen", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
-		if !item.Closed {
-			return "", refusal("%s is not closed.", repository.WorkItemName(item.Number))
+	return coordinator.operate(ctx, workItem, ActionReopen, submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
+		if reason := reopenRefusal(*item); reason != "" {
+			return "", notAdmitted(reason)
 		}
 		reopen(item)
 		coordinator.requestStateWrite(item)
@@ -179,30 +222,43 @@ func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string
 	})
 }
 
-// admitsLink refuses to link an Issue to a Work Item that has one, or for
-// which one is being created, and to any while GitHub collaboration is
-// off.
+// admitsLink refuses to create or link an Issue for a reason of linkRefusal.
 func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.WorkItem) error {
-	if coordinator.config.CollaborationOff {
-		return refusal("GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked.")
-	}
-	name := repository.WorkItemName(item.Number)
-	if item.Issue.ID != 0 {
-		return refusal("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue))
-	}
-	if item.Closed {
-		return refusal("%s is closed; reopen it first.", name)
-	}
 	lanes, err := coordinator.config.Repositories.Mirroring.Lanes(ctx, item.ID)
 	if err != nil {
 		return err
 	}
-	for _, lane := range lanes {
-		if lane.Lane == repository.MirrorIssue && lane.Handled < item.Mirror.Changes {
-			return refusal("an Issue for %s is being created already.", name)
-		}
+	reason, err := coordinator.linkRefusal(ctx, item, lanes)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return notAdmitted(reason)
 	}
 	return nil
+}
+
+// linkRefusal is why no Issue can be created for item, whose lanes are given, or
+// linked to it: it has one, one is being created, it is closed, GitHub
+// collaboration is off, or Omnigrex is not installed on its repository any more. It is
+// "" when one can.
+func (coordinator *Coordinator) linkRefusal(ctx context.Context, item repository.WorkItem, lanes []repository.MirrorJob) (string, error) {
+	name := repository.WorkItemName(item.Number)
+	switch {
+	case coordinator.config.CollaborationOff:
+		return "GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked.", nil
+	case item.Issue.ID != 0:
+		return fmt.Sprintf("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue)), nil
+	case item.Closed:
+		return name + " is closed; reopen it first.", nil
+	case creatingIssue(item, lanes):
+		return "an Issue for " + name + " is being created already.", nil
+	}
+	gone, err := coordinator.uninstalled(ctx, item.Repository)
+	if err != nil || !gone {
+		return "", err
+	}
+	return notInstalledOn(item.Repository.FullName()).Error(), nil
 }
 
 // LinkIssue links the Work Item, which has no Linked Issue, to the open Issue
@@ -210,7 +266,9 @@ func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.
 // comments that the Issue has become entries, and the mirroring then gives it
 // the title and description of the Work Item. A comment made between reading
 // the Issue and linking it is left out, and a closing then may be missed
-// (UI-Q42).
+// (UI-Q42). An Issue that cannot be linked is refused. Another failure to read it,
+// such as an outage (integration.Unreachable) or a missing permission (NeedsAccess),
+// is a failure.
 func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, number int64, submission Submission) (ActionResult, error) {
 	var issue repository.LinkedIssue
 	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
@@ -218,8 +276,11 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 			return "", err
 		}
 		existing, err := coordinator.config.Provider.ReadIssue(ctx, item.Repository, number)
+		if unlinkable := integration.Unlinkable(""); errors.As(err, &unlinkable) {
+			return "", refusal("%s.", unlinkable)
+		}
 		if err != nil {
-			return "", refusal("%v.", err)
+			return "", codeHostFailure{err}
 		}
 		issue = existing.Issue
 		item.Issue = issue

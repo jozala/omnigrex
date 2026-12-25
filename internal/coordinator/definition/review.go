@@ -24,7 +24,7 @@ func init() {
 		name: TriggerReview,
 		value: func() map[string]any {
 			return map[string]any{
-				"description": "The verdict of a person's Review of the Change Proposal that activates the Stage, given on GitHub. The Omnigrex UI does not offer Reviews yet.",
+				"description": "The verdict of a person's Review of the Change Proposal that activates the Stage, given on GitHub, or in Omnigrex, where it needs no repository role.",
 				"type":        "string", "enum": []any{ReviewApproved, ReviewChangesRequested},
 			}
 		},

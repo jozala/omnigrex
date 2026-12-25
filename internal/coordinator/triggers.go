@@ -277,6 +277,8 @@ func refusalReason(refusal integration.Refusal) string {
 			proposal = fmt.Sprintf("the Change Proposal #%d", refusal.ChangeProposal)
 		}
 		return proposal + " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
+	case integration.RefusedAbandoned:
+		return fmt.Sprintf("the Change Proposal #%d of the Work Item was closed without being merged, so no Stage works on it. Reopen it to work on it again.", refusal.ChangeProposal)
 	}
 	return refusal.Reason
 }
@@ -505,7 +507,7 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// A trigger on the Change Proposal a resume would adopt records it as
 	// the association in the save of its request, so a later dequeue checks
 	// the request's revision against its head (V5 r2, D12 extension).
-	item.ChangeProposal = associated
+	associate(&item, associated)
 	stage, trigger := subscription.stage, subscription.trigger
 	if permitted, err := event.permits(ctx, trigger.Actor); err != nil || !permitted {
 		return admission{}, err
@@ -553,10 +555,11 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// No occurrence of an action carries the Change Proposal that its Stage
 	// takes or evaluates, so the Work Item's current one does.
 	if takes := stage.RequiresInput(definition.InputChangeProposal); trigger.Kind == definition.TriggerAction && (takes || live) {
-		merged := int64(0)
-		if item.ChangeProposal, merged, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
+		open, merged, err := coordinator.openChangeProposal(ctx, reads, item)
+		if err != nil {
 			return admission{}, err
 		}
+		item.ChangeProposal, item.ChangeProposalEnd = open, repository.ChangeProposalEnd{}
 		if merged != 0 {
 			return refusing(integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: merged}), nil
 		}
@@ -564,11 +567,13 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 			return refusing(noChangeProposal(stage)), nil
 		}
 	}
-	head, err := coordinator.queueHead(ctx, item, revision != "" || live || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
-		return activation.State == repository.ActivationPending && activation.Revision != ""
-	}))
-	if err != nil {
-		return admission{}, err
+	// While an activation is active, no request is dequeued, so only live needs the
+	// head, and an outage of the Code Host stops no other action (UI-Q41).
+	head := ""
+	if live || !slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool { return activation.State == repository.ActivationActive }) {
+		if head, err = coordinator.queueHead(ctx, reads, item, live || revision != ""); err != nil {
+			return admission{}, err
+		}
 	}
 	if live {
 		if head == "" {
@@ -809,12 +814,9 @@ func (coordinator *Coordinator) governing(ctx context.Context, reads integration
 // defaultBranch loads the Definition of workflow at the current default
 // branch, or tells why that branch cannot run it.
 func (coordinator *Coordinator) defaultBranch(ctx context.Context, reads integration.Reads, workflow string) (governing, error) {
-	set, err := coordinator.definitions.Load(ctx, reads)
-	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return governing{refused: definition.LoadFailure(err)}, nil
-	}
-	if err != nil {
-		return governing{}, fmt.Errorf("load the Workflow Definitions: %w", err)
+	set, refused, err := coordinator.loadDefinitions(ctx, reads)
+	if err != nil || refused != "" {
+		return governing{refused: refused}, err
 	}
 	loaded, found := set.Definition(workflow)
 	if !found {
@@ -941,7 +943,7 @@ func resumedStage(attempt repository.Attempt) string {
 // Work Item has a Change Proposal and a revision may be checked: a request
 // carries one, or a queued one does. It is "" otherwise, and for a Change
 // Proposal that was replaced, whose Turns fail anyway.
-func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.WorkItem, revision bool) (string, error) {
+func (coordinator *Coordinator) queueHead(ctx context.Context, reads integration.Reads, item repository.WorkItem, revision bool) (string, error) {
 	if len(item.ChangeProposal) == 0 {
 		return "", nil
 	}
@@ -949,10 +951,6 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 		return activation.State == repository.ActivationPending && activation.Revision != ""
 	})) {
 		return "", nil
-	}
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return "", err
 	}
 	read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
 	if err != nil || read.State == integration.ChangeProposalReplaced {
@@ -1046,7 +1044,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	// Proposal's head starts nothing, as a queued one is dropped at dequeue
 	// (Q15, V5 r1 D1).
 	if event.revision != "" {
-		head, err := coordinator.queueHead(ctx, next, true)
+		head, err := coordinator.queueHead(ctx, reads, next, true)
 		if err != nil {
 			return admission{}, err
 		}
@@ -1063,7 +1061,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	// needs none (M7-Q66).
 	evaluated := event.revision
 	if stage.Evaluated() && stage.OutcomesVerifyHead() && evaluated == "" {
-		if evaluated, err = coordinator.queueHead(ctx, next, true); err != nil {
+		if evaluated, err = coordinator.queueHead(ctx, reads, next, true); err != nil {
 			return admission{}, err
 		}
 		if evaluated == "" {
@@ -1186,6 +1184,8 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 			return integration.Refusal{}, false, err
 		}
 		switch carried.State {
+		case integration.ChangeProposalOpen:
+			next.ChangeProposalEnd = repository.ChangeProposalEnd{}
 		case integration.ChangeProposalMerged:
 			return integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: carried.Number}, true, nil
 		case integration.ChangeProposalClosed:
@@ -1207,7 +1207,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 		}
 		switch {
 		case len(branch.Adoptable) != 0:
-			next.ChangeProposal = branch.Adoptable
+			associate(next, branch.Adoptable)
 		case len(branch.Merged) != 0:
 			return integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: branch.Merged[len(branch.Merged)-1]}, true, nil
 		}

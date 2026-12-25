@@ -137,7 +137,7 @@ func (model *mirroringModel) editHere() {
 	latest := item.Texts[len(item.Texts)-1]
 	texts := [2]string{latest.Title, latest.Description}
 	texts[field] = text
-	model.did(model.ReplaceTexts(model.t.Context(), model.reference.ID, texts[0], texts[1], model.anew()))
+	model.did(model.ReplaceTexts(model.t.Context(), model.reference.ID, new(texts[0]), new(texts[1]), model.anew()))
 }
 
 // changeThere closes or reopens the Issue as alice.

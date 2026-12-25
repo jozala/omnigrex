@@ -449,9 +449,10 @@ func TestTheQueryOfInputsAgreesAfterTheRoundEnded(t *testing.T) {
 		run.starts("revisit", func() { run.accepted(clicked("revisit", ala, run.seen("revisit").Key, ""), ala) }, "revisit")
 		run.inState(2, repository.AttemptActive)
 		// The round retired with its Attempt. An amendment of its answer is
-		// admitted and retired with it (V7 r4 Q4).
+		// refused as well, since no agent would read it (M9 slice U3). On GitHub
+		// it is admitted and retired with the round (V7 r4 Q4).
 		agree("in the next Attempt", map[configurabletarget.ActionKind]bool{
-			configurabletarget.ActionAnswer: false, configurabletarget.ActionAmend: true, configurabletarget.ActionSteer: false,
+			configurabletarget.ActionAnswer: false, configurabletarget.ActionAmend: false, configurabletarget.ActionSteer: false,
 		})
 	})
 }

@@ -1,28 +1,56 @@
-import { useEffect } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { api } from '../api/client';
-import { Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
+import { Description } from '../starting/Description';
+import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
+import { StartWorkflow } from '../starting/StartWorkflow';
 import { WorkItemUsage } from '../usage/WorkItemUsage';
-import { useLoaded } from '../useLoaded';
+import { latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
+import { Actions } from './Actions';
 import { Facts } from './Facts';
 import { PlanRevisions } from './PlanRevisions';
+import { ReviewForm } from './ReviewForm';
 import { Timeline } from './Timeline';
 
-/** One Work Item with all that was said and done about it (UI-Q7). */
+/**
+ * One Work Item with all that was said and done about it (UI-Q7), and what a person can do with it (UI-Q10), such as start
+ * a Workflow on it (UI-Q28).
+ */
 export function WorkItemPage({ reference }: { reference: string }) {
-  const page = useLoaded(reference, (signal) =>
-    api.GET('/api/work-items/{reference}', { params: { path: { reference } }, signal }),
+  // Every write reads all of it again.
+  const [version, readAgain] = useReducer((before: number) => before + 1, 0);
+  const params = { path: { reference } };
+  const page = useLoaded(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), version);
+  const actions = useLoaded(
+    reference,
+    (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
+    version,
   );
-  const title = page.status === 'loaded' ? page.data.work_item.title : '';
+  const starts = useLoaded(
+    reference,
+    (signal) => api.GET('/api/work-items/{reference}/workflows', { params, signal }),
+    version,
+  );
+  const shown = latest(page);
+  const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const loaded = page.status === 'loaded';
-  // The browser looks for the entry of the address before the page has it, so it has to go there again.
+  const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
+  // The browser looks for the entry of the address before the page has it, so it has to go there again: once the entry is
+  // there, and once the actions and the Workflows above it are, which can wait for the Code Host.
+  const arrived = useRef<{ scrolled: number; focused: Element | null }>(undefined);
   useEffect(() => {
-    if (loaded && window.location.hash) {
-      window.location.replace(window.location.hash);
+    if (parts === 0 || !window.location.hash) {
+      return;
     }
-  }, [loaded]);
+    // Somebody who scrolled or used something since is where they want to be.
+    const { scrolled, focused } = arrived.current ?? { scrolled: window.scrollY, focused: document.activeElement };
+    if (window.scrollY !== scrolled || document.activeElement !== focused) {
+      return;
+    }
+    window.location.replace(window.location.hash);
+    arrived.current = { scrolled: window.scrollY, focused: document.activeElement };
+  }, [parts]);
   return (
     <>
       <nav>
@@ -32,23 +60,35 @@ export function WorkItemPage({ reference }: { reference: string }) {
         <span className="reference">{reference}</span> {title}
       </h1>
       {page.status === 'loading' && <p role="status">Loading the Work Item…</p>}
-      {page.status === 'failed' && <LoadingFailed title="The Work Item could not be loaded" reason={page.reason} />}
-      {page.status === 'loaded' && (
+      {page.status === 'failed' && (
+        <LoadingFailed
+          title={shown ? 'The page may be out of date' : 'The Work Item could not be loaded'}
+          reason={page.reason}
+          again={shown && readAgain}
+        />
+      )}
+      {shown && (
         <>
-          <Facts workItem={page.data.work_item} />
-          <section aria-labelledby="description">
-            <h2 id="description">Description</h2>
-            {page.data.description ? (
-              <Markdown text={page.data.description} />
-            ) : (
-              <p className="meaning">There is no description.</p>
-            )}
-          </section>
-          {page.data.plan_revisions.length > 0 && <PlanRevisions revisions={page.data.plan_revisions} />}
-          {page.data.work_item.usage && (
-            <WorkItemUsage usage={page.data.work_item.usage} stages={page.data.stage_usage ?? []} />
-          )}
-          <Timeline entries={page.data.timeline} />
+          <Facts workItem={shown.work_item} />
+          <MirrorFailures failures={shown.mirror_failures} />
+          <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
+          <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
+          <Description page={shown} readAgain={readAgain} />
+          {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
+          {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
+          {shown.work_item.usage && <WorkItemUsage usage={shown.work_item.usage} stages={shown.stage_usage ?? []} />}
+          <ReviewForm
+            reference={reference}
+            commit={latest(actions)?.review_commit}
+            unknown={latest(actions)?.review_unavailable}
+            readAgain={readAgain}
+          />
+          <Timeline
+            entries={shown.timeline}
+            workItem={reference}
+            steeringRefusal={shown.steering_refusal}
+            onSent={readAgain}
+          />
         </>
       )}
     </>

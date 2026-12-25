@@ -51,7 +51,7 @@ It is not a list of shipped features.
 If you are self-hosting for your own project, first deploy an installation, then connect the repository, then create your first Work Item.
 There is no separate end-user application to install: GitHub is the everyday interface.
 
-Work starts when a person with repository write permission adds a Workflow's binding label to an Issue, or when a Dispatcher Stage of another Work Item starts it; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
+Work starts when a person starts a Workflow in the [Omnigrex UI](docs/reference/repository-configuration.md#acting-in-omnigrex-itself), or one with repository write permission adds its binding label to an Issue, or when a Dispatcher Stage of another Work Item starts it; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
 
 ## Documentation
 

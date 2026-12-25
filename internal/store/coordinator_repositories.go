@@ -35,6 +35,7 @@ func (store *Store) CoordinatorRepositories() repository.Repositories {
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
 		StartedWorkItems: coordinatorStarted{store: store}, Conversation: coordinatorConversation{store: store},
 		Mirroring: coordinatorMirroring{store: store}, Users: coordinatorUsers{store: store},
+		Installed:  coordinatorInstalled{store: store},
 		ModelCalls: coordinatorModelCalls{store: store},
 	}
 }
@@ -191,16 +192,17 @@ INSERT INTO coordinator_work_items (
     id, repository_id, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
     projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant,
     mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at,
-    mirror_nest_waits, mirror_left_apart, checks_outcome, checks_change_proposal
+    mirror_nest_waits, mirror_left_apart, checks_outcome, checks_change_proposal, change_proposal_end, ended_change_proposal
 )
-VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, NULLIF($24, ''), $25)
+VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, NULLIF($24, ''), $25, NULLIF($26, ''), $27)
 RETURNING number`,
 		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
 		projection.LastError, projection.Failed, created.Closed, created.Dormant,
 		created.Mirror.Changes, created.Mirror.Title.Revision, optionalTime(created.Mirror.Title.At), created.Mirror.Description.Revision,
 		optionalTime(created.Mirror.Description.At), created.Mirror.StateWaits, optionalTime(created.Mirror.Asked),
-		created.Mirror.NestWaits, created.Mirror.LeftApart, created.LastChecks.Outcome, optionalJSON(created.LastChecks.ChangeProposal)).Scan(&created.Number); err != nil {
+		created.Mirror.NestWaits, created.Mirror.LeftApart, created.LastChecks.Outcome, optionalJSON(created.LastChecks.ChangeProposal),
+		created.ChangeProposalEnd.State, optionalJSON(created.ChangeProposalEnd.ChangeProposal)).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if parent := created.Mirror.Parent; parent.ID != 0 {
@@ -341,14 +343,16 @@ UPDATE coordinator_work_items SET
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
     closed = $11, dormant = $12, workflow = NULLIF($13, ''), mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
     mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, mirror_nest_waits = $21, mirror_left_apart = $22,
-    checks_outcome = NULLIF($23, ''), checks_change_proposal = $24, updated_at = clock_timestamp()
+    checks_outcome = NULLIF($23, ''), checks_change_proposal = $24, change_proposal_end = NULLIF($25, ''), ended_change_proposal = $26,
+    updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
 		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
 		saved.Closed, saved.Dormant, saved.Workflow, saved.Mirror.Changes,
 		saved.Mirror.Title.Revision, optionalTime(saved.Mirror.Title.At), saved.Mirror.Description.Revision, optionalTime(saved.Mirror.Description.At),
 		saved.Mirror.StateWaits, optionalTime(saved.Mirror.Asked), saved.Mirror.NestWaits, saved.Mirror.LeftApart,
-		saved.LastChecks.Outcome, optionalJSON(saved.LastChecks.ChangeProposal)); err != nil {
+		saved.LastChecks.Outcome, optionalJSON(saved.LastChecks.ChangeProposal),
+		saved.ChangeProposalEnd.State, optionalJSON(saved.ChangeProposalEnd.ChangeProposal)); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -677,7 +681,7 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (
 		lock = " FOR UPDATE OF item"
 	}
 	var item repository.WorkItem
-	var changeProposal, checked []byte
+	var changeProposal, checked, endedProposal []byte
 	var notBefore, claimedUntil, titleAt, descriptionAt, askedAt *time.Time
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
@@ -686,7 +690,7 @@ SELECT item.id, item.number, repository.id, repository.owner, repository.name, C
        projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant,
        mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at,
        COALESCE(parent.parent_issue_id, 0), COALESCE(parent.parent_issue_number, 0), mirror_nest_waits, parent.labels, mirror_left_apart,
-       COALESCE(checks_outcome, ''), checks_change_proposal
+       COALESCE(checks_outcome, ''), checks_change_proposal, COALESCE(change_proposal_end, ''), ended_change_proposal
 FROM coordinator_work_items AS item
 JOIN code_repositories AS repository ON repository.id = item.repository_id
 LEFT JOIN work_item_linked_issues AS linked ON linked.work_item_id = item.id
@@ -696,7 +700,7 @@ WHERE item.id = $1`+lock, id).
 			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant,
 			&item.Mirror.Changes, &item.Mirror.Title.Revision, &titleAt, &item.Mirror.Description.Revision, &descriptionAt, &item.Mirror.StateWaits, &askedAt,
 			&item.Mirror.Parent.ID, &item.Mirror.Parent.Number, &item.Mirror.NestWaits, &item.IssueLabels, &item.Mirror.LeftApart,
-			&item.LastChecks.Outcome, &checked)
+			&item.LastChecks.Outcome, &checked, &item.ChangeProposalEnd.State, &endedProposal)
 	item.Mirror.Title.At, item.Mirror.Description.At, item.Mirror.Asked = timeOrZero(titleAt).UTC(), timeOrZero(descriptionAt).UTC(), timeOrZero(askedAt).UTC()
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -711,7 +715,7 @@ WHERE item.id = $1`+lock, id).
 	if changeProposal != nil {
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
-	item.LastChecks.ChangeProposal = bytes.Clone(checked)
+	item.LastChecks.ChangeProposal, item.ChangeProposalEnd.ChangeProposal = bytes.Clone(checked), bytes.Clone(endedProposal)
 	rows, err := tx.Query(ctx, `
 SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at, operation FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {

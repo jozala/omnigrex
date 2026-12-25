@@ -42,11 +42,11 @@ func startedBySchema() map[string]any {
 			},
 		}, "workflow", "max_per_source"),
 		map[string]any{
-			"description": "A person starts the Workflow with its binding label. The Omnigrex UI does not offer that yet.", "type": "string", "enum": []any{startedByHuman},
+			"description": "A person starts the Workflow with its binding label or in the Omnigrex UI.", "type": "string", "enum": []any{startedByHuman},
 		},
 	}
 	return map[string]any{
-		"description": "What may start the Workflow (M7-Q23): human admits a person, who starts it with its binding label and not yet in the Omnigrex UI (UI-Q38), and a workflow entry admits the Work Items " +
+		"description": "What may start the Workflow (M7-Q23): human admits a person, who starts it with its binding label or in the Omnigrex UI (UI-Q38), and a workflow entry admits the Work Items " +
 			"that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. " +
 			"Without started_by, only a person starts the Workflow.",
 		"type": "array", "minItems": 1, "uniqueItems": true,

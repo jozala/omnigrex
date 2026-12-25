@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -393,6 +394,13 @@ type Server struct {
 	added   []*Server
 	first   *Server
 	ordinal int
+	// uninstalled is set while the repository is not in the installations of
+	// the Apps (SetRepositoryInstalled). The first Server reads that of the
+	// added ones, whose mutex it must not take.
+	uninstalled atomic.Bool
+	// installationState is what the owner last did with the installations, ""
+	// while they are as New made them. Only the first Server's counts.
+	installationState InstallationChange
 }
 
 // New validates config, records the initial default-branch commit, and starts

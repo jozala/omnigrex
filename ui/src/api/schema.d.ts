@@ -21,6 +21,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The repositories in which a person can create a Work Item */
+        get: operations["listRepositories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Workflows of a repository that a person may start */
+        get: operations["listWorkflows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/work-items": {
         parameters: {
             query?: never;
@@ -34,7 +68,11 @@ export interface paths {
          */
         get: operations["listWorkItems"];
         put?: never;
-        post?: never;
+        /**
+         * Create a Work Item, and start a Workflow on it and mirror it as asked
+         * @description The Work Item stays when its Workflow cannot be started or it cannot be mirrored; the result tells what did not happen. The same request with its key again returns the Work Item that it created, and does what did not happen then. Another request with that key creates another Work Item.
+         */
+        post: operations["createWorkItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -69,6 +107,311 @@ export interface paths {
         get: operations["getPlanRevision"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the title, the description, or both of the Work Item
+         * @description The last write wins, whoever made it and wherever. What the request leaves out stays as it is.
+         */
+        post: operations["editTexts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Workflows that a person may start, and whether they can be started on the Work Item now
+         * @description One that Omnigrex would refuse to start now is in the list, too, with the reason.
+         */
+        get: operations["listWorkflowStarts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a Workflow on the Work Item */
+        post: operations["startWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/mirror": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mirror the Work Item on the Code Host, which creates what mirrors it
+         * @description Omnigrex accepts it before the Code Host has it, so the Work Item shows it as pending first.
+         */
+        post: operations["createMirror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/mirror/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mirror the Work Item by what exists on the Code Host already
+         * @description Its comments join the conversation, and it gets the title and the description of the Work Item with its former text quoted.
+         */
+        post: operations["linkMirror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Work Items of all repositories that need a person
+         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. Their state tells which of these it is. The one that waits longest for a person comes first. One whose questions were answered is not among them, also before its agent goes on.
+         */
+        get: operations["getInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a comment to the conversation
+         * @description It is accepted whatever the state of the Work Item is. An agent reads it when its next work starts.
+         */
+        post: operations["writeComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question round
+         * @description One submission answers the round. The questions that it leaves out stay open. An answer to a round whose agent does not wait for it any more is accepted, too, and delivered_later tells that the agent reads it when it next runs. It is refused when no agent would read it: when the Attempt of the round has ended, or when the agent never runs again on the Work Item.
+         */
+        post: operations["answerRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/amendments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Amend an accepted answer, amendment, or instruction
+         * @description It goes to the agent that the amended input was for. When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that. It is refused when no agent would read it: when the Attempt of an amended answer has ended, or when the agent never runs again on the Work Item, such as after another Workflow started. The amendment_refusal of the input in the timeline tells that before.
+         */
+        post: operations["amendInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/steering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give an instruction to the agent that works on the Work Item
+         * @description It is refused when no agent would read it. The steering_refusal of the page of the Work Item tells that before.
+         */
+        post: operations["steerAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a person can do now to move the Work Item forward
+         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. The Workflows that can be started are in listWorkflowStarts. One that Omnigrex would refuse now is in the list, too, with the reason. While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
+         */
+        get: operations["listActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run an action that the Workflow declares */
+        post: operations["runAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume the work, such as after a Human Handoff */
+        post: operations["resumeWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close the Work Item, which cancels its active Workflow Attempt */
+        post: operations["closeWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen the closed Work Item, on which nothing runs until somebody starts it */
+        post: operations["reopenWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-items/{reference}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a Review
+         * @description A verdict starts the Stage that waits for it. The Review is refused when the Change Proposal is no longer at the commit that the person reviewed.
+         */
+        post: operations["submitReview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -137,7 +480,7 @@ export interface components {
              * @description When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time.
              */
             started_at?: string;
-            /** @description What all Turns of the Work Item used so far, absent when none reported any. */
+            /** @description What all Turns of the Work Item used so far, absent when none reported any, and always in the inbox, which does not read it. */
             usage?: components["schemas"]["Usage"];
         };
         /**
@@ -159,16 +502,176 @@ export interface components {
          * @enum {string}
          */
         CIOutcome: "passed" | "failed" | "timed_out";
+        Inbox: {
+            entries: components["schemas"]["InboxEntry"][];
+        };
+        InboxEntry: {
+            work_item: components["schemas"]["WorkItem"];
+            /** @description The entries of the timeline that tell what the person has to do, as the timeline has them: the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed. */
+            needed: components["schemas"]["TimelineEntry"][];
+        };
+        Message: {
+            /** @description What the person says, as Markdown. */
+            text: string;
+        };
+        RoundAnswer: {
+            /** @description The reference of the question round, such as R1. */
+            target: string;
+            /** @description The answers to the questions of the round. A question without one stays open. */
+            answers: components["schemas"]["Answer"][];
+        };
+        Amendment: {
+            /** @description The reference of the accepted input, such as A1. */
+            target: string;
+            /** @description What the person says now, as Markdown. */
+            text: string;
+        };
+        RepositoryList: {
+            repositories: components["schemas"]["Repository"][];
+            /** @description Whether Omnigrex could not read yet where it is installed, so that an empty list tells nothing, absent when it did. */
+            unknown?: boolean;
+            /** @description What the provider calls that which can mirror a Work Item, for a label, absent when Work Items are not mirrored. */
+            mirror_kind?: string;
+        };
+        Repository: {
+            /** @description The repository, as owner/name. */
+            name: string;
+        };
+        WorkflowList: {
+            workflows: components["schemas"]["Workflow"][];
+            /** @description Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then. */
+            unreadable?: string;
+        };
+        Workflow: {
+            name: string;
+        };
+        WorkflowStartList: {
+            workflows: components["schemas"]["WorkflowStart"][];
+            /** @description Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then. */
+            unreadable?: string;
+        };
+        WorkflowStart: {
+            name: string;
+            /** @description Whether Omnigrex would accept the start now. */
+            admissible: boolean;
+            /** @description Why it would not, for a person to read, absent for an admissible one. */
+            reason?: string;
+            /** @description The Idempotency-Key of the start for everyone who sees the Work Item as it is now. */
+            key: string;
+        };
+        NewWorkItem: {
+            /** @description The repository, as owner/name. */
+            repository: string;
+            title: string;
+            /** @description The description, as Markdown. */
+            description?: string;
+            /** @description The Workflow to start, absent to start none. */
+            workflow?: string;
+            /** @description Whether to create what mirrors the Work Item on the Code Host. */
+            mirror?: boolean;
+        };
+        /** @description An ActionResult about the Work Item itself, with its reference and what became of the rest. */
+        CreationResult: {
+            /** @description Whether there is a Work Item now. */
+            accepted: boolean;
+            /** @description Why there is none, for a person to read, absent when there is one. */
+            reason?: string;
+            /** @description Who created it, for a repeated key the person who did first, absent when there is none. */
+            by?: components["schemas"]["Author"];
+            /**
+             * @description Whose earlier submission with the same key created it, so that this one created nothing, absent when this one did.
+             * @enum {string}
+             */
+            repeated?: "by_you" | "by_somebody_else";
+            /** @description The reference of the Work Item, such as W-12, absent when there is none. */
+            reference?: string;
+            /** @description What became of the start of the Workflow, absent when the request named none. */
+            start?: components["schemas"]["ActionResult"];
+            /** @description What became of the mirror, absent when the request asked for none. */
+            mirror?: components["schemas"]["ActionResult"];
+        };
+        WorkItemTexts: {
+            title: string;
+            /** @description The description, as Markdown, empty for none. */
+            description: string;
+        };
+        /** @description What a person changed of the texts. */
+        TextEdit: components["schemas"]["WorkItemTexts"] | {
+            title: string;
+        } | {
+            /** @description The description, as Markdown, empty for none. */
+            description: string;
+        };
+        WorkflowToStart: {
+            /** @description The name of the Workflow. */
+            workflow: string;
+        };
+        ExistingMirror: {
+            /** @description Its number in the repository of the Work Item. */
+            number: number;
+        };
+        ActionResult: {
+            /** @description Whether Omnigrex accepted the action. A refused one changed nothing. */
+            accepted: boolean;
+            /** @description Why it was refused, for a person to read, absent when it was accepted. */
+            reason?: string;
+            /** @description Who acted, for a repeated key the person who acted first, absent when it was refused. */
+            by?: components["schemas"]["Author"];
+            /**
+             * @description Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.
+             * @enum {string}
+             */
+            repeated?: "by_you" | "by_somebody_else";
+            /** @description Whether the agent which the accepted answer or amendment addresses does not run now, so that it reads it when it next runs in the work that goes on. Absent when it does run or wait now. */
+            delivered_later?: boolean;
+        };
+        /** @description What mirrors the Work Item on the Code Host. Without a name nothing does yet. */
+        Mirror: {
+            /** @description What the provider calls it, for a label. */
+            kind: string;
+            /** @description The name that the provider gives it, with its number. */
+            name?: string;
+            /**
+             * Format: uri
+             * @description The link to it on the Code Host, always present with a name.
+             */
+            url?: string;
+            /** @description Whether it is being created, absent when it is not. */
+            pending?: boolean;
+            /** @description Why none can be created or linked now, for a person to read, absent when one can, when there is one, and when it is being created. */
+            reason?: string;
+            /** @description The Idempotency-Key of creating or linking one for everyone who sees the Work Item as it is now, always present when there is none, none is being created, and there is no reason against it. */
+            key?: string;
+        };
+        MirrorFailure: {
+            /**
+             * @description Which part of the mirroring does not work: conversation is what was said, work_item the creation, the title, the description, and the state, and reviews the Reviews that people give in Omnigrex.
+             * @enum {string}
+             */
+            part: "conversation" | "work_item" | "reviews";
+            /** @description What went wrong, for a person to read. */
+            reason: string;
+            /** @description What a person can do about it. */
+            advice: string;
+            /** Format: date-time */
+            failed_at: string;
+        };
         WorkItemPage: {
             work_item: components["schemas"]["WorkItem"];
             /** @description The current description, as Markdown, absent when it is empty. */
             description?: string;
+            /** @description What mirrors the Work Item, or could, absent when Work Items are not mirrored. */
+            mirror?: components["schemas"]["Mirror"];
+            /** @description What of the mirroring failed and did not work since, absent when nothing did. */
+            mirror_failures?: components["schemas"]["MirrorFailure"][];
             /** @description The conversation and the state changes of the Stages and Attempts in one list by time, the oldest first. What one of its entries refers to, such as the round of an answer, is in the same list. */
             timeline: components["schemas"]["TimelineEntry"][];
             /** @description The plan revisions, from P1 on, without their texts. */
             plan_revisions: components["schemas"]["PlanRevision"][];
             /** @description What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item. */
             stage_usage?: components["schemas"]["StageUsage"][];
+            /** @description Why an instruction would be refused now, for a person to read, absent while one is accepted. */
+            steering_refusal?: string;
         };
         PlanRevision: {
             /** @description The reference of the plan revision, such as P1. */
@@ -218,6 +721,10 @@ export interface components {
             reference?: string;
             /** @description The reference of the round that was answered, or of the input that was amended. */
             target?: string;
+            /** @description Why an amendment of this answer, amendment, or instruction would be refused now, for a person to read, absent while one is accepted and in the inbox. */
+            amendment_refusal?: string;
+            /** @description Whether the Work Item waits for an answer to the question round now, absent when it does not. */
+            open?: boolean;
             /** @description The questions of a question round. */
             questions?: components["schemas"]["Question"][];
             /** @description The answers to single questions of the round, in place of a text for the whole round. */
@@ -283,6 +790,58 @@ export interface components {
          * @enum {string}
          */
         DiffSide: "before" | "after";
+        ActionList: {
+            /** @description The declared actions first, by their Stages, and then resume, close, and reopen. */
+            actions: components["schemas"]["Action"][];
+            /** @description The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none, or when it cannot be read now. */
+            review_commit?: string;
+            /** @description Why the declared actions are missing from the list now, for a person to read, absent when none is missing. */
+            unavailable?: string;
+            /** @description Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right. */
+            review_unavailable?: string;
+        };
+        Action: {
+            /**
+             * @description declared is an action that the Workflow declares.
+             * @enum {string}
+             */
+            kind: "declared" | "resume" | "close" | "reopen";
+            /** @description The name of a declared action, which is the label of its button. */
+            name?: string;
+            /** @description What a declared action does, as the Workflow says it. */
+            description?: string;
+            /**
+             * @description Whether a declared action takes a text.
+             * @enum {string}
+             */
+            input?: "none" | "optional" | "required";
+            /** @description Whether Omnigrex would accept the action now. One that requires a text is admissible when only the text is missing. */
+            admissible: boolean;
+            /** @description Why the action is not admissible, for a person to read, absent for an admissible one. */
+            reason?: string;
+            /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
+            key: string;
+        };
+        ActionInput: {
+            /** @description What the person gives the action. */
+            text?: string;
+        };
+        Resumption: {
+            /** @description What the agent gets in its next Turn when the Work Item was in Human Handoff. Otherwise only a Stage that takes the Work Item as input gets it, as a message of the conversation. */
+            note?: string;
+        };
+        ReviewSubmission: {
+            /**
+             * @description commented is a Review without a verdict.
+             * @enum {string}
+             */
+            verdict: "approved" | "changes_requested" | "commented";
+            /** @description What the person says, as Markdown. A Review that does not approve needs a text or a comment. */
+            text?: string;
+            /** @description The commit that the person reviewed, as listActions gave it, absent when there was none. */
+            commit?: string;
+            comments?: components["schemas"]["InlineComment"][];
+        };
         /** @description The sum of the finished model calls that agents reported, those of Turns that failed or were cancelled included. No token is in two of the counts. */
         Usage: {
             /** @description The tokens that the models read, without those that a cache served or took in. */
@@ -327,6 +886,42 @@ export interface components {
         };
     };
     responses: {
+        /** @description What Omnigrex decided, which can be a refusal. A repeated key changes nothing and returns who acted first. */
+        Decided: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ActionResult"];
+            };
+        };
+        /** @description The request is no valid input, such as one without a usable Idempotency-Key or a required field, with a field that there is not, with a null, or with a body of more than 256 KiB. */
+        Invalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request is a write from another origin, or, in the single-user mode, it names a host that is not Omnigrex: neither localhost, nor an IP address, nor the host of the configured address of the UI. */
+        ForeignOrigin: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The Code Host cannot be reached now. Nothing changed, and the request can be sent again with its key. */
+        Unreachable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The request names no person. */
         Refused: {
             headers: {
@@ -345,7 +940,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Omnigrex could not serve the request, which can succeed when it is sent again. */
+        /** @description Omnigrex could not serve the request, which can succeed when it is sent again, or the Code Host does not let Omnigrex read what the request needs, until whoever runs Omnigrex gives it access. */
         Failed: {
             headers: {
                 [name: string]: unknown;
@@ -358,6 +953,8 @@ export interface components {
     parameters: {
         /** @description The reference of the Work Item, such as W-12. */
         Reference: string;
+        /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+        IdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -384,7 +981,68 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
             500: components["responses"]["Failed"];
+        };
+    };
+    listRepositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repositories that Omnigrex is installed on now, by name, or an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryList"];
+                };
+            };
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    listWorkflows: {
+        parameters: {
+            query: {
+                /** @description The repository, as owner/name. */
+                repository: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Workflows of the default branch by name, or an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowList"];
+                };
+            };
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            /** @description Omnigrex is not installed on the repository. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
         };
     };
     listWorkItems: {
@@ -422,6 +1080,38 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    createWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkItem"];
+            };
+        };
+        responses: {
+            /** @description What Omnigrex decided about the Work Item, and about the Workflow and the mirror that the request asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreationResult"];
+                };
+            };
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
             500: components["responses"]["Failed"];
         };
     };
@@ -447,6 +1137,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
         };
@@ -475,8 +1166,437 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
+        };
+    };
+    editTexts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TextEdit"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    listWorkflowStarts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Workflows of the default branch by name, or an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStartList"];
+                };
+            };
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    startWorkflow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowToStart"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    createMirror: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    linkMirror: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExistingMirror"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    getInbox: {
+        parameters: {
+            query?: {
+                /** @description Whether to list only the Work Items that the person of the request created or acted on in Omnigrex. */
+                involving_me?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Work Items that need a person, or an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
+                };
+            };
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    writeComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Message"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    answerRound: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoundAnswer"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    amendInput: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Amendment"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    steerAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Message"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    listActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The actions of the Work Item as it is now, with the commit that a Review judges. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionList"];
+                };
+            };
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    runAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+                /** @description The name of the declared action. */
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    resumeWork: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Resumption"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
+        };
+    };
+    closeWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    reopenWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    submitReview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description What makes a repeated write act once, of 1 to 200 bytes that are not all blank. A repeated key changes nothing and answers with the first result, whoever repeats it. The key of a refused submission is still free. For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once; any other write has a key of its own for each submission, which a repetition keeps. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The reference of the Work Item, such as W-12. */
+                reference: components["parameters"]["Reference"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSubmission"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            400: components["responses"]["Invalid"];
+            401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
         };
     };
     getUsage: {
@@ -498,6 +1618,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Refused"];
+            403: components["responses"]["ForeignOrigin"];
             500: components["responses"]["Failed"];
         };
     };

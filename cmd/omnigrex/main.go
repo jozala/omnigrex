@@ -38,7 +38,6 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/ui"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -48,6 +47,11 @@ const (
 	startupMaximumPasses           = 100
 	startupMaximumRuntimeProcesses = 100_000
 	startupMaximumRecoveries       = 100_000
+	// The installed repositories are listed when Omnigrex starts and when GitHub
+	// tells of a change, and again after this interval, for a webhook that was
+	// lost. After a failure they are listed again sooner.
+	repositoryListInterval = time.Hour
+	repositoryListRetry    = time.Minute
 )
 
 func main() {
@@ -312,7 +316,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
 	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
-		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
+		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential, Installed: githubServices.installedRepositories,
 		Deliveries: githubServices.inbox, RemoteBase: remoteBase, UIAddress: settings.UIURL,
 		CollaborationOff: settings.GitHubCollaborationOff,
 	}))
@@ -505,9 +509,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 			return server.RunHandler(ctx, settings.MCPAddr, settings.ShutdownTimeout, logger, "mcp", toolGateway)
 		},
 		func(ctx context.Context) error {
-			return serveUI(ctx, settings, logger, ui.NewHandler(ui.Config{
-				Coordinator: configurable, Identity: uiIdentity(settings), Application: ui.EmbeddedApplication(), Logger: logger,
-			}))
+			return serveUI(ctx, settings, logger, uiHandler(settings, configurable, logger))
 		},
 		webhookProcessor.Run,
 		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
@@ -521,6 +523,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		}),
 		consumeResults(configurable.Mirror, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "mirror to the Linked Issue", "error", err)
+		}),
+		consumeResults(func(ctx context.Context) (bool, error) { return false, configurable.FindRepositories(ctx) }, repositoryListInterval, repositoryListRetry, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "find the installed repositories; what could not be listed stays as it was", "error", err)
 		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,
@@ -725,6 +730,16 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 // the App that submits the reviews.
 func (github *configuredGitHub) roleCredentials(developer, reviewer *githubapi.RepositoryInstallationCredentialProvider) roleRepositoryCredentials {
 	return roleRepositoryCredentials{developer: developer, reviewer: reviewer, reviewerLogin: github.reviewer.resolve}
+}
+
+// installedRepositories lists the repositories that the Developer App is
+// installed on.
+func (github *configuredGitHub) installedRepositories(ctx context.Context) (githubapi.InstalledRepositories, error) {
+	appJWT, err := github.developerSigner.AppJWT(ctx)
+	if err != nil {
+		return githubapi.InstalledRepositories{}, fmt.Errorf("create the Developer App JWT: %w", err)
+	}
+	return github.api.InstalledRepositories(ctx, appJWT)
 }
 
 // withAppLogins returns config with the bot logins of the Omnigrex Apps
