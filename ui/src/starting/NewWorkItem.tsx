@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type ActionResult, api, type CreationResult, type NewWorkItem as Wanted } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
@@ -130,11 +130,26 @@ export function NewWorkItem() {
             Create Work Item
           </button>
           <Decided sending={sending} decision={decision} />
+          {decision?.status === 'failed' && (
+            <p>
+              The Work Item may have been created all the same. To send the same again creates no second one. Before you
+              send something else, look for it in the{' '}
+              <a href={overview(work)} target="_blank" rel="noopener">
+                overview
+              </a>
+              .
+            </p>
+          )}
         </form>
       )}
       {created && <Created result={created} mirrorKind={offered.status === 'loaded' ? offered.data.mirror_kind : ''} />}
     </>
   );
+}
+
+/** Where the overview lists the Work Item if there is one: among the active ones once its Workflow was started. */
+function overview({ workflow }: { workflow: string }): string {
+  return workflow ? '/' : '/?state=not_started';
 }
 
 /** Offers the Workflows of the repository, once the person chose one. The Work Item can also be created without any. */
@@ -193,9 +208,12 @@ function Created({ result, mirrorKind }: { result: CreationResult; mirrorKind?: 
     ['The Workflow was not started', result.start],
     [`The ${mirrorKind} was not created`, result.mirror],
   ];
+  const said = useRef<HTMLParagraphElement>(null);
+  // The form is gone, and with it the button that had the focus.
+  useEffect(() => said.current?.focus(), []);
   return (
     <>
-      <p role="status">
+      <p ref={said} role="status" tabIndex={-1}>
         <a href={`/work-items/${result.reference}`}>{result.reference}</a> was created.
       </p>
       {missing.map(

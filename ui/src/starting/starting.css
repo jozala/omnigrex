@@ -51,6 +51,7 @@ section > button,
   font-size: 1rem;
 }
 
+section > button:disabled,
 .starting button:disabled {
   color: var(--muted);
   cursor: not-allowed;

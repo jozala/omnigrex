@@ -143,6 +143,11 @@ test('a creation that is on its way cannot be changed, and can again when it fai
   await expect(page.getByRole('combobox', { name: 'Workflow' })).toBeDisabled();
   letGo();
   await expect(page.getByRole('alert')).toContainText('Omnigrex could not do this.');
+  await expect(page.getByText('The Work Item may have been created all the same.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'overview', exact: true })).toHaveAttribute(
+    'href',
+    '/?state=not_started',
+  );
   await title.fill('Add a greeting in Polish');
   await expect(title).toHaveValue('Add a greeting in Polish');
 });
@@ -214,4 +219,110 @@ test('what cannot be mirrored now says why, also when that changed since the pag
   await page.reload();
   await expect(page.getByText(reason)).toBeVisible();
   await expect(link).toBeDisabled();
+});
+
+test('what became of a creation has the focus, and tells what is left to do', async ({ page }) => {
+  await answer(page, {
+    repositories: { repositories: [{ name: 'acme/widgets' }] },
+    workflows: { 'acme/widgets': ['delivery'] },
+    writes: {
+      '/api/work-items': () => ({
+        accepted: true,
+        by: ann,
+        reference: 'W-5',
+        start: { accepted: false, reason: 'The code host cannot be reached.' },
+      }),
+    },
+  });
+  await page.goto('/work-items/new');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  await page.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await page.getByRole('button', { name: 'Create Work Item' }).click();
+  await expect(page.getByRole('status')).toBeFocused();
+  await expect(page.getByRole('status')).toContainText('W-5 was created.');
+  await expect(page.getByRole('alert')).toContainText('The Workflow was not started');
+});
+
+test('a start that somebody else made first says so, and a refused one reads the page again', async ({ page }) => {
+  const pages = [greeting];
+  const refusal = 'The Attempt of delivery is active.';
+  const starts = { 'W-5': [{ name: 'delivery', admissible: true, key: 'start:delivery' }] };
+  let refuses = false;
+  await answer(page, {
+    pages,
+    starts,
+    writes: {
+      '/api/work-items/W-5/start': () => {
+        const title = refuses ? 'Read after the refusal' : 'Read after the start';
+        pages[0] = { ...greeting, work_item: { ...greeting.work_item, title } };
+        return refuses
+          ? { accepted: false, reason: refusal }
+          : { accepted: true, by: { kind: 'user', name: 'Carl Berg' }, repeated: 'by_somebody_else' };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  const start = page.getByRole('button', { name: 'Start', exact: true });
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await start.click();
+  await expect(page.getByText('Carl Berg did this before you, so nothing changed now.')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Read after the start');
+  refuses = true;
+  await start.click();
+  await expect(page.getByRole('alert')).toContainText(refusal);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Read after the refusal');
+});
+
+test('Workflows that could not be loaded are loaded again, for a new Work Item and on its page', async ({ page }) => {
+  const starts: Record<string, Schemas['WorkflowStart'][] | Schemas['Error']> = {
+    'W-5': { error: 'The code host cannot be reached now.' },
+  };
+  const workflows: Record<string, string[]> = {};
+  await answer(page, {
+    repositories: { repositories: [{ name: 'acme/widgets' }] },
+    workflows,
+    starts,
+    pages: [greeting],
+  });
+  await page.goto('/work-items/new');
+  await page.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  await expect(page.getByRole('alert')).toContainText('The Workflows could not be loaded');
+  workflows['acme/widgets'] = ['delivery'];
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('Add a greeting');
+
+  await page.goto('/work-items/W-5');
+  await expect(page.getByRole('alert')).toContainText('The code host cannot be reached now.');
+  // A repository may have no Workflow for people.
+  starts['W-5'] = [];
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('The repository has no Workflow that a person may start.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+});
+
+test('what was read of a Work Item stays when it cannot be read again', async ({ page }) => {
+  const pages = [greeting];
+  await answer(page, {
+    pages,
+    starts: { 'W-5': [{ name: 'delivery', admissible: true, key: 'start:delivery' }] },
+    writes: {
+      '/api/work-items/W-5/start': () => {
+        pages.length = 0;
+        return { accepted: true, by: ann };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('The page may be out of date');
+  await expect(page.getByText('Greet new contributors.')).toBeVisible();
+  await expect(page.getByText('Done, by Ann Nowak.')).toBeVisible();
+  pages.push({ ...greeting, description: 'Greet them in Polish.' });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Greet them in Polish.')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
