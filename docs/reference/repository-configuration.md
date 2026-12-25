@@ -485,9 +485,27 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-The Omnigrex UI only shows Work Items so far; in a later release, people do there what they do on GitHub today: start, answer, run actions, review, resume, and close.
+In the [Omnigrex UI](deployment-configuration.md#the-ui-listener) people create Work Items, start Workflows on them, edit their title and description, and create or link their Issue.
+In a later release they also answer, run actions, review, resume, and close there; until then they do that through GitHub.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
-Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
+Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on GitHub.
+
+A new Work Item needs a repository [where the Developer App is installed](../operators/github-apps.md) and a title, and takes a description, a Workflow to start, and a new Issue.
+The person who creates it is its creator.
+It stays when its Workflow or its Issue is refused or GitHub cannot be reached: the page says what did not happen, and the person does it on the page of the Work Item.
+A Work Item that nobody started is only in the overview's filter "Not started".
+
+The page of a Work Item starts a Workflow on it, and says why when that is not possible now, such as while an Attempt is active.
+Both pages offer only the Workflows whose [`started_by`](#started-work-items) admits a person, and the one that a Dispatcher started the Work Item into, which a person may start over.
+While the Definitions of the default branch are invalid they offer none and show the reason.
+The Definitions are read from GitHub, so while GitHub cannot be reached no Workflow can be started and the page says so.
+When two people see the same Work Item and start the same Workflow, it starts once, and the second one learns who did it.
+
+An edit of the title and the description replaces both, and the last write wins.
+A credential of the deployment shows as `[REDACTED]`, so saving an edit of such a text replaces the credential.
+
+A Work Item without a Linked Issue gets a new one, or takes an open Issue of the same repository by its number, which must belong to no other Work Item; see [mirroring](#mirroring-to-the-linked-issue).
+With GitHub collaboration [off](../operators/github-collaboration.md), the UI offers nothing about Issues.
 
 ### Reviews
 
@@ -538,7 +556,7 @@ While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigr
 
 When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item for the same place meanwhile, so their order stays: Reviews on the pull request and entries on the Issue do not wait for each other.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
-The failure stays on the Work Item with its cause and time until mirroring works again; the operator finds it in the [log](../observability/application.md).
+The failure stays on the Work Item with its cause and time until mirroring works again: its page in the [Omnigrex UI](deployment-configuration.md#the-ui-listener) shows which part does not work and what to do about it, and the operator finds it in the [log](../observability/application.md).
 An entry that was given up stays off the Issue or the pull request; the conversation in Omnigrex is complete.
 
 ## Workflow triggers

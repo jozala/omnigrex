@@ -34,7 +34,13 @@ On a default branch that requires approving reviews, the repository owner must a
 Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
 The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; a [legacy installation](omnigrex-2-cutover.md#4-update-the-github-apps) lacks it.
 After upgrading to human clarification support, add **Issue comment** to the Developer App subscriptions and rerun preflight.
-Doctor requires the **Repository** subscription too, although Omnigrex does nothing with its events, nor with the installation events that GitHub sends to every App.
+Doctor requires the **Repository** subscription too, although Omnigrex does nothing with its events.
+
+Omnigrex offers the repositories where the Developer App is installed for [new Work Items](../reference/repository-configuration.md#acting-in-omnigrex-itself), without any configuration.
+It reads the list when it starts, every hour, and when GitHub tells of a change with an installation event, which GitHub sends to every App without a subscription.
+So a repository that you add or remove appears or disappears at once, and within an hour when the webhook was lost.
+The list needs no permission beyond those above; an installation that is suspended is left out, and one that still lacks a permission is offered, but its Workflows cannot be read.
+While GitHub cannot be reached, Omnigrex starts and uses the last list.
 
 Enable the webhook with:
 
