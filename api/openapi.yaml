@@ -378,6 +378,7 @@ components:
         workflows:
           type: array
           items: {$ref: "#/components/schemas/Workflow"}
+        unreadable: {type: string, description: "Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then."}
     Workflow:
       type: object
       additionalProperties: false
@@ -392,6 +393,7 @@ components:
         workflows:
           type: array
           items: {$ref: "#/components/schemas/WorkflowStart"}
+        unreadable: {type: string, description: "Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then."}
     WorkflowStart:
       type: object
       additionalProperties: false

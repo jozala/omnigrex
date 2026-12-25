@@ -283,12 +283,16 @@ export interface components {
         };
         WorkflowList: {
             workflows: components["schemas"]["Workflow"][];
+            /** @description Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then. */
+            unreadable?: string;
         };
         Workflow: {
             name: string;
         };
         WorkflowStartList: {
             workflows: components["schemas"]["WorkflowStart"][];
+            /** @description Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then. */
+            unreadable?: string;
         };
         WorkflowStart: {
             name: string;
