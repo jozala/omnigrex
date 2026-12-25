@@ -59,15 +59,11 @@ func NewHandler(config Config) http.Handler {
 	mux.HandleFunc("GET /api/work-items", handler.workItems)
 	mux.HandleFunc("GET /api/work-items/{reference}", handler.workItemPage)
 	mux.HandleFunc("GET /api/work-items/{reference}/plan-revisions/{revision}", handler.planRevision)
-	// The operations of M9 slice U3 that are not implemented yet.
-	for _, operation := range []string{
-		"GET /api/inbox", "POST /api/work-items/{reference}/comments", "POST /api/work-items/{reference}/answers",
-		"POST /api/work-items/{reference}/amendments", "POST /api/work-items/{reference}/steering",
-	} {
-		mux.HandleFunc(operation, func(response http.ResponseWriter, _ *http.Request) {
-			refuse(response, http.StatusNotImplemented, "Omnigrex cannot do this yet.")
-		})
-	}
+	mux.HandleFunc("GET /api/inbox", handler.inbox)
+	mux.HandleFunc("POST /api/work-items/{reference}/comments", handler.comment)
+	mux.HandleFunc("POST /api/work-items/{reference}/answers", handler.answerRound)
+	mux.HandleFunc("POST /api/work-items/{reference}/amendments", handler.amend)
+	mux.HandleFunc("POST /api/work-items/{reference}/steering", handler.steer)
 	mux.HandleFunc("GET /api/", func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusNotFound, "The API has no such path.")
 	})
@@ -104,25 +100,30 @@ func withHeaders(next http.Handler) http.Handler {
 
 func isAPI(request *http.Request) bool { return strings.HasPrefix(request.URL.Path, "/api/") }
 
+// deny refuses request with reason, in the form of what it asks for.
+func deny(response http.ResponseWriter, request *http.Request, status int, reason string) {
+	if isAPI(request) {
+		refuse(response, status, reason)
+		return
+	}
+	http.Error(response, reason, status)
+}
+
 type personKey struct{}
 
 // withPerson serves a request with the record of the person who makes it, and
 // refuses one that names nobody.
 func (handler handler) withPerson(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		deny := refuse
-		if !isAPI(request) {
-			deny = func(response http.ResponseWriter, status int, reason string) { http.Error(response, reason, status) }
-		}
 		id, name, email := handler.identity.of(request)
 		if id == "" {
-			deny(response, http.StatusUnauthorized, "This request names no person. Open Omnigrex through its authentication proxy.")
+			deny(response, request, http.StatusUnauthorized, "This request names no person. Open Omnigrex through its authentication proxy.")
 			return
 		}
 		user, err := handler.coordinator.SeeUser(request.Context(), id, name, email)
 		if err != nil {
 			handler.logger.ErrorContext(request.Context(), "record the person of a UI request", "error", err)
-			deny(response, http.StatusInternalServerError, "Omnigrex could not read who you are. Try again.")
+			deny(response, request, http.StatusInternalServerError, "Omnigrex could not read who you are. Try again.")
 			return
 		}
 		next.ServeHTTP(response, request.WithContext(context.WithValue(request.Context(), personKey{}, user)))

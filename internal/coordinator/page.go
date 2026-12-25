@@ -92,6 +92,8 @@ type TimelineEntry struct {
 	// the round or the input which it answers or amends.
 	Reference, Target string
 	Questions         []collaboration.Question
+	// Open tells that the question round waits for its answer.
+	Open bool
 	// Answers are answers to single questions, in place of a Text.
 	Answers []collaboration.QuestionAnswer
 	Review  *repository.Review
@@ -186,7 +188,11 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 	var timeline []TimelineEntry
 	saidBy, handoffs := map[string][]TimelineEntry{}, map[int]TimelineEntry{}
 	for _, spoken := range conversation {
-		entry := coordinator.timelineEntry(item, spoken, stages[spoken.Activation])
+		var handedOff repository.Attempt
+		if spoken.Kind == repository.EntryHandoff {
+			handedOff = item.Attempts[spoken.Attempt-1]
+		}
+		entry := coordinator.timelineEntry(spoken, stages[spoken.Activation], handedOff)
 		switch {
 		case spoken.Kind == repository.EntryHandoff:
 			handoffs[spoken.Attempt] = entry
@@ -226,8 +232,8 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 }
 
 // timelineEntry is spoken, which stage said if any did, as the timeline shows
-// it. All that people and agents wrote loses the deployment's secrets here.
-func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken said, stage string) TimelineEntry {
+// it, with the Attempt whose Human Handoff it tells, if it does. All that people and agents wrote loses the deployment's secrets here.
+func (coordinator *Coordinator) timelineEntry(spoken said, stage string, handedOff repository.Attempt) TimelineEntry {
 	entry := TimelineEntry{
 		Kind: timelineKinds[spoken.Kind], At: spoken.At, Author: spoken.Author, Text: spoken.text, URL: spoken.URL,
 		Edited: spoken.Edited, Deleted: spoken.Deleted, Review: spoken.Review,
@@ -240,14 +246,14 @@ func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken s
 		}
 	case repository.EntryQuestions:
 		entry.Text, entry.Reference, entry.Questions = spoken.round.Introduction, spoken.round.Reference, spoken.round.Questions
+		entry.Open = spoken.open
 	case repository.EntryOutcome, repository.EntryStageOutput:
 		entry.Stage, entry.Outcome = stage, spoken.declared.Outcome
 		if spoken.Kind == repository.EntryStageOutput && spoken.declared.PlanRevision != 0 {
 			entry.Text, entry.PlanRevision = "", planName(spoken.declared.PlanRevision)
 		}
 	case repository.EntryHandoff:
-		attempt := item.Attempts[spoken.Attempt-1]
-		entry.Attempt, entry.Cause, entry.Text = spoken.Attempt, attempt.Handoff.Cause.Explained(), coordinator.redactedHandoffDetail(attempt)
+		entry.Attempt, entry.Cause, entry.Text = spoken.Attempt, handedOff.Handoff.Cause.Explained(), coordinator.redactedHandoffDetail(handedOff)
 	}
 	entry.Text = coordinator.redact(entry.Text)
 	entry.Questions, entry.Answers = coordinator.redactedQuestions(entry.Questions, entry.Answers)

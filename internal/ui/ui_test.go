@@ -115,6 +115,8 @@ func TestAnswersCarryTheirHeaders(t *testing.T) {
 		{"/work-items/W-12/", ann, http.StatusNotFound, ""},
 		{"/work-items/W-12/plan", ann, http.StatusNotFound, ""},
 		{"/work-items", ann, http.StatusNotFound, ""},
+		{"/inbox", ann, http.StatusOK, "no-cache"},
+		{"/inbox/W-12", ann, http.StatusNotFound, ""},
 		{"/elsewhere", ann, http.StatusNotFound, ""},
 		{"/api/me", ann, http.StatusOK, "no-store"},
 		{"/api/me", nil, http.StatusUnauthorized, "no-store"},

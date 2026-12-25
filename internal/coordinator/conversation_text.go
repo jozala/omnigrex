@@ -34,8 +34,10 @@ type said struct {
 	text, read string
 	// round, input, and declared are the record that the entry references: the
 	// question round, the human input, whose target is the reference of what it
-	// answers or amends, or the declaration.
+	// answers or amends, or the declaration. open tells that the round waits for
+	// its answer.
 	round    collaboration.Round
+	open     bool
 	input    collaboration.Input
 	target   string
 	declared repository.Declaration
@@ -102,6 +104,7 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 				return repository.WorkItem{}, nil, fmt.Errorf("the collaboration of Work Item %s holds no question round %s", item.ID, entry.Round)
 			}
 			spoken.round = state.Rounds[index]
+			_, spoken.open = item.OpenRound(entry, state)
 			spoken.did, spoken.text = "asked "+spoken.round.Reference, questionsText(spoken.round)
 		case repository.EntryOutcome, repository.EntryStageOutput:
 			declared, found := item.Declaration(entry.Operation)

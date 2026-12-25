@@ -46,6 +46,7 @@ type timelineEntry struct {
 	Reference    string                   `json:"reference,omitempty"`
 	Target       string                   `json:"target,omitempty"`
 	Questions    []question               `json:"questions,omitempty"`
+	Open         bool                     `json:"open,omitempty"`
 	Answers      []questionAnswer         `json:"answers,omitempty"`
 	Review       *review                  `json:"review,omitempty"`
 }
@@ -147,7 +148,7 @@ func timelineEntryOf(entry coordinator.TimelineEntry) timelineEntry {
 	shown := timelineEntry{
 		Kind: entry.Kind, At: entry.At.UTC(), Text: entry.Text, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
 		Attempt: entry.Attempt, Stage: entry.Stage, Outcome: entry.Outcome, PlanRevision: entry.PlanRevision, Cause: entry.Cause,
-		Reference: entry.Reference, Target: entry.Target,
+		Reference: entry.Reference, Target: entry.Target, Open: entry.Open,
 	}
 	if entry.Author.Name != "" {
 		shown.Author = &author{Kind: authorKinds[entry.Author.Kind], Name: entry.Author.Name}
