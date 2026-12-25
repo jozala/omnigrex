@@ -170,6 +170,7 @@ func (coordinator *Coordinator) WorkflowStarts(ctx context.Context, workItem str
 	if err != nil {
 		return coordinator.withoutStarts(ctx, item.ID, err)
 	}
+	reads = readingOnce(reads)
 	set, unreadable, err := coordinator.loadDefinitions(ctx, reads)
 	if err != nil {
 		return coordinator.withoutStarts(ctx, item.ID, err)

@@ -206,3 +206,36 @@ func TestAnEditClearsNothingThatItLeavesOut(t *testing.T) {
 		run.wantStatus("an edit of nothing", http.MethodPost, texts, run.post(texts, "a", annSigned, map[string]string{}), http.StatusBadRequest)
 	})
 }
+
+// The page of a Work Item reads each thing on GitHub once, however many Workflows
+// it offers, before there is a Change Proposal and with one.
+func TestThePageReadsEachThingOnGitHubOnce(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-created-not-started/reads", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
+		run.creates(greeting, "W-1")
+		run.develops()
+		developed := greeting
+		developed.Workflow = developmentFlow
+		run.creates(developed, "W-2")
+		run.Step()
+		for _, reference := range []string{"W-1", "W-2"} {
+			before := len(run.GitHub().Requests())
+			run.startable(reference)
+			run.shows(reference)
+			read := map[string]int{}
+			for _, request := range run.GitHub().Requests()[before:] {
+				read[request.Path]++
+			}
+			for path, times := range read {
+				if times != 1 {
+					t.Errorf("the page of %s reads %s %d times, want once", reference, path, times)
+				}
+			}
+			// The repository, its default branch, two directories with 8 Definitions
+			// and 3 Agent Profiles, and what belongs to the branch of the Work Item.
+			if len(read) != 16 {
+				t.Errorf("the page of %s reads %d things, want 16: %q", reference, len(read), slices.Sorted(maps.Keys(read)))
+			}
+		}
+	})
+}
