@@ -64,6 +64,8 @@ type Ports struct {
 	// Credential mints an installation token of the App slug for the
 	// repository with repositoryID, or for all when that is 0.
 	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
+	// Installed lists the repositories that the Developer App is installed on.
+	Installed func(ctx context.Context) (githubapi.InstalledRepositories, error)
 	// Now is the scenario clock.
 	Now func() time.Time
 	// Deployment is the Run's deployment configuration.
@@ -194,7 +196,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 
 	coordinator, err := config.Coordinator(Ports{
 		Turns: admittingRequests{target: built}, Results: built.platform, Exhaustions: built.platform, ProvisionSession: built.platform.ProvisionSession,
-		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
+		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Installed: apps.installed, Now: environment.Clock.Now,
 		Deployment: environment.Deployment, ProviderCredential: scenario.ProviderCredential,
 	})
 	if err != nil {

@@ -23,7 +23,7 @@ import (
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
 	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, conversations: map[string][]repository.Entry{}, shown: map[string]repository.ShownTexts{}, lanes: map[string][]repository.MirrorJob{}, effects: map[string][]uint64{}, users: map[string]repository.User{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}}
+	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}, Installed: installed{shared}}
 }
 
 type store struct {
@@ -51,6 +51,8 @@ type store struct {
 	effects  map[string][]uint64
 	// users are the people who opened the UI, by ID.
 	users map[string]repository.User
+	// installed are the repositories that Omnigrex is installed on.
+	installed []repository.CodeRepository
 }
 
 // record numbers the effects of item that the store records for the first
@@ -60,6 +62,17 @@ func (shared *store) record(item repository.WorkItem) {
 	for len(shared.effects[item.ID]) < len(item.Effects) {
 		shared.recorded++
 		shared.effects[item.ID] = append(shared.effects[item.ID], shared.recorded)
+	}
+}
+
+// rename gives the repository of named its owner and name in every Work Item.
+// Callers hold the mutex.
+func (shared *store) rename(named repository.CodeRepository) {
+	for id, item := range shared.workItems {
+		if item.Repository.ID == named.ID {
+			item.Repository = named
+			shared.workItems[id] = item
+		}
 	}
 }
 
@@ -151,12 +164,7 @@ func (items workItems) create(item repository.WorkItem) (repository.WorkItem, er
 	created.Entries, created.DeclaredAt = nil, time.Time{}
 	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
-	for id, stored := range items.store.workItems {
-		if stored.Repository.ID == created.Repository.ID {
-			stored.Repository = created.Repository
-			items.store.workItems[id] = stored
-		}
-	}
+	items.store.rename(created.Repository)
 	items.store.record(created)
 	return created.Clone(), nil
 }

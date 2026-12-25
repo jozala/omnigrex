@@ -56,7 +56,7 @@ func TestNothingOfTheTimeWithTheCollaborationOffIsCaughtUp(t *testing.T) {
 		t.Fatalf("the Issue was written %d times, want only by the try before", len(run.provider.writes))
 	}
 	run.now = run.now.Add(time.Hour)
-	run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet everybody", "Hello to all", run.anew()))
+	run.did(run.ReplaceTexts(t.Context(), run.reference.ID, new("Greet everybody"), new("Hello to all"), run.anew()))
 	run.drain()
 	run.wantAlike()
 	run.wantRevisions("alice: Greet/Hello", "Ann: Greet all/Hello", "Ann: Greet all/Hello to all", "Ann: Greet everybody/Hello to all")
@@ -228,7 +228,7 @@ func TestAStateThatWaitedToBeWrittenIsLeftApart(t *testing.T) {
 		run.quiet("while it is off")
 		run.config.CollaborationOff = false
 		run.quiet("after it is on again")
-		run.did(run.ReplaceTexts(t.Context(), run.reference.ID, "Greet all", "Hello", run.anew()))
+		run.did(run.ReplaceTexts(t.Context(), run.reference.ID, new("Greet all"), new("Hello"), run.anew()))
 		run.drain()
 		run.wantAlike()
 		run.wantApart(name+": after Ann's edit", true, false)

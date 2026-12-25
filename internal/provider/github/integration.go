@@ -115,6 +115,9 @@ type Config struct {
 	// repository owner/repository, which reaches only the one with
 	// repositoryID.
 	Credential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
+	// Installed lists the repositories that the Developer App is installed on,
+	// over all its installations.
+	Installed func(ctx context.Context) (githubapi.InstalledRepositories, error)
 	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
 	// particular order. Their events never trigger (Q16). They are
 	// required: GitHub may report an App as a collaborator with write
@@ -155,6 +158,8 @@ func New(config Config) (*Integration, error) {
 	switch {
 	case config.GitHub == nil || config.Credential == nil:
 		return nil, errors.New("github provider: GitHub and its credential are required")
+	case config.Installed == nil:
+		return nil, errors.New("github provider: the list of the installed repositories is required")
 	case config.Apps == nil:
 		return nil, errors.New("github provider: the bot logins of the Omnigrex Apps are required")
 	case config.DeveloperLogin == nil:
@@ -171,10 +176,46 @@ func New(config Config) (*Integration, error) {
 // Definition loader validates Definitions for it (Provider).
 func (provider *Integration) DefinitionProvider() definition.Provider { return Provider() }
 
-// credential returns the Developer App's credential of a repository.
+// InstalledRepositories implements integration.Provider: the repositories in
+// the installations of the Developer App. An installation serves the repositories
+// of one account, so those of an account whose installation fails stay.
+func (provider *Integration) InstalledRepositories(ctx context.Context, last []Repository) (integration.InstalledRepositories, error) {
+	installed, err := provider.config.Installed(ctx)
+	if err != nil {
+		return integration.InstalledRepositories{}, explained(err)
+	}
+	var found integration.InstalledRepositories
+	for _, listed := range installed.Repositories {
+		found.Repositories = append(found.Repositories, Repository(listed))
+	}
+	for _, unread := range installed.Unread {
+		found.Unread = append(found.Unread, integration.UnreadRepositories{Owner: unread.Account, Err: explained(unread.Err)})
+		for _, stored := range last {
+			if strings.EqualFold(stored.Owner, unread.Account) && !slices.ContainsFunc(found.Repositories, func(listed Repository) bool { return listed.ID == stored.ID }) {
+				found.Repositories = append(found.Repositories, stored)
+			}
+		}
+	}
+	return found, nil
+}
+
+// notInstalled is a failure that is integration.ErrNotInstalled, with the text and the
+// diagnostics of what GitHub answered.
+type notInstalled struct{ error }
+
+func (failure notInstalled) Unwrap() error { return failure.error }
+
+func (notInstalled) Is(target error) bool { return target == integration.ErrNotInstalled }
+
+// credential returns the Developer App's credential of a repository. For one that the
+// App is not installed on, GitHub finds no installation, or refuses a token of the
+// installation that reaches it (integration.ErrNotInstalled).
 func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
 	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name, repository.ID)
 	if err != nil {
+		if status := githubapi.SafeFailureDiagnostics(err).HTTPStatus; status == http.StatusNotFound || status == http.StatusUnprocessableEntity {
+			err = notInstalled{err}
+		}
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
 	return credential, nil

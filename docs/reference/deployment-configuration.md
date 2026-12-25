@@ -84,7 +84,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
 | `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
 | `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
-| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until a later release lets people start Work Items in the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
+| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until the UI is released; see [GitHub collaboration](../operators/github-collaboration.md) |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
 | `OMNIGREX_DOCKER_AGENT_NETWORK` | Private agent network, must match the selected Compose network |
@@ -98,7 +98,8 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-So far, the UI shows the overview of the Work Items of all repositories, the inbox, and a page for each Work Item, on which people [move the Work Item forward and write to its agents](repository-configuration.md#acting-in-omnigrex-itself); they cannot start one there yet.
+The UI shows the overview of the Work Items of all repositories, the inbox, and a page for each Work Item.
+People [create Work Items, start Workflows on them, move them forward, and write to their agents](repository-configuration.md#acting-in-omnigrex-itself) in it.
 The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
 Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
 It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.

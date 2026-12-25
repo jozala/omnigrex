@@ -387,20 +387,28 @@ func (provider *Integration) ReadIssue(ctx context.Context, repository repositor
 
 func (provider *Integration) readIssue(ctx context.Context, repository repository.CodeRepository, number int64) (integration.ExistingIssue, error) {
 	if number <= 0 {
-		return integration.ExistingIssue{}, errors.New("an Issue has a positive number")
+		return integration.ExistingIssue{}, integration.Unlinkable("an Issue has a positive number")
 	}
 	credential, err := provider.credential(ctx, repository)
 	if err != nil {
 		return integration.ExistingIssue{}, err
 	}
 	read, err := provider.config.GitHub.GetIssue(ctx, credential, repository.Owner, repository.Name, int(number))
+	var apiError *githubapi.APIError
+	unlinkable := func(format string, arguments ...any) (integration.ExistingIssue, error) {
+		return integration.ExistingIssue{}, integration.Unlinkable(fmt.Sprintf(format, arguments...))
+	}
 	switch {
 	case errors.Is(err, githubapi.ErrPullRequest):
-		return integration.ExistingIssue{}, fmt.Errorf("#%d is a Pull Request", number)
+		return unlinkable("#%d is a Pull Request", number)
+	case errors.Is(err, githubapi.ErrOtherResource):
+		return unlinkable("Issue #%d is not in %s any more", number, repository.FullName())
+	case errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone):
+		return unlinkable("Issue #%d does not exist in %s", number, repository.FullName())
 	case err != nil:
 		return integration.ExistingIssue{}, fmt.Errorf("read Issue #%d: %w", number, err)
 	case read.State != "open":
-		return integration.ExistingIssue{}, fmt.Errorf("the Issue #%d is closed", number)
+		return unlinkable("Issue #%d is closed", number)
 	}
 	issue := Issue{ID: read.ID, Number: number}
 	comments, err := (&reads{provider: provider, credential: credential, subject: integration.WorkItemReference{Repository: repository, Issue: issue}}).Comments(ctx)
@@ -575,4 +583,18 @@ func (issue issueOf) handoffNotice(ctx context.Context, entry integration.Mirror
 		return renderComment(request, marker, nil)
 	}
 	return notice, err
+}
+
+// MirroringAdvice implements integration.Provider.
+func (*Integration) MirroringAdvice(lane repository.MirrorLane, linked bool) string {
+	switch {
+	case lane == repository.MirrorReviews:
+		return "Check that the Pull Request is not locked, and that the Omnigrex Developer App may write Issues and Pull requests in the repository. What was not posted stays only in Omnigrex, and the next Review is posted again."
+	case lane == repository.MirrorConversation:
+		return "Check that the Issue still exists and is not locked, and that the Omnigrex Developer App may write Issues in the repository. What was not posted stays only in Omnigrex, and the next entry is posted again."
+	case linked:
+		return "Check that the Issue still exists, and that the Omnigrex Developer App may write Issues in the repository. Then change the title or the description here, which writes them to the Issue again."
+	default:
+		return "Check that the repository has Issues turned on, and that the Omnigrex Developer App may write them. Then create the Issue again here."
+	}
 }

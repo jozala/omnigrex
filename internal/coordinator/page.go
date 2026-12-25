@@ -28,6 +28,11 @@ type WorkItemPage struct {
 	Timeline []TimelineEntry
 	// PlanRevisions are the plan revisions, from P1 on.
 	PlanRevisions []PlanRevision
+	// Mirror is the Linked Issue that the Work Item has or could have, or nil
+	// while GitHub collaboration is off, and MirrorFailures are the parts of the
+	// mirroring that do not work.
+	Mirror         *PageMirror
+	MirrorFailures []MirrorFailure
 	// SteeringRefusal is why no agent of the Work Item takes an instruction now,
 	// or "" while one does.
 	SteeringRefusal string
@@ -117,6 +122,10 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
+	mirror, failures, err := coordinator.mirroringOf(ctx, item)
+	if err != nil {
+		return WorkItemPage{}, fmt.Errorf("read the mirroring of %s: %w", reference, err)
+	}
 	timeline := coordinator.timeline(item, conversation)
 	steering, err := coordinator.tellRefusals(ctx, item, timeline)
 	if err != nil {
@@ -125,6 +134,7 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 		coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what human input is refused", "work_item", item.ID, "error", err)
 	}
 	return WorkItemPage{
+		Mirror: mirror, MirrorFailures: failures,
 		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
 		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:        timeline,

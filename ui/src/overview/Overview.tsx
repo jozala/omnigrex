@@ -20,7 +20,10 @@ export function Overview() {
   const shown = narrow(workItems, filters);
   return (
     <>
-      <h1>Work Items</h1>
+      <div className="page-title">
+        <h1>Work Items</h1>
+        <a href="/work-items/new">New Work Item</a>
+      </div>
       <FilterForm filters={filters} workItems={workItems} onChange={setFilters} />
       <p role="status">
         {list.status === 'loading' && 'Loading the Work Items…'}

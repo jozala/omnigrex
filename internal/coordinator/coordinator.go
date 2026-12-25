@@ -30,6 +30,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
@@ -189,6 +191,12 @@ type Coordinator struct {
 	// resumptions backs off the Work Items whose resumption failed in the
 	// effect worker.
 	resumptions *resumptionBackoff
+	// finding is held while FindRepositories runs.
+	finding sync.Mutex
+	// gaps are the owners of whom the stored list may lack repositories, since
+	// FindRepositories could not read theirs. It is nil until this process listed
+	// them, and changes only while finding is held.
+	gaps atomic.Pointer[[]integration.UnreadRepositories]
 }
 
 // New validates config and returns the coordinator.

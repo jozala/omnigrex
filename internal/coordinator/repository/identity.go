@@ -20,12 +20,16 @@ func WorkItemNumber(reference string) (int64, bool) {
 
 // CodeRepository is a repository of the Code Host by its identity there and
 // its owner and name as last stored: every new Work Item in the repository
-// stores the ones its binding names, so a rename shows only then.
+// stores the ones its binding names, and so does every list of the installed
+// repositories, so a rename shows only then.
 type CodeRepository struct {
 	ID    int64  `json:"id"`
 	Owner string `json:"owner"`
 	Name  string `json:"name"`
 }
+
+// FullName is the repository as people write it, owner/name.
+func (repository CodeRepository) FullName() string { return repository.Owner + "/" + repository.Name }
 
 // LinkedIssue is the Issue a Work Item is linked to (UI-Q15), by its
 // identity on the Code Host, which no other Issue has in any repository,

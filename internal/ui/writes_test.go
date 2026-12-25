@@ -66,6 +66,9 @@ func TestAWriteRequiresItsMembers(t *testing.T) {
 			`{"verdict": "approved", "comments": [{"path": "a.txt", "side": "after", "text": "Yes."}, {"path": "a.txt", "text": "Yes."}]}`: "side"},
 		"/actions/polish": {`{}`: ""},
 		"/resume":         {`{}`: ""},
+		"/texts":          {`{}`: "title and no description", `{"title": "Greet"}`: "", `{"description": ""}`: ""},
+		"/start":          {`{}`: "workflow", `{"workflow": "delivery"}`: ""},
+		"/mirror/link":    {`{}`: "number", `{"number": 7}`: ""},
 	} {
 		for body, missing := range bodies {
 			status, want := http.StatusBadRequest, "it has no "+missing+"."

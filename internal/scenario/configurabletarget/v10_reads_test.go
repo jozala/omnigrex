@@ -35,8 +35,10 @@ var v10IssueOnly = strings.Replace(v9Chain(v10Stage("issue_fix", "[work_item]", 
 // cost until M8 slice S2 stored the conversation, and with the one read of
 // the comments that starts it at the binding (UI-Q8, Q16), and without the
 // three reads of the reviews that the review evidence cost until M8 slice S5
-// recorded them (UI-Q25).
+// recorded them (UI-Q25), and with the list of the installed repositories,
+// which Omnigrex reads once when it starts (M9 slice U5, UI-Q4).
 var v10IssueOnlyReads = map[string]int{
+	"/installation/repositories":                               1,
 	"/repos/acme/widgets":                                      4,
 	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 	"/repos/acme/widgets/collaborators/alice/permission":       2,

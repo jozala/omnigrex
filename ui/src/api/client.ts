@@ -20,5 +20,12 @@ export type Action = components['schemas']['Action'];
 export type ActionList = components['schemas']['ActionList'];
 export type ReviewSubmission = components['schemas']['ReviewSubmission'];
 export type ActionResult = components['schemas']['ActionResult'];
+export type NewWorkItem = components['schemas']['NewWorkItem'];
+export type CreationResult = components['schemas']['CreationResult'];
+export type WorkflowStartList = components['schemas']['WorkflowStartList'];
+export type WorkItemTexts = components['schemas']['WorkItemTexts'];
+export type TextEdit = components['schemas']['TextEdit'];
+export type Mirror = components['schemas']['Mirror'];
+export type MirrorFailure = components['schemas']['MirrorFailure'];
 
 export const api = createClient<paths>();
