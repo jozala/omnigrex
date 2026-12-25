@@ -84,7 +84,7 @@ export interface paths {
         };
         /**
          * What a person can do now to move the Work Item forward
-         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. One that Omnigrex would refuse now is in the list, too, with the reason. The list is whole or it is an error: while the Code Host cannot be reached, there is none.
+         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. One that Omnigrex would refuse now is in the list, too, with the reason. While the Code Host cannot be reached, what needs it is not admissible, and the answer says what is missing.
          */
         get: operations["listActions"];
         put?: never;
@@ -370,8 +370,12 @@ export interface components {
         ActionList: {
             /** @description The declared actions first, by their Stages, and then resume, close, and reopen. */
             actions: components["schemas"]["Action"][];
-            /** @description The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none. */
+            /** @description The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none, or when it cannot be read now. */
             review_commit?: string;
+            /** @description Why the declared actions are missing from the list now, for a person to read, absent when none is missing. */
+            unavailable?: string;
+            /** @description Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right. */
+            review_unavailable?: string;
         };
         Action: {
             /**
@@ -637,7 +641,6 @@ export interface operations {
             401: components["responses"]["Refused"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["Failed"];
-            503: components["responses"]["Unreachable"];
         };
     };
     runAction: {

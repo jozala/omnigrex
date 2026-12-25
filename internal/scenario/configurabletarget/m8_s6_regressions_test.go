@@ -1157,10 +1157,14 @@ func TestTheWorkflowThatRanStartsAgainOnlyByAResume(t *testing.T) {
 	})
 }
 
-// While GitHub does not answer, the query of the actions of a Work Item fails, also
-// of one whose Attempt runs, which does not need the default branch: a list without
-// the starts would look like a whole one (UI-Q41).
-func TestTheActionsNeedTheDefaultBranch(t *testing.T) {
+// While GitHub does not answer, the query of the actions of a Work Item whose
+// Attempt runs has what that Attempt offers, since it does not need the default
+// branch. Without an ACTIVE Attempt, the Definitions of the default branch decide
+// what a person may do, so of that the query has what needs none of them. It drops
+// nothing in silence (UI-Q41): in place of the actions that only the default branch
+// knows it has one without a name, with why they are missing. Those are the starts
+// in every state, and without an ACTIVE Attempt also the declared actions.
+func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
 	t.Parallel()
 	for outcome, state := range map[string]repository.AttemptState{"drafted": repository.AttemptActive, "planned": repository.AttemptCompleted} {
 		lifecycleScenario(t, "actions-while-github-is-down/"+outcome, true, func(t *testing.T, run *lifecycleRun) {
@@ -1177,9 +1181,30 @@ func TestTheActionsNeedTheDefaultBranch(t *testing.T) {
 			}
 			end := run.GitHub().InjectOutage(down...)
 			defer end()
-			if actions, err := run.core.Available(t.Context(), "W-1"); err == nil {
-				t.Errorf("the actions of W-1 are %+v, want an error", actions)
+			actions, err := run.core.Available(t.Context(), "W-1")
+			if err != nil {
+				t.Fatalf("the actions of W-1: %v, want what is possible without the default branch", err)
 			}
+			wantOnly := func(kind configurabletarget.ActionKind, name string, admissible bool) {
+				t.Helper()
+				var found []configurabletarget.AvailableAction
+				for _, action := range actions {
+					if action.Kind == kind {
+						found = append(found, action)
+					}
+				}
+				if len(found) != 1 || found[0].Name != name || found[0].Admissible != admissible || !admissible && !outageReason.MatchString(found[0].Reason) {
+					t.Errorf("the actions %s of W-1 are %+v, want only the one with the name %q, admissible: %t, or that the Code Host cannot be reached now", kind, found, name, admissible)
+				}
+			}
+			wantOnly(configurabletarget.ActionStart, "", false)
+			wantOnly("close", "", true)
+			if state == repository.AttemptActive {
+				wantOnly(configurabletarget.ActionDeclared, "replan", true)
+				return
+			}
+			wantOnly(configurabletarget.ActionDeclared, "", false)
+			wantOnly(configurabletarget.ActionResume, "", false)
 		})
 	}
 }

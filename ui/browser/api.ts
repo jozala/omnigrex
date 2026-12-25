@@ -10,7 +10,7 @@ type Answers = {
   pages: Schemas['WorkItemPage'][];
   /** The texts of the plan revisions of each of the pages, by their references. */
   plans: Record<string, string>;
-  /** The actions of each of the pages, by the references of the Work Items, or the reason why there are none now. */
+  /** The actions of each of the pages, by the references of the Work Items, or the reason why Omnigrex failed to list them. */
   actions: Record<string, Schemas['ActionList'] | { unreachable: string }>;
 };
 
@@ -55,7 +55,7 @@ export async function answer(
     }
     const listed = actions[reference] ?? { actions: [] };
     return 'unreachable' in listed
-      ? route.fulfill({ status: 503, json: { error: listed.unreachable } satisfies Schemas['Error'] })
+      ? route.fulfill({ status: 500, json: { error: listed.unreachable } satisfies Schemas['Error'] })
       : route.fulfill({ json: listed satisfies Schemas['ActionList'] });
   });
 }

@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { answer, answerWrites, expect, type Schemas, test } from './api';
 
-// M9 slice U4, moving work forward (UI-Q10, Q11, Q12, Q26, Q40, Q45; M9 plan sections 2.4 and 4.1).
+// M9 slice U4, moving work forward (UI-Q10, Q11, Q12, Q26, Q40, Q41, Q45; M9 plan sections 2.4 and 4.1).
 // The scenarios of internal/scenario/configurabletarget cover what the API answers.
 // A button has the name of its action, and a text field the name of the action or of what it takes.
 
@@ -205,17 +205,48 @@ test('a Work Item is closed and reopened', async ({ page }) => {
   ]);
 });
 
-test('while the Code Host is away the page has an error in place of the actions', async ({ page }) => {
-  await answer(page, {
-    me,
-    pages: [pageIn('idle', [{ kind: 'message', at, author: ann, text: 'Which file?' }])],
-    actions: { 'W-1': { unreachable: 'The Code Host cannot be reached now.' } },
-  });
+test('while the Code Host is away only what needs it cannot be done', async ({ page }) => {
+  const check: Action = {
+    ...polish,
+    name: 'check',
+    description: 'Checks the Change Proposal.',
+    admissible: false,
+    reason: 'the Code Host cannot be reached now, which this action needs. Try again later.',
+    key: 'check-1',
+  };
+  const unknown = 'The Code Host cannot be reached now, so nobody knows which commit a Review judges. Try again later.';
+  await show(page, 'idle', { actions: [check, polish, resume, close, reopen], review_unavailable: unknown });
+  const writes = await answerWrites(page, accepted);
   await page.goto('/work-items/W-1');
 
-  await expect(page.getByRole('alert')).toContainText('The Code Host cannot be reached now.');
-  await expect(page.getByRole('article').filter({ hasText: 'Which file?' })).toBeVisible();
-  await expect(button(page, /^(close|reopen|resume)/i)).toHaveCount(0);
+  await expect(button(page, 'check')).toBeDisabled();
+  await expect(page.getByText('the Code Host cannot be reached now, which this action needs.')).toBeVisible();
+  await expect(button(page, /^close/i)).toBeEnabled();
+  // In place of the form the page says why there is none.
+  await expect(page.getByText(unknown)).toBeVisible();
+  await expect(page.getByRole('form', { name: /review/i })).toHaveCount(0);
+
+  await button(page, 'polish').click();
+  await expect.poll(() => writes.map(({ key }) => key)).toEqual(['polish-1']);
+});
+
+test('the page says when the declared actions are missing', async ({ page }) => {
+  const missing =
+    'The Code Host cannot be reached now, so the actions of the Workflow are missing here. Try again later.';
+  const away = { ...resume, reason: 'the Code Host cannot be reached now, which a resume needs. Try again later.' };
+  const handoff: Schemas['TimelineEntry'] = {
+    kind: 'human_handoff',
+    at,
+    author: { kind: 'omnigrex', name: 'Omnigrex' },
+    attempt: 1,
+  };
+  await show(page, 'human_handoff', { actions: [away, close, reopen], unavailable: missing }, [handoff]);
+  await page.goto('/work-items/W-1');
+
+  await expect(button(page, 'Resume')).toBeDisabled();
+  await expect(page.getByText('the Code Host cannot be reached now, which a resume needs.')).toBeVisible();
+  await expect(button(page, /^close/i)).toBeEnabled();
+  await expect(page.getByText(missing)).toBeVisible();
 });
 
 test('ui-review-starts-fix-stage', async ({ page }) => {
