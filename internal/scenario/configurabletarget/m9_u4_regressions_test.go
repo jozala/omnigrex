@@ -19,6 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/ui"
 )
@@ -74,6 +75,47 @@ func TestAFailedWriteIsLoggedWithoutItsKey(t *testing.T) {
 				t.Errorf("POST %s has the log %q and answers %s, want no key of the caller", path, &log, response.Body)
 			}
 		}
+	}
+}
+
+// A person who leaves the page while Omnigrex waits for the Code Host makes no
+// failure of it, neither in the log of the UI nor in that of the core.
+func TestLeavingThePageIsNoFailureOfTheCodeHost(t *testing.T) {
+	t.Parallel()
+	log := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	composed := &composition{configure: func(config *configurabletarget.Composition) { config.Core.Logger = logger }}
+	run, maintainer, issue := composedRun(t, composed, actionFiles())
+	run.Script(baseline.Developer, scriptedagent.Finish("looked", "Looked at the greeting."))
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	settle(run)
+	log.Reset()
+	handler := ui.NewHandler(ui.Config{Coordinator: composed.coordinator(), Identity: proxied, Logger: logger})
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	defer run.GitHub().InjectOutage(fakegithub.Fault{Status: http.StatusServiceUnavailable})()
+	send := func(ctx context.Context, method, path, body string) {
+		request := httptest.NewRequestWithContext(ctx, method, "https://omnigrex.example"+path, strings.NewReader(body))
+		for name, value := range withKey(actingAnn, "key-1") {
+			request.Header.Set(name, value)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+	}
+	for _, request := range [][3]string{{http.MethodGet, actionsPath, ""}, {http.MethodPost, reviewsPath, `{"verdict": "approved"}`}} {
+		send(t.Context(), request[0], request[1], request[2])
+		if !strings.Contains(log.String(), "Code Host") {
+			t.Errorf("the log of %s %s during an outage is %q, want the failure", request[0], request[1], log)
+		}
+		log.Reset()
+		send(left, request[0], request[1], request[2])
+		if log.String() != "" {
+			t.Errorf("the log of %s %s by a person who left is %q, want nothing", request[0], request[1], log)
+		}
+	}
+	// The person may also leave between the two reads of the list.
+	if _, unknown, err := composed.coordinator().ReviewCommit(left, composedWorkItem(t, composed).ID); err == nil || unknown != "" || log.String() != "" {
+		t.Errorf("the commit of a Review for a person who left = %q, %v with the log %q, want an error alone", unknown, err, log)
 	}
 }
 

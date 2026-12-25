@@ -417,6 +417,9 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 	set, err := coordinator.definitions.Load(ctx, reads)
 	unknown, failed := unread(err, "so nobody can tell which Workflows could start")
 	switch {
+	case failed && ctx.Err() != nil:
+		// The person gave the request up, so the Code Host did not fail.
+		return nil, err
 	case err == nil:
 		for _, name := range set.Names() {
 			loaded, _ := set.Definition(name)

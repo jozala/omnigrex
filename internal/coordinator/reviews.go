@@ -24,7 +24,7 @@ func (coordinator *Coordinator) ReviewCommit(ctx context.Context, workItem strin
 		return "", "", fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
 	_, proposal, err := judged(ctx, coordinator.readsWhenNeeded(ctx, item), item)
-	if unknown, failed := unread(err, "so nobody can tell which commit a Review judges"); failed {
+	if unknown, failed := unread(err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
 		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so the commit that a Review judges is not known", "work_item", workItem, "error", err)
 		return "", unknown, nil
 	}
