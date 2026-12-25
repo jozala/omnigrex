@@ -18,8 +18,8 @@ const (
 	// usageModelLimit is how many different models one Turn may name. The pages
 	// of the UI list every model, and the container chooses the names.
 	usageModelLimit = 20
-	// usageTimeout is how long recording one call may take, and how long an ended
-	// prompt waits for the calls that are not recorded yet.
+	// usageTimeout is how long recording one call may take, and how long after the
+	// end of the prompt the worker waits for the calls that are not recorded yet.
 	usageTimeout = 5 * time.Second
 )
 
@@ -28,7 +28,9 @@ const (
 // goroutine of its own and does not depend on the context of the prompt, so it
 // neither fails nor holds up the Turn, and a cancelled Turn keeps its usage.
 type usageRecorder struct {
-	next   agentevent.Sink
+	next agentevent.Sink
+	// record keeps a call, or is nil, which keeps none. It is set before the
+	// prompt starts.
 	record func(context.Context, agentevent.ModelUsage) error
 	logger *slog.Logger
 	ctx    context.Context
@@ -42,14 +44,14 @@ type usageRecorder struct {
 	models        map[string]bool
 	modelsDropped bool
 	finished      bool
+	expired       <-chan time.Time
 }
 
-// startUsageRecorder starts recording the calls of the Turn turnID with record,
-// or none when record is nil. Every event that the prompt emits belongs to that
-// Turn, whatever the agent runtime says. finish ends the recorder.
-func startUsageRecorder(ctx context.Context, next agentevent.Sink, record func(context.Context, agentevent.ModelUsage) error, turnID string) *usageRecorder {
+// startUsageRecorder returns the recorder of the Turn turnID, to which every event
+// that the prompt emits belongs, whatever the agent runtime says. wait ends it.
+func startUsageRecorder(ctx context.Context, next agentevent.Sink, turnID string) *usageRecorder {
 	recorder := &usageRecorder{
-		next: next, record: record, logger: slog.With("agent_turn_id", turnID),
+		next: next, logger: slog.With("agent_turn_id", turnID),
 		done: make(chan struct{}), calls: make(chan agentevent.ModelUsage, usageBacklog),
 		models: map[string]bool{},
 	}
@@ -111,19 +113,27 @@ func (recorder *usageRecorder) accept(usage agentevent.ModelUsage) {
 	}
 }
 
-// finish waits until the accepted calls are recorded, but not longer than
-// usageTimeout, after which the others are given up.
-func (recorder *usageRecorder) finish() {
+// close accepts no further call, and gives those that wait to be recorded
+// usageTimeout from now on. The Turn goes on to its end meanwhile.
+func (recorder *usageRecorder) close() {
 	recorder.mutex.Lock()
+	defer recorder.mutex.Unlock()
+	if recorder.finished {
+		return
+	}
 	recorder.finished = true
+	recorder.expired = time.After(usageTimeout)
 	close(recorder.calls)
-	recorder.mutex.Unlock()
+}
+
+// wait closes the recorder and waits for its calls, so that a process that stops
+// after the Turn keeps them. It gives up those that took too long.
+func (recorder *usageRecorder) wait() {
+	recorder.close()
 	defer recorder.cancel()
-	timeout := time.NewTimer(usageTimeout)
-	defer timeout.Stop()
 	select {
 	case <-recorder.done:
-	case <-timeout.C:
+	case <-recorder.expired:
 		recorder.logger.Warn("gave up recording the usage of model calls, because recording is too slow", "waiting_calls", len(recorder.calls))
 	}
 }

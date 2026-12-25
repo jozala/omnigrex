@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -18,7 +19,7 @@ import (
 // usagePrompt runs one Turn whose agent reports count calls of so many models in
 // turn, the last of them after the prompt ended as end says, which may be a cancellation, and returns the calls that record was asked to keep, and the time
 // that the Turn took.
-func usagePrompt(t *testing.T, count, models int, record func(ctx context.Context, call int) error, end func(ctx context.Context) error) (kept []string, fixture *workerFixture, took time.Duration) {
+func usagePrompt(t *testing.T, count, models int, record func(ctx context.Context, call int) error, end func(ctx context.Context) error, prepare ...func(*workerFixture)) (kept []string, fixture *workerFixture, took time.Duration) {
 	t.Helper()
 	fixture = newWorkerFixture()
 	fixture.application.description.RecordUsage = func(ctx context.Context, usage agentevent.ModelUsage) error {
@@ -49,11 +50,16 @@ func usagePrompt(t *testing.T, count, models int, record func(ctx context.Contex
 		}
 		return fixture.connection.response, nil
 	}
+	for _, prepare := range prepare {
+		prepare(fixture)
+	}
 	started := time.Now()
 	if processed, err := fixture.processNext(t, t.Context()); !processed {
 		t.Fatalf("ProcessNext() = (%t, %v), want a Turn", processed, err)
 	}
-	return kept, fixture, time.Since(started)
+	took = time.Since(started)
+	synctest.Wait()
+	return kept, fixture, took
 }
 
 func completes(context.Context) error { return nil }
@@ -93,17 +99,37 @@ func TestAStoreThatFailsOrStallsNeitherFailsNorHoldsTheTurn(t *testing.T) {
 			}
 		})
 	})
-	t.Run("stalls", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			_, fixture, took := usagePrompt(t, 1000, 1, func(ctx context.Context, _ int) error {
-				<-ctx.Done()
-				return ctx.Err()
-			}, completes)
-			if result := fixture.published(t); result.PromptResponse == nil || result.PromptResponse.Status != agent.Completed || took > 5*time.Second {
-				t.Errorf("the Turn ends with %+v after %s, want it completed within the time to drain", result, took)
-			}
+	// The result is published before the store answers, and the worker then waits
+	// for the store, but not forever.
+	for name, tc := range map[string]struct {
+		answers func(ctx context.Context) error
+		kept    int
+		took    time.Duration
+	}{
+		"is slow": {func(context.Context) error { time.Sleep(3 * time.Second); return nil }, 1, 3 * time.Second},
+		"stalls":  {func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, 0, 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var before []string
+				var ops *recordedOperations
+				kept, fixture, took := usagePrompt(t, 1, 1, func(ctx context.Context, _ int) error {
+					err := tc.answers(ctx)
+					before = ops.list()
+					return err
+				}, completes, func(fixture *workerFixture) { ops = fixture.ops })
+				if result := fixture.published(t); result.PromptResponse == nil || result.PromptResponse.Status != agent.Completed {
+					t.Errorf("the Turn ends with %+v, want it completed", result)
+				}
+				if !containsOperation(before, "publish") {
+					t.Errorf("before the store answered, the worker did %v, want it to publish the result", before)
+				}
+				if len(kept) != tc.kept || took != tc.took {
+					t.Errorf("the calls %v are recorded and the worker took %s, want %d and %s", kept, took, tc.kept, tc.took)
+				}
+			})
 		})
-	})
+	}
 }
 
 func TestATurnRecordsABoundedNumberOfCalls(t *testing.T) {
@@ -131,4 +157,24 @@ func TestATurnRecordsABoundedNumberOfModels(t *testing.T) {
 	if lines := strings.Count(logs.String(), "too many different models"); lines != 1 {
 		t.Errorf("%d log lines tell of too many models, want 1:\n%s", lines, &logs)
 	}
+}
+
+// The log of the agent events still has each one beside the recorder.
+func TestTheEventSinkGetsEveryEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var heard []string
+		usagePrompt(t, 3, 1, func(context.Context, int) error { return errors.New("the store is away") }, completes, func(fixture *workerFixture) {
+			fixture.events = eventSink(func(event agentevent.AgentEvent) { heard = append(heard, event.Metadata.ModelUsage.Call) })
+		})
+		if want := []string{"0", "1", "2"}; !slices.Equal(heard, want) {
+			t.Errorf("the sink hears of the calls %v, want %v", heard, want)
+		}
+	})
+}
+
+type eventSink func(agentevent.AgentEvent)
+
+func (sink eventSink) Emit(_ context.Context, event agentevent.AgentEvent) error {
+	sink(event)
+	return nil
 }

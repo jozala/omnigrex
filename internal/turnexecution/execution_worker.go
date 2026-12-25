@@ -162,9 +162,12 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 	// when the first model prompt is submitted. Lease-backed cleanup remains
 	// independent so a deadline cannot bypass the stop/capture barrier.
 	turnCtx, cancelTurn := context.WithTimeout(heartbeat.workCtx, worker.turnTimeout)
-	released, operationErr := worker.execute(turnCtx, heartbeat.leaseCtx, &heartbeat, claim, &secrets)
+	usage := startUsageRecorder(ctx, worker.agentEventSink, claim.Turn.Authority().Key.AgentTurnID)
+	released, operationErr := worker.execute(turnCtx, heartbeat.leaseCtx, &heartbeat, claim, usage, &secrets)
 	cancelTurn()
 	heartbeatErr := heartbeat.stop()
+	// The result is published, so what the store is slow to take delays no Turn.
+	usage.wait()
 	if operationErr != nil {
 		if heartbeatErr != nil && !released {
 			return true, errors.Join(fmt.Errorf("heartbeat Agent Turn: %w", heartbeatErr), operationErr)
@@ -177,7 +180,7 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 	return true, nil
 }
 
-func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartbeat *executionHeartbeat, claim Claim, secrets *[]string) (bool, error) {
+func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartbeat *executionHeartbeat, claim Claim, usage *usageRecorder, secrets *[]string) (bool, error) {
 	turn, application := claim.Turn, claim.Application
 	// A cancellation request may end the work before or while the Turn is
 	// described. The execution still holds its lease, so it reads its fenced
@@ -274,11 +277,11 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 			if stepBudget != nil {
 				telemetry.AddAttributes(promptCtx, attribute.String("configured_step_budget", stepBudget.String()))
 			}
-			usage := startUsageRecorder(promptCtx, worker.agentEventSink, description.RecordUsage, turn.Authority().Key.AgentTurnID)
+			usage.record = description.RecordUsage
 			observer := telemetry.NewAgentTurnObserver(description.Role, stepBudget, usage)
 			promptStarted := time.Now()
 			outcome, promptErr := runtime.AgentConnection().Prompt(promptCtx, promptSession, content, observer)
-			usage.finish()
+			usage.close()
 			telemetry.RecordPromptDuration(context.WithoutCancel(promptCtx), time.Since(promptStarted), promptErr == nil && (outcome.Status == agent.Completed || outcome.Status == agent.Failed || outcome.Status == agent.Aborted))
 			termination := "unknown"
 			switch outcome.Status {
