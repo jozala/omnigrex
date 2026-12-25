@@ -1,0 +1,133 @@
+package pi_test
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/pi"
+)
+
+func reportedUsage(call string, changes map[string]any) map[string]any {
+	usage := map[string]any{"call": call, "model": "openai/gpt", "input": 10, "output": 20, "cacheRead": 30, "cacheWrite": 40, "cost": 1.0000000000000001e-7}
+	for name, value := range changes {
+		usage[name] = value
+	}
+	return usage
+}
+
+func finishedCall(runtime net.Conn, usage any) {
+	writeRecord(runtime, map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "toolUse"}, "usage": usage})
+}
+
+// usageSink keeps the calls that it hears of.
+type usageSink struct {
+	mutex sync.Mutex
+	calls []agentevent.ModelUsage
+}
+
+func (sink *usageSink) Emit(_ context.Context, event agentevent.AgentEvent) error {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	if usage := event.Metadata.ModelUsage; usage != nil {
+		sink.calls = append(sink.calls, *usage)
+	}
+	return nil
+}
+
+func (sink *usageSink) names() []string {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	var names []string
+	for _, call := range sink.calls {
+		names = append(names, call.Call)
+	}
+	return names
+}
+
+func TestUsageOfModelCallsIsReadAndTheMalformedIsDropped(t *testing.T) {
+	malformed := []any{
+		"SENTINEL", []any{}, map[string]any{},
+		reportedUsage("", nil), reportedUsage("SENTINEL call", nil), reportedUsage(strings.Repeat("a", 129), nil),
+		reportedUsage("a", map[string]any{"model": "SENTINEL"}), reportedUsage("a", map[string]any{"model": "openai/SENTINEL\n"}),
+		reportedUsage("a", map[string]any{"model": "openai/" + strings.Repeat("a", 129)}),
+		reportedUsage("a", map[string]any{"input": -1}), reportedUsage("a", map[string]any{"output": 1.5}), reportedUsage("a", map[string]any{"cacheRead": "SENTINEL"}),
+		reportedUsage("a", map[string]any{"cacheWrite": 100_000_001}), reportedUsage("a", map[string]any{"input": 1e300}),
+		reportedUsage("a", map[string]any{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}),
+		reportedUsage("a", map[string]any{"cost": -0.1}), reportedUsage("a", map[string]any{"cost": 10_001}), reportedUsage("a", map[string]any{"cost": "1"}),
+	}
+	var logs bytes.Buffer
+	options := pi.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil)), EventContext: agentevent.Context{TurnID: "turn-7"}}
+	c, ctx := fixture(t, options, func(runtime net.Conn, id string) {
+		admit(runtime, id)
+		for _, usage := range malformed {
+			finishedCall(runtime, usage)
+		}
+		finishedCall(runtime, reportedUsage("priced", nil))
+		writeRecord(runtime, map[string]any{"type": "compaction_end", "reason": "threshold", "usage": reportedUsage("unpriced", map[string]any{"cost": 0})})
+		settle(runtime, "stop")
+	})
+	sink := &usageSink{}
+	if outcome, err := c.Prompt(ctx, "work", sink); err != nil || outcome.Status != agent.Completed {
+		t.Fatalf("Prompt() = %+v, %v, want it completed whatever the usage", outcome, err)
+	}
+	call := agentevent.ModelUsage{Call: "priced", Model: "openai/gpt", InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheWriteTokens: 40, CostUSD: "0.00000010000000000000001"}
+	unpriced := call
+	unpriced.Call, unpriced.CostUSD = "unpriced", ""
+	if want := []agentevent.ModelUsage{call, unpriced}; !reflect.DeepEqual(sink.calls, want) {
+		t.Errorf("usage = %+v, want %+v", sink.calls, want)
+	}
+	if got := strings.Count(logs.String(), `usage of the agent runtime" agent_turn_id=turn-7`); got != len(malformed) {
+		t.Errorf("%d log lines name the Turn, want one for each of %d malformed usages:\n%s", got, len(malformed), &logs)
+	}
+	if strings.Contains(logs.String(), "SENTINEL") {
+		t.Errorf("the log quotes what the runtime said:\n%s", &logs)
+	}
+}
+
+// The call that a cancellation aborts is reported after the prompt's context has
+// ended.
+func TestACancelledTurnKeepsTheUsageOfItsCalls(t *testing.T) {
+	c, ctx := fixture(t, pi.Options{PromptTimeout: 50 * time.Millisecond}, func(runtime net.Conn, id string) {
+		admit(runtime, id)
+		finishedCall(runtime, reportedUsage("finished", nil))
+	}, func(runtime net.Conn, id string) {
+		finishedCall(runtime, reportedUsage("aborted", nil))
+		settle(runtime, "aborted")
+		writeRecord(runtime, map[string]any{"type": "response", "id": id, "command": "abort", "success": true})
+	})
+	sink := &usageSink{}
+	if outcome, _ := c.Prompt(ctx, "work", sink); outcome.Status != agent.Unknown {
+		t.Fatalf("Prompt() = %+v, want it interrupted", outcome)
+	}
+	if got := sink.names(); !slices.Equal(got, []string{"finished", "aborted"}) {
+		t.Errorf("the usage of the calls %v is delivered, want finished and aborted", got)
+	}
+}
+
+func TestASinkThatBlocksOnUsageCannotHoldThePrompt(t *testing.T) {
+	c, ctx := fixture(t, pi.Options{PromptTimeout: 50 * time.Millisecond, CancellationTimeout: 50 * time.Millisecond}, func(runtime net.Conn, id string) {
+		admit(runtime, id)
+		finishedCall(runtime, reportedUsage("finished", nil))
+	})
+	release := make(chan struct{})
+	defer close(release)
+	sink := eventSinkFunc(func(event agentevent.AgentEvent) {
+		if event.Metadata.ModelUsage != nil {
+			<-release
+		}
+	})
+	started := time.Now()
+	if outcome, err := c.Prompt(ctx, "work", sink); err == nil || time.Since(started) > time.Second {
+		t.Errorf("Prompt() = %+v, %v after %s, want it interrupted soon", outcome, err, time.Since(started))
+	}
+}

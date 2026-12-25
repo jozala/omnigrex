@@ -65,10 +65,6 @@ type OperationalMetadata struct {
 	Status                string
 	FailureClass          string
 	ModeID                string
-	UsedTokens            *uint64
-	ContextSize           *uint64
-	CostAmount            *float64
-	CostCurrency          string
 	AvailableCommandCount *uint64
 	Runtime               json.RawMessage
 }
