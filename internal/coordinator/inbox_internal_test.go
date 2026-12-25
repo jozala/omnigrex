@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -94,6 +95,17 @@ func TestTheEndOfAReplacedChangeProposalIsNotThatOfTheNext(t *testing.T) {
 		}))
 		if ended := run.item().ChangeProposalEnd.State != ""; ended == replaced {
 			t.Errorf("%s: the Change Proposal of the Work Item has an end: %t, want %t", name, ended, !replaced)
+		}
+	}
+}
+
+// Of an Attempt from the time when Omnigrex recorded no starts, nobody can tell which
+// Stage never started.
+func TestAStageWithoutARecordedStartIsNotTakenForOneThatNeverStarted(t *testing.T) {
+	ended := repository.Activation{State: repository.ActivationEnded, Ended: time.Unix(2, 0)}
+	for started, want := range map[time.Time]bool{{}: false, time.Unix(1, 0): true} {
+		if got := neverStarted(repository.Attempt{State: repository.AttemptCompleted, Started: started}, ended); got != want {
+			t.Errorf("neverStarted() = %t for an Attempt that started at %v, want %t", got, started, want)
 		}
 	}
 }

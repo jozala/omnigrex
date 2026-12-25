@@ -22,31 +22,23 @@ var reviewNames = map[string]string{
 }
 
 // ReviewStart is what a Review with Verdict starts now: Stage, or nothing, for Reason.
-// Warning is what else a person should know before (warning), such as that the Review
-// moves the work to Human Handoff, and then there is no Reason.
-type ReviewStart struct{ Verdict, Stage, Warning, Reason string }
+// Warning and Note are what else a person should know before, as of an AvailableAction.
+// A Review that moves the work to Human Handoff has a Warning and neither a Stage nor a
+// Reason.
+type ReviewStart struct{ Verdict, Stage, Warning, Note, Reason string }
 
-// reviewing completes available with the commit that a Review of item given now
-// judges, with what each verdict starts by the rules governed, or with why nobody can
-// tell, and with why no agent reads a Review any more.
-func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration.Reads, item repository.WorkItem, governed func() (governing, error), available *Available) error {
-	_, active := item.ActiveAttempt()
-	if merged(item) && !active {
+// reviewing completes available with what a Review of item that is given now does, of
+// the commit head of its Change Proposal reference: what each verdict starts by the
+// rules governed, or why nobody can tell, and why no agent reads a Review any more.
+func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration.Reads, item repository.WorkItem, governed func() (governing, error), reference json.RawMessage, head string, available *Available) error {
+	if merged(item) {
 		available.ReviewUnread = refusalReason(integration.Refusal{Cause: integration.RefusedMerged})
 	}
-	reference, proposal, err := judged(ctx, reads, item)
-	if unknown, failed := coordinator.missing(ctx, item, err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
-		available.ReviewUnknown = unknown
+	if head == "" {
 		return nil
 	}
-	if err != nil || proposal.Head == "" {
-		return err
-	}
-	available.ReviewCommit = proposal.Head
-	if proposal.State == integration.ChangeProposalMerged && !active {
-		available.ReviewUnread = refusalReason(integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: proposal.Number})
-	}
-	// What the merge or the closure hinders is the same for every verdict.
+	available.ReviewCommit = head
+	// What the end of the work hinders is the same for every verdict.
 	hindered := available.ReviewUnread
 	if hindered == "" && item.Closed {
 		hindered = refusalReason(closedRefusal(humanEvent{}, item))
@@ -63,7 +55,8 @@ func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration
 	for _, verdict := range []string{definition.ReviewApproved, definition.ReviewChangesRequested, definition.ReviewCommented} {
 		start := ReviewStart{Verdict: verdict, Reason: hindered}
 		if hindered == "" {
-			if start, err = coordinator.reviewStart(ctx, reads, item, on, verdict, reference, proposal.Head); err != nil {
+			var err error
+			if start, err = coordinator.reviewStart(ctx, reads, item, on, verdict, reference, head); err != nil {
 				return err
 			}
 		}
@@ -73,37 +66,38 @@ func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration
 }
 
 // reviewStart is what a Review with verdict of the head of the Change Proposal
-// reference starts by the rules on.
+// reference starts by the rules on. All that it reads of the Code Host was read before
+// (readingOnce).
 func (coordinator *Coordinator) reviewStart(ctx context.Context, reads integration.Reads, item repository.WorkItem, on *governing, verdict string, reference json.RawMessage, head string) (ReviewStart, error) {
 	start := ReviewStart{Verdict: verdict}
 	event := humanEvent{kind: definition.TriggerReview, value: verdict, delivery: actionReview + "-asked:" + verdict, revision: head, asked: true}
 	admitted, err := coordinator.admitJudged(ctx, reads, event, item, on, reference)
-	reason, failed := unread(err, "so nobody can tell what a Review starts")
 	switch {
-	case failed && ctx.Err() == nil:
-		start.Reason = reason
 	case err != nil:
 		return ReviewStart{}, err
 	case admitted.admits():
 		requested, _ := requestOf(admitted.next, event.delivery)
-		start.Stage, start.Warning = requested.Stage, warning(admitted, event.delivery, "In that case review the new commit.")
+		start.Stage = requested.Stage
+		start.Warning, start.Note = beforehand(admitted, event.delivery)
 	default:
 		start.Reason = admitted.reason
 	}
 	return start, nil
 }
 
-// judged is the Change Proposal that a Review of item judges, with its
-// reference, or none: one that another one replaced under its number is not the
-// Work Item's any more.
-func judged(ctx context.Context, reads integration.Reads, item repository.WorkItem) (json.RawMessage, integration.ChangeProposal, error) {
-	reference, err := currentChangeProposal(ctx, reads, item)
+// judged is the Change Proposal of item that a Review given now judges, with its
+// head, or nil without one. When it was merged, item knows it from then on.
+func judged(ctx context.Context, reads integration.Reads, item *repository.WorkItem) (json.RawMessage, integration.ChangeProposal, error) {
+	reference, err := currentChangeProposal(ctx, reads, *item)
 	if err != nil || len(reference) == 0 {
 		return nil, integration.ChangeProposal{}, err
 	}
 	proposal, err := reads.ChangeProposal(ctx, reference)
 	if err != nil || proposal.State == integration.ChangeProposalReplaced {
 		return nil, integration.ChangeProposal{}, err
+	}
+	if proposal.State == integration.ChangeProposalMerged {
+		recordChangeProposalEnd(item, proposal.State)
 	}
 	return reference, proposal, nil
 }
@@ -197,7 +191,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 // it judges, if there is one. It refuses a Review of another commit than its head.
 func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEvent, item repository.WorkItem) (admission, error) {
 	reads := coordinator.readsForPerson(ctx, coordinator.referenceOf(item))
-	reference, proposal, err := judged(ctx, reads, item)
+	reference, proposal, err := judged(ctx, reads, &item)
 	if err != nil {
 		return admission{}, err
 	}

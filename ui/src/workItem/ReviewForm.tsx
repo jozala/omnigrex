@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
+import { type ActionList, api, type Review, type ReviewStart, type ReviewSubmission } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
@@ -171,9 +171,9 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
                   {label}
                 </label>
                 {starting && (
-                  <span id={`${id}${verdict}`} className={starting.warning ? 'meaning reason warning' : 'meaning'}>
-                    {starting.warning ? (
-                      <Words text={starting.warning} />
+                  <span id={`${id}${verdict}`} className={classOf(starting)}>
+                    {starting.warning || starting.note ? (
+                      <Words text={starting.warning ?? starting.note ?? ''} />
                     ) : starting.stage ? (
                       `Starts the Stage ${starting.stage}.`
                     ) : (
@@ -260,6 +260,11 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
       </form>
     </section>
   );
+}
+
+/** What starts nothing or starts at once is a sentence of the page, and any other one of the API. */
+function classOf({ warning, note }: ReviewStart) {
+  return warning ? 'meaning reason warning' : note ? 'meaning reason' : 'meaning';
 }
 
 /**

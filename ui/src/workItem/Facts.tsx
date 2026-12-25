@@ -5,13 +5,25 @@ import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
 import { states } from '../overview/filters';
 
-type Props = { workItem: WorkItem; timeline: TimelineEntry[]; afterMerge?: WorkItemPage['after_merge'] };
+type Props = {
+  workItem: WorkItem;
+  timeline: TimelineEntry[];
+  /** Whether the Change Proposal was merged, after which no agent starts work or goes on after a question (UI-Q55). */
+  merged?: boolean;
+  afterMerge?: WorkItemPage['after_merge'];
+};
+
+/** What the states that promise more work mean after the merge. */
+const onceMerged: Partial<Record<WorkItem['state'], string>> = {
+  waiting_for_input: 'An agent asked a question, but an answer does not continue its work any more.',
+  idle: 'Nothing runs or is queued.',
+};
 
 /** Where the Work Item stands. A fact that it does not have is left out. */
-export function Facts({ workItem, timeline, afterMerge }: Props) {
+export function Facts({ workItem, timeline, merged = false, afterMerge }: Props) {
   const now = useNow();
   const turns = useRunningTurns()(workItem.reference);
-  const round = workItem.state === 'waiting_for_input' && timeline.find(({ open }) => open)?.reference;
+  const round = workItem.state === 'waiting_for_input' && !merged && timeline.find(({ open }) => open)?.reference;
   return (
     <>
       <dl className="facts">
@@ -35,7 +47,9 @@ export function Facts({ workItem, timeline, afterMerge }: Props) {
         <Fact name="Started">{workItem.started_at && <Started at={workItem.started_at} now={now} />}</Fact>
       </dl>
       <p className="meaning">
-        {states[workItem.state].meaning}
+        {(merged && onceMerged[workItem.state]) || states[workItem.state].meaning}
+        {merged &&
+          ' The Change Proposal was merged, so no agent starts work on it again. Further work needs a new Work Item.'}
         {round && (
           <>
             {' '}

@@ -32,6 +32,43 @@ test('a completed Work Item says that a person merges its Change Proposal, and w
   await expect(line).toHaveText('The Workflow ended with its result.');
 });
 
+test('after the merge no page promises that an agent starts, goes on, or reads anything', async ({ page }) => {
+  const promise = /next work starts|next runs|starts the next Stage|waits for an answer|waits now|Answer R1/;
+  const at = '2026-12-24T10:00:00Z';
+  const page7 = (state: Schemas['WorkItem']['state'], merged: boolean): Schemas['WorkItemPage'] => ({
+    ...page6(),
+    work_item: { ...banner, state },
+    merged,
+    timeline: [
+      {
+        kind: 'question_round',
+        at,
+        author: { kind: 'agent', name: 'developer' },
+        reference: 'R1',
+        open: true,
+        questions: [{ id: 'q1', text: 'Which colour?' }],
+      },
+      { kind: 'steering', at, author: { kind: 'user', name: 'Ann Nowak' }, reference: 'A1', text: 'Make it red.' },
+    ],
+  });
+  const main = page.getByRole('main');
+  for (const state of ['idle', 'waiting_for_input', 'running', 'human_handoff', 'completed', 'dormant'] as const) {
+    await answer(page, { pages: [page7(state, false)] });
+    await page.goto('/work-items/W-6');
+    await expect(main).toContainText(promise);
+    await expect(page.getByRole('button', { name: 'Send answers' })).toBeVisible();
+    await answer(page, { pages: [page7(state, true)] });
+    await page.goto('/work-items/W-6');
+    await expect(main).toContainText('The Change Proposal was merged, so no agent starts work on it again.');
+    await expect(main).toContainText('so no agent reads a comment any more');
+    await expect(main).not.toContainText(promise);
+    await expect(page.getByRole('button', { name: 'Send answers' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Amend A1' }).click();
+    await expect(main).toContainText('only an agent that works now reads this');
+    await expect(main).not.toContainText(promise);
+  }
+});
+
 test('the inbox says what a completed Work Item waits for', async ({ page }) => {
   await answer(page, { inbox: [banner, { ...banner, reference: 'W-7', state: 'idle' as const }].map(waits) });
   await page.goto('/inbox');

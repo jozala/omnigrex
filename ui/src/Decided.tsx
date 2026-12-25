@@ -35,9 +35,10 @@ function textOf(decision: Decision): ReactNode {
       return [
         decision.by ? `Done, by ${decision.by}.` : 'Done.',
         decision.later && 'The agent that this is for does not run now. It reads this when it next runs.',
-        decision.waitsFor && `The Stage ${decision.waitsFor} has not ended yet, so this starts after it.`,
-        decision.dropped &&
-          'It does not start if the Change Proposal has a new commit by then. In that case do this again for the new commit.',
+        decision.waitsFor &&
+          `The Stage ${decision.waitsFor} has not ended yet, so this starts after it, unless the work ends or stops first${
+            decision.dropped ? ' or the Change Proposal has a new commit by then' : ''
+          }. The timeline tells if it did not start, and then you can do it again or resume the work.`,
       ]
         .filter(Boolean)
         .join(' ');

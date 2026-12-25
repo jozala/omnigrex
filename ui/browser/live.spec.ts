@@ -425,6 +425,23 @@ test('what a person can do is as new as the timeline', async ({ page, events }) 
   expect(reads.of(actionsPath)).toBe(1);
 });
 
+// Neither has an entry in the timeline, nor changes the state.
+test('what a person can do is read again once the change can be merged, and once it was', async ({ page, events }) => {
+  const done = { ...farewell, state: 'completed' as const, active_stage: undefined };
+  const shows = (changed: Partial<Schemas['WorkItemPage']>) =>
+    answer(page, { pages: [{ ...pageOf(done), ...changed }], actions: { 'W-3': { actions: [close] } } });
+  await shows({});
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await reads.forget();
+  for (const [index, changed] of [{ after_merge: 'stays_open' as const }, { merged: true }].entries()) {
+    await shows(changed);
+    events.changed('W-3');
+    await expect.poll(() => reads.of(actionsPath)).toBe(index + 1);
+  }
+});
+
 for (const { place, path, api } of [
   { place: 'the overview', path: '/', api: '/api/work-items' },
   { place: 'the inbox', path: '/inbox', api: '/api/inbox' },

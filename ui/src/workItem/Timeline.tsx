@@ -15,6 +15,8 @@ type Props = {
   workItem: string;
   /** Why no agent takes an instruction now. */
   steeringRefusal?: string;
+  /** Whether the Change Proposal was merged, after which no agent starts work or goes on after a question (UI-Q55). */
+  merged?: boolean;
   /** Called when Omnigrex decided about something that the person wrote, also to refuse it. */
   onSent: () => void;
 };
@@ -23,7 +25,7 @@ type Props = {
  * What people and agents said, and how the state changed, the oldest first, and what a person can write to it. Only
  * one form for a text is there at a time, so that the page stays readable on a phone.
  */
-export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) {
+export function Timeline({ entries, workItem, steeringRefusal, merged = false, onSent }: Props) {
   const [amended, setAmended] = useState<string>();
   // The entry whose form went, and what became of the amendment, if one was sent.
   const [left, setLeft] = useState<{ reference: string; decision?: Decision }>();
@@ -45,7 +47,15 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
       return null;
     }
     if (questions) {
-      return <AnswerForm workItem={workItem} round={reference} questions={questions} open={open} onSent={onSent} />;
+      return (
+        <AnswerForm
+          workItem={workItem}
+          round={reference}
+          questions={questions}
+          open={open && !merged}
+          onSent={onSent}
+        />
+      );
     }
     if (!amendable.includes(kind)) {
       return null;
@@ -78,6 +88,7 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
         workItem={workItem}
         target={reference}
         refusal={amendment_refusal}
+        merged={merged}
         onClose={close}
         onSent={onSent}
       />
@@ -108,7 +119,7 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
       {/* What the person began to write here is there again after an amendment. */}
       <section aria-labelledby="write" hidden={amended !== undefined}>
         <h2 id="write">Write</h2>
-        <CommentForm workItem={workItem} steeringRefusal={steeringRefusal} onSent={onSent} />
+        <CommentForm workItem={workItem} steeringRefusal={steeringRefusal} merged={merged} onSent={onSent} />
       </section>
     </>
   );
@@ -162,13 +173,17 @@ function AmendButton(props: {
   );
 }
 
-function CommentForm(props: { workItem: string; steeringRefusal?: string; onSent: () => void }) {
-  const { workItem, steeringRefusal, onSent } = props;
+function CommentForm(props: { workItem: string; steeringRefusal?: string; merged: boolean; onSent: () => void }) {
+  const { workItem, steeringRefusal, merged, onSent } = props;
   const params = (key: string) => ({ path: { reference: workItem }, header: { 'Idempotency-Key': key } });
   return (
     <MessageForm
       label="Comment or instruction"
-      hint="An agent reads a comment when its next work starts. An instruction reaches the agent that works or waits now."
+      hint={
+        merged
+          ? 'The Change Proposal was merged, so no agent reads a comment any more. An instruction only reaches an agent that works now.'
+          : 'An agent reads a comment when its next work starts. An instruction reaches the agent that works or waits now.'
+      }
       sendings={[
         {
           name: 'comment',
@@ -191,14 +206,19 @@ function AmendmentForm(props: {
   workItem: string;
   target: string;
   refusal?: string;
+  merged: boolean;
   onClose: (decision?: Decision) => void;
   onSent: () => void;
 }) {
-  const { workItem, target, refusal, onClose, onSent } = props;
+  const { workItem, target, refusal, merged, onClose, onSent } = props;
   return (
     <MessageForm
       label={`Amendment of ${target}`}
-      hint={`It goes to the agent that ${target} was for. When that agent does not run now, it reads it when it next runs.`}
+      hint={
+        merged
+          ? `The Change Proposal was merged, so only an agent that works now reads this, if ${target} was for it.`
+          : `It goes to the agent that ${target} was for. When that agent does not run now, it reads it when it next runs.`
+      }
       sendings={[
         {
           name: 'amendment',

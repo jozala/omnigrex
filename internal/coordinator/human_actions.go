@@ -104,7 +104,8 @@ func repeatOf(first, by repository.Person) ActionResult {
 // can tell which there are, and has the Reason. Reason is why it is
 // not Admissible now, as acting would be refused. Stage is the one at which an
 // Admissible ActionResume starts a new Attempt. Warning is what else a person should
-// know before an Admissible one (warning). Key is the idempotency key
+// know before an Admissible one that stops work or starts another Stage, and Note before
+// one that has to wait (beforehand). Key is the idempotency key
 // that everyone who sees the Work Item as it is now has for an action that moves
 // the Workflow, and "" for a message.
 type AvailableAction struct {
@@ -115,7 +116,7 @@ type AvailableAction struct {
 	Admissible         bool
 	Reason             string
 	Stage              string
-	Warning            string
+	Warning, Note      string
 	Key                string
 }
 
@@ -442,13 +443,21 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 		return Available{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
 	reads := readingOnce(coordinator.readsForPerson(ctx, coordinator.referenceOf(item)))
+	reference, proposal, unjudged := judged(ctx, reads, &item)
 	governed := sync.OnceValues(func() (governing, error) { return coordinator.governing(ctx, reads, item) })
 	actions, err := coordinator.availableActions(ctx, reads, item, governed)
 	if err != nil {
 		return Available{}, err
 	}
 	available := Available{Actions: actions}
-	err = coordinator.reviewing(ctx, reads, item, governed, &available)
+	if unjudged != nil {
+		unknown, failed := coordinator.missing(ctx, item, unjudged, "so nobody can tell which commit a Review judges")
+		if !failed || ctx.Err() != nil {
+			return Available{}, unjudged
+		}
+		available.ReviewUnknown = unknown
+	}
+	err = coordinator.reviewing(ctx, reads, item, governed, reference, proposal.Head, &available)
 	return available, err
 }
 
@@ -545,27 +554,39 @@ func (coordinator *Coordinator) offered(ctx context.Context, reads integration.R
 		if event.kind == triggerResume {
 			action.Stage = admitted.stage
 		}
-		action.Warning = warning(admitted, event.delivery, "In that case run it again.")
+		action.Warning, action.Note = beforehand(admitted, event.delivery)
 	default:
 		action.Reason = admitted.reason
 	}
 	return action, nil
 }
 
-// warning is what a person should know before the human trigger of occurrence, which
-// admitted admits, does something else than to start its Stage: the Stage used up its
-// budget, or it waits for one that has not ended and is dropped when the Change
-// Proposal has a new commit by then, in which case the person does what again says. It is
-// "" for any other trigger.
-func warning(admitted admission, occurrence, again string) string {
+// beforehand is what a person should know before the human trigger of occurrence, which
+// admitted admits, when it does not just start its Stage. warning tells that the Stage
+// used up its budget, and what happens in its place. note tells that the Stage waits
+// for another one, and how the request is lost meanwhile: the running Stage ends the
+// Attempt or hands it off, also by what else happens to it, or the Change Proposal gets
+// a new commit, when the request is for one. The timeline tells of each.
+func beforehand(admitted admission, occurrence string) (warning, note string) {
 	if admitted.outcome == refused {
-		return spentBudget(admitted, occurrence)
+		return spentBudget(admitted, occurrence), ""
 	}
-	if stage, dropped := waiting(admitted.next, occurrence); dropped {
-		requested, _ := requestOf(admitted.next, occurrence)
-		return fmt.Sprintf("the Stage `%s` starts once the Stage `%s` has ended, but not if the Change Proposal has a new commit by then. %s", requested.Stage, stage, again)
+	stage, dropped := waiting(admitted.next, occurrence)
+	if stage == "" {
+		return "", ""
 	}
-	return ""
+	requested, _ := requestOf(admitted.next, occurrence)
+	return "", fmt.Sprintf("the Stage `%s` starts once the Stage `%s` has ended, %s", requested.Stage, stage, unless(dropped))
+}
+
+// unless completes a sentence on a queued request with how it is lost, and what a person
+// does then. dropped is whether a new commit loses it, too.
+func unless(dropped bool) string {
+	commit := ""
+	if dropped {
+		commit = " or the Change Proposal has a new commit by then"
+	}
+	return "unless the work ends or stops first" + commit + ". The timeline tells if it did not start, and then you can do it again or resume the work."
 }
 
 // spentBudget tells what the human trigger of occurrence does, for a person to read,
@@ -583,8 +604,8 @@ func spentBudget(admitted admission, occurrence string) string {
 	}
 	handling, _ := requestOf(admitted.next, occurrence)
 	does += fmt.Sprintf("starts the Stage `%s` in its place", handling.Stage)
-	if stage, _ := waiting(admitted.next, occurrence); stage != "" {
-		does += fmt.Sprintf(", once the Stage `%s` has ended", stage)
+	if stage, dropped := waiting(admitted.next, occurrence); stage != "" {
+		return does + fmt.Sprintf(", once the Stage `%s` has ended, %s", stage, unless(dropped))
 	}
 	return does + "."
 }

@@ -6,8 +6,9 @@ import { type Answer, dataOf } from './useLoaded';
  * What became of a write: Omnigrex accepted it, or it was done before and this one changed nothing, by somebody else or
  * by the person (`you`) with something else than what is on the page now, or Omnigrex refused it, or nobody knows,
  * since the request failed. What the person wrote was only taken when it was accepted. The agent that it is for reads it
- * `later`, when it does not run now, and what it starts waits until the Stage `waitsFor` has ended, if that is one, and
- * is `dropped` when the Change Proposal has a new commit by then.
+ * `later`, when it does not run now, and what it starts waits until the Stage `waitsFor` has ended, if that is one. It
+ * does not start when the work ends or stops first, and, if it can be `dropped`, when the Change Proposal has a new
+ * commit by then.
  */
 export type Decision =
   | { status: 'accepted'; by?: string; later: boolean; waitsFor?: string; dropped?: boolean }

@@ -30,12 +30,13 @@ type reviewStart struct {
 	Verdict string `json:"verdict"`
 	Stage   string `json:"stage"`
 	Warning string `json:"warning"`
+	Note    string `json:"note"`
 	Reason  string `json:"reason"`
 }
 
 type listedAction struct {
-	Kind, Name, Reason, Warning string
-	Admissible                  bool
+	Kind, Name, Reason, Warning, Note string
+	Admissible                        bool
 }
 
 // reads is what the API lists of W-1 beside its actions.
@@ -294,7 +295,7 @@ func TestAnActionOverItsBudgetTellsWhatItDoes(t *testing.T) {
 			"the Stage `polish` used up its runs in this Attempt, so this stops the Stage `translate`, which has not ended, and moves the work to Human Handoff.", true},
 		"with on_limit_exhausted": {routed,
 			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place.",
-			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `translate` has ended.", false},
+			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `translate` has ended, " + unlessItStops, false},
 	} {
 		workflow := v4Replace(t, tc.workflow, "  look:\n    profile: developer\n    instructions: Look at the Work Item.\n    inputs: [work_item]\n",
 			"  look:\n    profile: developer\n    instructions: Look at the Work Item.\n    inputs: [work_item]\n    max_activations_per_attempt: 9\n")
@@ -393,6 +394,14 @@ func TestReopenedMergedWorkNeedsANewWorkItem(t *testing.T) {
 	}
 }
 
+// How a request that waits behind another Stage is lost, when it is of no commit, and
+// when it is.
+const (
+	unlessItStops      = "unless the work ends or stops first" + thenAgain
+	unlessItStopsOrNew = "unless the work ends or stops first or the Change Proposal has a new commit by then" + thenAgain
+	thenAgain          = ". The timeline tells if it did not start, and then you can do it again or resume the work."
+)
+
 // queueWorkflow is actedWorkflow with the Stage fix, which may ask and which an action
 // starts, a Stage that checks the Change Proposal, and one Review Stage whose used up
 // runs start look.
@@ -409,6 +418,11 @@ var queueWorkflow = strings.NewReplacer(
     outcomes:
       fixed:
         kind: done
+      finished:
+        kind: done
+        ends_attempt: true
+      blocked:
+        kind: blocked
       needs_input:
         kind: needs_human_input
   ci:
@@ -428,35 +442,38 @@ var queueWorkflow = strings.NewReplacer(
 // before and after the click, and the timeline tells of the drop.
 func TestWhatIsQueuedForACommitTellsThatANewOneDropsIt(t *testing.T) {
 	t.Parallel()
-	const waits = " starts once the Stage `fix` has ended, but not if the Change Proposal has a new commit by then."
+	const waits = " starts once the Stage `fix` has ended, "
 	movingScenario(t, "what-is-queued-for-a-commit", movingFiles(queueWorkflow), func(t *testing.T, run *movingRun) {
 		run.proposes()
-		warningOf := func(name string) string {
+		noteOf := func(name string) string {
 			t.Helper()
 			for _, action := range run.reads().Actions {
 				if action.Name == name {
-					return action.Warning
+					return action.Warning + action.Note
 				}
 			}
 			t.Fatalf("the API does not list %s", name)
 			return ""
 		}
-		if warning := warningOf("check"); warning != "" {
-			t.Errorf("with nothing to wait for, check warns %q", warning)
+		if note := noteOf("check"); note != "" {
+			t.Errorf("with nothing to wait for, check tells %q", note)
 		}
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
 		run.acts(configurabletarget.ActionDeclared, "fix", "")
-		if warning := warningOf("check"); warning != "the Stage `ci`"+waits+" In that case run it again." {
-			t.Errorf("check warns %q, want that a new commit drops it", warning)
+		if note := noteOf("check"); note != "the Stage `ci`"+waits+unlessItStopsOrNew {
+			t.Errorf("check tells %q, want that a new commit drops it, too", note)
 		}
-		if warning := warningOf("again"); warning != "" {
-			t.Errorf("again, which is of no commit, warns %q", warning)
+		if note := noteOf("again"); note != "the Stage `look`"+waits+unlessItStops {
+			t.Errorf("again, which is of no commit, tells %q, want that it is lost when the work ends", note)
 		}
 		run.wantReviewStarts("while fix waits", reviewStart{Reason: "no Stage of the Workflow"},
-			reviewStart{Stage: "respond", Warning: "the Stage `respond`" + waits + " In that case review the new commit."}, reviewStart{Reason: "no Stage of the Workflow"})
+			reviewStart{Stage: "respond", Note: "the Stage `respond`" + waits + unlessItStopsOrNew}, reviewStart{Reason: "no Stage of the Workflow"})
 
-		if stage, dropped := run.submits("changes_requested"); stage != "fix" || !dropped {
-			t.Errorf("the Review waits for %q and is dropped on a new commit: %t, want fix and true", stage, dropped)
+		// The second one replaces the first, which the timeline does not tell.
+		for range 2 {
+			if stage, dropped := run.submits("changes_requested"); stage != "fix" || !dropped {
+				t.Errorf("the Review waits for %q and is dropped on a new commit: %t, want fix and true", stage, dropped)
+			}
 		}
 		check := run.sees("check")
 		if stage, dropped := run.queued(actionsPath+"/check", run.sends(actionsPath+"/check", withKey(actingAnn, check.Key), map[string]string{})); stage != "fix" || !dropped {
@@ -495,7 +512,7 @@ func TestTheStageInPlaceOfAnotherWaits(t *testing.T) {
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
 		run.acts(configurabletarget.ActionDeclared, "fix", "")
 		run.wantReviewStarts("over the runs of respond", reviewStart{Reason: "no Stage of the Workflow"},
-			reviewStart{Stage: "look", Warning: "the Stage `respond` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `fix` has ended."},
+			reviewStart{Stage: "look", Warning: "the Stage `respond` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `fix` has ended, " + unlessItStops},
 			reviewStart{Reason: "no Stage of the Workflow"})
 		if stage, dropped := run.submits("changes_requested"); stage != "fix" || dropped {
 			t.Errorf("the Stage in place of respond waits for %q, dropped on a new commit: %t, want fix and false", stage, dropped)
@@ -503,54 +520,212 @@ func TestTheStageInPlaceOfAnotherWaits(t *testing.T) {
 	})
 }
 
+// What waits behind a Stage that ends the Attempt or hands it off never starts, and the
+// timeline tells so at the end. It tells nothing of a request that a newer one of its
+// Stage replaced, and no more than the closing when a person closes the Work Item.
+func TestWhatIsLostWhenTheWorkEndsOrStopsIsTold(t *testing.T) {
+	t.Parallel()
+	const lost = "stage_not_started look"
+	for name, tc := range map[string]struct {
+		outcome, state string
+		want           []string
+	}{
+		"the Stage ends the Attempt": {"finished", "completed", []string{"stage_ended fix", lost, "attempt_completed "}},
+		"the Stage is blocked":       {baseline.OutcomeBlocked, "human_handoff", []string{"stage_ended fix", lost}},
+		"a person closes it":         {"", "closed", []string{"stage_ended fix", "attempt_cancelled "}},
+	} {
+		movingScenario(t, "what-is-lost-is-told when "+name, movingFiles(queueWorkflow), func(t *testing.T, run *movingRun) {
+			run.proposes()
+			run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+			run.acts(configurabletarget.ActionDeclared, "fix", "")
+			for range 2 {
+				again := run.sees("again")
+				if stage, dropped := run.queued(actionsPath+"/again", run.sends(actionsPath+"/again", withKey(actingAnn, again.Key), map[string]string{})); stage != "fix" || dropped {
+					t.Errorf("again waits for %q and is dropped on a new commit: %t, want fix and false", stage, dropped)
+				}
+			}
+			turns := len(run.AgentTurns())
+			if tc.outcome == "" {
+				run.acts(configurabletarget.ActionClose, "", "")
+			} else {
+				run.Script(baseline.Developer, scriptedagent.AssessInput("In Polish."), scriptedagent.Finish(tc.outcome, "Fixed it."))
+				answered, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: "In Polish.", By: ann, Key: "answer-1"})
+				if run.must(err); !answered.Accepted {
+					t.Fatalf("the answer = %+v, want it accepted", answered)
+				}
+				run.Step()
+				turns++
+			}
+			if started := len(run.AgentTurns()) - turns; started != 0 {
+				t.Errorf("%d Turns started after the end", started)
+			}
+			var told []string
+			page, _ := run.page(tc.state)
+			for _, entry := range page.Timeline {
+				if entry.Kind == "stage_ended" && entry.Stage == "fix" || len(told) != 0 && entry.Author == nil {
+					told = append(told, entry.Kind+" "+entry.Stage)
+				}
+			}
+			if !reflect.DeepEqual(told, tc.want) {
+				t.Errorf("from the end of fix the timeline tells %q, want %q", told, tc.want)
+			}
+		})
+	}
+}
+
 // After the merge no agent reads a Review any more, whether the Work Item stays open,
-// is closed, or was reopened (UI-Q55), also before Omnigrex learns of the merge. The API tells why, and never to reopen the Work
-// Item first.
+// also with an active Attempt, is closed, or was reopened (UI-Q55), also before Omnigrex
+// learns of the merge. The API tells why, never to reopen the Work Item first, and
+// offers no action that starts an agent.
 func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 	t.Parallel()
-	open := strings.Replace(actionsWorkflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
+	keepsOpen := func(workflow string) string {
+		return strings.Replace(workflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
+	}
+	const newWork = "was merged, so no Stage works on it again. Further work needs a new Work Item."
 	for name, tc := range map[string]struct {
-		workflow, state string
-		learns, reopens bool
+		workflow, state          string
+		learns, reopens, running bool
 	}{
-		"not known yet": {open, "completed", false, false},
-		"stays open":    {open, "completed", true, false},
-		"closed":        {actionsWorkflow, "closed", true, false},
-		"reopened":      {actionsWorkflow, "dormant", true, true},
+		"not known yet":                        {keepsOpen(actionsWorkflow), "completed", false, false, false},
+		"stays open":                           {keepsOpen(actionsWorkflow), "completed", true, false, false},
+		"closed":                               {actionsWorkflow, "closed", true, false, false},
+		"reopened":                             {actionsWorkflow, "dormant", true, true, false},
+		"not known yet while the work is idle": {keepsOpen(queueWorkflow), "idle", false, false, false},
+		"while the work is idle":               {keepsOpen(queueWorkflow), "idle", true, false, false},
+		"while an agent waits":                 {keepsOpen(queueWorkflow), "waiting_for_input", true, false, false},
+		"while an agent runs":                  {keepsOpen(queueWorkflow), "running", true, false, true},
 	} {
 		movingScenario(t, "a-review-after-the-merge "+name, movingFiles(tc.workflow), func(t *testing.T, run *movingRun) {
 			run.proposes()
 			if unread := run.reads().ReviewUnread; unread != "" {
 				t.Errorf("before the merge nobody reads a Review: %q", unread)
 			}
-			run.must(run.GitHub().MergePullRequest(run.bob, run.proposal().Number))
-			if tc.learns {
+			active := strings.Contains(tc.workflow, "  fix:\n")
+			check := func() {
+				run.must(run.GitHub().MergePullRequest(run.bob, run.proposal().Number))
+				switch {
+				case tc.running:
+					run.must(run.StepOthers(t.Context()))
+				case tc.learns:
+					run.Step()
+				}
+				if tc.reopens {
+					run.acts(configurabletarget.ActionReopen, "", "")
+				}
+				run.inState(tc.state)
+				listed := run.reads()
+				if !strings.HasSuffix(listed.ReviewUnread, newWork) {
+					t.Errorf("a Review is read by nobody because %q, want the merge", listed.ReviewUnread)
+				}
+				for _, start := range listed.ReviewStarts {
+					if start.Stage != "" || start.Warning != "" || start.Note != "" || start.Reason != listed.ReviewUnread {
+						t.Errorf("a Review after the merge starts %+v, want nothing because of the merge", start)
+					}
+				}
+				for _, action := range listed.Actions {
+					works := action.Kind == "declared" || action.Kind == "resume" && !active
+					if (tc.learns || active) && works && (action.Admissible || !strings.HasSuffix(action.Reason, newWork)) {
+						t.Errorf("the action %s%s is %+v, want it refused with the merge as the reason", action.Kind, action.Name, action)
+					}
+				}
+				if !active || !tc.learns {
+					return
+				}
+				var page struct {
+					Merged          bool   `json:"merged"`
+					SteeringRefusal string `json:"steering_refusal"`
+				}
+				run.read(proxied, workItemsPath+"/W-1", annSigned, &page)
+				if !page.Merged {
+					t.Error("the page does not tell of the merge")
+				}
+				if refused := strings.HasSuffix(page.SteeringRefusal, "Further work needs a new Work Item."); refused == tc.running {
+					t.Errorf("an instruction is refused with %q, want the merge as the reason unless an agent runs", page.SteeringRefusal)
+				}
+				if tc.state == "waiting_for_input" {
+					answered, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: "In Polish.", By: ann, Key: "answer-1"})
+					if run.must(err); answered.Accepted || !strings.HasSuffix(answered.Reason, "Further work needs a new Work Item.") {
+						t.Errorf("the answer = %+v, want it refused with the merge as the reason", answered)
+					}
+				}
+				if stage, _ := run.submits("changes_requested"); stage != "" {
+					t.Errorf("the Review waits for %q, want it to start nothing", stage)
+				}
+			}
+			switch tc.state {
+			case "waiting_for_input":
+				run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+				run.acts(configurabletarget.ActionDeclared, "fix", "")
+			case "running":
+				run.Script(baseline.Developer, scriptedagent.Hook(func(context.Context) error { check(); return nil }), scriptedagent.Finish("fixed", "Fixed it."))
+				run.acts(configurabletarget.ActionDeclared, "fix", "")
+				run.inState("idle")
+				return
+			}
+			turns := len(run.AgentTurns())
+			check()
+			if active && tc.learns {
 				run.Step()
+				run.inState(tc.state)
 			}
-			if tc.reopens {
-				run.acts(configurabletarget.ActionReopen, "", "")
-			}
-			run.inState(tc.state)
-			const newWork = "was merged, so no Stage works on it again. Further work needs a new Work Item."
-			listed := run.reads()
-			if !strings.HasSuffix(listed.ReviewUnread, newWork) {
-				t.Errorf("a Review is read by nobody because %q, want the merge", listed.ReviewUnread)
-			}
-			for _, start := range listed.ReviewStarts {
-				if start.Stage != "" || start.Reason != listed.ReviewUnread {
-					t.Errorf("a Review after the merge starts %+v, want nothing because of the merge", start)
-				}
-			}
-			for _, action := range listed.Actions {
-				if tc.learns && (action.Kind == "declared" || action.Kind == "resume") && !strings.HasSuffix(action.Reason, newWork) {
-					t.Errorf("the action %s%s is refused with %q, want the merge as the reason", action.Kind, action.Name, action.Reason)
-				}
+			if started := len(run.AgentTurns()) - turns; started != 0 {
+				t.Errorf("%d Turns started after the merge", started)
 			}
 		})
 	}
 }
 
-// A warning of an action or a Review, and why a Review starts nothing, are without the
+// After the merge of an active Attempt, Omnigrex refuses an amendment that the agent
+// would read when it next runs, and does not say that another Workflow could start once
+// the Attempt has ended. A Review starts nothing, also no Stage without an agent.
+func TestMergedWorkStartsNothingMore(t *testing.T) {
+	t.Parallel()
+	workflow := strings.NewReplacer("version: 1\n", "version: 1\nclose_on_merge: false\n",
+		"      - omnigrex_action: check\n", "      - review: approved\n      - omnigrex_action: check\n").Replace(queueWorkflow)
+	movingScenario(t, "merged-work-starts-nothing-more", movingFiles(workflow), func(t *testing.T, run *movingRun) {
+		run.proposes()
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+		run.acts(configurabletarget.ActionDeclared, "fix", "")
+		run.Script(baseline.Developer, scriptedagent.AssessInput("In Polish."), scriptedagent.Finish("fixed", "Fixed it."))
+		gives := func(kind configurabletarget.ActionKind, target string) configurabletarget.ActionResult {
+			t.Helper()
+			result, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: kind, Target: target, Text: "In Polish.", By: ann, Key: string(kind) + "-1"})
+			run.must(err)
+			return result
+		}
+		if answered := gives(configurabletarget.ActionAnswer, "R1"); !answered.Accepted {
+			t.Fatalf("the answer = %+v, want it accepted", answered)
+		}
+		run.Step()
+		run.must(run.GitHub().MergePullRequest(run.bob, run.proposal().Number))
+		run.Step()
+		run.inState("idle")
+
+		if amended := gives(configurabletarget.ActionAmend, "A1"); amended.Accepted {
+			t.Errorf("the amendment = %+v, want it refused, since its agent never runs again", amended)
+		}
+		var listed struct {
+			Workflows []struct {
+				Admissible bool   `json:"admissible"`
+				Reason     string `json:"reason"`
+			} `json:"workflows"`
+		}
+		run.read(proxied, workItemsPath+"/W-1/workflows", annSigned, &listed)
+		if len(listed.Workflows) == 0 {
+			t.Error("the API lists no Workflow")
+		}
+		for _, start := range listed.Workflows {
+			if start.Admissible || !strings.HasSuffix(start.Reason, "Further work needs a new Work Item.") {
+				t.Errorf("the start of a Workflow is %+v, want it refused with the merge as the reason", start)
+			}
+		}
+		run.submits("approved")
+		run.inState("idle")
+	})
+}
+
+// A warning and a note of an action or a Review, and why a Review starts nothing, are without the
 // credentials of the deployment.
 func TestAWarningHoldsNoCredential(t *testing.T) {
 	t.Parallel()
@@ -566,18 +741,29 @@ func TestAWarningHoldsNoCredential(t *testing.T) {
 	run.AddLabel(maintainer, issue, bindingLabelX)
 	run.Step()
 	settle(run)
+	listed := func() string {
+		handler := ui.NewHandler(ui.Config{Coordinator: composed.coordinator(), Identity: proxied, Logger: slog.New(slog.DiscardHandler)})
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://omnigrex.example"+actionsPath, nil)
+		for name, value := range annSigned {
+			request.Header.Set(name, value)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response.Body.String()
+	}
+	waiting := ""
+	run.Script("planner", scriptedagent.Hook(func(context.Context) error { waiting = listed(); return nil }), scriptedagent.FinishWithOutput("planned", "Planned.", "# Plan"))
+	run.Comment(maintainer, issue, "/omnigrex again")
+	run.Step()
+	settle(run)
+	if strings.Count(waiting, "the Stage `"+redacted+"` starts once the Stage `look` has ended") != 2 || strings.Contains(waiting, "`"+secret+"`") {
+		t.Errorf("while look runs the API lists %s, want the notes of the action and the Review without the credential", waiting)
+	}
 	run.Script(baseline.Developer, scriptedagent.Finish("responded", "Shortened."))
 	run.Comment(maintainer, issue, "/omnigrex respond")
 	run.Step()
 	settle(run)
-	handler := ui.NewHandler(ui.Config{Coordinator: composed.coordinator(), Identity: proxied, Logger: slog.New(slog.DiscardHandler)})
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://omnigrex.example"+actionsPath, nil)
-	for name, value := range annSigned {
-		request.Header.Set(name, value)
-	}
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if body := response.Body.String(); strings.Count(body, "the Stage `"+redacted+"` used up its runs") != 2 || strings.Contains(body, secret) {
+	if body := listed(); strings.Count(body, "the Stage `"+redacted+"` used up its runs") != 2 || strings.Contains(body, secret) {
 		t.Errorf("the API lists %s, want the warnings of the action and the Review without the credential", body)
 	} else if !strings.Contains(body, "a Review "+redacted) {
 		t.Errorf("the API lists %s, want why a Review starts nothing without the credential", body)

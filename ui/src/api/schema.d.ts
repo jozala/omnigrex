@@ -241,7 +241,7 @@ export interface paths {
         put?: never;
         /**
          * Add a comment to the conversation
-         * @description It is accepted whatever the state of the Work Item is. An agent reads it when its next work starts.
+         * @description It is accepted whatever the state of the Work Item is. An agent reads it when its next work starts, which none does after the merge.
          */
         post: operations["writeComment"];
         delete?: never;
@@ -261,7 +261,7 @@ export interface paths {
         put?: never;
         /**
          * Answer a question round
-         * @description One submission answers the round. The questions that it leaves out stay open. An answer to a round whose agent does not wait for it any more is accepted, too, and delivered_later tells that the agent reads it when it next runs. It is refused when no agent would read it: when the Attempt of the round has ended, or when the agent never runs again on the Work Item.
+         * @description One submission answers the round. The questions that it leaves out stay open. An answer to a round whose agent does not wait for it any more is accepted, too, and delivered_later tells that the agent reads it when it next runs. It is refused when no agent would read it: when the Attempt of the round has ended, or when the agent never runs again on the Work Item, such as after the merge.
          */
         post: operations["answerRound"];
         delete?: never;
@@ -281,7 +281,7 @@ export interface paths {
         put?: never;
         /**
          * Amend an accepted answer, amendment, or instruction
-         * @description It goes to the agent that the amended input was for. When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that. It is refused when no agent would read it: when the Attempt of an amended answer has ended, or when the agent never runs again on the Work Item, such as after another Workflow started. The amendment_refusal of the input in the timeline tells that before.
+         * @description It goes to the agent that the amended input was for. When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that. It is refused when no agent would read it: when the Attempt of an amended answer has ended, or when the agent never runs again on the Work Item, such as after another Workflow started or after the merge. The amendment_refusal of the input in the timeline tells that before.
          */
         post: operations["amendInput"];
         delete?: never;
@@ -644,7 +644,7 @@ export interface components {
             repeated?: "by_you" | "by_somebody_else";
             /** @description Whether the agent which the accepted answer or amendment addresses does not run now, so that it reads it when it next runs in the work that goes on. Absent when it does run or wait now. */
             delivered_later?: boolean;
-            /** @description The Stage which ran or waited for input when Omnigrex accepted an action or a Review, so that what this starts is queued until that Stage ends, absent when nothing was queued. It does not start when the Attempt ends first. */
+            /** @description The Stage which ran or waited for input when Omnigrex accepted an action or a Review, so that what this starts is queued until that Stage ends, absent when nothing was queued. It does not start when the work ends or goes to Human Handoff first, and the timeline tells of that as stage_not_started. */
             waits_for?: string;
             /** @description Whether what waits for waits_for does not start when the Change Proposal has a new commit by then, since it is of one commit, such as a Stage that a Review starts, or one that evaluates the checks. The timeline tells of it as stage_dropped. Absent when a new commit changes nothing. */
             dropped_on_new_commit?: boolean;
@@ -694,6 +694,8 @@ export interface components {
             plan_revisions: components["schemas"]["PlanRevision"][];
             /** @description What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item. */
             stage_usage?: components["schemas"]["StageUsage"][];
+            /** @description Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then, whatever its state is, so only one that still runs reads an instruction. */
+            merged?: boolean;
             /**
              * @description What becomes of a completed Work Item once a person merges its open Change Proposal, which is what it waits for: Omnigrex closes it, or it stays open, as the Workflow says. Absent for any other Work Item.
              * @enum {string}
@@ -761,10 +763,10 @@ export interface components {
             review?: components["schemas"]["Review"];
         };
         /**
-         * @description The kinds of the conversation come first. An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does. The last six are the state changes. A stage_dropped was queued for a commit and did not start, because the Change Proposal had a new one by then.
+         * @description The kinds of the conversation come first. An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does. The last seven are the state changes. A stage_dropped was queued for a commit and did not start, because the Change Proposal had a new one by then. A stage_not_started was queued when the work ended or went to Human Handoff. A queued Stage has neither when a newer request for it took its place, or when the Work Item was closed.
          * @enum {string}
          */
-        TimelineEntryKind: "message" | "answer" | "amendment" | "steering" | "human_action" | "question_round" | "outcome" | "stage_output" | "human_handoff" | "refusal" | "review" | "attempt_started" | "attempt_completed" | "attempt_cancelled" | "stage_started" | "stage_ended" | "stage_dropped";
+        TimelineEntryKind: "message" | "answer" | "amendment" | "steering" | "human_action" | "question_round" | "outcome" | "stage_output" | "human_handoff" | "refusal" | "review" | "attempt_started" | "attempt_completed" | "attempt_cancelled" | "stage_started" | "stage_ended" | "stage_dropped" | "stage_not_started";
         Author: {
             /**
              * @description user is a person in Omnigrex, code_host_user a person on the Code Host, agent an agent, omnigrex Omnigrex itself, and bot another program on the Code Host. A user and a code_host_user are never known to be the same person.
@@ -840,10 +842,12 @@ export interface components {
              * @enum {string}
              */
             verdict: "approved" | "changes_requested" | "commented";
-            /** @description The Stage that starts, once the one that runs has ended, absent when none does. warning says when it does not start after all. */
+            /** @description The Stage that starts, at once, or after another one, which note tells, absent when none does. */
             stage?: string;
-            /** @description What else a person should know before, for them to read, absent when there is nothing: that the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work, or that the Stage waits for another one and does not start when the Change Proposal has a new commit by then. */
+            /** @description That the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work, for a person to read before, absent for any other. */
             warning?: string;
+            /** @description That the Stage waits for another one, and what makes it not start after all, for a person to read before, absent when it starts at once. */
+            note?: string;
             /** @description Why the Review does nothing, for a person to read, absent when it does something. */
             reason?: string;
         };
@@ -868,8 +872,10 @@ export interface components {
             reason?: string;
             /** @description The Stage at which an admissible resume starts a new Attempt, absent for every other action. */
             stage?: string;
-            /** @description What else a person should know before an admissible action, for them to read, absent when there is nothing: that its Stage used up its runs in this Attempt, and what the action does in its place, such as to stop the Stage that runs now, or that its Stage waits for another one and does not start when the Change Proposal has a new commit by then. */
+            /** @description That the Stage of an admissible action used up its runs in this Attempt, and what the action does in its place, such as to stop the Stage that runs now, for a person to read before, absent for any other. */
             warning?: string;
+            /** @description That the Stage of an admissible action waits for another one, and what makes it not start after all, for a person to read before, absent when it starts at once. */
+            note?: string;
             /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
             key: string;
         };

@@ -75,7 +75,12 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
       {shown && (
         <>
-          <Facts workItem={shown.work_item} timeline={shown.timeline} afterMerge={shown.after_merge} />
+          <Facts
+            workItem={shown.work_item}
+            timeline={shown.timeline}
+            merged={shown.merged}
+            afterMerge={shown.after_merge}
+          />
           <MirrorFailures failures={shown.mirror_failures} />
           <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
@@ -93,6 +98,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
             entries={shown.timeline}
             workItem={reference}
             steeringRefusal={shown.steering_refusal}
+            merged={shown.merged}
             onSent={readAgain}
           />
         </>
@@ -153,8 +159,8 @@ const saying: TimelineEntryKind[] = [
 ];
 
 /**
- * What the page shows of that on which the things that a person can do depend. The same Stage may run again in the same state, and then
- * have no more runs left, so every run counts, and every Review or action, which may have queued one.
+ * What the page shows of that on which the things that a person can do depend. The same Stage may run again in the same
+ * state, and then have no more runs left, so every run counts, and every Review or action, which may have queued one.
  */
 function standing(page?: Page): string | undefined {
   return (
@@ -163,6 +169,7 @@ function standing(page?: Page): string | undefined {
       page.work_item.state,
       page.work_item.active_stage,
       page.after_merge,
+      page.merged,
       page.timeline.filter(({ kind }) => !saying.includes(kind)).length,
     ])
   );

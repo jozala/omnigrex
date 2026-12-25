@@ -47,6 +47,7 @@ The inbox sends no messages, so look into it now and then.
 A [milestone](../repository-owners/deliver-a-milestone.md) is also idle while it waits for its slices, so it stands in the inbox although nobody has to do anything.
 Its entry then shows what the Dispatcher said last, such as which slices it started, and not a new plan.
 You need neither `dispatch` nor `redesign` in that case: the milestone goes on by itself when a slice finishes, stops, or asks.
+There is one exception: after a `redesign`, the new plan waits for your `dispatch`, also when an update of the Dispatcher came later and stands in the entry.
 Look at the slices instead: one that needs you has an entry of its own.
 
 ## The page of a Work Item
@@ -74,8 +75,8 @@ From top to bottom:
   Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); until the merge, agents read it in any case when they next work on the Work Item.
   The form says beside each verdict which Stage it starts, if any.
   A Stage that a Review or an action starts may first wait for another one.
-  If the page says that it does not start after a new commit, look for that in the timeline later, and give the Review again for the new commit.
-  After the merge no agent reads a Review any more, and the form says so.
+  It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so; the timeline then tells that it did not start, and you do it again or choose **Resume**.
+  After the merge no agent reads a Review or a comment any more, and the page says so.
   A closed Work Item offers no Review.
 - **Timeline**: what people and agents said and did, the oldest first.
   Questions are answered here, and **Amend** corrects something that you told an agent.

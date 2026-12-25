@@ -272,7 +272,7 @@ func unmatched(item repository.WorkItem, event humanEvent, declared bool) string
 // merged reports whether the Work Item's Change Proposal was merged, as far as
 // Omnigrex knows, after which no work starts on it again (UI-Q55).
 func merged(item repository.WorkItem) bool {
-	return item.ChangeProposalEnd.State == string(integration.ChangeProposalMerged)
+	return item.ChangeProposalEnd.State == repository.ChangeProposalMerged
 }
 
 // refusalReason is why a refusal starts nothing, for a person who acts through
@@ -581,6 +581,11 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 			return refusing(noChangeProposal(stage)), nil
 		}
 	}
+	// No person starts work on a merged Change Proposal, also not while the Attempt is
+	// active, where a Turn would only hand it off (UI-Q55).
+	if merged(item) {
+		return refusing(integration.Refusal{Cause: integration.RefusedMerged}), nil
+	}
 	// While an activation is active, no request is dequeued, so only live needs the
 	// head, and an outage of the Code Host stops no other action (UI-Q41).
 	head := ""
@@ -651,6 +656,9 @@ func (coordinator *Coordinator) admitStart(ctx context.Context, reads integratio
 		return refusing(closedRefusal(event, item)), err
 	}
 	if attempt, active := item.ActiveAttempt(); active {
+		if merged(item) {
+			return refusing(integration.Refusal{Cause: integration.RefusedMerged}), nil
+		}
 		return refusing(integration.Refusal{Cause: integration.RefusedActive, Active: item.Workflow, Attempt: attempt.Number}), nil
 	}
 	if latest := len(item.Attempts) - 1; latest >= 0 && unfinishedTurn(item.Attempts[latest]) {

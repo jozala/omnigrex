@@ -511,7 +511,8 @@ Each declared action has a button with its name and its description, and a field
 One that is not possible now is disabled and says why.
 One whose Stage used up its [budget](#the-activation-queue) stays possible, and says beside the button whether it hands the work off or [starts another Stage](#routing-an-exhausted-budget), and which running Stage it stops.
 When Omnigrex accepts an action or a Review while another Stage runs or waits for input, what it starts waits in the [activation queue](#the-activation-queue), and the page names the Stage that it waits for.
-An action whose Stage evaluates the checks of the Change Proposal, and a Review, are of one commit: when what they start has to wait, the page says before and after the click that it does not start if the Change Proposal has a new commit by then.
+The page says before and after the click that it does not start if the work ends or stops first.
+An action whose Stage evaluates the checks of the Change Proposal, and a Review, are of one commit, and the page says that they do not start either if the Change Proposal has a new commit by then.
 After a Human Handoff the page shows why the work stopped, and beside that Resume, which takes an optional note for the agent.
 Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
 When two people see the same Work Item and use the same one of these buttons, start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
@@ -524,11 +525,12 @@ Without an active Attempt, the default branch tells which actions there are, so 
 An open question round has its form where it stands in the timeline, with a button for each option and a field for words of your own.
 One submission answers the round: before it leaves a question out, the page names the unanswered ones and asks, and the agent then learns that they are open.
 It needs an answer to at least one question.
-A comment is accepted in every state, and an agent reads it when its next work starts.
+A comment is accepted in every state, and an agent reads it when its next work starts, which none does after the merge.
 An instruction and an amendment do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do.
 While no agent would read them, the page disables their buttons and says why.
 An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
 When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
+After the merge only an agent that works then still reads an instruction or an amendment, and an answer is refused, because its agent does not go on.
 Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
 Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
 
@@ -687,7 +689,8 @@ One activation runs at a time per Work Item.
 A trigger that fires while another activation is active or waiting for human input queues its request behind it, in arrival order, and a queued request uses its Stage's budget like any activation.
 A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
 A queued request whose revision is no longer the live Change Proposal head when it reaches the front ends dropped as `STALE_REVISION`, without running, whoever moved the head.
-The timeline of the Work Item then says that the Stage did not start.
+A queued request also ends without running when the Attempt ends or goes to Human Handoff before its turn, such as when the Reviewer agent approves while a person's Review waits: the person then does it again, or resumes the work.
+The timeline of the Work Item says of both that the Stage did not start; it says nothing of a request that a newer one replaced, nor of what waited when the Work Item was closed, since the closing ends all work.
 After a CI gate, the live head is the one its last poll read from the Pull Request, also when other evidence was unavailable; a poll that could not read the Pull Request checks no queued request.
 After a [Stage on the default branch](#checks-on-the-default-branch), whose polls read no Pull Request, the live head is the one Omnigrex reads from the Pull Request once the Stage decided an outcome that neither ends the Attempt nor hands off.
 When that read fails, the Work Item has no Change Proposal, or its Change Proposal was replaced, there is no live head, and the outcome checks no queued request.
@@ -959,7 +962,8 @@ The Definition that decides is the one the Attempt runs with, or the latest Atte
   When that webhook is lost, the Work Item stays open until a person closes it, unless a poll of a `github_merge` Stage, or of a `github_checks` Stage on the Change Proposal, finds the merge, or GitHub closes the Issue.
 
 A Pull Request that is closed without a merge closes nothing.
-With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more, and an action whose Stage works on the open Change Proposal is refused; each reason says that the Change Proposal was merged.
+With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more, and neither an action nor a Review, a label, or a push starts a Stage, also while the Attempt is active; each reason says that the Change Proposal was merged.
+An outcome of the active Attempt still starts the Stages that its events trigger.
 
 The Change Proposal's body names its Work Item as `W-<n>`.
 It references the Linked Issue with `Closes #<number>` when the Work Item has one and the Workflow closes after a merge, so a merge into the default branch also makes GitHub close that Issue, perhaps before Omnigrex does; GitHub closes no Issue for a merge into another branch.

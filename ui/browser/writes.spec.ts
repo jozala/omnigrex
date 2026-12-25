@@ -391,12 +391,12 @@ test('an action tells what it starts, and which Stage it waits for', async ({ pa
   );
   await page.getByRole('button', { name: 'polish' }).click();
   await expect(page.getByRole('status')).toHaveText(
-    'Done, by Ann Nowak. The Stage planning has not ended yet, so this starts after it.',
+    'Done, by Ann Nowak. The Stage planning has not ended yet, so this starts after it, unless the work ends or stops first. The timeline tells if it did not start, and then you can do it again or resume the work.',
   );
   await answerWrites(page, { ...accepted, waits_for: 'planning', dropped_on_new_commit: true });
   await page.getByRole('button', { name: 'polish' }).click();
   await expect(page.getByRole('status')).toContainText(
-    'It does not start if the Change Proposal has a new commit by then. In that case do this again for the new commit.',
+    'unless the work ends or stops first or the Change Proposal has a new commit by then. The timeline tells',
   );
 });
 
@@ -409,6 +409,15 @@ test('an action that would stop running work says so before the click, and stays
   await expect(button).toHaveAccessibleDescription(
     'the Stage polish used up its runs in this Attempt, so this moves the work to Human Handoff.',
   );
+  await expect(page.locator('.warning')).toHaveCount(1);
+});
+
+test('an action that has to wait says how it is lost before the click, which is no warning', async ({ page }) => {
+  const note = 'the Stage `polish` starts once the Stage `fix` has ended, unless the work ends or stops first.';
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [{ ...polish, note }] } } });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByRole('button', { name: 'polish' })).toHaveAccessibleDescription(note.replaceAll('`', ''));
+  await expect(page.locator('.warning')).toHaveCount(0);
 });
 
 test('a Review says before it is sent what each verdict starts', async ({ page }) => {
@@ -442,27 +451,27 @@ test('a Review says before it is sent when its verdict stops the work, or may st
 }) => {
   const stops = 'the Stage `respond` used up its runs in this Attempt, so this moves the work to Human Handoff.';
   const waits =
-    'the Stage `respond` starts once the Stage `fix` has ended, but not if the Change Proposal has a new commit by then.';
+    'the Stage `respond` starts once the Stage `fix` has ended, unless the work ends or stops first or the Change Proposal has a new commit by then.';
   const list: Schemas['ActionList'] = {
     actions: [close],
     review_commit: 'a'.repeat(40),
     review_starts: [
       { verdict: 'approved', warning: stops },
-      { verdict: 'changes_requested', stage: 'respond', warning: waits },
+      { verdict: 'changes_requested', stage: 'respond', note: waits },
     ],
   };
   await answer(page, { pages: [page1('running')], actions: { 'W-1': list } });
   await page.goto('/work-items/W-1');
   const form = page.getByRole('form', { name: 'Give a Review' });
-  for (const [name, warning] of [
+  for (const [name, told] of [
     ['Approve', stops],
     ['Request changes', waits],
   ] as const) {
     const verdict = form.getByRole('radio', { name });
     await verdict.check();
-    await expect(verdict).toHaveAccessibleDescription(warning.replaceAll('`', ''));
+    await expect(verdict).toHaveAccessibleDescription(told.replaceAll('`', ''));
   }
-  await expect(form.locator('.warning')).toHaveCount(2);
+  await expect(form.locator('.warning')).toHaveCount(1);
   await expect(form).not.toContainText(/Starts nothing now|An agent that runs later/);
 });
 

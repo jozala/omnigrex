@@ -91,6 +91,9 @@ The `review` input gives the Developer the person's Review with its inline comme
 `reactivates: [completed]` lets it start work on a completed Work Item, which is where most people review; without it, a Review counts only while an Attempt is active.
 The instructions of the Stage speak of "the review that the event reports", so let them name the Review that started the Stage, too.
 
+A Review that a person gives while an agent works waits until that Stage has ended.
+When the agent Reviewer approves meanwhile, the Attempt ends and the Developer does not start, which the timeline tells; the person then gives the Review again, or resumes the work.
+
 A Review that only comments never starts a Stage, and `review: approved` works in the same way for an approval.
 On GitHub the trigger needs repository write permission, or the `actor` that you name; [in the UI it needs none](../reference/repository-configuration.md#reviews).
 An approval in the UI can start a Stage, but it is a comment on the pull request and never counts for a branch that requires approving reviews: people give that approval on GitHub.

@@ -38,6 +38,9 @@ type WorkItemPage struct {
 	// SteeringRefusal is why no agent of the Work Item takes an instruction now,
 	// or "" while one does.
 	SteeringRefusal string
+	// Merged is whether the Change Proposal was merged, as far as Omnigrex knows, after
+	// which no Stage works on the Work Item again (UI-Q55).
+	Merged bool
 	// AfterMerge is what becomes of a completed Work Item once a person merges its
 	// open Change Proposal, which is what it waits for, or "" for any other one.
 	AfterMerge AfterMerge
@@ -85,6 +88,9 @@ const (
 	// TimelineStageDropped is a queued Stage that did not start, since the Change
 	// Proposal had a new commit before its turn came (engine.startNext).
 	TimelineStageDropped TimelineKind = "stage_dropped"
+	// TimelineStageNotStarted is a queued Stage that did not start, since the Attempt
+	// ended or went to Human Handoff before its turn came (neverStarted).
+	TimelineStageNotStarted TimelineKind = "stage_not_started"
 )
 
 // timelineKinds are the kinds of the entries of the conversation.
@@ -168,7 +174,7 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 		}
 	}
 	return WorkItemPage{
-		Mirror: mirror, MirrorFailures: failures, AfterMerge: afterMerge,
+		Mirror: mirror, MirrorFailures: failures, Merged: merged(item), AfterMerge: afterMerge,
 		WorkItem:        overview,
 		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:        timeline,
@@ -258,6 +264,16 @@ func (coordinator *Coordinator) WorkItemID(ctx context.Context, reference string
 // planName is the reference of a plan revision.
 func planName(revision int) string { return fmt.Sprintf("P%d", revision) }
 
+// neverStarted reports whether activation was queued in attempt when the Attempt ended
+// or went to Human Handoff, so that it never started. It leaves out the Attempt that was
+// cancelled, since the entry of the closing or the merge tells that all work ended, a
+// request that a newer one of its Stage replaced, and an Attempt from the time when no
+// starts were recorded.
+func neverStarted(attempt repository.Attempt, activation repository.Activation) bool {
+	return activation.State == repository.ActivationEnded && activation.Started.IsZero() && activation.Dropped == "" &&
+		attempt.State != repository.AttemptCancelled && !attempt.Started.IsZero()
+}
+
 // timeline merges the conversation of item with the starts and ends of its
 // Attempts and Stages, by time.
 //
@@ -266,7 +282,8 @@ func planName(revision int) string { return fmt.Sprintf("P%d", revision) }
 // are first put in the order in which one leads to the other, which those of the
 // same time keep: what no Stage said, and then each Attempt with its Stages and
 // what each of them said in between. A start or an end whose time was not
-// recorded has no entry, and nor has a Stage that never started.
+// recorded has no entry. A Stage that never started has one only when somebody may
+// still wait for it.
 func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation []said) []TimelineEntry {
 	stages := map[string]string{}
 	for _, attempt := range item.Attempts {
@@ -304,8 +321,11 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 			if !activation.Started.IsZero() {
 				changed(TimelineEntry{Kind: TimelineStageEnded, At: activation.Ended, Stage: activation.Stage})
 			}
-			if activation.Dropped == repository.DropStaleRevision {
+			switch {
+			case activation.Dropped == repository.DropStaleRevision:
 				changed(TimelineEntry{Kind: TimelineStageDropped, At: activation.Ended, Stage: activation.Stage})
+			case neverStarted(attempt, activation):
+				changed(TimelineEntry{Kind: TimelineStageNotStarted, At: activation.Ended, Stage: activation.Stage})
 			}
 		}
 		ended := TimelineAttemptCompleted

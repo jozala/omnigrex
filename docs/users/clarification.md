@@ -32,6 +32,7 @@ They differ in when an agent reads them.
 
 An agent reads a comment when its next work on the Work Item starts.
 You can write one in every state, such as what should change before you choose **Resume**.
+After the merge no work starts any more, so no agent reads it.
 A comment starts nothing and is no answer.
 
 ### Give an instruction

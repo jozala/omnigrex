@@ -26,7 +26,8 @@ At most one trigger of a Workflow declares an action, and its description is one
 A Stage that requires the `change_proposal` input, or evaluates the checks of the Change Proposal, gets the Work Item's current Change Proposal; without an open one the action is inadmissible, also when the Stage's Role could open one.
 An action whose Stage used up its budget is admissible, and running it goes to the Stage of `on_limit_exhausted` or to Human Handoff, as the trigger always did.
 The query tells beforehand which of the two happens and which Stage that stops, and the UI shows it beside the button, which stays enabled (2026-12-25).
-It also tells when the Stage is queued for a commit, so that a new commit before its turn drops it, which stays as it is (2026-12-25).
+It also tells when the Stage is queued, so that the end or a Human Handoff of the Attempt before its turn drops it, and a new commit, too, when it is queued for one; the core stays as it is, and the timeline tells what did not start (2026-12-25).
+Once the Change Proposal was merged, no action, Review, or answer starts work, also in an Attempt that is still active, because an agent Turn would only hand it off (2026-12-25).
 A text given to an action with `input: none` is not its input, and the entry of the action keeps it.
 A command on the Linked Issue counts from the moment that the Work Item exists, also before its first agent Turn.
 An action without its required text is refused, and a command on GitHub that lacks it is answered with a comment.

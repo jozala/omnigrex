@@ -152,9 +152,9 @@ function ActionForm(props: {
             <Words text={action.warning} />
           </p>
         )}
-        {action.reason && (
+        {(action.note ?? action.reason) && (
           <p className="meaning reason">
-            <Words text={action.reason} />
+            <Words text={action.note ?? action.reason ?? ''} />
           </p>
         )}
       </div>
