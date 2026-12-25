@@ -228,7 +228,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/ActionResult"}
     Invalid:
-      description: The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, or with a body of more than 1 MiB.
+      description: The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, with a null, or with a body of more than 256 KiB.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}

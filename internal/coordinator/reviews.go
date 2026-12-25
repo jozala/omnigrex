@@ -124,7 +124,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		}
 		return ActionResult{Accepted: true, By: submission.By}, nil
 	}
-	return ActionResult{}, fmt.Errorf("record the Review %s of Work Item %s: %w", operation, workItem, repository.ErrStale)
+	return ActionResult{}, fmt.Errorf("record a Review of Work Item %s: %w", workItem, repository.ErrStale)
 }
 
 // admitReview decides what the Review of event starts, by the rules of a
