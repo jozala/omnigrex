@@ -107,18 +107,30 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
-	page := WorkItemPage{
-		WorkItem:    coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
-		Description: item.Texts[len(item.Texts)-1].Description,
-		Timeline:    coordinator.timeline(item, conversation),
-	}
+	return WorkItemPage{
+		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
+		Description:   item.Texts[len(item.Texts)-1].Description,
+		Timeline:      coordinator.timeline(item, conversation),
+		PlanRevisions: writtenPlans(item, conversation),
+	}, nil
+}
+
+// writtenPlans are the plan revisions of item, from P1 on. One that was written
+// before Omnigrex kept conversations has no entry in it, and counts as written
+// when its Stage ended.
+func writtenPlans(item repository.WorkItem, conversation []said) []PlanRevision {
+	var plans []PlanRevision
 	published := publishedRevisions(item)
-	for _, entry := range conversation {
-		if revision := entry.declared.PlanRevision; revision != 0 && entry.Kind == repository.EntryStageOutput {
-			page.PlanRevisions = append(page.PlanRevisions, PlanRevision{Reference: planName(revision), WrittenAt: entry.At, Published: published[revision]})
+	for _, activation := range slices.Backward(planRevisions(item)) {
+		plan := PlanRevision{Reference: planName(activation.PlanRevision), WrittenAt: activation.Ended, Published: published[activation.PlanRevision]}
+		if index := slices.IndexFunc(conversation, func(entry said) bool {
+			return entry.Kind == repository.EntryStageOutput && entry.declared.PlanRevision == activation.PlanRevision
+		}); index >= 0 {
+			plan.WrittenAt = conversation[index].At
 		}
+		plans = append(plans, plan)
 	}
-	return page, nil
+	return plans
 }
 
 // PlanText returns the whole text of the plan revision, such as P1, of the Work
