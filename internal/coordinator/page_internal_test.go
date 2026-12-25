@@ -58,22 +58,6 @@ func TestTheTimelineTellsWhatHappenedTogetherInItsOrder(t *testing.T) {
 	}
 }
 
-// The plans of before Omnigrex kept conversations stay on the page.
-func TestAPlanWithoutAnEntryIsListedWithTheEndOfItsStage(t *testing.T) {
-	ended := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	item := repository.WorkItem{Attempts: []repository.Attempt{{Activations: []repository.Activation{
-		{ID: "a1", PlanRevision: 1, Ended: ended}, {ID: "a2", PlanRevision: 2, Ended: ended.Add(time.Hour)},
-	}}}}
-	conversation := []said{{
-		Entry:    repository.Entry{Kind: repository.EntryStageOutput, Activation: "a2", At: ended.Add(time.Minute)},
-		declared: repository.Declaration{PlanRevision: 2},
-	}}
-	want := []PlanRevision{{Reference: "P1", WrittenAt: ended}, {Reference: "P2", WrittenAt: ended.Add(time.Minute)}}
-	if got := writtenPlans(item, conversation); !slices.Equal(got, want) {
-		t.Errorf("the plan revisions are %+v, want %+v", got, want)
-	}
-}
-
 // An Attempt records when a merge ended it, at once or with the closing of the
 // Work Item that the merge caused, as it does for every other end.
 func TestAMergeRecordsWhenItEndedTheAttempt(t *testing.T) {

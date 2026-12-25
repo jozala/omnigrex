@@ -115,20 +115,15 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	}, nil
 }
 
-// writtenPlans are the plan revisions of item, from P1 on. One that was written
-// before Omnigrex kept conversations has no entry in it, and counts as written
-// when its Stage ended.
+// writtenPlans are the plan revisions of item, from P1 on, with the times of
+// their entries in its conversation.
 func writtenPlans(item repository.WorkItem, conversation []said) []PlanRevision {
 	var plans []PlanRevision
 	published := publishedRevisions(item)
-	for _, activation := range slices.Backward(planRevisions(item)) {
-		plan := PlanRevision{Reference: planName(activation.PlanRevision), WrittenAt: activation.Ended, Published: published[activation.PlanRevision]}
-		if index := slices.IndexFunc(conversation, func(entry said) bool {
-			return entry.Kind == repository.EntryStageOutput && entry.declared.PlanRevision == activation.PlanRevision
-		}); index >= 0 {
-			plan.WrittenAt = conversation[index].At
+	for _, entry := range conversation {
+		if revision := entry.declared.PlanRevision; revision != 0 && entry.Kind == repository.EntryStageOutput {
+			plans = append(plans, PlanRevision{Reference: planName(revision), WrittenAt: entry.At, Published: published[revision]})
 		}
-		plans = append(plans, plan)
 	}
 	return plans
 }
@@ -240,7 +235,7 @@ func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken s
 	switch spoken.Kind {
 	case repository.EntryAnswer, repository.EntryAmendment, repository.EntrySteering:
 		entry.Reference, entry.Target = spoken.input.Reference, spoken.target
-		if len(spoken.input.Answers) != 0 && !spoken.Edited && !spoken.Deleted {
+		if len(spoken.input.Answers) != 0 {
 			entry.Text, entry.Answers = "", spoken.input.Answers
 		}
 	case repository.EntryQuestions:
