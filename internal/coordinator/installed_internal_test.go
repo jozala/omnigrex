@@ -22,8 +22,15 @@ type listingProvider struct {
 }
 
 func (provider *listingProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
-	return stateReads{}, provider.failure("read")
+	return withoutCommit{}, provider.failure("open")
 }
+
+// withoutCommit are the reads of a repository that has no commit yet.
+type withoutCommit struct{ integration.Reads }
+
+var errNoCommit = errors.New("the repository is empty")
+
+func (withoutCommit) DefaultBranchCommit(context.Context) (string, error) { return "", errNoCommit }
 
 // listing makes the run list its installed repositories as the provider that it returns
 // says.
@@ -210,8 +217,8 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	if got := reason(); got != "Omnigrex is not installed on fake/home." {
 		t.Fatalf("before the read the page says %q, want that Omnigrex is not installed", got)
 	}
-	if _, err := run.readsForPerson(t.Context(), run.reference).DefaultBranchCommit(t.Context()); err != nil {
-		t.Fatal(err)
+	if _, err := run.readsForPerson(t.Context(), run.reference).DefaultBranchCommit(t.Context()); !errors.Is(err, errNoCommit) {
+		t.Fatalf("the read = %v, want that the repository has no commit", err)
 	}
 	if got := reason(); got != "" {
 		t.Errorf("after the read the page says %q, want nothing against an Issue", got)
@@ -225,6 +232,37 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	run.reached(left, run.reference)
 	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
 		t.Errorf("after a read of a person who left the list is %q, %v, want it read again", names, err)
+	}
+}
+
+// GitHub gives a credential for a repository only where Omnigrex is installed, so with
+// one a stale list is wrong, whatever fails afterwards (UI-Q4): an Issue is asked for in
+// a repository without a commit, and an Issue that cannot be read is that failure.
+func TestAFailureAfterTheCredentialIsNotThatOmnigrexIsNotInstalled(t *testing.T) {
+	run := mirroringOf(t, false)
+	provider := run.listing()
+	provider.found.Repositories = []repository.CodeRepository{other}
+	run.must(run.FindRepositories(t.Context()))
+	provider.err = errOutage
+	refused := errors.New("GitHub refused it")
+	run.provider.fail = func(what string) error {
+		if what == "read" {
+			return refused
+		}
+		return nil
+	}
+	if result, err := run.LinkIssue(t.Context(), run.reference.ID, 9, byAnn("1")); result != (ActionResult{}) || !errors.Is(err, refused) {
+		t.Errorf("LinkIssue() = %+v, %v, want the failure to read the Issue", result, err)
+	}
+
+	provider.err = nil
+	run.must(run.FindRepositories(t.Context()))
+	provider.found.Repositories = []repository.CodeRepository{home, other}
+	if result, err := run.CreateIssue(t.Context(), run.reference.ID, byAnn("2")); err != nil || !result.Accepted {
+		t.Errorf("CreateIssue() = %+v, %v, want it accepted", result, err)
+	}
+	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
+		t.Errorf("after the credential the list is %q, %v, want it read again", names, err)
 	}
 }
 

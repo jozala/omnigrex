@@ -94,10 +94,11 @@ A read that fails changes nothing: Omnigrex starts and works with the last list,
 When a single installation fails, only the repositories of its account stay as they were, so that one that fails for good holds up no other.
 A repository that is no longer in the list keeps its Work Items.
 That a repository is missing in the list is never a reason by itself to refuse what a person asks for there, since the list can be an hour old and may lack an account that GitHub did not list.
-Omnigrex then asks GitHub: when the repository answers, the write goes on, and the list is read again.
-When GitHub says that Omnigrex is not installed there, or cannot be read while the list was read completely, the write is refused with "Omnigrex is not installed on" the repository.
+Omnigrex then asks GitHub for its credential of the repository, which GitHub gives only where Omnigrex is installed: with one the write goes on, and the list is read again.
+A read that fails after that, such as in a repository without a commit, never says that Omnigrex is not installed.
+When GitHub says that Omnigrex is not installed there, or gives no credential while the list was read completely, the write is refused with "Omnigrex is not installed on" the repository.
 When GitHub cannot be read and the list was not read completely, linking, starting, and creating a Work Item fail as the outage or the missing permission that it is, and a new Issue is accepted and created later.
-The list is complete for an account once the running Omnigrex read its repositories, and until a repository answers that the list lacks; an account whose repositories it could not read yet is the only one that has a gap.
+The list is complete for an account once the running Omnigrex read its repositories, and until GitHub gives a credential for a repository that the list lacks; an account whose repositories it could not read yet is the only one that has a gap.
 The page of a Work Item reads nothing from GitHub, so it says "not installed" from a complete list only, and stops when anything that was read for a person, such as its actions, found the repository.
 A person's creation of a Work Item is one submission, whose key and content give the Work Item its identity.
 A repetition finds that Work Item and does what the first one could not, such as the start of the Workflow after GitHub was away.
