@@ -34,7 +34,7 @@ func (store *Store) CoordinatorRepositories() repository.Repositories {
 	return repository.Repositories{
 		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
 		StartedWorkItems: coordinatorStarted{store: store}, Conversation: coordinatorConversation{store: store},
-		Mirroring: coordinatorMirroring{store: store},
+		Mirroring: coordinatorMirroring{store: store}, Users: coordinatorUsers{store: store},
 	}
 }
 
@@ -190,16 +190,16 @@ INSERT INTO coordinator_work_items (
     id, repository_id, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
     projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant,
     mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at,
-    mirror_nest_waits, mirror_left_apart
+    mirror_nest_waits, mirror_left_apart, checks_outcome, checks_change_proposal
 )
-VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, NULLIF($24, ''), $25)
 RETURNING number`,
 		created.ID, created.Repository.ID, created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
 		projection.LastError, projection.Failed, created.Closed, created.Dormant,
 		created.Mirror.Changes, created.Mirror.Title.Revision, optionalTime(created.Mirror.Title.At), created.Mirror.Description.Revision,
 		optionalTime(created.Mirror.Description.At), created.Mirror.StateWaits, optionalTime(created.Mirror.Asked),
-		created.Mirror.NestWaits, created.Mirror.LeftApart).Scan(&created.Number); err != nil {
+		created.Mirror.NestWaits, created.Mirror.LeftApart, created.LastChecks.Outcome, optionalJSON(created.LastChecks.ChangeProposal)).Scan(&created.Number); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if parent := created.Mirror.Parent; parent.ID != 0 {
@@ -339,13 +339,15 @@ UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
     closed = $11, dormant = $12, workflow = NULLIF($13, ''), mirror_changes = $14, mirrored_title = $15, mirrored_title_at = $16,
-    mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, mirror_nest_waits = $21, mirror_left_apart = $22, updated_at = clock_timestamp()
+    mirrored_description = $17, mirrored_description_at = $18, mirror_state_waits = $19, mirror_asked_at = $20, mirror_nest_waits = $21, mirror_left_apart = $22,
+    checks_outcome = NULLIF($23, ''), checks_change_proposal = $24, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
 		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
 		saved.Closed, saved.Dormant, saved.Workflow, saved.Mirror.Changes,
 		saved.Mirror.Title.Revision, optionalTime(saved.Mirror.Title.At), saved.Mirror.Description.Revision, optionalTime(saved.Mirror.Description.At),
-		saved.Mirror.StateWaits, optionalTime(saved.Mirror.Asked), saved.Mirror.NestWaits, saved.Mirror.LeftApart); err != nil {
+		saved.Mirror.StateWaits, optionalTime(saved.Mirror.Asked), saved.Mirror.NestWaits, saved.Mirror.LeftApart,
+		saved.LastChecks.Outcome, optionalJSON(saved.LastChecks.ChangeProposal)); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -402,6 +404,7 @@ func storedPrecision(item repository.WorkItem) repository.WorkItem {
 		effect.FinishedAt = effect.FinishedAt.Truncate(time.Microsecond)
 	}
 	for index := range item.Attempts {
+		item.Attempts[index].Started = item.Attempts[index].Started.Truncate(time.Microsecond)
 		for position := range item.Attempts[index].Activations {
 			if checks := item.Attempts[index].Activations[position].Checks; checks != nil {
 				checks.Started, checks.Deadline = checks.Started.Truncate(time.Microsecond), checks.Deadline.Truncate(time.Microsecond)
@@ -504,10 +507,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 INSERT INTO coordinator_attempts (
     work_item_id, number, definition_hash, source_commit, state,
     handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail, handoff_stage,
-    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at, handoff_trigger_input
+    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at, handoff_trigger_input, started_at
 )
 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''),
-        NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
+        NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $17)
 ON CONFLICT (work_item_id, number) DO UPDATE SET
     state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
     handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail,
@@ -516,7 +519,8 @@ ON CONFLICT (work_item_id, number) DO UPDATE SET
 WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State),
 			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail, handoff.Stage,
-			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At), optionalBytes(handoff.TriggerInput)); err != nil {
+			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At), optionalBytes(handoff.TriggerInput),
+			optionalTime(attempt.Started)); err != nil {
 			return fmt.Errorf("store Attempt %d of Work Item %s: %w", attempt.Number, next.ID, err)
 		}
 		// Activations are written in order, so an activation that ends is
@@ -665,7 +669,7 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (
 		lock = " FOR UPDATE OF item"
 	}
 	var item repository.WorkItem
-	var changeProposal []byte
+	var changeProposal, checked []byte
 	var notBefore, claimedUntil, titleAt, descriptionAt, askedAt *time.Time
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
@@ -673,7 +677,8 @@ SELECT item.id, item.number, repository.id, repository.owner, repository.name, C
        COALESCE(workflow, ''), revision, change_proposal, projection_requested, projection_projected, projection_tries,
        projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant,
        mirror_changes, mirrored_title, mirrored_title_at, mirrored_description, mirrored_description_at, mirror_state_waits, mirror_asked_at,
-       COALESCE(parent.parent_issue_id, 0), COALESCE(parent.parent_issue_number, 0), mirror_nest_waits, parent.labels, mirror_left_apart
+       COALESCE(parent.parent_issue_id, 0), COALESCE(parent.parent_issue_number, 0), mirror_nest_waits, parent.labels, mirror_left_apart,
+       COALESCE(checks_outcome, ''), checks_change_proposal
 FROM coordinator_work_items AS item
 JOIN code_repositories AS repository ON repository.id = item.repository_id
 LEFT JOIN work_item_linked_issues AS linked ON linked.work_item_id = item.id
@@ -682,7 +687,8 @@ WHERE item.id = $1`+lock, id).
 		Scan(&item.ID, &item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Issue.ID, &item.Issue.Number, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
 			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant,
 			&item.Mirror.Changes, &item.Mirror.Title.Revision, &titleAt, &item.Mirror.Description.Revision, &descriptionAt, &item.Mirror.StateWaits, &askedAt,
-			&item.Mirror.Parent.ID, &item.Mirror.Parent.Number, &item.Mirror.NestWaits, &item.IssueLabels, &item.Mirror.LeftApart)
+			&item.Mirror.Parent.ID, &item.Mirror.Parent.Number, &item.Mirror.NestWaits, &item.IssueLabels, &item.Mirror.LeftApart,
+			&item.LastChecks.Outcome, &checked)
 	item.Mirror.Title.At, item.Mirror.Description.At, item.Mirror.Asked = timeOrZero(titleAt).UTC(), timeOrZero(descriptionAt).UTC(), timeOrZero(askedAt).UTC()
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -697,6 +703,7 @@ WHERE item.id = $1`+lock, id).
 	if changeProposal != nil {
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
+	item.LastChecks.ChangeProposal = bytes.Clone(checked)
 	rows, err := tx.Query(ctx, `
 SELECT title, description, author_kind, author_name, author_external_id, written_at, source_updated_at, operation FROM work_item_revisions WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
@@ -728,7 +735,7 @@ SELECT id, profile, session_id, runtime_binding, retired, superseded FROM coordi
 	rows, err = tx.Query(ctx, `
 SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
        COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, ''),
-       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at, handoff_trigger_input
+       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at, handoff_trigger_input, started_at
 FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)
@@ -737,11 +744,12 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 		var attempt repository.Attempt
 		var handoff repository.Handoff
 		var stageRoles []byte
-		var handoffAt *time.Time
+		var handoffAt, startedAt *time.Time
 		var handoffTriggerInput []byte
 		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State,
 			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail, &handoff.Stage,
-			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt, &handoffTriggerInput)
+			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt, &handoffTriggerInput, &startedAt)
+		attempt.Started = timeOrZero(startedAt)
 		handoff.At, handoff.TriggerInput = timeOrZero(handoffAt), string(handoffTriggerInput)
 		if err == nil {
 			// An Attempt that binds no Stage reads as none, as it was saved.

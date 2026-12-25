@@ -260,7 +260,7 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 	activationID := activationIdentity(item.ID, 1, 1)
 	item.Attempts = append(item.Attempts, repository.Attempt{
 		Number: 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
-		StageRoles: start.stageRoles,
+		StageRoles: start.stageRoles, Started: now,
 		Activations: []repository.Activation{{
 			ID: activationID, Stage: start.stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 			Participant: participant.ID, TurnRequestID: activationID,

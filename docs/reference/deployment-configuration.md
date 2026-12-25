@@ -81,6 +81,9 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_HTTP_PORT` | Compose published HTTP port/address, default 8080 |
 | `OMNIGREX_HTTP_ADDR` | Binary HTTP listener, default `:8080` |
 | `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, fragment, spaces, or brackets; what a person wrote or did in Omnigrex, mirrored to a Linked Issue, and an Issue that a person asks Omnigrex to create link to the Work Item there, and carry no link while it is unset; leave it unset until the release that brings the UI |
+| `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
+| `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
+| `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
 | `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until the release that brings the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
@@ -91,6 +94,39 @@ Some advanced settings require Compose environment/mount overrides; use the load
 Backend and namespace bindings are immutable after initialization.
 Changing only a Compose project name is insufficient to isolate a second installation.
 See [agent policy](../operators/agent-policy.md), [native backend settings](../operators/backends.md#native-configuration-and-storage), and [installation](../operators/installation.md#2-stage-deployment-files).
+
+## The UI listener
+
+The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
+Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
+A request without the user header is refused with status 401.
+**Anyone who reaches the listener around the proxy can claim to be anyone, because Omnigrex believes the headers.**
+Let only the proxy reach it, and have the proxy replace these headers on every request, also when a client sent them itself.
+With the supplied Compose files, set `OMNIGREX_UI_ADDR=omnigrex-ui:8082`: the name is the orchestrator's on the network `ui`, which is there for the UI alone.
+Do not listen on every interface, as `:8082` does: with the Docker backend, agent containers share the `agent` network with the orchestrator and would reach the listener, too.
+Everyone who passes the proxy may do everything that the UI offers, whatever their role in a repository is.
+
+The supplied Compose files publish no port for the listener.
+Attach a proxy that runs in a container to the `ui` network, `omnigrex-ui` by default, and let it forward to `omnigrex-ui:8082`.
+Do not attach it to `backend`, which holds PostgreSQL, or to `agent`.
+For a proxy on the host, publish the port on the host's loopback alone, with the override below, and let it forward to `127.0.0.1:8082`.
+The proxy must pass on the original `Host` header, because Omnigrex compares it with the origin of a write when a browser does not say where the write comes from.
+
+Omnigrex stores the user, the name, and the email address of everyone who opened the UI, and takes over a name or an address that changed.
+It writes none of them to its logs or telemetry, and the traces of the UI hold neither the address nor any header of a request.
+
+`OMNIGREX_UI_SINGLE_USER` is for one person who runs Omnigrex for themselves, without a proxy.
+Everyone who reaches the listener is then that person, so publish it where nobody else reaches it, with `OMNIGREX_UI_ADDR=omnigrex-ui:8082` and this Compose override:
+
+```yaml
+services:
+  orchestrator:
+    ports: ["127.0.0.1:8082:8082"]
+```
+
+Docker Desktop lets every container reach what the host publishes on its loopback, through `host.docker.internal`, so agents of the Docker backend can reach a published listener there.
+
+The API under `/api` serves the UI, follows [its OpenAPI contract](../../api/openapi.yaml), and is unstable: it can change with every release.
 
 ## Telemetry and qualification
 

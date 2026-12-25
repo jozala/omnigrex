@@ -65,8 +65,8 @@ The [documentation hub](docs/README.md) provides audience-specific reading paths
 
 ## Contributing
 
-Omnigrex is written in Go.
-Install the pinned toolchain and run the local gate with [mise](https://mise.jdx.dev/):
+Omnigrex is written in Go, and its UI in TypeScript.
+Install the pinned toolchains and run the local gate with [mise](https://mise.jdx.dev/):
 
 ```sh
 mise install

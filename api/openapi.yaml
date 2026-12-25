@@ -1,0 +1,124 @@
+# The contract of the API that the Omnigrex UI uses (UI-Q36). The TypeScript client is generated from it.
+# It speaks the terms of CONTEXT.md. What belongs to the Code Host has a name and a link that the provider supplies.
+openapi: 3.1.0
+info:
+  title: Omnigrex API
+  version: 0.1.0
+  description: >-
+    The API of the Omnigrex UI. It is unstable and may change with every release.
+    The authentication proxy signs people in and names the person of a request in its headers;
+    a request without a person is refused, and so is a write from another origin.
+paths:
+  /api/me:
+    get:
+      operationId: getCurrentPerson
+      summary: The person who makes the request
+      responses:
+        "200":
+          description: The record of the person, which Omnigrex creates when it sees the person for the first time.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Person"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items:
+    get:
+      operationId: listWorkItems
+      summary: The Work Items of all repositories
+      description: >-
+        Without a state it lists the active Work Items, which are running, waiting_for_input, or idle.
+        The filters narrow the list together.
+      parameters:
+        - name: repository
+          in: query
+          description: Only the Work Items of this repository, as owner/name.
+          schema: {type: string}
+        - name: workflow
+          in: query
+          description: Only the Work Items whose latest Workflow has this name.
+          schema: {type: string}
+        - name: state
+          in: query
+          description: Only the Work Items in this state, instead of the active ones.
+          schema: {$ref: "#/components/schemas/WorkItemState"}
+      responses:
+        "200":
+          description: The Work Items that the filters leave, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkItemList"}
+        "400":
+          description: A filter is not valid, such as a state that no Work Item can have.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "500": {$ref: "#/components/responses/Failed"}
+components:
+  responses:
+    Refused:
+      description: The request names no person.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Failed:
+      description: Omnigrex could not serve the request, which can succeed when it is sent again.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: {type: string, description: "Why the request was refused, for a person to read."}
+    Person:
+      type: object
+      additionalProperties: false
+      required: [user, name, first_seen_at]
+      properties:
+        user: {type: string, description: "The identity of the person at the authentication proxy, or the fixed name of the single-user mode."}
+        name: {type: string, description: "The display name, or the user when the proxy gives none."}
+        email: {type: string, description: "The email address, absent when the proxy gives none."}
+        first_seen_at: {type: string, format: date-time, description: "When Omnigrex created the record of the person."}
+    WorkItemList:
+      type: object
+      additionalProperties: false
+      required: [work_items]
+      properties:
+        work_items:
+          type: array
+          items: {$ref: "#/components/schemas/WorkItem"}
+    WorkItem:
+      type: object
+      additionalProperties: false
+      required: [reference, title, repository, state]
+      properties:
+        reference: {type: string, description: "The reference of the Work Item, such as W-12."}
+        title: {type: string}
+        repository: {type: string, description: "The repository, as owner/name."}
+        workflow: {type: string, description: "The latest Workflow, absent when none was started."}
+        state: {$ref: "#/components/schemas/WorkItemState"}
+        active_stage: {type: string, description: "The Stage that runs, waits for input, or is queued first, absent when there is none."}
+        change_proposal: {$ref: "#/components/schemas/ChangeProposal"}
+        ci_outcome: {$ref: "#/components/schemas/CIOutcome"}
+        started_at: {type: string, format: date-time, description: "When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time."}
+    WorkItemState:
+      type: string
+      description: >-
+        running has a Stage active or queued, waiting_for_input waits for a person's answer, and idle is an Idle Attempt; these three are active.
+        human_handoff, completed, and cancelled are the state of the latest Workflow Attempt.
+        closed is a Closed Work Item, dormant a Dormant one, and not_started one on which no Workflow was started.
+      enum: [running, waiting_for_input, idle, human_handoff, completed, cancelled, closed, dormant, not_started]
+    ChangeProposal:
+      type: object
+      additionalProperties: false
+      required: [name, url]
+      properties:
+        name: {type: string, description: "The name that the provider gives it, with its number."}
+        url: {type: string, format: uri, description: "The link to it on the Code Host."}
+    CIOutcome:
+      type: string
+      description: What the checks of the Change Proposal last came to, absent until its first ones ended.
+      enum: [passed, failed, timed_out]

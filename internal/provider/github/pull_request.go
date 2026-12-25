@@ -23,13 +23,15 @@ const (
 // the Pull Request was opened with (open_pr), the durable values every read
 // of its checks verifies it against (decision D2); a reference of a Pull
 // Request that the Turn did not open carries those of the reference it was
-// bound to, and leaves them empty without one.
+// bound to, and leaves them empty without one. URL is the address at which
+// people open the Pull Request, as GitHub gives it.
 type PullRequest struct {
 	ID               int64  `json:"pull_request_id"`
 	Number           int64  `json:"number"`
 	HeadRef          string `json:"head_ref,omitempty"`
 	BaseRef          string `json:"base_ref,omitempty"`
 	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
+	URL              string `json:"url,omitempty"`
 }
 
 type pullRequestReference struct {

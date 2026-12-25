@@ -5,6 +5,7 @@
 Omnigrex separates durable Workflow coordination from runtime-specific agent execution.
 PostgreSQL holds the Work Items with their conversations, and the operational ledger, jobs, identities, and mutation/recovery state.
 GitHub is the Code Host with the repositories and pull requests, and mirrors a Work Item on its Linked Issue, if it has one.
+People use Omnigrex on GitHub and in its own UI.
 
 ```text
 GitHub webhooks -> durable intake -> Workflow coordination -> Agent Turn
@@ -13,7 +14,12 @@ GitHub webhooks -> durable intake -> Workflow coordination -> Agent Turn
 GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
                                              |
                               Docker or Microsandbox backend
+
+Browser -> authentication proxy -> UI listener -> Workflow coordination
 ```
+
+The orchestrator has three HTTP listeners: one for webhooks and health, one for the agents' MCP gateway, and one for the UI and its API, which is off by default.
+The authentication proxy is not part of Omnigrex: it signs people in and names them in headers, which Omnigrex believes ([decision 0111](../decisions/0111-serve-the-ui-behind-an-authentication-proxy.md)).
 
 ## Main boundaries
 
@@ -21,6 +27,9 @@ GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
 | --- | --- |
 | `cmd/omnigrex/` | Process composition, lifecycle, and operational commands |
 | `internal/store/` | PostgreSQL ledger, jobs, leases, and forward-only migrations from one clean baseline; the PostgreSQL bindings of the execution platform ports, whose tables are keyed by an opaque owner (owner kind and owner id) rather than by Workflow |
+| `internal/ui/` | The UI's listener: who makes a request, the protection against other origins, the REST API over the coordinator, and the embedded application |
+| `api/openapi.yaml` | The contract of that API, from which the client of the application is generated |
+| `ui/` | The React application, whose build the images embed in the binary |
 | `internal/github/` | Apps, webhook intake behind a coordinator port, reads, and external mutations |
 | `internal/coordinator/` | The configurable Workflow coordinator core: Workflow Definitions (`definition`), the neutral provider contracts (`integration`), the Work Item repositories (`repository`, bound to PostgreSQL in `internal/store`), the `complete_stage` capability (`completestage`), the `create_work_item` capability (`createworkitem`), the `get_plan` capability (`getplan`), the `list_work_items` capability (`listworkitems`), binding, Turn requests, and result consumption; it imports no provider package |
 | `internal/provider/github/` | The GitHub provider behind the core's contracts: intake and trigger decoding, the `github_*` Definition kinds, actions and state projection, `github_checks`, `github_merge`, and `repository_publish` evaluation, outcome evidence, Work Item and Change Proposal reads, the collaboration channel, Turn preparation and prompt content, and the agents' MCP tools (`Capabilities`), scopes, ports, and recovery |

@@ -810,6 +810,10 @@ type Provider interface {
 	ShowsTitle(title string) bool
 	// NameSubject names the Linked Issue of a Work Item, such as Issue #12.
 	NameSubject(issue repository.LinkedIssue) string
+	// NameChangeProposal names the Change Proposal of a stored reference, such
+	// as Pull Request #7, and gives the link to it, both without a read, or two
+	// empty texts for a reference that has no link.
+	NameChangeProposal(reference json.RawMessage) (name, url string)
 	// ExplainCause explains a Human Handoff cause to a person, without its
 	// code (Q14).
 	ExplainCause(cause repository.HandoffCause) string

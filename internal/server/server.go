@@ -44,13 +44,54 @@ func Run(ctx context.Context, addr string, shutdownTimeout time.Duration, logger
 
 // RunHandler serves one explicitly supplied private or public HTTP handler with bounded shutdown.
 func RunHandler(ctx context.Context, addr string, shutdownTimeout time.Duration, logger *slog.Logger, name string, handler http.Handler) error {
+	return serve(ctx, addr, shutdownTimeout, logger, name, instrument(name, handler))
+}
+
+// RunHandlerForPeople is RunHandler for a handler that people use with their
+// browsers: the telemetry of a request tells neither its addresses nor any
+// header.
+func RunHandlerForPeople(ctx context.Context, addr string, shutdownTimeout time.Duration, logger *slog.Logger, name string, handler http.Handler) error {
+	return serve(ctx, addr, shutdownTimeout, logger, name, instrumentAnonymously(name, handler))
+}
+
+func instrument(name string, handler http.Handler) http.Handler {
+	return otelhttp.NewHandler(handler, name,
+		otelhttp.WithFilter(func(request *http.Request) bool {
+			return request.URL.Path != "/healthz" && request.URL.Path != "/readyz"
+		}),
+	)
+}
+
+type personalKey struct{}
+
+// personal is what a request tells of the person who makes it.
+type personal struct {
+	header              http.Header
+	host, remoteAddress string
+}
+
+// instrumentAnonymously instruments handler with requests that lack what is
+// personal, which handler gets back.
+func instrumentAnonymously(name string, handler http.Handler) http.Handler {
+	instrumented := instrument(name, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		kept, _ := request.Context().Value(personalKey{}).(personal)
+		request = request.WithContext(request.Context())
+		request.Header, request.Host, request.RemoteAddr = kept.header, kept.host, kept.remoteAddress
+		handler.ServeHTTP(response, request)
+	}))
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		kept := personal{header: request.Header, host: request.Host, remoteAddress: request.RemoteAddr}
+		request = request.WithContext(context.WithValue(request.Context(), personalKey{}, kept))
+		request.Header, request.Host, request.RemoteAddr = http.Header{}, "", ""
+		instrumented.ServeHTTP(response, request)
+	})
+}
+
+// serve serves handler at addr until ctx ends.
+func serve(ctx context.Context, addr string, shutdownTimeout time.Duration, logger *slog.Logger, name string, handler http.Handler) error {
 	httpServer := &http.Server{
-		Addr: addr,
-		Handler: otelhttp.NewHandler(handler, name,
-			otelhttp.WithFilter(func(request *http.Request) bool {
-				return request.URL.Path != "/healthz" && request.URL.Path != "/readyz"
-			}),
-		),
+		Addr:              addr,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,

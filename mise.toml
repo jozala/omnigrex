@@ -1,6 +1,7 @@
 [tools]
 go = "1.27.0"
 "go:golang.org/x/tools/cmd/deadcode" = "v0.50.0"
+node = "24.22.2"
 
 [env]
 _.source = "scripts/development-environment.sh"
@@ -30,6 +31,53 @@ run = "sh scripts/deadcode.sh"
 [tasks.test]
 description = "Run unit tests"
 run = "sh scripts/go-test.sh -race ./..."
+
+[tasks.ui-install]
+description = "Install the exact npm packages of the UI"
+dir = "ui"
+sources = ["package.json", "package-lock.json", ".npmrc"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci --no-audit --no-fund"
+
+[tasks.ui-build]
+description = "Build the UI into the directory that the orchestrator embeds"
+depends = ["ui-install"]
+dir = "ui"
+run = "npm run build"
+
+[tasks.ui-dev]
+description = "Serve the UI with live reload over the API of an orchestrator at 127.0.0.1:8082"
+depends = ["ui-install"]
+dir = "ui"
+run = "npm run dev"
+
+[tasks.ui-generate]
+description = "Generate the UI's API client from api/openapi.yaml"
+depends = ["ui-install"]
+dir = "ui"
+run = "npm run generate"
+
+[tasks.ui-format]
+description = "Format the UI's sources and apply safe lint fixes"
+depends = ["ui-install"]
+dir = "ui"
+run = "npm run format"
+
+[tasks.ui-check]
+description = "Check the UI's generated API client, types, and lint, and run its unit tests"
+depends = ["ui-install"]
+dir = "ui"
+run = "npm run check"
+
+[tasks.test-ui-browser]
+description = "Run the UI's browser suite in the pinned Chromium, which it keeps in ui/node_modules"
+depends = ["ui-build"]
+dir = "ui"
+env = { PLAYWRIGHT_BROWSERS_PATH = "0" }
+run = [
+  "npx playwright install --only-shell chromium",
+  "npm run test:browser",
+]
 
 [tasks.test-integration]
 description = "Run Docker-backed integration tests"
@@ -230,4 +278,4 @@ run = "docker compose --file website/compose.yaml stop"
 
 [tasks.check]
 description = "Run all local verification checks"
-depends = ["format-check", "lint", "deadcode", "test", "compose-check"]
+depends = ["format-check", "lint", "deadcode", "test", "ui-check", "compose-check"]

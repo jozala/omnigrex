@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/stepbudget"
@@ -97,6 +99,17 @@ type Config struct {
 	// UIURL is the address at which people open the Omnigrex UI, which what is
 	// mirrored to GitHub links to, or "" for no link (UI-Q43).
 	UIURL string
+	// UIAddr is the address of the listener of the UI and its API, or "" to
+	// serve neither (OMNIGREX_UI_ADDR, UI-Q20).
+	UIAddr string
+	// UISingleUser is the fixed person of the single-user mode, or "" to take
+	// the person from the headers of the authentication proxy
+	// (OMNIGREX_UI_SINGLE_USER, UI-Q19).
+	UISingleUser string
+	// UIUserHeader, UINameHeader, and UIEmailHeader are the names of those
+	// headers (OMNIGREX_UI_USER_HEADER, OMNIGREX_UI_NAME_HEADER,
+	// OMNIGREX_UI_EMAIL_HEADER).
+	UIUserHeader, UINameHeader, UIEmailHeader string
 	// GitHubCollaborationOff turns GitHub collaboration off for the whole
 	// deployment: every Work Item is treated as one without a Linked Issue.
 	GitHubCollaborationOff                bool
@@ -198,6 +211,11 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		GitHubAPIURL:                           valueOrDefault(getenv("OMNIGREX_GITHUB_API_URL"), defaultGitHubAPIURL),
 		GitRemoteBaseURL:                       valueOrDefault(getenv("OMNIGREX_GIT_REMOTE_BASE_URL"), defaultGitRemoteBaseURL),
 		UIURL:                                  getenv("OMNIGREX_UI_URL"),
+		UIAddr:                                 getenv("OMNIGREX_UI_ADDR"),
+		UISingleUser:                           getenv("OMNIGREX_UI_SINGLE_USER"),
+		UIUserHeader:                           valueOrDefault(getenv("OMNIGREX_UI_USER_HEADER"), "Remote-User"),
+		UINameHeader:                           valueOrDefault(getenv("OMNIGREX_UI_NAME_HEADER"), "Remote-Name"),
+		UIEmailHeader:                          valueOrDefault(getenv("OMNIGREX_UI_EMAIL_HEADER"), "Remote-Email"),
 		GitHubDeveloperPrivateKeyFile:          getenv("OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE"),
 		GitHubReviewerPrivateKeyFile:           getenv("OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE"),
 		GitHubWebhookSecretFile:                getenv("OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE"),
@@ -350,6 +368,13 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		if err != nil || (uiURL.Scheme != "http" && uiURL.Scheme != "https") || uiURL.Host == "" || uiURL.User != nil ||
 			strings.ContainsAny(config.UIURL, "?#()<>[] ") {
 			problems = append(problems, fmt.Errorf("OMNIGREX_UI_URL must be an HTTP or HTTPS URL without credentials, query, fragment, spaces, or brackets"))
+		}
+	}
+	for _, header := range []struct{ setting, name string }{
+		{"OMNIGREX_UI_USER_HEADER", config.UIUserHeader}, {"OMNIGREX_UI_NAME_HEADER", config.UINameHeader}, {"OMNIGREX_UI_EMAIL_HEADER", config.UIEmailHeader},
+	} {
+		if !httpguts.ValidHeaderFieldName(header.name) {
+			problems = append(problems, fmt.Errorf("%s must be the name of an HTTP header", header.setting))
 		}
 	}
 	switch getenv("OMNIGREX_GITHUB_COLLABORATION") {

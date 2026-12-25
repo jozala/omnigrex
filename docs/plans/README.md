@@ -57,7 +57,7 @@ Consult each document and linked Work Item for its own delivery/evidence status.
 - [Omnigrex 2.0 milestone M6: the Planner](omnigrex-2.0-m6-planner.md): plan with decisions 0092 to 0095, and 0096 from slice P5; delivered on main through slices P1 to P6 (#290 to #295) and qualified at 196a53c0, including Microsandbox on a Linux/KVM host.
 - [Milestone M7: the Dispatcher and autonomous milestone delivery](m7-dispatcher.md): plan with decisions 0097 to 0102, and 0103 from delivery; delivered on main through slices S1 to S10 (#303, #304, #307, #308, #310 to #315) and qualified at 072e73d5.
 - [Milestone M8: native Work Items](m8-native-work-items.md): plan with decisions 0106 to 0110; delivered and qualified on the integration branch `native-work-items`, and not yet on `main`.
-- [Milestone M9: the Omnigrex UI](m9-omnigrex-ui.md): proposed plan with decisions 0111 and 0112.
+- [Milestone M9: the Omnigrex UI](m9-omnigrex-ui.md): plan with decisions 0111 and 0112; in delivery, implementation was authorized on 2026-12-24.
 - [Design record: native Work Items and the Omnigrex UI](native-work-items-and-ui-design-record.md): the approved questions and answers that M8 and M9 share.
 
 [Documentation hub](../README.md)

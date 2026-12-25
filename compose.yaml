@@ -127,6 +127,11 @@ services:
       OMNIGREX_GITHUB_API_URL: "${OMNIGREX_GITHUB_API_URL:-https://api.github.com}"
       OMNIGREX_GIT_REMOTE_BASE_URL: "${OMNIGREX_GIT_REMOTE_BASE_URL:-https://github.com}"
       OMNIGREX_UI_URL: "${OMNIGREX_UI_URL:-}"
+      OMNIGREX_UI_ADDR: "${OMNIGREX_UI_ADDR:-}"
+      OMNIGREX_UI_SINGLE_USER: "${OMNIGREX_UI_SINGLE_USER:-}"
+      OMNIGREX_UI_USER_HEADER: "${OMNIGREX_UI_USER_HEADER:-Remote-User}"
+      OMNIGREX_UI_NAME_HEADER: "${OMNIGREX_UI_NAME_HEADER:-Remote-Name}"
+      OMNIGREX_UI_EMAIL_HEADER: "${OMNIGREX_UI_EMAIL_HEADER:-Remote-Email}"
       OMNIGREX_GITHUB_COLLABORATION: "${OMNIGREX_GITHUB_COLLABORATION:-on}"
       OMNIGREX_GITHUB_DEVELOPER_APP_ID: "${OMNIGREX_GITHUB_DEVELOPER_APP_ID:?set OMNIGREX_GITHUB_DEVELOPER_APP_ID}"
       OMNIGREX_GITHUB_REVIEWER_APP_ID: "${OMNIGREX_GITHUB_REVIEWER_APP_ID:?set OMNIGREX_GITHUB_REVIEWER_APP_ID}"
@@ -192,6 +197,13 @@ services:
       agent:
         aliases:
           - omnigrex-mcp
+      # Agents share the agent network with the orchestrator, so the UI has a
+      # network of its own. Docker forwards a published port to one network of a
+      # container, which has to be this one for OMNIGREX_UI_ADDR=omnigrex-ui:8082.
+      ui:
+        aliases:
+          - omnigrex-ui
+        gw_priority: 1
     ports:
       - "${OMNIGREX_HTTP_PORT:-8080}:8080"
     depends_on:
@@ -224,6 +236,8 @@ networks:
     internal: true
   agent:
     name: omnigrex-agent
+  ui:
+    name: omnigrex-ui
 
 volumes:
   provider-auth:

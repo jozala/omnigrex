@@ -238,6 +238,7 @@ func (reads *reads) Branch(ctx context.Context) (integration.Branch, error) {
 		adoptable, err := EncodePullRequest(PullRequest{
 			ID: pullRequest.ID, Number: int64(pullRequest.Number),
 			HeadRef: pullRequest.Head.Ref, BaseRef: pullRequest.Base.Ref, BaseRepositoryID: pullRequest.Base.Repository.ID,
+			URL: pullRequest.HTMLURL,
 		})
 		if err != nil {
 			return integration.Branch{}, err

@@ -2,11 +2,11 @@
 
 ## Document status
 
-**Status: proposed.**
+**Status: in delivery; implementation was authorized on 2026-12-24.**
 Mariusz settled the design from 2026-12-21 to 2026-12-23 in the [design record](native-work-items-and-ui-design-record.md), which M9 shares with [M8, native Work Items](m8-native-work-items.md); this document cites it as "(UI-Q12)".
 The record states every approved clause, and this plan never narrows one.
 M9 starts after M8 is qualified, and it is the first version that people use after the current one (UI-Q49).
-Implementation, releases, and deployments are not authorized.
+Releases and deployments are not authorized.
 This file is the authoritative copy of the M9 plan.
 
 ## 1. Context and scope

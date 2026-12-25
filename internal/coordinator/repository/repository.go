@@ -58,6 +58,7 @@ type Repositories struct {
 	StartedWorkItems StartedWorkItems
 	Conversation     Conversation
 	Mirroring        Mirroring
+	Users            Users
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -115,6 +116,9 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // began (decision 0055), Effects its ordered effect queue (Q14), and
 // Projection the job that projects its state on the integration (Q19).
 //
+// LastChecks is what the checks of a Change Proposal of the Work Item last came
+// to (UI-Q23).
+//
 // Workflow is the Workflow that its latest Attempt runs, or "" before anybody
 // started one (UI-Q29).
 //
@@ -141,6 +145,7 @@ type WorkItem struct {
 	Attempts       []Attempt
 	Participants   []Participant
 	ChangeProposal json.RawMessage
+	LastChecks     LastChecks
 	Events         []Event
 	Waits          []Wait
 	Effects        []Effect
@@ -149,6 +154,15 @@ type WorkItem struct {
 	// Work Item's conversation in the same write, beside the ones its change
 	// gives (EntriesOf). A stored Work Item never carries any.
 	Entries []Entry
+}
+
+// LastChecks is what an evaluation of the checks of a Change Proposal came to:
+// Outcome is one of ChecksOutcomes, also when the Stage defines no outcome for
+// it, and ChangeProposal the reference of that Change Proposal, which a later
+// one may have replaced since. The zero value is that none has ended.
+type LastChecks struct {
+	Outcome        string
+	ChangeProposal json.RawMessage
 }
 
 // AttemptState is the lifecycle state of an Attempt.
@@ -175,6 +189,9 @@ type Attempt struct {
 	SourceCommit string
 	State        AttemptState
 	Activations  []Activation
+	// Started is when the Attempt started, stored to the microsecond, or zero
+	// when it was not recorded. It never changes.
+	Started time.Time
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
@@ -769,6 +786,8 @@ type WorkItems interface {
 	// of the identity repository whose ChangeProposal has every member of
 	// the JSON object members, or ErrNotFound.
 	WithChangeProposal(ctx context.Context, repository int64, members json.RawMessage) (string, error)
+	// List returns the Work Items that filter leaves, the newest first.
+	List(ctx context.Context, filter ListFilter) ([]ListedWorkItem, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
 	// that breaks an invariant of the aggregate is ErrInvalid. Linking an
@@ -808,6 +827,10 @@ const EffectKindStopTurn = "stop_turn"
 // EffectKindSubmitTurn is the kind of the effect that submits the Turn
 // request of an activation.
 const EffectKindSubmitTurn = "submit_turn"
+
+// EffectKindCompleteAttempt is the kind of the effect that completes the
+// Attempt of an outcome that ends it, after the outcome's actions.
+const EffectKindCompleteAttempt = "complete_attempt"
 
 // EffectKindKeepOpen is the kind of the effect that keeps the subject of a Work
 // Item open after the merge of the Change Proposal that its Attempt continues
@@ -1096,6 +1119,7 @@ func (item WorkItem) Clone() WorkItem {
 	item.IssueLabels = slices.Clone(item.IssueLabels)
 	item.Entries = slices.Clone(item.Entries)
 	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
+	item.LastChecks.ChangeProposal = bytes.Clone(item.LastChecks.ChangeProposal)
 	item.Events = slices.Clone(item.Events)
 	for index := range item.Events {
 		item.Events[index].Payload = bytes.Clone(item.Events[index].Payload)
@@ -1160,6 +1184,10 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")
+	}
+	if last := next.LastChecks; last.Outcome == "" && len(last.ChangeProposal) != 0 ||
+		last.Outcome != "" && (!slices.Contains(ChecksOutcomes, last.Outcome) || !jsonObject(last.ChangeProposal)) {
+		return invalid("the last checks have an outcome of checks and the Change Proposal that they were for, or neither")
 	}
 	if next.Closed && next.Dormant {
 		return invalid("a Work Item is closed or dormant, never both")
@@ -1416,6 +1444,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
 		return invalid("an Attempt never changes its Definition snapshot")
+	}
+	if !after.Started.Equal(before.Started) {
+		return invalid("when an Attempt started never changes")
 	}
 	if !maps.Equal(after.StageRoles, before.StageRoles) {
 		return invalid("an Attempt never changes the Roles of its Stages")
