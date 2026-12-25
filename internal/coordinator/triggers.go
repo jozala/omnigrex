@@ -906,19 +906,42 @@ func requested(item repository.WorkItem, occurrence string) bool {
 	return false
 }
 
-// waitsFor is the Stage that runs or waits for input in item while what occurrence
-// requested is queued behind it, or "".
-func waitsFor(item repository.WorkItem, occurrence string) string {
+// waiting is the Stage that runs or waits for input in item while what the human
+// trigger occurrence requested, or the Stage of on_limit_exhausted in its place, is
+// queued behind it, or "", and whether that is dropped when the Change Proposal has a
+// new commit by then (engine.startNext).
+func waiting(item repository.WorkItem, occurrence string) (stage string, dropped bool) {
 	attempt, active := item.ActiveAttempt()
-	if !active || !queuedRequest(item, occurrence) {
-		return ""
+	if !active {
+		return "", false
+	}
+	request, found := requestOf(item, occurrence)
+	if !found || request.State != repository.ActivationPending {
+		return "", false
 	}
 	for _, activation := range attempt.Activations {
 		if activation.State == repository.ActivationActive {
-			return activation.Stage
+			return activation.Stage, request.Revision != ""
 		}
 	}
-	return ""
+	return "", false
+}
+
+// requestOf is the activation that the human trigger occurrence requested in the
+// latest Attempt of item, or the one that its exhausted budget routed to in its place.
+func requestOf(item repository.WorkItem, occurrence string) (repository.Activation, bool) {
+	routed := ""
+	for _, event := range item.Events {
+		if event.Occurrence == occurrence {
+			routed = event.Activation
+		}
+	}
+	for _, activation := range item.Attempts[len(item.Attempts)-1].Activations {
+		if activation.Occurrence == occurrence || routed != "" && activation.ID == routed {
+			return activation, true
+		}
+	}
+	return repository.Activation{}, false
 }
 
 // queuedRequest reports whether the human trigger occurrence requested an
@@ -1264,11 +1287,12 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 // per refused delivery, and, as for a closed Change Proposal, once per kind
 // of trigger and Attempt for the reviews and pushes, however many of them
 // arrive (V5 r4 K3); a label, command, or resume made on the Change
-// Proposal is reported once per delivery, as on the Issue. While the actions of
-// a merge still run, the merge is the reason, since the subject may be open.
+// Proposal is reported once per delivery, as on the Issue. After a merge, and while
+// its actions still run, the merge is the reason, since reopening the subject, if it
+// is closed at all, starts nothing (UI-Q55).
 func closedRefusal(event humanEvent, item repository.WorkItem) integration.Refusal {
 	refusal := integration.Refusal{Cause: integration.RefusedSubjectClosed}
-	if closing(item) {
+	if closing(item) || merged(item) {
 		refusal.Cause = integration.RefusedMerged
 	}
 	if len(event.changeProposal) != 0 && !event.onChangeProposal {

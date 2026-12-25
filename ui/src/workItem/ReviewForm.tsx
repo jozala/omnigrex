@@ -49,10 +49,18 @@ type Props = {
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
  * person began stays when the Change Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex
  * refuses it, and the button to submit it names the new one, so that the person decides. There is none on a closed Work
- * Item either, but the one that they began. Each verdict tells what it starts before the person sends it.
+ * Item either, but the one that they began. Each verdict tells what it starts before the person sends it, and the form
+ * tells once when no agent reads any Review.
  */
 export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
-  const { review_commit: commit, review_unavailable: unavailable, review_starts: starts } = latest(actions) ?? {};
+  const {
+    review_commit: commit,
+    review_unavailable: unavailable,
+    review_starts: starts,
+    review_unread: unread = closed
+      ? 'The Work Item is closed, so no agent works on this Review until it is reopened.'
+      : '',
+  } = latest(actions) ?? {};
   const id = useId();
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
@@ -140,9 +148,9 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
             offered={draft.offered !== undefined}
           />
         )}
-        {closed && (
+        {unread && (
           <p className="meaning reason">
-            The Work Item is closed, so no agent works on this Review until it is reopened.
+            <Words text={unread} />
           </p>
         )}
         <fieldset className="verdicts">
@@ -163,17 +171,23 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
                   {label}
                 </label>
                 {starting && (
-                  <span id={`${id}${verdict}`} className="meaning">
-                    {starting.stage ? `Starts the Stage ${starting.stage}.` : 'Starts nothing now.'}
+                  <span id={`${id}${verdict}`} className={starting.warning ? 'meaning reason warning' : 'meaning'}>
+                    {starting.warning ? (
+                      <Words text={starting.warning} />
+                    ) : starting.stage ? (
+                      `Starts the Stage ${starting.stage}.`
+                    ) : (
+                      'Starts nothing now.'
+                    )}
                   </span>
                 )}
               </div>
             );
           })}
         </fieldset>
-        {chosen && !chosen.stage && (
+        {chosen?.reason && !unread && (
           <p className="meaning reason">
-            {chosen.reason && <Words text={chosen.reason} />} An agent that runs later reads the Review.
+            <Words text={chosen.reason} /> An agent that runs later reads the Review.
           </p>
         )}
         <label>

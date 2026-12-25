@@ -7,9 +7,10 @@ const changes: Partial<Record<TimelineEntryKind, string>> = {
   attempt_cancelled: 'cancelled',
   stage_started: 'started',
   stage_ended: 'ended',
+  stage_dropped: 'did not start, because the Change Proposal had a new commit by then',
 };
 
-/** The start or the end of an Attempt or a Stage, on one quiet line. */
+/** The start or the end of an Attempt or a Stage, or a Stage that did not start, on one quiet line. */
 export function StateChange({ entry }: { entry: TimelineEntry }) {
   return (
     <article className="state-change">

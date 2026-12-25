@@ -71,8 +71,11 @@ From top to bottom:
 - **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
   The Review is of the commit that the page names.
   Omnigrex posts it on the Pull Request as a comment, which GitHub never counts as an approval: where GitHub requires one before the merge, approve on GitHub.
-  Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); agents read it in any case when they next work on the Work Item.
+  Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); until the merge, agents read it in any case when they next work on the Work Item.
   The form says beside each verdict which Stage it starts, if any.
+  A Stage that a Review or an action starts may first wait for another one.
+  If the page says that it does not start after a new commit, look for that in the timeline later, and give the Review again for the new commit.
+  After the merge no agent reads a Review any more, and the form says so.
   A closed Work Item offers no Review.
 - **Timeline**: what people and agents said and did, the oldest first.
   Questions are answered here, and **Amend** corrects something that you told an agent.

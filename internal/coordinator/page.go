@@ -82,6 +82,9 @@ const (
 	TimelineAttemptCancelled TimelineKind = "attempt_cancelled"
 	TimelineStageStarted     TimelineKind = "stage_started"
 	TimelineStageEnded       TimelineKind = "stage_ended"
+	// TimelineStageDropped is a queued Stage that did not start, since the Change
+	// Proposal had a new commit before its turn came (engine.startNext).
+	TimelineStageDropped TimelineKind = "stage_dropped"
 )
 
 // timelineKinds are the kinds of the entries of the conversation.
@@ -300,6 +303,9 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 			timeline = append(timeline, saidBy[activation.ID]...)
 			if !activation.Started.IsZero() {
 				changed(TimelineEntry{Kind: TimelineStageEnded, At: activation.Ended, Stage: activation.Stage})
+			}
+			if activation.Dropped == repository.DropStaleRevision {
+				changed(TimelineEntry{Kind: TimelineStageDropped, At: activation.Ended, Stage: activation.Stage})
 			}
 		}
 		ended := TimelineAttemptCompleted

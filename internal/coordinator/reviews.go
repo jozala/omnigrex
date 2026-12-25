@@ -21,13 +21,19 @@ var reviewNames = map[string]string{
 	definition.ReviewCommented: "a Review that only comments",
 }
 
-// ReviewStart is what a Review with Verdict starts now: Stage, at once or once the
-// Stage that runs has ended, or nothing, for Reason.
-type ReviewStart struct{ Verdict, Stage, Reason string }
+// ReviewStart is what a Review with Verdict starts now: Stage, or nothing, for Reason.
+// Warning is what else a person should know before (warning), such as that the Review
+// moves the work to Human Handoff, and then there is no Reason.
+type ReviewStart struct{ Verdict, Stage, Warning, Reason string }
 
 // reviewing completes available with the commit that a Review of item given now
-// judges and with what each verdict starts, or with why nobody can tell.
-func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration.Reads, item repository.WorkItem, available *Available) error {
+// judges, with what each verdict starts by the rules governed, or with why nobody can
+// tell, and with why no agent reads a Review any more.
+func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration.Reads, item repository.WorkItem, governed func() (governing, error), available *Available) error {
+	_, active := item.ActiveAttempt()
+	if merged(item) && !active {
+		available.ReviewUnread = refusalReason(integration.Refusal{Cause: integration.RefusedMerged})
+	}
 	reference, proposal, err := judged(ctx, reads, item)
 	if unknown, failed := coordinator.missing(ctx, item, err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
 		available.ReviewUnknown = unknown
@@ -37,31 +43,54 @@ func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration
 		return err
 	}
 	available.ReviewCommit = proposal.Head
-	for _, verdict := range []string{definition.ReviewApproved, definition.ReviewChangesRequested, definition.ReviewCommented} {
-		start := ReviewStart{Verdict: verdict}
-		event := humanEvent{
-			kind: definition.TriggerReview, value: verdict, delivery: actionReview + "-asked:" + verdict, revision: proposal.Head, asked: true,
-		}
-		admitted, err := coordinator.admitJudged(ctx, reads, event, item, reference)
+	if proposal.State == integration.ChangeProposalMerged && !active {
+		available.ReviewUnread = refusalReason(integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: proposal.Number})
+	}
+	// What the merge or the closure hinders is the same for every verdict.
+	hindered := available.ReviewUnread
+	if hindered == "" && item.Closed {
+		hindered = refusalReason(closedRefusal(humanEvent{}, item))
+	}
+	var on *governing
+	if hindered == "" && len(item.Attempts) != 0 {
+		loaded, err := governed()
 		reason, failed := unread(err, "so nobody can tell what a Review starts")
-		switch {
-		case failed && ctx.Err() == nil:
-			start.Reason = reason
-		case err != nil:
+		if err != nil && (!failed || ctx.Err() != nil) {
 			return err
-		case admitted.outcome == changed:
-			start.Stage = admitted.stage
-		case admitted.outcome == refused:
-			does, handling := spentBudget(admitted, event.delivery)
-			if start.Stage = handling; handling == "" {
-				start.Reason = does
+		}
+		on, hindered = &loaded, reason
+	}
+	for _, verdict := range []string{definition.ReviewApproved, definition.ReviewChangesRequested, definition.ReviewCommented} {
+		start := ReviewStart{Verdict: verdict, Reason: hindered}
+		if hindered == "" {
+			if start, err = coordinator.reviewStart(ctx, reads, item, on, verdict, reference, proposal.Head); err != nil {
+				return err
 			}
-		default:
-			start.Reason = admitted.reason
 		}
 		available.ReviewStarts = append(available.ReviewStarts, start)
 	}
 	return nil
+}
+
+// reviewStart is what a Review with verdict of the head of the Change Proposal
+// reference starts by the rules on.
+func (coordinator *Coordinator) reviewStart(ctx context.Context, reads integration.Reads, item repository.WorkItem, on *governing, verdict string, reference json.RawMessage, head string) (ReviewStart, error) {
+	start := ReviewStart{Verdict: verdict}
+	event := humanEvent{kind: definition.TriggerReview, value: verdict, delivery: actionReview + "-asked:" + verdict, revision: head, asked: true}
+	admitted, err := coordinator.admitJudged(ctx, reads, event, item, on, reference)
+	reason, failed := unread(err, "so nobody can tell what a Review starts")
+	switch {
+	case failed && ctx.Err() == nil:
+		start.Reason = reason
+	case err != nil:
+		return ReviewStart{}, err
+	case admitted.admits():
+		requested, _ := requestOf(admitted.next, event.delivery)
+		start.Stage, start.Warning = requested.Stage, warning(admitted, event.delivery, "In that case review the new commit.")
+	default:
+		start.Reason = admitted.reason
+	}
+	return start, nil
 }
 
 // judged is the Change Proposal that a Review of item judges, with its
@@ -156,7 +185,9 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		if err := coordinator.drain(ctx, workItem); err != nil {
 			coordinator.config.Logger.WarnContext(ctx, "the effects of a Review did not all run; the effect worker runs them again", "work_item", workItem, "error", err)
 		}
-		return ActionResult{Accepted: true, By: submission.By, WaitsFor: waitsFor(admitted.next, operation)}, nil
+		result := ActionResult{Accepted: true, By: submission.By}
+		result.WaitsFor, result.DroppedOnNewCommit = waiting(admitted.next, operation)
+		return result, nil
 	}
 	return ActionResult{}, fmt.Errorf("record a Review of Work Item %s: %w", workItem, repository.ErrStale)
 }
@@ -183,15 +214,15 @@ func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEven
 		return admission{}, nil
 	}
 	event.review.ChangeProposal, event.revision = proposal.Number, proposal.Head
-	return coordinator.admitJudged(ctx, reads, event, item, reference)
+	return coordinator.admitJudged(ctx, reads, event, item, nil, reference)
 }
 
 // admitJudged decides what the Review of event on the Change Proposal reference
-// starts.
-func (coordinator *Coordinator) admitJudged(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, reference json.RawMessage) (admission, error) {
+// starts by the rules on, or nil to load them.
+func (coordinator *Coordinator) admitJudged(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, on *governing, reference json.RawMessage) (admission, error) {
 	if len(item.Attempts) == 0 {
 		return admission{reason: "nobody started the Work Item yet, so no Workflow answers a Review."}, nil
 	}
 	associate(&item, reference)
-	return coordinator.admit(ctx, reads, event, item, nil)
+	return coordinator.admit(ctx, reads, event, item, on)
 }

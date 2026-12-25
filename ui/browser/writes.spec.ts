@@ -393,6 +393,11 @@ test('an action tells what it starts, and which Stage it waits for', async ({ pa
   await expect(page.getByRole('status')).toHaveText(
     'Done, by Ann Nowak. The Stage planning has not ended yet, so this starts after it.',
   );
+  await answerWrites(page, { ...accepted, waits_for: 'planning', dropped_on_new_commit: true });
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'It does not start if the Change Proposal has a new commit by then. In that case do this again for the new commit.',
+  );
 });
 
 test('an action that would stop running work says so before the click, and stays possible', async ({ page }) => {
@@ -430,6 +435,56 @@ test('a Review says before it is sent what each verdict starts', async ({ page }
   await expect(why).toContainText('no Stage of the Workflow delivery starts for a Review that approves.');
   await verdict('Request changes').check();
   await expect(why).toHaveCount(0);
+});
+
+test('a Review says before it is sent when its verdict stops the work, or may start nothing after all', async ({
+  page,
+}) => {
+  const stops = 'the Stage `respond` used up its runs in this Attempt, so this moves the work to Human Handoff.';
+  const waits =
+    'the Stage `respond` starts once the Stage `fix` has ended, but not if the Change Proposal has a new commit by then.';
+  const list: Schemas['ActionList'] = {
+    actions: [close],
+    review_commit: 'a'.repeat(40),
+    review_starts: [
+      { verdict: 'approved', warning: stops },
+      { verdict: 'changes_requested', stage: 'respond', warning: waits },
+    ],
+  };
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': list } });
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  for (const [name, warning] of [
+    ['Approve', stops],
+    ['Request changes', waits],
+  ] as const) {
+    const verdict = form.getByRole('radio', { name });
+    await verdict.check();
+    await expect(verdict).toHaveAccessibleDescription(warning.replaceAll('`', ''));
+  }
+  await expect(form.locator('.warning')).toHaveCount(2);
+  await expect(form).not.toContainText(/Starts nothing now|An agent that runs later/);
+});
+
+test('after the merge a Review says that nobody reads it, and nothing of reopening', async ({ page }) => {
+  const unread =
+    'the Change Proposal of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item.';
+  const list: Schemas['ActionList'] = { actions: [close], review_commit: 'a'.repeat(40) };
+  const merged: Schemas['ActionList'] = {
+    ...list,
+    review_unread: unread,
+    review_starts: [{ verdict: 'approved', reason: unread }],
+  };
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': list } });
+  await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('textbox', { name: 'Text' }).fill('Greet them by name.');
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...merged, actions: [reopen] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(form.getByText('Further work needs a new Work Item.')).toHaveCount(1);
+  await expect(form).not.toContainText(/An agent that runs later|until it is reopened/);
 });
 
 test('a closed Work Item offers no Review, and one that a person began says that it is closed', async ({ page }) => {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -57,14 +58,16 @@ type Submission struct {
 // again. DeliveredLater tells of accepted human input that the agent which it
 // addresses does not run now, so it reads the input when it next runs. WaitsFor is
 // the Stage that ran or waited for input when an action or a Review was accepted,
-// whose Stage is queued behind it, or "" when nothing was queued.
+// whose Stage is queued behind it, or "" when nothing was queued. DroppedOnNewCommit is
+// whether that Stage does not start when the Change Proposal has a new commit by then.
 type ActionResult struct {
-	Accepted       bool
-	Reason         string
-	By             repository.Person
-	Repeated       Repeated
-	DeliveredLater bool
-	WaitsFor       string
+	Accepted           bool
+	Reason             string
+	By                 repository.Person
+	Repeated           Repeated
+	DeliveredLater     bool
+	WaitsFor           string
+	DroppedOnNewCommit bool
 }
 
 // Repeated is whose submission with the same key acted before, or "" when none did.
@@ -100,8 +103,8 @@ func repeatOf(first, by repository.Person) ActionResult {
 // Name, or an ActionStart without a Workflow, stands for all of them while nobody
 // can tell which there are, and has the Reason. Reason is why it is
 // not Admissible now, as acting would be refused. Stage is the one at which an
-// Admissible ActionResume starts a new Attempt. Warning is what an Admissible one
-// does in place of starting its Stage, which used up its budget. Key is the idempotency key
+// Admissible ActionResume starts a new Attempt. Warning is what else a person should
+// know before an Admissible one (warning). Key is the idempotency key
 // that everyone who sees the Work Item as it is now has for an action that moves
 // the Workflow, and "" for a message.
 type AvailableAction struct {
@@ -237,7 +240,9 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if err := coordinator.drain(ctx, workItem); err != nil {
 			coordinator.config.Logger.WarnContext(ctx, "the effects of a Human Action did not all run; the effect worker runs them again", "work_item", workItem, "error", err)
 		}
-		return ActionResult{Accepted: true, By: submission.By, WaitsFor: waitsFor(admitted.next, operation)}, nil
+		result := ActionResult{Accepted: true, By: submission.By}
+		result.WaitsFor, result.DroppedOnNewCommit = waiting(admitted.next, operation)
+		return result, nil
 	}
 	return ActionResult{}, fmt.Errorf("apply the Human Action %s to Work Item %s: %w", action, workItem, repository.ErrStale)
 }
@@ -419,10 +424,12 @@ func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repo
 // commit that a Review given now judges, the head of the Change Proposal, or "" when
 // there is none to judge; while the Code Host cannot be read, ReviewUnknown is why
 // nobody can tell (UI-Q41).
-// ReviewStarts tells what each verdict on ReviewCommit starts, if there is one.
+// ReviewStarts tells what each verdict on ReviewCommit starts, if there is one, and
+// ReviewUnread why no agent reads a Review any more, or "" while one may.
 type Available struct {
 	Actions                     []AvailableAction
 	ReviewCommit, ReviewUnknown string
+	ReviewUnread                string
 	ReviewStarts                []ReviewStart
 }
 
@@ -435,12 +442,13 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 		return Available{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
 	reads := readingOnce(coordinator.readsForPerson(ctx, coordinator.referenceOf(item)))
-	actions, err := coordinator.availableActions(ctx, reads, item)
+	governed := sync.OnceValues(func() (governing, error) { return coordinator.governing(ctx, reads, item) })
+	actions, err := coordinator.availableActions(ctx, reads, item, governed)
 	if err != nil {
 		return Available{}, err
 	}
 	available := Available{Actions: actions}
-	err = coordinator.reviewing(ctx, reads, item, &available)
+	err = coordinator.reviewing(ctx, reads, item, governed, &available)
 	return available, err
 }
 
@@ -453,7 +461,7 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 // every other one is as always (UI-Q41). Nothing is left out in silence, also when
 // the Definitions of the default branch are invalid: one action without a name
 // tells why the others of its kind are missing.
-func (coordinator *Coordinator) availableActions(ctx context.Context, reads integration.Reads, item repository.WorkItem) ([]AvailableAction, error) {
+func (coordinator *Coordinator) availableActions(ctx context.Context, reads integration.Reads, item repository.WorkItem, governed func() (governing, error)) ([]AvailableAction, error) {
 	var actions []AvailableAction
 	add := func(action AvailableAction, name string, event humanEvent, on *governing) error {
 		action, err := coordinator.offered(ctx, reads, item, action, name, event, on)
@@ -487,7 +495,7 @@ func (coordinator *Coordinator) availableActions(ctx context.Context, reads inte
 		actions = append(actions, AvailableAction{Name: ActionComment, Admissible: true})
 		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
 	}
-	on, err := coordinator.governing(ctx, reads, item)
+	on, err := governed()
 	// Without it, a resume of a closed Work Item is still refused for being closed.
 	resumed := &on
 	if missing, failed := unread(err, "so the actions of the Workflow are missing here"); failed {
@@ -537,49 +545,48 @@ func (coordinator *Coordinator) offered(ctx context.Context, reads integration.R
 		if event.kind == triggerResume {
 			action.Stage = admitted.stage
 		}
-		if admitted.outcome == refused {
-			action.Warning, _ = spentBudget(admitted, event.delivery)
-		}
+		action.Warning = warning(admitted, event.delivery, "In that case run it again.")
 	default:
 		action.Reason = admitted.reason
 	}
 	return action, nil
 }
 
+// warning is what a person should know before the human trigger of occurrence, which
+// admitted admits, does something else than to start its Stage: the Stage used up its
+// budget, or it waits for one that has not ended and is dropped when the Change
+// Proposal has a new commit by then, in which case the person does what again says. It is
+// "" for any other trigger.
+func warning(admitted admission, occurrence, again string) string {
+	if admitted.outcome == refused {
+		return spentBudget(admitted, occurrence)
+	}
+	if stage, dropped := waiting(admitted.next, occurrence); dropped {
+		requested, _ := requestOf(admitted.next, occurrence)
+		return fmt.Sprintf("the Stage `%s` starts once the Stage `%s` has ended, but not if the Change Proposal has a new commit by then. %s", requested.Stage, stage, again)
+	}
+	return ""
+}
+
 // spentBudget tells what the human trigger of occurrence does, for a person to read,
-// when admitted has that its Stage used up its budget (engine.refuse), and names the
-// Stage of on_limit_exhausted that it starts, or "" for a Human Handoff.
-func spentBudget(admitted admission, occurrence string) (does, handling string) {
+// when its Stage used up its budget (engine.refuse).
+func spentBudget(admitted admission, occurrence string) string {
 	attempt := admitted.next.Attempts[len(admitted.next.Attempts)-1]
-	stageOf := func(id string) string {
+	does := fmt.Sprintf("the Stage `%s` used up its runs in this Attempt, so this ", admitted.stage)
+	if attempt.State == repository.AttemptHumanHandoff {
 		for _, activation := range attempt.Activations {
-			if activation.ID == id {
-				return activation.Stage
+			if activation.ID == attempt.Handoff.Interrupted {
+				does += fmt.Sprintf("stops the Stage `%s`, which has not ended, and ", activation.Stage)
 			}
 		}
-		return ""
+		return does + "moves the work to Human Handoff."
 	}
-	does = fmt.Sprintf("the Stage `%s` used up its runs in this Attempt, so this ", admitted.stage)
-	if attempt.State == repository.AttemptHumanHandoff {
-		if running := stageOf(attempt.Handoff.Interrupted); running != "" {
-			does += fmt.Sprintf("stops the Stage `%s`, which has not ended, and ", running)
-		}
-		return does + "moves the work to Human Handoff.", ""
+	handling, _ := requestOf(admitted.next, occurrence)
+	does += fmt.Sprintf("starts the Stage `%s` in its place", handling.Stage)
+	if stage, _ := waiting(admitted.next, occurrence); stage != "" {
+		does += fmt.Sprintf(", once the Stage `%s` has ended", stage)
 	}
-	started := ""
-	for _, event := range admitted.next.Events {
-		if event.Occurrence == occurrence {
-			started = event.Activation
-		}
-	}
-	handling = stageOf(started)
-	does += fmt.Sprintf("starts the Stage `%s` in its place", handling)
-	for _, activation := range attempt.Activations {
-		if activation.State == repository.ActivationActive && activation.ID != started {
-			does += fmt.Sprintf(", once the Stage `%s` has ended", activation.Stage)
-		}
-	}
-	return does + ".", handling
+	return does + "."
 }
 
 // actionKey is the idempotency key of an action that moves the Workflow of

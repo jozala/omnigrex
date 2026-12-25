@@ -510,6 +510,7 @@ With GitHub collaboration [off](../operators/github-collaboration.md), the UI of
 Each declared action has a button with its name and its description, and a field for the text that it takes.
 One that is not possible now is disabled and says why.
 One whose Stage used up its [budget](#the-activation-queue) stays possible, and says beside the button whether it hands the work off or [starts another Stage](#routing-an-exhausted-budget), and which running Stage it stops.
+One whose Stage evaluates the checks of the Change Proposal, and a Review, are of one commit: when their Stage has to wait for another one, the page says before and after the click that it does not start if the Change Proposal has a new commit by then.
 After a Human Handoff the page shows why the work stopped, and beside that Resume, which takes an optional note for the agent.
 Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
 When two people see the same Work Item and use the same one of these buttons, start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
@@ -683,6 +684,7 @@ One activation runs at a time per Work Item.
 A trigger that fires while another activation is active or waiting for human input queues its request behind it, in arrival order, and a queued request uses its Stage's budget like any activation.
 A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
 A queued request whose revision is no longer the live Change Proposal head when it reaches the front ends dropped as `STALE_REVISION`, without running, whoever moved the head.
+The timeline of the Work Item then says that the Stage did not start.
 After a CI gate, the live head is the one its last poll read from the Pull Request, also when other evidence was unavailable; a poll that could not read the Pull Request checks no queued request.
 After a [Stage on the default branch](#checks-on-the-default-branch), whose polls read no Pull Request, the live head is the one Omnigrex reads from the Pull Request once the Stage decided an outcome that neither ends the Attempt nor hands off.
 When that read fails, the Work Item has no Change Proposal, or its Change Proposal was replaced, there is no live head, and the outcome checks no queued request.
@@ -745,7 +747,7 @@ A Work Item that was closed and then reopened, such as with its Issue, is dorman
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
 - a trigger with `reactivates` starts its own Stage.
 
-While the Work Item is closed, such as with its Issue, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
+While the Work Item is closed, such as with its Issue, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed, or that its Change Proposal was merged, after which reopening starts nothing either, and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
 When the Work Item and its Issue differ because GitHub collaboration was off, [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) says which of the two counts.
 The binding label of the Work Item's own Workflow stays on the Issue, so its comment says to reopen the Issue, then remove the label and add it again.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.

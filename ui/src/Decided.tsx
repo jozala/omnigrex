@@ -32,9 +32,15 @@ export function Decided({ sending, decision }: { sending: boolean; decision?: De
 function textOf(decision: Decision): ReactNode {
   switch (decision.status) {
     case 'accepted':
-      return `${decision.by ? `Done, by ${decision.by}.` : 'Done.'}${
-        decision.later ? ' The agent that this is for does not run now. It reads this when it next runs.' : ''
-      }${decision.waitsFor ? ` The Stage ${decision.waitsFor} has not ended yet, so this starts after it.` : ''}`;
+      return [
+        decision.by ? `Done, by ${decision.by}.` : 'Done.',
+        decision.later && 'The agent that this is for does not run now. It reads this when it next runs.',
+        decision.waitsFor && `The Stage ${decision.waitsFor} has not ended yet, so this starts after it.`,
+        decision.dropped &&
+          'It does not start if the Change Proposal has a new commit by then. In that case do this again for the new commit.',
+      ]
+        .filter(Boolean)
+        .join(' ');
     case 'done_before':
       return decision.you
         ? 'You did this before, and Omnigrex took what you sent then, so nothing changed now.'

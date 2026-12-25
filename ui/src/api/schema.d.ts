@@ -646,6 +646,8 @@ export interface components {
             delivered_later?: boolean;
             /** @description The Stage which ran or waited for input when Omnigrex accepted an action or a Review, so that what this starts is queued until that Stage ends, absent when nothing was queued. It does not start when the Attempt ends first. */
             waits_for?: string;
+            /** @description Whether what waits for waits_for does not start when the Change Proposal has a new commit by then, since it is of one commit, such as a Stage that a Review starts, or one that evaluates the checks. The timeline tells of it as stage_dropped. Absent when a new commit changes nothing. */
+            dropped_on_new_commit?: boolean;
         };
         /** @description What mirrors the Work Item on the Code Host. Without a name nothing does yet. */
         Mirror: {
@@ -759,10 +761,10 @@ export interface components {
             review?: components["schemas"]["Review"];
         };
         /**
-         * @description The kinds of the conversation come first. An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does. The last five are the state changes.
+         * @description The kinds of the conversation come first. An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does. The last six are the state changes. A stage_dropped was queued for a commit and did not start, because the Change Proposal had a new one by then.
          * @enum {string}
          */
-        TimelineEntryKind: "message" | "answer" | "amendment" | "steering" | "human_action" | "question_round" | "outcome" | "stage_output" | "human_handoff" | "refusal" | "review" | "attempt_started" | "attempt_completed" | "attempt_cancelled" | "stage_started" | "stage_ended";
+        TimelineEntryKind: "message" | "answer" | "amendment" | "steering" | "human_action" | "question_round" | "outcome" | "stage_output" | "human_handoff" | "refusal" | "review" | "attempt_started" | "attempt_completed" | "attempt_cancelled" | "stage_started" | "stage_ended" | "stage_dropped";
         Author: {
             /**
              * @description user is a person in Omnigrex, code_host_user a person on the Code Host, agent an agent, omnigrex Omnigrex itself, and bot another program on the Code Host. A user and a code_host_user are never known to be the same person.
@@ -828,17 +830,21 @@ export interface components {
             unavailable?: string;
             /** @description Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right. */
             review_unavailable?: string;
+            /** @description Why no agent reads a Review any more, for a person to read, such as after the merge, absent while one may read it when it next runs. Omnigrex takes the Review all the same. */
+            review_unread?: string;
         };
-        /** @description What a Review with verdict starts now. Omnigrex takes a Review that starts nothing all the same, and agents read it when they next run. */
+        /** @description What a Review with verdict starts now. Omnigrex takes a Review that starts nothing all the same, and agents read it when they next run, unless review_unread says that none does. */
         ReviewStart: {
             /**
              * @description commented is a Review without a verdict.
              * @enum {string}
              */
             verdict: "approved" | "changes_requested" | "commented";
-            /** @description The Stage that starts, once the one that runs has ended, absent when none does. */
+            /** @description The Stage that starts, once the one that runs has ended, absent when none does. warning says when it does not start after all. */
             stage?: string;
-            /** @description Why no Stage starts, for a person to read, absent when one does. */
+            /** @description What else a person should know before, for them to read, absent when there is nothing: that the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work, or that the Stage waits for another one and does not start when the Change Proposal has a new commit by then. */
+            warning?: string;
+            /** @description Why the Review does nothing, for a person to read, absent when it does something. */
             reason?: string;
         };
         Action: {
@@ -862,7 +868,7 @@ export interface components {
             reason?: string;
             /** @description The Stage at which an admissible resume starts a new Attempt, absent for every other action. */
             stage?: string;
-            /** @description What an admissible action does in place of starting its Stage, which used up its runs in this Attempt, such as to stop the Stage that runs now, for a person to read, absent when the action starts its Stage. */
+            /** @description What else a person should know before an admissible action, for them to read, absent when there is nothing: that its Stage used up its runs in this Attempt, and what the action does in its place, such as to stop the Stage that runs now, or that its Stage waits for another one and does not start when the Change Proposal has a new commit by then. */
             warning?: string;
             /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
             key: string;

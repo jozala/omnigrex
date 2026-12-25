@@ -84,7 +84,10 @@ h2 {
   color: var(--muted);
 }
 
-.person {
+/* They may have the long name of a Stage. */
+.person,
+.meaning,
+.reason {
   overflow-wrap: anywhere;
 }
 
