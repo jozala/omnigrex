@@ -37,18 +37,23 @@ func (failingUsers) See(context.Context, repository.User) (repository.User, erro
 	return repository.User{}, errors.New("the store is away")
 }
 
-// handlerOf is a handler over repositories alone, and its log.
-func handlerOf(t *testing.T, repositories repository.Repositories, application fstest.MapFS) (http.Handler, *bytes.Buffer) {
+// handlerOf is a handler over repositories alone, and its log. The coordinator is
+// configured with changes.
+func handlerOf(t *testing.T, repositories repository.Repositories, application fstest.MapFS, changes ...func(*coordinator.Config)) (http.Handler, *bytes.Buffer) {
 	t.Helper()
 	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://mcp.example"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	core, err := coordinator.New(coordinator.Config{
+	configured := coordinator.Config{
 		Repositories: repositories, Policies: role.BuiltinPolicyCatalog(), Roles: role.BuiltinCatalog(), Provider: noProvider{},
 		Sessions: struct{ coordinator.Sessions }{}, Turns: struct{ turnexecution.TurnRequests }{}, Results: struct{ turnexecution.ResultDeliveries }{},
 		Route: coordinator.ResultRoute, Gateway: gateway, Now: time.Now,
-	})
+	}
+	for _, change := range changes {
+		change(&configured)
+	}
+	core, err := coordinator.New(configured)
 	if err != nil {
 		t.Fatal(err)
 	}

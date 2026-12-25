@@ -650,12 +650,15 @@ func TestWhichIssuesCanBeLinked(t *testing.T) {
 	workItem := linkedWorkItem()
 	for name, test := range map[string]struct {
 		change func(issue *githubapi.Issue)
+		fail   error
 		number int64
 		reason string
 	}{
-		"an open Issue":  {number: 3},
-		"a closed Issue": {change: func(issue *githubapi.Issue) { issue.State = "closed" }, number: 3, reason: "Issue #3 is closed"},
-		"no number":      {number: 0, reason: "positive number"},
+		"an open Issue":       {number: 3},
+		"a deleted Issue":     {fail: &githubapi.APIError{StatusCode: http.StatusGone}, number: 3, reason: "Issue #3 does not exist in acme/app"},
+		"a transferred Issue": {fail: fmt.Errorf("%w: public", githubapi.ErrOtherResource), number: 3, reason: "Issue #3 is not in acme/app any more"},
+		"a closed Issue":      {change: func(issue *githubapi.Issue) { issue.State = "closed" }, number: 3, reason: "Issue #3 is closed"},
+		"no number":           {number: 0, reason: "positive number"},
 	} {
 		provider, fake := linkedIssue("Hello", "")
 		if test.change != nil {
@@ -663,6 +666,7 @@ func TestWhichIssuesCanBeLinked(t *testing.T) {
 			test.change(&issue)
 			fake.issues[3] = issue
 		}
+		fake.failIssue = test.fail
 		fake.comments[3] = []githubapi.IssueComment{commentBy(human("bob"), "An old comment.")}
 		existing, err := provider.ReadIssue(t.Context(), workItem.Repository, test.number)
 		if test.reason != "" {

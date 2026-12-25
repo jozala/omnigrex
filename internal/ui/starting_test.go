@@ -2,12 +2,19 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 )
@@ -50,5 +57,84 @@ func TestACreationIsCheckedAndLoggedWithoutItsTexts(t *testing.T) {
 		if strings.Contains(log.String(), "kowalski") || strings.Contains(log.String(), "Olga") {
 			t.Errorf("the log is %q, want neither the key nor the title", log)
 		}
+	}
+}
+
+// oneWorkflow is a provider of a default branch with the Workflow of its name.
+type oneWorkflow struct {
+	noProvider
+	reads workflowReads
+}
+
+type workflowReads struct {
+	integration.Reads
+	name string
+}
+
+func (oneWorkflow) DefinitionProvider() definition.Provider {
+	return definition.Provider{Name: "one", Evidence: definition.Registered().OutcomeKinds}
+}
+
+func (provider oneWorkflow) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
+	return provider.reads, nil
+}
+
+func (workflowReads) DefaultBranchCommit(context.Context) (string, error) {
+	return strings.Repeat("a", 40), nil
+}
+
+func (reads workflowReads) ListDirectoryFiles(_ context.Context, directory, _ string) ([]string, error) {
+	if directory == ".omnigrex/team" {
+		return []string{directory + "/developer.md"}, nil
+	}
+	return []string{directory + "/" + reads.name + ".yaml"}, nil
+}
+
+func (workflowReads) FetchFile(_ context.Context, path, _ string) ([]byte, error) {
+	if strings.HasSuffix(path, ".md") {
+		return []byte("---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: scripted/agent\npermissions: {read: allow}\n---\nWrite code.\n"), nil
+	}
+	return []byte(`version: 1
+stages:
+  look:
+    profile: developer
+    instructions: Look at the Work Item.
+    inputs: [work_item]
+    triggers: [{omnigrex_event: workflow.started}]
+    outcomes: {looked: {kind: done}}
+`), nil
+}
+
+// The reason why a Workflow cannot start now has no credential of the deployment,
+// even if the repository gave a Workflow the name of one.
+func TestTheReasonAgainstAStartHasNoCredential(t *testing.T) {
+	const credential = "key-7hq2v9lw"
+	repositories, snapshot := memory.New(), repository.DefinitionSnapshot{Canonical: []byte("{}")}
+	snapshot.Hash = fmt.Sprintf("%x", sha256.Sum256(snapshot.Canonical))
+	if err := repositories.Snapshots.Put(t.Context(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	item, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
+		ID: "work-item-1", Repository: repository.CodeRepository{ID: 1, Owner: "acme", Name: "widgets"}, Workflow: credential,
+		Texts: []repository.TextRevision{{Title: "Greet", Author: repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Ann", ExternalID: "ann"}, At: time.Now()}},
+		Attempts: []repository.Attempt{{
+			Number: 1, Definition: snapshot.Hash, SourceCommit: "c1", State: repository.AttemptActive,
+			Activations: []repository.Activation{{ID: "a1", Stage: "look", Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := handlerOf(t, repositories, nil, func(config *coordinator.Config) {
+		config.Provider = oneWorkflow{reads: workflowReads{name: credential}}
+		config.Redact = func(text string) string { return strings.ReplaceAll(text, credential, "[REDACTED]") }
+	})
+	response := get(t, handler, "/api/work-items/"+repository.WorkItemName(item.Number)+"/workflows", map[string]string{"Remote-User": "ann"})
+	var list workflowStartList
+	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Workflows) != 1 || list.Workflows[0].Admissible || !strings.Contains(list.Workflows[0].Reason, "Attempt 1 of the Workflow `[REDACTED]` is active") {
+		t.Errorf("GET = %d %+v, want one Workflow that cannot start, for a reason without its name", response.StatusCode, list)
 	}
 }
