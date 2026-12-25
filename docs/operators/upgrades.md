@@ -86,7 +86,7 @@ The backup of step 4 can bring the earlier version back, but not its Work Items 
     An Issue still has its binding label, which starts nothing by itself.
     Reopen the Issue if you closed it in step 3, close its pull request without merging it, then remove the label and add it again.
     The new Work Item takes over the title, the description, and the comments of the Issue, and works on a new branch.
-   In the UI you can instead describe what is left in a new Work Item, which needs no Issue.
+    In the UI you can instead describe what is left in a new Work Item, which needs no Issue.
 
 To roll back, close ingress and take the new version down with `docker compose down`.
 Close the pull requests from its branches `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>`, and delete those branches, because the restored version does not know them.

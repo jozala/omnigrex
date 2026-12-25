@@ -7,7 +7,7 @@
 Closing a Work Item, which people do in the UI or by closing its Linked Issue, and Omnigrex [after a merge](../reference/repository-configuration.md#closing-after-a-merge), ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
-Reopening the Work Item leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
+Reopening the Work Item leaves it dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
 Resuming the reopened Work Item, starting a Workflow on it, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
 Closing the Work Item again before that cancellation was tried schedules no second retention: the first one stays scheduled.
 Once the cancellation was tried, it may have taken effect, so it runs to its end, and the closure's retention is scheduled after it.
