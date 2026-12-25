@@ -514,7 +514,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        note: {type: string, description: "What the agent gets in its next Turn."}
+        note: {type: string, description: "What the agent gets in its next Turn when the Work Item was in Human Handoff. Otherwise only a Stage that takes the Work Item as input gets it, as a message of the conversation."}
     ReviewSubmission:
       type: object
       additionalProperties: false

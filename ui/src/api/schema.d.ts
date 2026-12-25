@@ -415,7 +415,7 @@ export interface components {
             text?: string;
         };
         Resumption: {
-            /** @description What the agent gets in its next Turn. */
+            /** @description What the agent gets in its next Turn when the Work Item was in Human Handoff. Otherwise only a Stage that takes the Work Item as input gets it, as a message of the conversation. */
             note?: string;
         };
         ReviewSubmission: {
