@@ -112,7 +112,7 @@ test('a person learns what of a creation did not happen', async ({ page }) => {
   const writes = await answer(page, {
     repositories: mirrored,
     workflows,
-    pages: [greeting({ mirror: { kind: 'Ticket' } })],
+    pages: [greeting({ mirror: { kind: 'Ticket', key: 'mirror:0' } })],
     writes: {
       '/api/work-items': () => ({
         ...accepted(),
@@ -265,7 +265,7 @@ test('the title and the description are edited on the page', async ({ page }) =>
 });
 
 test('ui-born-work-item-gets-issue, later', async ({ page }) => {
-  const pages = [greeting({ mirror: { kind: 'Ticket' } })];
+  const pages = [greeting({ mirror: { kind: 'Ticket', key: 'mirror:0' } })];
   const writes = await answer(page, {
     pages,
     writes: {
@@ -283,13 +283,14 @@ test('ui-born-work-item-gets-issue, later', async ({ page }) => {
 });
 
 test('ui-born-work-item-gets-issue, an existing one', async ({ page }) => {
-  const pages = [greeting({ mirror: { kind: 'Ticket' } })];
+  const pages = [greeting({ mirror: { kind: 'Ticket', key: 'mirror:0' } })];
   const url = 'https://code.example/acme/widgets/tickets/12';
   const writes = await answer(page, {
     pages,
     writes: {
       '/api/work-items/W-5/mirror/link': ({ body }) => {
         if ((body as Schemas['ExistingMirror']).number !== 12) {
+          pages[0] = greeting({ mirror: { kind: 'Ticket', key: 'mirror:1' } });
           return refused('Ticket #7 belongs to another Work Item.');
         }
         pages[0] = greeting({ mirror: { kind: 'Ticket', name: 'Ticket #12', url } });
