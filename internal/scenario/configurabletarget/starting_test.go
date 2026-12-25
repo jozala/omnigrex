@@ -384,6 +384,42 @@ func TestTwoPeopleWhoWantAnIssueGetOne(t *testing.T) {
 	})
 }
 
+// A refused link changes nothing, so the page keeps its key, and another Issue is
+// linked with that same key: only what was accepted is remembered (UI-Q12).
+func TestAnotherIssueIsLinkedAfterARefusedOne(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "ui-born-work-item-gets-issue/an existing one after a refused one", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		const link = "/mirror/link"
+		taken := run.OpenIssue(run.bob, "Greeting?", "We never greet anyone.")
+		free := run.OpenIssue(run.bob, "Say hello", "Say it to everyone.")
+		run.Step()
+		run.creates(greeting, "W-1")
+		linked := run.acted("W-1", link, map[string]int{"number": taken})
+		run.wantAccepted("linking W-1", &linked, byAnn)
+		run.creates(greeting, "W-2")
+
+		seen := run.mirrorOffer("W-2")
+		if seen.Key == "" {
+			t.Fatalf("W-2 offers an Issue as %+v, want a key", seen)
+		}
+		var refused, accepted repeatable
+		run.submits(workItemsPath+"/W-2"+link, seen.Key, annSigned, map[string]int{"number": taken}, &refused)
+		run.wantRefusal("linking the Issue of W-1", &refused.decided, fmt.Sprintf("#%d", taken), "another Work Item")
+		if after := run.mirrorOffer("W-2"); after.Key != seen.Key {
+			t.Errorf("W-2 offers an Issue as %+v after the refusal, want still the key %q", after, seen.Key)
+		}
+		run.submits(workItemsPath+"/W-2"+link, seen.Key, annSigned, map[string]int{"number": free}, &accepted)
+		run.wantAccepted("linking another Issue with the same key", &accepted.decided, byAnn)
+		if accepted.Repeated != "" {
+			t.Errorf("linking another Issue is repeated %q, want it done now", accepted.Repeated)
+		}
+		run.Step()
+		settle(run.Run)
+		run.wantMirror("W-1", taken)
+		run.wantMirror("W-2", free)
+	})
+}
+
 // Turning GitHub collaboration off gives up an Issue that still waits to be created,
 // without a failure (UI-Q42). On again, the Issue can be asked for anew, by the same
 // person and by another one, and also after an earlier failure (UI-Q12).

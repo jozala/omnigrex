@@ -290,7 +290,6 @@ test('ui-born-work-item-gets-issue, an existing one', async ({ page }) => {
     writes: {
       '/api/work-items/W-5/mirror/link': ({ body }) => {
         if ((body as Schemas['ExistingMirror']).number !== 12) {
-          pages[0] = greeting({ mirror: { kind: 'Ticket', key: 'mirror:1' } });
           return refused('Ticket #7 belongs to another Work Item.');
         }
         pages[0] = greeting({ mirror: { kind: 'Ticket', name: 'Ticket #12', url } });
@@ -314,7 +313,8 @@ test('ui-born-work-item-gets-issue, an existing one', async ({ page }) => {
   await expect(number).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Create.*Ticket/i })).toHaveCount(0);
   expect(writes.map(({ body }) => body)).toEqual([{ number: 7 }, { number: 12 }]);
-  expect(writes[1]?.key).not.toBe(writes[0]?.key);
+  // A refusal changes nothing, so the page still gives the same key.
+  expect(writes.map(({ key }) => key)).toEqual(['mirror:0', 'mirror:0']);
 });
 
 test('a failure to mirror tells which part it concerns and what to do', async ({ page }) => {
