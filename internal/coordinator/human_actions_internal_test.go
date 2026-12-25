@@ -69,7 +69,10 @@ func TestATextTellsWhoseSubmissionTookItsKey(t *testing.T) {
 		for _, test := range []struct {
 			by   repository.Person
 			want Repeated
-		}{{ann, RepeatedByYou}, {namesake, RepeatedBySomebodyElse}} {
+			// after is the time between two submissions. The time does not tell two
+			// people apart, whose submissions can come at once.
+			after time.Duration
+		}{{ann, RepeatedByYou, time.Microsecond}, {namesake, RepeatedBySomebodyElse, time.Microsecond}, {namesake, RepeatedBySomebodyElse, 0}} {
 			run := mirroringOf(t, true)
 			run.now = run.now.Add(789 * time.Nanosecond)
 			snapshot, err := parsed(t, "x", `version: 1
@@ -98,7 +101,7 @@ stages:
 			run.config.Repositories.Collaboration = overtakenInputs{run.config.Repositories.Collaboration, overtaken}
 			give := func(by repository.Person, key, text string) ActionResult {
 				t.Helper()
-				run.now = run.now.Add(time.Microsecond)
+				run.now = run.now.Add(test.after)
 				result, err := submit(run, Submission{By: by, Key: key, Text: text})
 				run.must(err)
 				return result
