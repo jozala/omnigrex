@@ -34,7 +34,7 @@ In Omnigrex's own UI, the overview, the inbox, and the page of a Work Item show 
 While an agent works, the overview and the page of a Work Item also show its Stage, the tool that it called last with whether that runs, is done, or failed, how many steps it used of its budget, and the estimated cost so far.
 The page "Usage" follows at most every 30 seconds.
 What you are writing, an option that you chose, and your place on the page stay when the page updates.
-When Omnigrex cannot tell a page what changes, such as during a restart, the page goes on working and catches up by itself; if that takes longer than half a minute, it says so at the top.
+When Omnigrex cannot tell a page what changes, such as during a restart, the page goes on working and catches up by itself; if that takes longer than half a minute, it says so at the top, and you do not have to load it again, which would lose what you are writing.
 A plan that you read in full and the form for a new Work Item do not change while they are open.
 
 [Documentation hub](../README.md)

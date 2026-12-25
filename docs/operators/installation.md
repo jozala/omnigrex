@@ -196,8 +196,9 @@ For the stream it needs three things:
 - An idle timeout of the connection to Omnigrex above 15 seconds, and no limit on how long a response may last.
 - HTTP/2 or HTTP/3 towards the browser, which needs HTTPS, so that many open windows do not use up the six connections that a browser has over HTTP/1.1.
 
-Caddy 2 with a plain `reverse_proxy` and nginx 1.30 with a plain `proxy_pass` do so without further settings, as tested over HTTPS and HTTP/2 with a stream of 100 seconds.
-nginx needs `http2 on` for its listener, and does not buffer the stream because Omnigrex sends `X-Accel-Buffering: no` with it; do not turn that off with `proxy_ignore_headers`, and keep `proxy_read_timeout`, which is 60 seconds by default, above 15 seconds.
+Caddy 2 with a plain `reverse_proxy` does so without further settings, and nginx 1.30 with `http2 on` for its listener and `proxy_set_header Host $host` beside its `proxy_pass`, both tested over HTTPS and HTTP/2 with a stream of 100 seconds.
+Without that `Host`, nginx passes on the address of `proxy_pass` instead, and Omnigrex [needs the original one](../reference/deployment-configuration.md#the-ui-listener) for writes.
+nginx does not buffer the stream because Omnigrex sends `X-Accel-Buffering: no` with it; do not turn that off with `proxy_ignore_headers`, and keep `proxy_read_timeout`, which is 60 seconds by default, above 15 seconds.
 For another proxy, look in its documentation for the three settings.
 When a stream is buffered or cut, pages still work, but they update late or say that they do not update by themselves.
 

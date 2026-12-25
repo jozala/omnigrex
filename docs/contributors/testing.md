@@ -31,6 +31,7 @@ On Linux, Chromium also needs system libraries, which `cd ui && sudo env "PATH=$
 The pages have the Content Security Policy that Omnigrex sends, from `internal/ui/content-security-policy.txt`, and a page that breaks it fails its test.
 The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
 `ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
+`ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
 What the orchestrator answers is not their subject: the scenarios and the deployment smoke cover it.
 
 ## Docker-backed integration

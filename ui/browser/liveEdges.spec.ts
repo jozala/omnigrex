@@ -20,13 +20,17 @@ const pageOf = (item: Schemas['WorkItem'], timeline: Schemas['TimelineEntry'][] 
   plan_revisions: [],
 });
 
-for (const status of [401, 403]) {
-  test(`a refused stream with ${status} causes few requests, and alarms nobody`, async ({ page }) => {
+for (const { what, answered } of [
+  { what: 'a refusal with 401', answered: { status: 401, json: { error: 'No.' } satisfies Schemas['Error'] } },
+  { what: 'a refusal with 403', answered: { status: 403, json: { error: 'No.' } satisfies Schemas['Error'] } },
+  { what: 'the sign-in page', answered: { status: 200, contentType: 'text/html', body: '<h1>Sign in</h1>' } },
+]) {
+  test(`${what} in place of the stream causes few requests, and alarms nobody`, async ({ page }) => {
     await answer(page, { pages: [pageOf(greeting)] });
     let asked = 0;
     await page.route('**/api/events', (route) => {
       asked++;
-      return route.fulfill({ status, json: { error: 'No.' } satisfies Schemas['Error'] });
+      return route.fulfill(answered);
     });
     const reads = readsOf(page);
     await page.goto('/work-items/W-3');
@@ -51,10 +55,41 @@ test('a page that is not current for long says so quietly, until it is', async (
   await expect(behind).toHaveCount(0);
   await page.clock.runFor(15_000);
   await expect(behind).toBeVisible();
+  await expect(page.getByText('It catches up once Omnigrex answers again.')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   events.answers('at once');
   await page.clock.runFor(60_000);
   await expect(behind).toHaveCount(0);
+});
+
+test('a connection that died without a word is replaced', async ({ page, events }) => {
+  await page.clock.install();
+  await answer(page, { workItems: [greeting] });
+  await page.goto('/');
+  await expect.poll(events.open).toBe(1);
+  await page.clock.runFor(35_000);
+  // A request would need a moment to arrive.
+  await page.waitForTimeout(500);
+  expect(events.asked()).toBe(1);
+  // Omnigrex sends a line at least every 15 seconds, so nothing in 40 seconds is no quiet time.
+  await page.clock.runFor(10_000);
+  await expect.poll(events.asked).toBe(2);
+  await expect.poll(events.open).toBe(1);
+});
+
+test('what an agent did last is not shown while nobody tells what it does', async ({ page, events }) => {
+  events.runs({ work_item: 'W-3', stage: 'develop', tool: { name: 'bash', status: 'running' } });
+  await answer(page, { workItems: [greeting] });
+  await page.goto('/');
+  const activity = page.getByRole('row').getByText('bash running');
+  await expect(activity).toBeVisible();
+  // It changes with every step, so nobody who hears the page is told each.
+  const live = '[aria-live], [role=status], [role=alert], [role=log], output';
+  expect(await activity.evaluate((shown, live) => shown.closest(live) !== null, live)).toBe(false);
+  events.answers('with an error');
+  events.breakOff();
+  await expect(activity).toHaveCount(0);
+  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
 });
 
 test('an update that fails leaves what there is, and comes later', async ({ page, events }) => {
@@ -255,6 +290,8 @@ test('a tab that was opened in the background shows what is possible now', async
   await page.goto('/work-items/W-3');
   await expect(page.getByRole('button', { name: 'leave develop' })).toBeVisible();
   await reads.forget();
+  // Many tabs would use up the connections of the browser.
+  expect(events.asked()).toBe(0);
   // The state and the Stage are the same, but another action is offered.
   await answer(page, {
     pages: [pageOf(greeting)],
@@ -286,10 +323,14 @@ test('an answer that comes after the tab was hidden asks the Code Host once it i
   });
   events.changed('W-3');
   await expect.poll(() => reads.of('/api/work-items/W-3')).toBe(1);
+  // This one makes another read due.
+  events.changed('W-3');
+  await page.waitForTimeout(300);
   await showTab(page, 'hidden');
   release();
   await expect(page.getByRole('main')).toContainText('review');
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(3000);
+  expect(reads.of('/api/work-items/W-3')).toBe(1);
   expect(reads.of(actionsPath)).toBe(0);
   await showTab(page, 'visible');
   await expect(page.getByRole('button', { name: 'leave review' })).toBeVisible();
