@@ -13,7 +13,8 @@ run = "gofmt -w ."
 [tasks.format-check]
 description = "Check Go source formatting"
 run = '''
-unformatted="$(gofmt -l .)"
+# ui-check may be replacing ui/node_modules at the same time.
+unformatted="$(find . -name node_modules -prune -o -name '*.go' -exec gofmt -l {} +)"
 if [ -n "$unformatted" ]; then
   printf '%s\n' "$unformatted"
   exit 1
