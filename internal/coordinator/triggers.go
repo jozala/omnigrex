@@ -258,6 +258,8 @@ func unmatched(item repository.WorkItem, event humanEvent, declared bool) string
 		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, event.value)
 	case item.Closed:
 		return refusalReason(closedRefusal(humanEvent{}, item))
+	case merged(item) && latest.State != repository.AttemptActive:
+		return refusalReason(integration.Refusal{Cause: integration.RefusedMerged})
 	case latest.State == repository.AttemptHumanHandoff:
 		return fmt.Sprintf("the work is in Human Handoff, and %s does not start it again. Resume it first.", name)
 	case latest.State == repository.AttemptCompleted:
@@ -265,6 +267,12 @@ func unmatched(item repository.WorkItem, event humanEvent, declared bool) string
 	default:
 		return fmt.Sprintf("the work ended when the Work Item was closed, and %s does not start it again.", name)
 	}
+}
+
+// merged reports whether the Work Item's Change Proposal was merged, as far as
+// Omnigrex knows, after which no work starts on it again (UI-Q55).
+func merged(item repository.WorkItem) bool {
+	return item.ChangeProposalEnd.State == string(integration.ChangeProposalMerged)
 }
 
 // refusalReason is why a refusal starts nothing, for a person who acts through

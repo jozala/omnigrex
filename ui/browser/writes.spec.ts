@@ -424,7 +424,7 @@ test('a Review says before it is sent what each verdict starts', async ({ page }
   await expect(verdict('Approve')).toHaveAccessibleDescription('Starts nothing now.');
   await expect(verdict('Request changes')).toHaveAccessibleDescription('Starts the Stage respond.');
   await expect(verdict('Only comment')).toHaveAccessibleDescription('Starts nothing now.');
-  const why = form.getByText('Agents read the Review when they next run.');
+  const why = form.getByText('An agent that runs later reads the Review.');
   await expect(why).toHaveCount(0);
   await verdict('Approve').check();
   await expect(why).toContainText('no Stage of the Workflow delivery starts for a Review that approves.');

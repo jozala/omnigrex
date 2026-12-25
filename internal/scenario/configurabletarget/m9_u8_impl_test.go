@@ -287,3 +287,49 @@ func TestAnActionOverItsBudgetTellsWhatItDoes(t *testing.T) {
 		})
 	}
 }
+
+// A reopened Work Item whose Change Proposal was merged says of all that would work
+// on it that further work needs a new Work Item (UI-Q55), and neither to resume it
+// first nor that an agent reads something later.
+func TestReopenedMergedWorkNeedsANewWorkItem(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"looked", baseline.OutcomeBlocked} {
+		movingScenario(t, "reopened-merged-work-needs-a-new-work-item after "+outcome, movingFiles(actionsWorkflow), func(t *testing.T, run *movingRun) {
+			run.begins(scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.Finish("opened", "Added it."))
+			run.Script(baseline.Developer, scriptedagent.Finish(outcome, "Polished."))
+			run.acts(configurabletarget.ActionDeclared, "polish", "")
+			run.must(run.GitHub().MergePullRequest(run.bob, run.proposal().Number))
+			run.Step()
+			run.acts(configurabletarget.ActionReopen, "", "")
+
+			const newWork = "Further work needs a new Work Item."
+			var listed struct {
+				Actions []struct{ Kind, Name, Reason string } `json:"actions"`
+			}
+			response := run.request(proxied, nil, http.MethodGet, actionsPath, annSigned)
+			run.wantAnswer(http.MethodGet, actionsPath, response, http.StatusOK)
+			run.must(json.Unmarshal(response.Body.Bytes(), &listed))
+			told := 0
+			for _, action := range listed.Actions {
+				if action.Kind != "declared" && action.Kind != "resume" {
+					continue
+				}
+				if told++; !strings.HasSuffix(action.Reason, newWork) {
+					t.Errorf("the action %s%s is refused with %q, want the merge as the reason", action.Kind, action.Name, action.Reason)
+				}
+			}
+			if told != 4 {
+				t.Errorf("the API lists %d actions that work on the Work Item, want 4", told)
+			}
+			var page struct {
+				SteeringRefusal string `json:"steering_refusal"`
+			}
+			const pagePath = workItemsPath + "/W-1"
+			response = run.request(proxied, nil, http.MethodGet, pagePath, annSigned)
+			run.wantAnswer(http.MethodGet, pagePath, response, http.StatusOK)
+			if run.must(json.Unmarshal(response.Body.Bytes(), &page)); !strings.HasSuffix(page.SteeringRefusal, newWork) {
+				t.Errorf("an instruction is refused with %q, want the merge as the reason", page.SteeringRefusal)
+			}
+		})
+	}
+}

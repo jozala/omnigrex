@@ -348,7 +348,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 // admitInput admits input to item, and returns why it was refused, or "".
 func (coordinator *Coordinator) admitInput(ctx context.Context, item repository.WorkItem, input collaboration.HumanInput) (string, error) {
 	if _, active := item.ActiveAttempt(); !active {
-		return inactiveInput, nil
+		return inactiveInput(item), nil
 	}
 	// A person may steer the first Turn before its submission opens the
 	// collaboration.
@@ -365,12 +365,17 @@ func (coordinator *Coordinator) admitInput(ctx context.Context, item repository.
 	return "", nil
 }
 
-// The reasons for which a Work Item takes no human input without a receipt
-// (repository.Collaboration.AdmitHumanInput).
-const (
-	inactiveInput = "no work is active on the Work Item, so no agent would read this. Write a comment instead, which the agent reads when work starts again."
-	retiredInput  = "the work that this belongs to has ended, so no agent would read it."
-)
+// retiredInput is why a Work Item takes no human input that belongs to an ended
+// Attempt (repository.Collaboration.AdmitHumanInput).
+const retiredInput = "the work that this belongs to has ended, so no agent would read it."
+
+// inactiveInput is why item, which has no active Attempt, takes no human input.
+func inactiveInput(item repository.WorkItem) string {
+	if merged(item) {
+		return "the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
+	}
+	return "no work is active on the Work Item, so no agent would read this. Write a comment instead, which the agent reads when work starts again."
+}
 
 // inputRefusal is why the input of receipt was refused.
 func inputRefusal(receipt collaboration.Receipt) string {
@@ -631,7 +636,7 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 	try := func(command, none string, targets []string) AvailableAction {
 		action := AvailableAction{Name: command, Reason: none}
 		if _, active := item.ActiveAttempt(); !active {
-			action.Reason = inactiveInput
+			action.Reason = inactiveInput(item)
 			return action
 		}
 		for _, target := range targets {
@@ -653,7 +658,7 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 // human input command to target now, or "" when only the text is missing.
 func inputRefusals(item repository.WorkItem, restored definition.Definition, state collaboration.State, now time.Time) func(command, target string) string {
 	if _, active := item.ActiveAttempt(); !active {
-		return func(string, string) string { return inactiveInput }
+		return func(string, string) string { return inactiveInput(item) }
 	}
 	route := item.HumanInputRoute(restored)
 	return func(command, target string) string {

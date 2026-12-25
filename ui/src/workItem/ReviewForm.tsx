@@ -158,7 +158,7 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
         </fieldset>
         {chosen && !chosen.stage && (
           <p className="meaning reason">
-            {chosen.reason && <Words text={chosen.reason} />} Agents read the Review when they next run.
+            {chosen.reason && <Words text={chosen.reason} />} An agent that runs later reads the Review.
           </p>
         )}
         <label>
