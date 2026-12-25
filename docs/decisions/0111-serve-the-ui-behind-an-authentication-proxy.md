@@ -42,6 +42,8 @@ The application has one stream of server-sent events, which tells which Work Ite
 Every stored write to a Work Item is told at one place, the ports of the coordinator's repositories (`repository.Announcing`), which both bindings hand out only with the announcement around them.
 It is told after the commit, whoever wrote: a person, a webhook, a worker, or a timer.
 The stored model calls of [decision 0112](0112-store-model-usage-per-turn.md) are told there, too, also those that are stored after their Turn ended; the page "Usage" sums all of them and therefore follows only every 30 seconds.
+The list of the installed repositories is told there for the Work Items of the repositories that were added, removed, or renamed, and for nobody when it is the same as before.
+Two writers can be told in another order than their commits, so a running Turn is removed only by a revision of its Work Item that is later than the one in which it was found running.
 A test lists every method of these ports and fails for a new one that is neither announced nor known as one that changes nothing.
 What an agent does now comes from the Agent Events of its Turn, stays in memory, and goes with the end of the execution or of the activation; the control connection to Pi names a tool also when it starts, with the known names of [decision 0039](0039-project-pi-control-events.md) and without arguments.
 A call in each operation of the coordinator was rejected, because the next operation could forget it.
