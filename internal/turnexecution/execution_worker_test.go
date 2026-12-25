@@ -91,7 +91,7 @@ func (*workerTurn) Correlation() session.Correlation {
 }
 
 func (turn *workerTurn) Refresh(ctx context.Context, extension time.Duration) (time.Time, error) {
-	turn.ops.add("heartbeat")
+	operations := turn.ops.add("heartbeat")
 	turn.mutex.Lock()
 	defer turn.mutex.Unlock()
 	if turn.heartbeatCtx == nil {
@@ -103,7 +103,7 @@ func (turn *workerTurn) Refresh(ctx context.Context, extension time.Duration) (t
 		default:
 		}
 	}
-	if turn.heartbeatErrAfterOperation != "" && containsOperation(turn.ops.list(), turn.heartbeatErrAfterOperation) {
+	if turn.heartbeatErrAfterOperation != "" && containsOperation(operations, turn.heartbeatErrAfterOperation) {
 		if turn.heartbeatFailure != nil {
 			close(turn.heartbeatFailure)
 			turn.heartbeatFailure = nil

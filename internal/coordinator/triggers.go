@@ -231,7 +231,7 @@ func (coordinator *Coordinator) match(ctx context.Context, reads integration.Rea
 	}
 	subscription, found, err := coordinator.subscription(ctx, reads, item, on, event.kind, event.value, event.onChangeProposal)
 	if err != nil || !found {
-		return nil, subscribed{}, unmatched(item, event.value, subscription.trigger.Kind != ""), err
+		return nil, subscribed{}, unmatched(item, event, subscription.trigger.Kind != ""), err
 	}
 	if !event.onChangeProposal {
 		return item.ChangeProposal, subscription, "", nil
@@ -243,22 +243,62 @@ func (coordinator *Coordinator) match(ctx context.Context, reads integration.Rea
 	return associated, subscription, "", nil
 }
 
-// unmatched is why the action name starts nothing on item: its Workflow
-// declares no such action, or the latest Attempt ended and the action does not
-// start another one after it.
-func unmatched(item repository.WorkItem, name string, declared bool) string {
+// unmatched is why event, an action or a Review, starts nothing on item: its
+// Workflow declares no trigger for it, or the latest Attempt ended and the trigger
+// does not start another one after it.
+func unmatched(item repository.WorkItem, event humanEvent, declared bool) string {
+	name := fmt.Sprintf("the action `%s`", event.value)
+	if event.kind == definition.TriggerReview {
+		name = reviewNames[event.value]
+	}
 	switch latest := item.Attempts[len(item.Attempts)-1]; {
+	case !declared && event.kind == definition.TriggerReview:
+		return fmt.Sprintf("no Stage of the Workflow `%s` starts for %s.", item.Workflow, name)
 	case !declared:
-		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, name)
+		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, event.value)
 	case item.Closed:
 		return refusalReason(closedRefusal(humanEvent{}, item))
+	case merged(item) && latest.State != repository.AttemptActive:
+		return refusalReason(integration.Refusal{Cause: integration.RefusedMerged})
 	case latest.State == repository.AttemptHumanHandoff:
-		return fmt.Sprintf("the work is in Human Handoff, and the action `%s` does not start it again. Resume it first.", name)
+		return fmt.Sprintf("the work is in Human Handoff, and %s does not start it again. Resume it first.", name)
 	case latest.State == repository.AttemptCompleted:
-		return fmt.Sprintf("the work is completed, and the action `%s` does not start it again.", name)
+		return fmt.Sprintf("the work is completed, and %s does not start it again.", name)
 	default:
-		return fmt.Sprintf("the work ended when the Work Item was closed, and the action `%s` does not start it again.", name)
+		return fmt.Sprintf("the work ended when the Work Item was closed, and %s does not start it again.", name)
 	}
+}
+
+// merged reports whether the Work Item's Change Proposal was merged, as far as
+// Omnigrex knows, after which no agent works on it again (UI-Q55).
+func merged(item repository.WorkItem) bool {
+	return item.ChangeProposalEnd.State == repository.ChangeProposalMerged
+}
+
+// worksAfterMerge reports whether stage still does its work once the Change Proposal was
+// merged while the Attempt is active, such as one that publishes a plan, or one that
+// merges, which takes the merge in. A Turn of an agent would only hand the Attempt off,
+// and the checks of the Change Proposal's head gate nothing any more (UI-Q55).
+func worksAfterMerge(stage definition.Stage) bool {
+	return stage.Evaluated() && (!stage.OutcomesVerifyHead() || stage.UsesApprovedHead())
+}
+
+// wouldStart is the Stage that event, which subscription matches, starts in the ACTIVE
+// Attempt of item: its own, or the one that runs in its place when it used up its budget
+// (engine.refuse).
+func (coordinator *Coordinator) wouldStart(item repository.WorkItem, event humanEvent, subscription subscribed) definition.Stage {
+	next := item.Clone()
+	trying := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
+	if _, admitted := trying.request(subscription.stage, event.trigger(), "", event.delivery, nil, false); admitted {
+		return subscription.stage
+	}
+	trying.refuse(subscription.stage, event.trigger(), event.delivery, nil)
+	if requested, found := requestOf(next, event.delivery); found {
+		if stage, found := subscription.definition.Stage(requested.Stage); found {
+			return stage
+		}
+	}
+	return subscription.stage
 }
 
 // refusalReason is why a refusal starts nothing, for a person who acts through
@@ -276,7 +316,12 @@ func refusalReason(refusal integration.Refusal) string {
 		if refusal.ChangeProposal != 0 {
 			proposal = fmt.Sprintf("the Change Proposal #%d", refusal.ChangeProposal)
 		}
-		return proposal + " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
+		works := "Stage"
+		if refusal.Attempt != 0 {
+			// While the Attempt is active, a Stage without an agent may still start.
+			works = "agent"
+		}
+		return fmt.Sprintf("%s of the Work Item was merged, so no %s works on it again. Further work needs a new Work Item.", proposal, works)
 	case integration.RefusedAbandoned:
 		return fmt.Sprintf("the Change Proposal #%d of the Work Item was closed without being merged, so no Stage works on it. Reopen it to work on it again.", refusal.ChangeProposal)
 	}
@@ -567,6 +612,11 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 			return refusing(noChangeProposal(stage)), nil
 		}
 	}
+	if merged(item) && !worksAfterMerge(coordinator.wouldStart(item, event, subscription)) {
+		refusal := closedRefusal(event, item)
+		refusal.Attempt = latest.Number
+		return refusing(refusal), nil
+	}
 	// While an activation is active, no request is dequeued, so only live needs the
 	// head, and an outage of the Code Host stops no other action (UI-Q41).
 	head := ""
@@ -637,6 +687,9 @@ func (coordinator *Coordinator) admitStart(ctx context.Context, reads integratio
 		return refusing(closedRefusal(event, item)), err
 	}
 	if attempt, active := item.ActiveAttempt(); active {
+		if merged(item) {
+			return refusing(integration.Refusal{Cause: integration.RefusedMerged, Attempt: attempt.Number}), nil
+		}
 		return refusing(integration.Refusal{Cause: integration.RefusedActive, Active: item.Workflow, Attempt: attempt.Number}), nil
 	}
 	if latest := len(item.Attempts) - 1; latest >= 0 && unfinishedTurn(item.Attempts[latest]) {
@@ -890,6 +943,44 @@ func requested(item repository.WorkItem, occurrence string) bool {
 		}
 	}
 	return false
+}
+
+// waiting is the Stage that runs or waits for input in item while what the human
+// trigger occurrence requested, or the Stage of on_limit_exhausted in its place, is
+// queued behind it, or "", and whether that is dropped when the Change Proposal has a
+// new commit by then (engine.startNext).
+func waiting(item repository.WorkItem, occurrence string) (stage string, dropped bool) {
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return "", false
+	}
+	request, found := requestOf(item, occurrence)
+	if !found || request.State != repository.ActivationPending {
+		return "", false
+	}
+	for _, activation := range attempt.Activations {
+		if activation.State == repository.ActivationActive {
+			return activation.Stage, request.Revision != ""
+		}
+	}
+	return "", false
+}
+
+// requestOf is the activation that the human trigger occurrence requested in the
+// latest Attempt of item, or the one that its exhausted budget routed to in its place.
+func requestOf(item repository.WorkItem, occurrence string) (repository.Activation, bool) {
+	routed := ""
+	for _, event := range item.Events {
+		if event.Occurrence == occurrence {
+			routed = event.Activation
+		}
+	}
+	for _, activation := range item.Attempts[len(item.Attempts)-1].Activations {
+		if activation.Occurrence == occurrence || routed != "" && activation.ID == routed {
+			return activation, true
+		}
+	}
+	return repository.Activation{}, false
 }
 
 // queuedRequest reports whether the human trigger occurrence requested an
@@ -1231,15 +1322,17 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 }
 
 // closedRefusal is the refusal of a human trigger that would start an Attempt
-// of a Work Item whose subject is closed (Q12, V7 r2 M6), reported once
+// of a Work Item whose subject is closed (Q12, V7 r2 M6), or a Stage of an active
+// Attempt that does nothing after the merge (UI-Q55), reported once
 // per refused delivery, and, as for a closed Change Proposal, once per kind
 // of trigger and Attempt for the reviews and pushes, however many of them
 // arrive (V5 r4 K3); a label, command, or resume made on the Change
-// Proposal is reported once per delivery, as on the Issue. While the actions of
-// a merge still run, the merge is the reason, since the subject may be open.
+// Proposal is reported once per delivery, as on the Issue. After a merge, and while
+// its actions still run, the merge is the reason, since reopening the subject, if it
+// is closed at all, starts nothing (UI-Q55).
 func closedRefusal(event humanEvent, item repository.WorkItem) integration.Refusal {
 	refusal := integration.Refusal{Cause: integration.RefusedSubjectClosed}
-	if closing(item) {
+	if closing(item) || merged(item) {
 		refusal.Cause = integration.RefusedMerged
 	}
 	if len(event.changeProposal) != 0 && !event.onChangeProposal {

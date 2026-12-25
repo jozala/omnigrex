@@ -255,6 +255,9 @@ type Admission struct {
 	// while the Work Item's new Attempt has not retired its earlier
 	// Attempts' rounds yet: an answer to any of them is refused.
 	RoundsRetired bool
+	// Ended is why no agent reads any input any more, so that all of it is refused,
+	// or "".
+	Ended string
 	// Gone are the Participants that never run again. Input for one of them is
 	// refused in Omnigrex, which tells whether an agent reads it.
 	Gone            []string
@@ -524,6 +527,9 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		}
 	default:
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`." + triggerCommandList(a.TriggerCommands))
+	}
+	if a.Ended != "" {
+		return reject(a.Ended)
 	}
 	if a.Source.Channel == ChannelOmnigrex && slices.Contains(a.Gone, participant) {
 		return reject("the agent that this is for does not work on this Work Item any more, so no agent would read it.")

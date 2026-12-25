@@ -105,6 +105,8 @@ func (coordinator *Coordinator) conversation(ctx context.Context, id string, sec
 			}
 			spoken.round = state.Rounds[index]
 			_, spoken.open = item.OpenRound(entry, state)
+			// After the merge no agent goes on with an answer (UI-Q55).
+			spoken.open = spoken.open && !merged(item)
 			spoken.did, spoken.text = "asked "+spoken.round.Reference, questionsText(spoken.round)
 		case repository.EntryOutcome, repository.EntryStageOutput:
 			declared, found := item.Declaration(entry.Operation)

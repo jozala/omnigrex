@@ -109,7 +109,7 @@ func (publications remotePublications) parents(ctx context.Context, credential, 
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+credential)
-	response, err := http.DefaultClient.Do(request)
+	response, err := publications.github.Client().Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: read commit %s: %w", sha, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -19,11 +20,20 @@ type listingProvider struct {
 	*mirroringProvider
 	found integration.InstalledRepositories
 	err   error
+	// lists counts the listings.
+	lists int
 }
 
 func (provider *listingProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
-	return stateReads{}, provider.failure("read")
+	return withoutCommit{}, provider.failure("open")
 }
+
+// withoutCommit are the reads of a repository that has no commit yet.
+type withoutCommit struct{ integration.Reads }
+
+var errNoCommit = errors.New("the repository is empty")
+
+func (withoutCommit) DefaultBranchCommit(context.Context) (string, error) { return "", errNoCommit }
 
 // listing makes the run list its installed repositories as the provider that it returns
 // says.
@@ -40,6 +50,7 @@ var (
 )
 
 func (provider *listingProvider) InstalledRepositories(ctx context.Context, _ []repository.CodeRepository) (integration.InstalledRepositories, error) {
+	provider.lists++
 	return provider.found, cmp.Or(provider.err, ctx.Err())
 }
 
@@ -212,8 +223,8 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	}
 	listener := run.Listen()
 	defer listener.Leave()
-	if _, err := run.readsForPerson(t.Context(), run.reference).DefaultBranchCommit(t.Context()); err != nil {
-		t.Fatal(err)
+	if _, err := run.readsForPerson(t.Context(), run.reference).DefaultBranchCommit(t.Context()); !errors.Is(err, errNoCommit) {
+		t.Fatalf("the read = %v, want that the repository has no commit", err)
 	}
 	if got := reason(); got != "" {
 		t.Errorf("after the read the page says %q, want nothing against an Issue", got)
@@ -231,6 +242,37 @@ func TestAReadThatFindsTheRepositoryCorrectsThePage(t *testing.T) {
 	run.reached(left, run.reference)
 	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
 		t.Errorf("after a read of a person who left the list is %q, %v, want it read again", names, err)
+	}
+}
+
+// GitHub gives a credential for a repository only where Omnigrex is installed, so with
+// one a stale list is wrong, whatever fails afterwards (UI-Q4): an Issue is asked for in
+// a repository without a commit, and an Issue that cannot be read is that failure.
+func TestAFailureAfterTheCredentialIsNotThatOmnigrexIsNotInstalled(t *testing.T) {
+	run := mirroringOf(t, false)
+	provider := run.listing()
+	provider.found.Repositories = []repository.CodeRepository{other}
+	run.must(run.FindRepositories(t.Context()))
+	provider.err = errOutage
+	refused := errors.New("GitHub refused it")
+	run.provider.fail = func(what string) error {
+		if what == "read" {
+			return refused
+		}
+		return nil
+	}
+	if result, err := run.LinkIssue(t.Context(), run.reference.ID, 9, byAnn("1")); result != (ActionResult{}) || !errors.Is(err, refused) {
+		t.Errorf("LinkIssue() = %+v, %v, want the failure to read the Issue", result, err)
+	}
+
+	provider.err = nil
+	run.must(run.FindRepositories(t.Context()))
+	provider.found.Repositories = []repository.CodeRepository{home, other}
+	if result, err := run.CreateIssue(t.Context(), run.reference.ID, byAnn("2")); err != nil || !result.Accepted {
+		t.Errorf("CreateIssue() = %+v, %v, want it accepted", result, err)
+	}
+	if names, _, err := run.InstalledRepositories(t.Context()); err != nil || !slices.Contains(names, "fake/home") {
+		t.Errorf("after the credential the list is %q, %v, want it read again", names, err)
 	}
 }
 
@@ -266,5 +308,108 @@ func TestANewWorkItemFindsARepositoryThatTheListLacks(t *testing.T) {
 		if NeedsAccess(err) != (test.fails == refused) || integration.Unreachable(err) != (test.fails == outage) {
 			t.Errorf("%s the failure %v is not told as the one that it is", name, err)
 		}
+	}
+}
+
+// overtakenList runs overtake between a reading of the stored list and its use, once
+// skip readings are over.
+type overtakenList struct {
+	repository.InstalledRepositories
+	skip     int
+	overtake func()
+}
+
+func (list *overtakenList) List(ctx context.Context) ([]repository.CodeRepository, error) {
+	stored, err := list.InstalledRepositories.List(ctx)
+	if overtake := list.overtake; overtake != nil && list.skip == 0 {
+		list.overtake = nil
+		overtake()
+	}
+	list.skip--
+	return stored, err
+}
+
+// A list with a gap that somebody reads while Omnigrex reads all of it again still tells
+// nothing: that the new list is whole says nothing about the old one (UI-Q4).
+func TestAnOldListIsNotJudgedByWhatANewerReadingKnows(t *testing.T) {
+	refused := errors.New("GitHub refused it")
+	for name, test := range map[string]struct {
+		skip  int
+		tells func(run *mirroringRun) (bool, error)
+	}{
+		"the page of a Work Item": {0, func(run *mirroringRun) (bool, error) { return run.uninstalled(t.Context(), home) }},
+		"the list for a new one": {0, func(run *mirroringRun) (bool, error) {
+			_, known, err := run.InstalledRepositories(t.Context())
+			return known, err
+		}},
+		// It reads the list itself before, in vain.
+		"the creation of one": {2, func(run *mirroringRun) (bool, error) {
+			_, err := run.installedRepository(t.Context(), "fake/home")
+			if errors.Is(err, refused) {
+				err = nil
+			}
+			return errors.Is(err, ErrNoRepository), err
+		}},
+	} {
+		run := mirroringOf(t, false)
+		provider := run.listing()
+		provider.found.Unread = []integration.UnreadRepositories{{Owner: "fake", Err: refused}}
+		run.must(run.FindRepositories(t.Context()))
+		run.config.Repositories.Installed = &overtakenList{InstalledRepositories: run.config.Repositories.Installed, skip: test.skip, overtake: func() {
+			provider.found = integration.InstalledRepositories{Repositories: []repository.CodeRepository{home}}
+			run.must(run.FindRepositories(t.Context()))
+		}}
+		if told, err := test.tells(run); err != nil || told {
+			t.Errorf("%s = %t, %v, want that the old list tells nothing", name, told, err)
+		}
+	}
+}
+
+// Of several requests that find the same repository missing in the list, one reads it
+// again, and those that waited meanwhile take what it found (UI-Q4).
+func TestAWrongListIsReadAgainOnce(t *testing.T) {
+	run := mirroringOf(t, false)
+	provider := run.listing()
+	provider.found.Repositories = []repository.CodeRepository{other}
+	run.must(run.FindRepositories(t.Context()))
+	provider.found.Repositories = []repository.CodeRepository{home, other}
+	run.config.Repositories.Installed = &overtakenList{InstalledRepositories: run.config.Repositories.Installed, overtake: func() { run.reached(t.Context(), run.reference) }}
+	provider.lists = 0
+	run.reached(t.Context(), run.reference)
+	if provider.lists != 1 {
+		t.Errorf("two requests at once read the list %d times, want once", provider.lists)
+	}
+}
+
+// The worker reads the list again every hour, and within a minute after any reading
+// failed, also one that a page caused (decision 0106).
+func TestTheListIsReadAgainSoonAfterAnyReadingFailed(t *testing.T) {
+	run := mirroringOf(t, false)
+	provider := run.listing()
+	provider.found.Repositories = []repository.CodeRepository{other}
+	// The worker asks each minute, and reports whether that read the list.
+	reads := func() bool {
+		provider.lists = 0
+		run.now = run.now.Add(time.Minute)
+		if err := run.FindRepositoriesAgain(t.Context(), time.Hour); !errors.Is(err, provider.err) {
+			t.Fatalf("FindRepositoriesAgain() = %v, want the failure %v", err, provider.err)
+		}
+		return provider.lists != 0
+	}
+	if !reads() || reads() {
+		t.Error("the list is not read exactly once at the start")
+	}
+	provider.err = errOutage
+	run.reached(t.Context(), run.reference)
+	if !reads() || !reads() {
+		t.Error("the list is not read each minute after a page could not read it")
+	}
+	provider.err = nil
+	if !reads() || reads() {
+		t.Error("the list is not left alone once it was read")
+	}
+	run.now = run.now.Add(58 * time.Minute)
+	if !reads() {
+		t.Error("the list is not read again after an hour")
 	}
 }

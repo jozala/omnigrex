@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { api, type InboxEntry, type TimelineEntry } from '../api/client';
-import { ChangeProposal, State } from '../facts';
+import { ChangeProposal, needsNoAnswer, State } from '../facts';
 import { useCurrent } from '../live/useCurrent';
 import { Markdown } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
 import { useTitle } from '../useTitle';
 import { At } from '../workItem/At';
+import { onceMergedAdvice } from '../workItem/Facts';
 import { Questions } from '../workItem/Questions';
 
 /** The Work Items that wait for a person, the one that waits longest first (UI-Q22). */
@@ -54,7 +55,9 @@ export function Inbox() {
 function Waiting({ entry: { work_item: item, needed } }: { entry: InboxEntry }) {
   const [first] = needed;
   // An entry of the timeline with a reference has an address, such as the round to answer.
-  const place = first?.reference ? `#${first.reference}` : '';
+  // After the merge a question has no form any more, and nobody has to answer it.
+  const unasked = needsNoAnswer(item);
+  const place = first?.reference && !unasked ? `#${first.reference}` : '';
   return (
     <li className="entry">
       <h2>
@@ -62,7 +65,7 @@ function Waiting({ entry: { work_item: item, needed } }: { entry: InboxEntry }) 
         <a href={`/work-items/${item.reference}${place}`}>{item.title}</a>
       </h2>
       <p className="origin">
-        <State state={item.state} />
+        <State of={item} />
         <span>{item.repository}</span>
         {item.change_proposal && <ChangeProposal proposal={item.change_proposal} />}
         {first && (
@@ -71,7 +74,12 @@ function Waiting({ entry: { work_item: item, needed } }: { entry: InboxEntry }) 
           </span>
         )}
       </p>
-      {needed.map((entry, index) => (
+      {/* A completed one is here only while its Change Proposal is open. */}
+      {item.state === 'completed' && (
+        <p className="meaning">A person now merges the Change Proposal on the Code Host.</p>
+      )}
+      {item.merged && <p className="meaning">{onceMergedAdvice(item.state)}</p>}
+      {(unasked ? [] : needed).map((entry, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an entry has no ID, and none moves.
         <Needed key={index} entry={entry} />
       ))}

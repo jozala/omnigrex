@@ -15,13 +15,9 @@ import (
 // Code Host cannot be reached, or Omnigrex is not installed there, no further read
 // tries it.
 type codeHostReads struct {
-	open func() (integration.Reads, error)
-	// explain is why a read failed with err, if there is more to say of it than err,
-	// and reached learns that the first one did not.
-	explain func(err error) error
-	reached func()
-	opened  integration.Reads
-	away    error
+	open   func() (integration.Reads, error)
+	opened integration.Reads
+	away   error
 }
 
 // readsWhenNeeded are the reads of item's subject.
@@ -31,12 +27,18 @@ func (coordinator *Coordinator) readsWhenNeeded(ctx context.Context, item reposi
 
 // readsForPerson are the reads of subject for a person, who learns when Omnigrex is
 // not installed on its repository any more: that failure is a refusal, too
-// (unlessInstalled). A read that succeeds corrects the stored list (reached).
-func (coordinator *Coordinator) readsForPerson(ctx context.Context, subject integration.WorkItemReference) integration.Reads {
-	reads := coordinator.readsOf(ctx, subject)
-	reads.explain = func(err error) error { return coordinator.unlessInstalled(ctx, subject.Repository, err) }
-	reads.reached = func() { coordinator.reached(ctx, subject) }
-	return reads
+// (unlessInstalled). Opening them asks for the credential of the repository, which the
+// Code Host gives only where Omnigrex is installed. So once they are open the stored
+// list is corrected (reached), and a read that then fails has another reason.
+func (coordinator *Coordinator) readsForPerson(ctx context.Context, subject integration.WorkItemReference) *codeHostReads {
+	return &codeHostReads{open: func() (integration.Reads, error) {
+		opened, err := coordinator.reads(ctx, "", subject)
+		if err != nil {
+			return nil, coordinator.unlessInstalled(ctx, subject.Repository, err)
+		}
+		coordinator.reached(ctx, subject)
+		return opened, nil
+	}}
 }
 
 func (coordinator *Coordinator) readsOf(ctx context.Context, subject integration.WorkItemReference) *codeHostReads {
@@ -92,9 +94,6 @@ func readCodeHost[Value any](reads *codeHostReads, read func(integration.Reads) 
 		return none, reads.away
 	}
 	fail := func(err error) (Value, error) {
-		if reads.explain != nil {
-			err = reads.explain(err)
-		}
 		failure := codeHostFailure{err}
 		if refused := notAdmitted(""); integration.Unreachable(err) || errors.As(err, &refused) {
 			reads.away = failure
@@ -111,10 +110,6 @@ func readCodeHost[Value any](reads *codeHostReads, read func(integration.Reads) 
 	value, err := read(reads.opened)
 	if err != nil {
 		return fail(err)
-	}
-	if reads.reached != nil {
-		reads.reached()
-		reads.reached = nil
 	}
 	return value, nil
 }

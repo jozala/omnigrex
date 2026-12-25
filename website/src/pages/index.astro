@@ -13,8 +13,8 @@ const capabilities = [
   { icon: 'server', title: 'A team built around your project', text: 'Choose your agents, their responsibilities, and the models they use. Keep your code, project knowledge, and infrastructure under your control.' },
 ] as const;
 const principles = [
-  ['Meet humans where they are', 'Start work, follow progress, and answer agent questions in GitHub. No separate inbox to watch.'],
-  ['Keep knowledge with the project', 'Instructions, requirements, plans, and decisions belong beside the code and the Issues they explain.'],
+  ['Meet humans where they are', 'One inbox shows everything that waits for you, on your desk or on your phone. If you prefer GitHub Issues, work through those.'],
+  ['Keep knowledge with the project', 'Instructions and decisions belong beside the code. Requirements, plans, and answers stay with the work they explain.'],
   ['Give each Role its own perspective', 'Let the Planner question the idea, the Developer build it, and the Reviewer challenge the result. Different perspectives make the work stronger.'],
   ['Know when to ask for help', 'When progress stalls or a decision needs your judgment, bring back a clear question instead of carrying on with a guess.'],
 ];
@@ -26,7 +26,7 @@ const principles = [
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Omnigrex - build an AI team around your software project</title>
-    <meta name="description" content="Bring an idea to GitHub. Omnigrex's Planner asks the questions, the Developer builds the change, and the Reviewer checks the result. You decide what ships." />
+    <meta name="description" content="Describe an idea. Omnigrex's Planner asks the questions, the Developer builds the change, and the Reviewer checks the result. You decide what ships." />
     <link rel="canonical" href="https://omnigrex.com/" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <ThemeProvider />
@@ -55,7 +55,7 @@ const principles = [
           <div class="hero-copy">
             <a class="eyebrow release-note" href="#status"><span class="status-dot"></span> OPEN SOURCE · SELF-HOSTED · IN DEVELOPMENT</a>
             <h1>Build a team <br />of agents.<br /><span>Keep the lead.</span></h1>
-            <p class="hero-description">Bring a rough idea to GitHub. Your Planner asks the questions, your Developer builds the change, and your Reviewer checks the result. You set the direction and decide what ships.</p>
+            <p class="hero-description">Bring a rough idea. Your Planner asks the questions, your Developer builds the change, and your Reviewer checks the result. You set the direction and decide what ships.</p>
             <div class="hero-actions">
               <a class="button primary" href="/docs/">Get started <Icon name="arrow" size={18} /></a>
               <a class="button secondary" href={github}><Icon name="github" size={18} /> Explore on GitHub</a>
@@ -63,11 +63,11 @@ const principles = [
             <p class="hero-footnote">Your repository. Your models. Your infrastructure.</p>
           </div>
 
-          <div class="workflow-preview" aria-label="From omnigrex:run through Planner questions and an approved plan, to development, review, and your final decision">
-            <div class="preview-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>ONE ISSUE. A TEAM AT WORK.</span><Icon name="branch" size={15} /></div>
+          <div class="workflow-preview" aria-label="From a Work Item through Planner questions and an approved plan, to development, review, and your final decision">
+            <div class="preview-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>ONE WORK ITEM. A TEAM AT WORK.</span><Icon name="branch" size={15} /></div>
             <div class="preview-content">
-              <div class="issue-heading"><span class="issue-symbol"><Icon name="issue" size={24} /></span><div><span class="small-label">YOUR GITHUB ISSUE</span><h2>A rough idea, ready to explore.</h2></div></div>
-              <div class="issue-label"><span class="status-dot"></span><code>omnigrex:run</code></div>
+              <div class="issue-heading"><span class="issue-symbol"><Icon name="issue" size={24} /></span><div><span class="small-label">YOUR WORK ITEM</span><h2>A rough idea, ready to explore.</h2></div></div>
+              <div class="issue-label"><span class="status-dot"></span><code>planned-development</code></div>
               <div class="agent-timeline">
                 <div class="agent-step"><span class="agent-avatar planner"><Icon name="book" size={20} /></span><div><div class="step-heading"><strong>Planner</strong><span class="step-tag">PLAN</span></div><p>Investigates the idea, asks questions,<br class="wide-only" /> and shapes a plan with you.</p></div></div>
                 <div class="plan-checkpoint"><span aria-hidden="true">✓</span> You approve the plan before coding starts.</div>
@@ -77,10 +77,10 @@ const principles = [
                 <div class="agent-step"><span class="agent-avatar human">YOU</span><div><div class="step-heading"><strong>Your call</strong><span class="step-tag">DECIDE</span></div><p>Review the result. Merge when you’re ready.</p></div></div>
               </div>
             </div>
-            <div class="preview-footer"><span class="status-dot"></span> The conversation stays in GitHub.</div>
+            <div class="preview-footer"><span class="status-dot"></span> The conversation stays with the work.</div>
           </div>
         </div>
-        <div class="container foundation-strip"><span>BUILT AROUND YOUR PROJECT</span><div><Icon name="github" size={17} /> GitHub-native</div><div><Icon name="server" size={17} /> Self-hosted</div><div><Icon name="code" size={17} /> Open source, MIT licensed</div></div>
+        <div class="container foundation-strip"><span>BUILT AROUND YOUR PROJECT</span><div><Icon name="github" size={17} /> Works with GitHub</div><div><Icon name="server" size={17} /> Self-hosted</div><div><Icon name="code" size={17} /> Open source, MIT licensed</div></div>
       </div>
 
       <section class="container section" id="idea">
@@ -92,12 +92,12 @@ const principles = [
 
       <section class="tinted-section" id="how-it-works">
         <div class="container section">
-          <div class="section-heading"><div><span class="eyebrow">FROM IDEA TO REVIEWED CHANGE</span><h2>Start with an Issue.<br />Finish with a decision.</h2></div><p>The conversation happens in GitHub.<br />Your team takes it from there.</p></div>
+          <div class="section-heading"><div><span class="eyebrow">FROM IDEA TO REVIEWED CHANGE</span><h2>Start with an idea.<br />Finish with a decision.</h2></div><p>You talk to the team in one place.<br />The code stays on GitHub.</p></div>
           <ol class="workflow-steps">
-            <li><span class="step-number">01</span><h3>Bring the idea</h3><p>Open a GitHub Issue. A rough direction is enough. Add <code>omnigrex:run</code> to bring in the team.</p></li>
+            <li><span class="step-number">01</span><h3>Bring the idea</h3><p>Create a Work Item in Omnigrex, or start from a GitHub Issue. A rough direction is enough.</p></li>
             <li><span class="step-number">02</span><h3>Shape the plan</h3><p>The Planner investigates your project and grills the idea with you. Answer its questions, refine the approach, and approve the plan.</p></li>
             <li><span class="step-number">03</span><h3>Build and review</h3><p>The Developer works from the agreed plan. The Reviewer checks the result and sends feedback back for another pass.</p></li>
-            <li><span class="step-number">04</span><h3>Make the call</h3><p>Follow the work, steer when needed, and review the Pull Request. You decide whether the result belongs in your project.</p></li>
+            <li><span class="step-number">04</span><h3>Make the call</h3><p>Follow the work, steer when needed, and review the Pull Request. You merge it on GitHub when it belongs in your project.</p></li>
           </ol>
           <a class="text-link" href="/docs/users/first-work-item/">Walk through your first Work Item <Icon name="arrow" size={17} /></a>
         </div>
@@ -106,9 +106,9 @@ const principles = [
       <section class="container section architecture-section" id="architecture">
         <div class="architecture-copy"><span class="eyebrow">UNDER THE HOOD</span><h2>Your infrastructure.<br />Shared project context.</h2><p>Omnigrex coordinates the work, keeps decisions with the project, and brings questions to you when your judgment is needed.</p><p>Agents work in isolated environments on infrastructure you control. Their context carries across handoffs, so the next stage builds on what the team has already learned.</p><a class="text-link" href="/docs/contributors/architecture/">Read the architecture <Icon name="arrow" size={17} /></a></div>
         <div class="architecture-diagram" role="img" aria-label="GitHub connects to Omnigrex, which coordinates a Planner, Developer, and Reviewer with shared project context in isolated environments on your infrastructure.">
-          <div class="arch-github"><Icon name="github" size={20} /><strong>GitHub</strong><span>Issues · Pull Requests · Reviews</span></div>
+          <div class="arch-github"><Icon name="github" size={20} /><strong>GitHub</strong><span>Code · Pull Requests · Checks</span></div>
           <div class="arch-connector" aria-hidden="true">↕</div>
-          <div class="arch-control"><span class="small-label">WORK COORDINATION</span><strong>Omnigrex</strong><span>Shared context · Clear handoffs</span></div>
+          <div class="arch-control"><span class="small-label">WORK COORDINATION</span><strong>Omnigrex</strong><span>Work Items · Inbox · Clear handoffs</span></div>
           <div class="arch-connector" aria-hidden="true">↓</div>
           <div class="arch-agents"><div><span class="mini-dot cyan"></span><strong>Planner</strong><span>Clarify and plan</span></div><div><span class="mini-dot blue"></span><strong>Developer</strong><span>Build the change</span></div><div><span class="mini-dot violet"></span><strong>Reviewer</strong><span>Check the result</span></div></div>
           <div class="arch-environment">Isolated environments · Your infrastructure</div>

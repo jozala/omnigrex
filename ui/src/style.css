@@ -84,7 +84,10 @@ h2 {
   color: var(--muted);
 }
 
-.person {
+/* They may have the long name of a Stage. */
+.person,
+.meaning,
+.reason {
   overflow-wrap: anywhere;
 }
 
@@ -668,9 +671,16 @@ main > section.wide {
 }
 
 .review-form .verdicts {
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* A verdict and what it starts, which goes below it on a narrow screen. */
+.review-form .verdicts div {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem var(--space);
+  align-items: center;
+  gap: 0 0.75rem;
 }
 
 .review-form .verdicts label {
@@ -702,6 +712,15 @@ main > section.wide {
 
 .decision.alert {
   border-color: var(--bad);
+}
+
+.warning {
+  color: var(--attention);
+}
+
+/* Only a block has a first letter. */
+.before .reason {
+  display: block;
 }
 
 /* Omnigrex gives its reasons as the end of a sentence. */

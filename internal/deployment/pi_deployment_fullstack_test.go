@@ -33,7 +33,7 @@ case "$1 $2" in
   'compose exec')
     case "$*" in
       *' doctor '*)
-        for check in runtime-profile-contract runtime-profile-image pi-runtime postgres-connectivity postgres-schema protected-runtime-profiles pending-runtime-profile-compatibility mcp-endpoint docker-resources; do printf 'PASS %s\n' "$check"; done;;
+        for check in runtime-profile-contract runtime-profile-image pi-runtime postgres-connectivity postgres-schema protected-runtime-profiles pending-runtime-profile-compatibility mcp-endpoint docker-resources 'ui: OMNIGREX_UI_URL is not set'; do printf 'PASS %s\n' "$check"; done;;
       *"status || ':' || attempt_count"*)
         if [ MODE = duplicate-event ]; then printf 'PROCESSED:2\n'
         elif [ MODE = inert-coordinator ]; then printf 'IGNORED:1\n'

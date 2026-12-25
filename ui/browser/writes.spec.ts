@@ -74,7 +74,7 @@ test('closing says what it does to active work', async ({ page }) => {
 
 test('a Review keeps its key until it is accepted, and other content has another', async ({ page }) => {
   const list = { actions: [reopen], review_commit: 'a'.repeat(40) };
-  await answer(page, { pages: [page1('closed')], actions: { 'W-1': list } });
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': list } });
   const writes = await answerWrites(page, 'Away.', 'Away.', accepted, accepted);
   await page.goto('/work-items/W-1');
   const form = page.getByRole('form', { name: 'Give a Review' });
@@ -237,9 +237,15 @@ test('an outcome takes the focus when the button goes, and nobody is disturbed w
   await page.goto('/work-items/W-1');
   const text = page.getByRole('textbox', { name: 'Text' });
   await text.focus();
+  // The page reads again after the first click, and must not get the answers for the second one yet.
+  const readAgain = Promise.all([
+    page.waitForResponse('**/api/work-items/W-1'),
+    page.waitForResponse('**/api/work-items/W-1/actions'),
+  ]);
   await page.getByRole('button', { name: 'Close' }).evaluate((button: HTMLElement) => button.click());
   const done = page.getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' });
   await expect(done).toBeVisible();
+  await readAgain;
   await expect(text).toBeFocused();
   await answer(page, { pages: [page1('closed')], actions: { 'W-1': { actions: [reopen] } } });
   await page.getByRole('button', { name: 'Close' }).click();
@@ -379,6 +385,222 @@ test('a Review that a person began is of the commit that they saw, also while no
   await expect(page.getByText(unknown.review_unavailable)).toBeVisible();
   await page.getByRole('button', { name: 'Submit the Review' }).click();
   await expect.poll(() => writes[1]?.body).toMatchObject({ verdict: 'approved', commit: began });
+});
+
+test('an action tells what it starts, and which Stage it waits for', async ({ page }) => {
+  const offered = { actions: [{ ...resume, stage: 'development' }, polish] };
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': offered } });
+  await answerWrites(page, { ...accepted, waits_for: 'planning' });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByRole('button', { name: 'Resume' })).toHaveAccessibleDescription(
+    'Starts a new Attempt at the Stage development.',
+  );
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByRole('status')).toHaveText(
+    'Done, by Ann Nowak. The Stage planning has not ended yet, so this starts after it, unless the work ends or stops first. The timeline tells when something that waited did not start. Then do it again if the page offers it, or resume the work.',
+  );
+  await answerWrites(page, { ...accepted, waits_for: 'planning', dropped_on_new_commit: true });
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'unless the work ends or stops first or the Change Proposal has a new commit by then. The timeline tells',
+  );
+});
+
+test('an action that would stop running work says so before the click, and stays possible', async ({ page }) => {
+  const warning = 'the Stage `polish` used up its runs in this Attempt, so this moves the work to Human Handoff.';
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [{ ...polish, warning }] } } });
+  await page.goto('/work-items/W-1');
+  const button = page.getByRole('button', { name: 'polish' });
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAccessibleDescription(
+    'the Stage polish used up its runs in this Attempt, so this moves the work to Human Handoff.',
+  );
+  await expect(page.locator('.warning')).toHaveCount(1);
+});
+
+test('an action that has to wait says how it is lost before the click, which is no warning', async ({ page }) => {
+  const note = 'the Stage `polish` starts once the Stage `fix` has ended, unless the work ends or stops first.';
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [{ ...polish, note }] } } });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByRole('button', { name: 'polish' })).toHaveAccessibleDescription(note.replaceAll('`', ''));
+  await expect(page.locator('.warning')).toHaveCount(0);
+  await expect(page.getByText('Then do it again if the page offers it, or resume the work.')).toHaveCount(1);
+});
+
+test('a Review says before it is sent what each verdict starts', async ({ page }) => {
+  const nothing = 'no Stage of the Workflow `delivery` starts for a Review that approves.';
+  const list: Schemas['ActionList'] = {
+    actions: [close],
+    review_commit: 'a'.repeat(40),
+    review_starts: [
+      { verdict: 'approved', reason: nothing },
+      { verdict: 'changes_requested', stage: 'respond' },
+      { verdict: 'commented', reason: 'no Stage of the Workflow `delivery` starts for a Review that only comments.' },
+    ],
+  };
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': list } });
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  const verdict = (name: string) => form.getByRole('radio', { name, exact: true });
+  await expect(verdict('Approve')).toHaveAccessibleDescription('Starts nothing now.');
+  await expect(verdict('Request changes')).toHaveAccessibleDescription('Starts the Stage respond.');
+  await expect(verdict('Only comment')).toHaveAccessibleDescription('Starts nothing now.');
+  const why = form.getByText('An agent that runs later reads the Review.');
+  await expect(why).toHaveCount(0);
+  await verdict('Approve').check();
+  await expect(why).toContainText('no Stage of the Workflow delivery starts for a Review that approves.');
+  await verdict('Request changes').check();
+  await expect(why).toHaveCount(0);
+});
+
+test('a Review says before it is sent when its verdict stops the work, or may start nothing after all', async ({
+  page,
+}) => {
+  const stops = 'the Stage `respond` used up its runs in this Attempt, so this moves the work to Human Handoff.';
+  const waits =
+    'the Stage `respond` starts once the Stage `fix` has ended, unless the work ends or stops first or the Change Proposal has a new commit by then.';
+  const list: Schemas['ActionList'] = {
+    actions: [close],
+    review_commit: 'a'.repeat(40),
+    review_starts: [
+      { verdict: 'approved', warning: stops, note: waits },
+      { verdict: 'changes_requested', stage: 'respond', note: waits },
+    ],
+  };
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': list } });
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  for (const [name, told] of [
+    ['Approve', `${stops} ${waits}`],
+    ['Request changes', waits],
+  ] as const) {
+    const verdict = form.getByRole('radio', { name });
+    await verdict.check();
+    await expect(verdict).toHaveAccessibleDescription(told.replaceAll('`', ''));
+  }
+  await expect(form.locator('.warning')).toHaveCount(1);
+  await expect(form.getByText('Then do it again if the page offers it')).toHaveCount(1);
+  await expect(form).not.toContainText(/Starts nothing now|An agent that runs later/);
+});
+
+test('after the merge a Review says that nobody reads it, and nothing of reopening', async ({ page }) => {
+  const unread =
+    'the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item.';
+  const list: Schemas['ActionList'] = { actions: [close], review_commit: 'a'.repeat(40) };
+  const merged: Schemas['ActionList'] = {
+    ...list,
+    review_unread: unread,
+    review_starts: [
+      { verdict: 'approved', stage: 'publish' },
+      { verdict: 'commented', reason: 'no Stage starts for it.' },
+    ],
+  };
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': list } });
+  await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('textbox', { name: 'Text' }).fill('Greet them by name.');
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...merged, actions: [reopen] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(form.getByText('Further work needs a new Work Item.')).toHaveCount(1);
+  await expect(form.getByRole('radio', { name: 'Approve' })).toHaveAccessibleDescription('Starts the Stage publish.');
+  await form.getByRole('radio', { name: 'Only comment' }).check();
+  await expect(form).not.toContainText(/An agent that runs later|until it is reopened/);
+});
+
+test('the merge is told once for all actions that it hinders, and each button refers to it', async ({ page }) => {
+  const reason =
+    'the Change Proposal of the Work Item was merged, so no agent works on it again. Further work needs a new Work Item.';
+  const actions: Schemas['Action'][] = [
+    { ...polish, admissible: false, reason, merged: true },
+    { ...polish, name: 'check', admissible: false, reason, merged: true },
+    { ...polish, name: 'publish' },
+    { ...polish, name: 'merge', admissible: false, reason: 'the Work Item has no Change Proposal.' },
+    close,
+  ];
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions } } });
+  await page.goto('/work-items/W-1');
+  const section = page.getByRole('region', { name: 'What you can do' });
+  await expect(section.getByText('The Change Proposal was merged')).toHaveCount(1);
+  await expect(section).not.toContainText('no agent works on it again');
+  for (const name of ['polish', 'check']) {
+    const button = section.getByRole('button', { name });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAccessibleDescription(/The Change Proposal was merged/);
+  }
+  await expect(section.getByRole('button', { name: 'publish' })).toBeEnabled();
+  await expect(section.getByRole('button', { name: 'publish' })).not.toHaveAccessibleDescription(/was merged/);
+  await expect(section.getByRole('button', { name: 'merge' })).toHaveAccessibleDescription(
+    /the Work Item has no Change Proposal\.$/,
+  );
+});
+
+test('after the merge nothing that waits is said to start behind a question, or to be resumed', async ({ page }) => {
+  const [note, commit] = ['the Stage `polish` would wait for the Stage `fix`.', 'a'.repeat(40)];
+  const list: Schemas['ActionList'] = {
+    actions: [{ ...polish, note }],
+    review_commit: commit,
+    review_starts: [{ verdict: 'approved', stage: 'polish', note }],
+  };
+  const main = page.getByRole('main');
+  for (const [state, says] of [
+    ['waiting_for_input', 'This waits for the Stage fix, which waits for an answer, and after the merge no answer'],
+    ['running', 'The Stage fix has not ended yet, so this starts after it'],
+  ] as const) {
+    const { work_item, ...rest } = page1(state);
+    const merged = { ...rest, work_item: { ...work_item, merged: true } };
+    await answer(page, { pages: [merged], actions: { 'W-1': list } });
+    await answerWrites(page, { ...accepted, waits_for: 'fix' }, { ...accepted, waits_for: 'fix' });
+    await page.goto('/work-items/W-1');
+    await page.getByRole('button', { name: 'polish' }).click();
+    await expect(page.getByRole('status')).toContainText(says);
+    await page.getByRole('radio', { name: 'Approve' }).check();
+    await page.getByRole('button', { name: 'Submit the Review' }).click();
+    await expect(page.getByRole('status').filter({ hasText: says })).toHaveCount(2);
+    await expect(main).toContainText('Then do it again if the page offers it.');
+    await expect(main).not.toContainText('resume the work');
+  }
+});
+
+test('an action that goes after the merge says that it is not offered, and not the merge', async ({ page }) => {
+  const shows = (...actions: Schemas['Action'][]) =>
+    answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [...actions, close] } } });
+  const readAgain = () => page.getByRole('button', { name: 'Close' }).click();
+  const optional = { ...polish, input: 'optional' as const };
+  await shows(optional);
+  await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const [text, button] = [page.getByLabel('Text for polish'), page.getByRole('button', { name: 'polish' })];
+  await text.fill('Greet them.');
+  await shows({ ...optional, admissible: false, reason: 'the Change Proposal was merged.', merged: true });
+  await readAgain();
+  await expect(button).toHaveAccessibleDescription(/The Change Proposal was merged/);
+  await text.fill('Greet them by name.');
+  await shows();
+  await readAgain();
+  await expect(button).toHaveAccessibleDescription(/this action is not offered now\.$/);
+});
+
+test('a closed Work Item offers no Review, and one that a person began says that it is closed', async ({ page }) => {
+  const list = { actions: [close], review_commit: 'a'.repeat(40) };
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': list } });
+  await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const [form, text] = [page.getByRole('form', { name: 'Give a Review' }), page.getByRole('textbox', { name: 'Text' })];
+  await text.fill('Greet them by name.');
+  await expect(form).not.toContainText('closed');
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...list, actions: [reopen] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(form).toContainText('The Work Item is closed, so no agent works on this Review until it is reopened.');
+  await expect(text).toHaveValue('Greet them by name.');
+
+  for (const possible of [list, { actions: [], review_unavailable: 'the Code Host cannot be reached now.' }]) {
+    await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...possible, actions: [reopen] } } });
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Reopen' })).toBeEnabled();
+    await expect(page.getByRole('heading', { name: 'Give a Review' })).toHaveCount(0);
+  }
 });
 
 test('a Review needs a verdict, and Remove takes one comment away', async ({ page }) => {

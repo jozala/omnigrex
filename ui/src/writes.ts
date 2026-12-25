@@ -6,10 +6,12 @@ import { type Answer, dataOf } from './useLoaded';
  * What became of a write: Omnigrex accepted it, or it was done before and this one changed nothing, by somebody else or
  * by the person (`you`) with something else than what is on the page now, or Omnigrex refused it, or nobody knows,
  * since the request failed. What the person wrote was only taken when it was accepted. The agent that it is for reads it
- * `later`, when it does not run now.
+ * `later`, when it does not run now, and what it starts waits until the Stage `waitsFor` has ended, if that is one. It
+ * does not start when the work ends or stops first, and, if it can be `dropped`, when the Change Proposal has a new
+ * commit by then.
  */
 export type Decision =
-  | { status: 'accepted'; by?: string; later: boolean }
+  | { status: 'accepted'; by?: string; later: boolean; waitsFor?: string; dropped?: boolean }
   | { status: 'done_before'; by: string; you: boolean }
   | { status: 'refused'; reason: string }
   | { status: 'failed'; reason: string };
@@ -86,12 +88,20 @@ function decisionOf(answer: { data: ActionResult } | { reason: string }, sentBef
   if ('reason' in answer) {
     return { status: 'failed', reason: answer.reason };
   }
-  const { accepted, by, repeated, reason = 'Omnigrex refused this.', delivered_later: later = false } = answer.data;
+  const {
+    accepted,
+    by,
+    repeated,
+    reason = 'Omnigrex refused this.',
+    delivered_later: later = false,
+    waits_for: waitsFor,
+    dropped_on_new_commit: dropped,
+  } = answer.data;
   if (!accepted) {
     return { status: 'refused', reason };
   }
   if (repeated === undefined || (repeated === 'by_you' && sentBefore)) {
-    return { status: 'accepted', by: by?.name, later };
+    return { status: 'accepted', by: by?.name, later, waitsFor, dropped };
   }
   return { status: 'done_before', by: by?.name ?? 'Somebody', you: repeated === 'by_you' };
 }

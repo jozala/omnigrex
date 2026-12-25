@@ -62,6 +62,17 @@ func TestHumanPromptAdmissionLeaseEnforcesFencesAndFailsClosedAfterExpiry(t *tes
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, human := prepareHumanControlledSession(t, databases[0], pool, ctx, 20)
+	// pass makes elapsed pass for the lease, so that nothing depends on how fast the
+	// test runs.
+	pass := func(elapsed time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET human_prompt_leased_at = human_prompt_leased_at - $2 * interval '1 second',
+    human_prompt_heartbeat_at = human_prompt_heartbeat_at - $2 * interval '1 second',
+    human_prompt_lease_expires_at = human_prompt_lease_expires_at - $2 * interval '1 second'
+WHERE id = $1`, human.ID, elapsed.Seconds()); err != nil {
+			t.Fatalf("pass the time of the human prompt lease: %v", err)
+		}
+	}
 
 	if _, err := databases[0].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision-1, human.RuntimeSessionID, time.Second); !errors.Is(err, store.ErrAgentSessionControlFenceLost) {
 		t.Fatalf("AcquireHumanPromptLease() stale revision error = %v, want ErrAgentSessionControlFenceLost", err)
@@ -70,17 +81,17 @@ func TestHumanPromptAdmissionLeaseEnforcesFencesAndFailsClosedAfterExpiry(t *tes
 		t.Fatalf("AcquireHumanPromptLease() stale runtime ID error = %v, want ErrAgentSessionRuntimeConflict", err)
 	}
 
-	first, err := databases[0].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, 80*time.Millisecond)
+	first, err := databases[0].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, time.Minute)
 	if err != nil {
 		t.Fatalf("AcquireHumanPromptLease() error = %v", err)
 	}
 	if _, err := databases[1].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, time.Second); !errors.Is(err, store.ErrHumanPromptLeaseActive) {
 		t.Fatalf("duplicate AcquireHumanPromptLease() error = %v, want ErrHumanPromptLeaseActive", err)
 	}
-	if err := databases[0].HeartbeatHumanPromptLease(ctx, first, 180*time.Millisecond); err != nil {
+	if err := databases[0].HeartbeatHumanPromptLease(ctx, first, time.Hour); err != nil {
 		t.Fatalf("HeartbeatHumanPromptLease() error = %v", err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	pass(2 * time.Minute)
 	if _, err := databases[1].TransferAgentSessionControl(ctx, human.ID, human.ControlRevision, store.SessionControlAutomation, "orchestrator"); !errors.Is(err, store.ErrHumanPromptLeaseActive) {
 		t.Fatalf("TransferAgentSessionControl() during renewed lease error = %v, want ErrHumanPromptLeaseActive", err)
 	}
@@ -88,11 +99,11 @@ func TestHumanPromptAdmissionLeaseEnforcesFencesAndFailsClosedAfterExpiry(t *tes
 		t.Fatalf("ReleaseHumanPromptLease() error = %v", err)
 	}
 
-	expiring, err := databases[0].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, 40*time.Millisecond)
+	expiring, err := databases[0].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, time.Minute)
 	if err != nil {
 		t.Fatalf("AcquireHumanPromptLease() for expiry error = %v", err)
 	}
-	time.Sleep(80 * time.Millisecond)
+	pass(2 * time.Minute)
 	if _, err := databases[1].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, time.Second); !errors.Is(err, store.ErrHumanPromptAdmissionUncertain) {
 		t.Fatalf("AcquireHumanPromptLease() after expiry error = %v, want ErrHumanPromptAdmissionUncertain", err)
 	}

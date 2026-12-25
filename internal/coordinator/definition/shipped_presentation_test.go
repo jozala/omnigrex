@@ -26,11 +26,11 @@ func TestShippedWorkflowsShowTheirProgressOnALinkedIssue(t *testing.T) {
 				"stage planning": "omnigrex:planning", "stage development": "omnigrex:developing", "stage ci": "omnigrex:waiting-for-ci",
 				"stage ci_fix": "omnigrex:developing", "stage review": "omnigrex:reviewing", "stage review_fix": "omnigrex:developing",
 			},
-			comments: map[string]string{"planning planned": "comment /omnigrex implement to start it"},
+			comments: map[string]string{"planning planned": "run the action implement in Omnigrex or, on the Issue, comment /omnigrex implement to start it"},
 		},
 		"planning": {
 			labels:   map[string]string{"human_handoff": "omnigrex:needs-human", "waiting_for_input": "omnigrex:waiting-for-input", "stage planning": "omnigrex:planning"},
-			comments: map[string]string{"planning planned": "To implement the plan, add the label omnigrex:workflow:development to the new Issue"},
+			comments: map[string]string{"planning planned": "start the Workflow development on the new Work Item in Omnigrex, or add the label omnigrex:workflow:development to the new Issue"},
 		},
 		"milestone": {
 			labels: map[string]string{
@@ -39,7 +39,7 @@ func TestShippedWorkflowsShowTheirProgressOnALinkedIssue(t *testing.T) {
 				"stage main_checks": "omnigrex:waiting-for-ci", "stage acceptance": "omnigrex:planning", "stage publish_final": "omnigrex:publishing",
 			},
 			comments: map[string]string{
-				"design designed":       "comment /omnigrex dispatch",
+				"design designed":       "run the action dispatch in Omnigrex, with any guidance for the Dispatcher as its text, or, on the Issue, comment /omnigrex dispatch",
 				"dispatch dispatched":   "The Dispatcher's update on the slices of this milestone. + output",
 				"dispatch all_resolved": "Every slice of this milestone is resolved.",
 			},

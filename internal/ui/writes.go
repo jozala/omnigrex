@@ -28,6 +28,10 @@ type actionResult struct {
 	Repeated string  `json:"repeated,omitempty"`
 	// DeliveredLater is coordinator.ActionResult.DeliveredLater.
 	DeliveredLater bool `json:"delivered_later,omitempty"`
+	// WaitsFor is coordinator.ActionResult.WaitsFor.
+	WaitsFor string `json:"waits_for,omitempty"`
+	// DroppedOnNewCommit is coordinator.ActionResult.DroppedOnNewCommit.
+	DroppedOnNewCommit bool `json:"dropped_on_new_commit,omitempty"`
 }
 
 // write runs act for the person of request, with the ID of the Work Item that its
@@ -73,7 +77,7 @@ func submissionOf(response http.ResponseWriter, request *http.Request, body any)
 
 // decided shows what the core decided.
 func (handler handler) decided(result coordinator.ActionResult) actionResult {
-	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated), DeliveredLater: result.DeliveredLater}
+	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated), DeliveredLater: result.DeliveredLater, WaitsFor: result.WaitsFor, DroppedOnNewCommit: result.DroppedOnNewCommit}
 	if result.By.Name != "" {
 		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
 	}

@@ -509,6 +509,10 @@ With GitHub collaboration [off](../operators/github-collaboration.md), the UI of
 
 Each declared action has a button with its name and its description, and a field for the text that it takes.
 One that is not possible now is disabled and says why.
+One whose Stage used up its [budget](#the-activation-queue) stays possible, and says beside the button whether it hands the work off or [starts another Stage](#routing-an-exhausted-budget), and which running Stage it stops.
+When Omnigrex accepts an action or a Review while another Stage runs or waits for input, what it starts waits in the [activation queue](#the-activation-queue), and the page names the Stage that it waits for.
+The page says before and after the click that it does not start if the work ends or stops first.
+An action whose Stage evaluates the checks of the Change Proposal, and a Review, are of one commit, and the page says that they do not start either if the Change Proposal has a new commit by then.
 After a Human Handoff the page shows why the work stopped, and beside that Resume, which takes an optional note for the agent.
 Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
 When two people see the same Work Item and use the same one of these buttons, start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
@@ -521,11 +525,12 @@ Without an active Attempt, the default branch tells which actions there are, so 
 An open question round has its form where it stands in the timeline, with a button for each option and a field for words of your own.
 One submission answers the round: before it leaves a question out, the page names the unanswered ones and asks, and the agent then learns that they are open.
 It needs an answer to at least one question.
-A comment is accepted in every state, and an agent reads it when its next work starts.
+A comment is accepted in every state, and an agent reads it when its next work starts, which none does after the merge.
 An instruction and an amendment do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do.
 While no agent would read them, the page disables their buttons and says why.
 An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
 When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
+After the merge every answer, amendment, and instruction is refused, in Omnigrex and on GitHub, also while an agent runs: it reads what people send only in its next Turn, which does not start any more, so it keeps the outcome that it declares now.
 Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
 Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
 
@@ -543,6 +548,8 @@ After it is installed again, the page may still say so for a moment when GitHub'
 A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
 A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), which needs no repository role, on the head of its Change Proposal; the form names that commit, and when the Change Proposal moved on before the person submitted the Review, Omnigrex refuses it, so that nobody judges a change that they did not see.
+The form says of each verdict which Stage it starts, or that it starts nothing and why, or that it stops the work because the Stage used up its budget.
+After the merge it says that no agent reads a Review any more, although one may still start a Stage that runs no agent, and a closed Work Item offers no form.
 The form takes comments on single lines of the new file.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
@@ -553,7 +560,7 @@ An approval that somebody gave on GitHub, also one by hand as the Reviewer App, 
 
 A Review keeps its verdict and its commit.
 When a review is edited on GitHub, the Review shows the new text and is marked edited; when it is dismissed there, nothing changes, so the Reviewer's approval still counts.
-To stop a merge after such an approval, see [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads).
+To stop a merge after such an approval, see [New commits and Reviews](../users/workflow-and-labels.md#new-commits-and-reviews).
 An inline comment stays as it was when Omnigrex recorded the Review, because GitHub sends Omnigrex no event of its later edit or deletion; `list_review_threads` shows the threads as they are on GitHub, with their replies.
 
 ### Mirroring to the Linked Issue
@@ -682,6 +689,8 @@ One activation runs at a time per Work Item.
 A trigger that fires while another activation is active or waiting for human input queues its request behind it, in arrival order, and a queued request uses its Stage's budget like any activation.
 A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
 A queued request whose revision is no longer the live Change Proposal head when it reaches the front ends dropped as `STALE_REVISION`, without running, whoever moved the head.
+A queued request also ends without running when the Attempt ends or goes to Human Handoff before its turn, such as when the Reviewer agent approves while a person's Review waits: the person then does it again, or resumes the work.
+The timeline of the Work Item says of both that the Stage did not start; it says nothing of a request that a newer one replaced, nor of what waited when the Work Item was closed, since the closing ends all work.
 After a CI gate, the live head is the one its last poll read from the Pull Request, also when other evidence was unavailable; a poll that could not read the Pull Request checks no queued request.
 After a [Stage on the default branch](#checks-on-the-default-branch), whose polls read no Pull Request, the live head is the one Omnigrex reads from the Pull Request once the Stage decided an outcome that neither ends the Attempt nor hands off.
 When that read fails, the Work Item has no Change Proposal, or its Change Proposal was replaced, there is no live head, and the outcome checks no queued request.
@@ -744,7 +753,7 @@ A Work Item that was closed and then reopened, such as with its Issue, is dorman
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
 - a trigger with `reactivates` starts its own Stage.
 
-While the Work Item is closed, such as with its Issue, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
+While the Work Item is closed, such as with its Issue, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed, or that its Change Proposal was merged, after which reopening starts nothing either, and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
 When the Work Item and its Issue differ because GitHub collaboration was off, [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) says which of the two counts.
 The binding label of the Work Item's own Workflow stays on the Issue, so its comment says to reopen the Issue, then remove the label and add it again.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
@@ -953,7 +962,12 @@ The Definition that decides is the one the Attempt runs with, or the latest Atte
   When that webhook is lost, the Work Item stays open until a person closes it, unless a poll of a `github_merge` Stage, or of a `github_checks` Stage on the Change Proposal, finds the merge, or GitHub closes the Issue.
 
 A Pull Request that is closed without a merge closes nothing.
-With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more, and an action whose Stage works on the open Change Proposal is refused; each reason says that the Change Proposal was merged.
+With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more.
+While its Attempt is active, an action, a Review, a label, or a push still starts a Stage that runs no agent and needs no open Change Proposal: a `repository_publish` Stage publishes the plan, and a `github_merge` Stage takes the merge in and runs the actions of `merged`.
+It starts no agent, whose Turn would only move the work to Human Handoff, and no `github_checks` Stage on the Change Proposal; the reason says that the Change Proposal was merged, on the Issue once per Attempt for the pushes and once for the reviews.
+For an agent Stage that used up its budget, the Stage that [starts in its place](#routing-an-exhausted-budget) decides.
+A question that is still open then needs no answer, although the Attempt still counts as waiting for one, and the Work Item stays in the inbox until a person closes it.
+An outcome of the active Attempt still starts the Stages that its events trigger.
 
 The Change Proposal's body names its Work Item as `W-<n>`.
 It references the Linked Issue with `Closes #<number>` when the Work Item has one and the Workflow closes after a merge, so a merge into the default branch also makes GitHub close that Issue, perhaps before Omnigrex does; GitHub closes no Issue for a merge into another branch.

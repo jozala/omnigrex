@@ -14,8 +14,8 @@ Do not manually edit PostgreSQL or retained Session files.
 1. Correct App permissions/access, credentials, exact images, storage, network, provider availability, or repository configuration.
 2. Recreate the orchestrator if image, environment, or mounted configuration changed.
 3. Run repository doctor until every check passes.
-4. Confirm that the Issue is open.
-5. Ask the user to add `omnigrex:run` for a fresh Workflow Attempt.
+4. Confirm that the Work Item is open.
+5. Ask a user to [resume it](../users/human-handoffs.md#resume-the-work), which starts a fresh Workflow Attempt.
 
 Budgets reset without erasing history.
 Retained Sessions are reused when their exact image and state remain available.
@@ -45,7 +45,11 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |
 | Pi startup timeout | Turn/Session startup observations, working-revision tool installation, startup budget, and overall Turn timeout |
 | Repository configuration rejected | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
-| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then resume affected Work Items with `omnigrex:run` |
+| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then [resume](../users/human-handoffs.md#resume-the-work) affected Work Items |
+| The UI does not open, or says that Omnigrex did not answer | `OMNIGREX_UI_ADDR` is set and the orchestrator was recreated; the proxy is on the network `omnigrex-ui`; status 401 means that the user header is missing or came twice, and 403 that a write came from another origin or, without a proxy, that the address is neither `localhost`, an IP address, nor the host of `OMNIGREX_UI_URL`; see [The Omnigrex UI](omnigrex-ui.md) |
+| Pages of the UI update late or say that they do not update by themselves | Whether the proxy buffers or cuts `GET /api/events`; see [another proxy](omnigrex-ui.md#another-proxy) |
+| The UI offers no repository for a new Work Item | Whether the Developer App is [installed](github-apps.md#developer-app) there |
+| Usage and cost stay empty | Whether the Agent Image [reports usage](omnigrex-ui.md#usage-and-cost) |
 | `subscription_configuration` | Selected model/account entitlement, supported direct Responses capabilities, and matching qualified orchestrator/Pi images |
 
 INFO-level `Pi startup readiness started` and `Pi startup readiness completed` include Turn/Session identity, budget, duration, and safe outcome after RPC and durable Session preparation.

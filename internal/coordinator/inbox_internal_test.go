@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -40,13 +41,25 @@ func TestTheInboxListsAWorkItemThatGoesOnOnce(t *testing.T) {
 }
 
 // The page of a Work Item whose Definition cannot be restored shows the work, and
-// the log tells why it says nothing of refusals.
+// the log tells why it says nothing of refusals, or of what the merge does.
 func TestThePageNeedsNoDefinition(t *testing.T) {
 	run := mirroringOf(t, false)
 	run.start()
 	page, err := run.Page(t.Context(), "W-1")
 	if err != nil || page.WorkItem.State == "" || page.SteeringRefusal != "" || !strings.Contains(run.log.String(), "level=WARN") {
 		t.Errorf("Page() = (%+v, %v) with the log %q, want the work without refusals and a warning", page, err, run.log.String())
+	}
+	run.config.Provider = unnamedProposals{run.provider}
+	run.alter(func(item *repository.WorkItem) {
+		item.ChangeProposal = json.RawMessage(`{"number":1}`)
+		item.Attempts[0].State = repository.AttemptCompleted
+		for index := range item.Attempts[0].Activations {
+			item.Attempts[0].Activations[index].State = repository.ActivationEnded
+		}
+	})
+	page, err = run.Page(t.Context(), "W-1")
+	if err != nil || page.WorkItem.State != StateCompleted || page.AfterMerge != "" || !strings.Contains(run.log.String(), "what the merge does") {
+		t.Errorf("Page() of completed work = (%+v, %v) with the log %q, want the work without what the merge does and a warning", page, err, run.log.String())
 	}
 }
 
@@ -82,6 +95,17 @@ func TestTheEndOfAReplacedChangeProposalIsNotThatOfTheNext(t *testing.T) {
 		}))
 		if ended := run.item().ChangeProposalEnd.State != ""; ended == replaced {
 			t.Errorf("%s: the Change Proposal of the Work Item has an end: %t, want %t", name, ended, !replaced)
+		}
+	}
+}
+
+// Of an Attempt from the time when Omnigrex recorded no starts, nobody can tell which
+// Stage never started.
+func TestAStageWithoutARecordedStartIsNotTakenForOneThatNeverStarted(t *testing.T) {
+	ended := repository.Activation{State: repository.ActivationEnded, Ended: time.Unix(2, 0)}
+	for started, want := range map[time.Time]bool{{}: false, time.Unix(1, 0): true} {
+		if got := neverStarted(repository.Attempt{State: repository.AttemptCompleted, Started: started}, ended); got != want {
+			t.Errorf("neverStarted() = %t for an Attempt that started at %v, want %t", got, started, want)
 		}
 	}
 }

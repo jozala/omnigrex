@@ -127,7 +127,7 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 		return collaboration.Receipt{}, err
 	}
 	route := item.HumanInputRoute(restored)
-	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true})
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, Ended: route.Ended, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true})
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}

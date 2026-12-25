@@ -1,10 +1,12 @@
-import { useState } from 'react';
-import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
+import { useId, useState } from 'react';
+import { doAgain } from '../again';
+import { type ActionList, api, type Review, type ReviewSubmission, type WorkItem } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
 import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
+import { Before } from './Before';
 
 const verdicts: [Review['verdict'], string][] = [
   ['approved', 'Approve'],
@@ -36,7 +38,7 @@ const empty: Draft = { text: '', comments: [] };
 const written = ({ verdict, text, comments }: Draft) => JSON.stringify([verdict, text, comments]);
 
 type Props = {
-  reference: string;
+  workItem: WorkItem;
   /** What is possible now, with the commit that a Review judges, if there is a Change Proposal. */
   actions: Loaded<ActionList>;
   /** Reads the page again. */
@@ -46,13 +48,27 @@ type Props = {
 /**
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
  * person began stays when the Change Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex
- * refuses it, and the button to submit it names the new one, so that the person decides.
+ * refuses it, and the button to submit it names the new one, so that the person decides. There is none on a closed Work
+ * Item either, but the one that they began. Each verdict tells what it starts before the person sends it, and the form
+ * tells once when no agent reads any Review.
  */
-export function ReviewForm({ reference, actions, readAgain }: Props) {
-  const { review_commit: commit, review_unavailable: unknown } = latest(actions) ?? {};
+export function ReviewForm({ workItem, actions, readAgain }: Props) {
+  // Nobody works on what a Review of a closed Work Item says.
+  const closed = workItem.state === 'closed';
+  const {
+    review_commit: commit,
+    review_unavailable: unavailable,
+    review_starts: starts,
+    review_unread: unread = closed
+      ? 'The Work Item is closed, so no agent works on this Review until it is reopened.'
+      : '',
+  } = latest(actions) ?? {};
+  const id = useId();
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
-  if (draft === empty && (unknown || commit === undefined)) {
+  // Without a form, nobody needs to know why there is none of a commit.
+  const unknown = closed && draft === empty ? undefined : unavailable;
+  if (draft === empty && (closed || unknown || commit === undefined)) {
     // The outcome of the Review that was sent last stays, though there may be nothing to review any more.
     return unknown || decision ? (
       <section>
@@ -62,7 +78,7 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
             <Words text={unknown} />
           </p>
         )}
-        <Decided sending={sending} decision={decision} />
+        <Decided sending={sending} decision={decision} workItem={workItem} />
       </section>
     ) : null;
   }
@@ -70,6 +86,8 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
     // Whatever the refusal was about, the person learns of the new commit here. A later one waits for the next refusal.
     setDraft({ ...draft, refused: undefined, offered: commit === draft.commit ? undefined : { commit } });
   }
+  const startOf = (verdict?: Review['verdict']) => starts?.find((start) => start.verdict === verdict);
+  const chosen = startOf(draft.verdict);
   const change = (changed: Partial<Draft>) =>
     setDraft((before) => ({ ...before, commit: before === empty ? commit : before.commit, ...changed }));
   const changeComment = (id: number, changed: Partial<LineComment>) =>
@@ -91,7 +109,7 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
     };
     const decided = await submit(body, (key) =>
       api.POST('/api/work-items/{reference}/reviews', {
-        params: { path: { reference }, header: { 'Idempotency-Key': key } },
+        params: { path: { reference: workItem.reference }, header: { 'Idempotency-Key': key } },
         body,
       }),
     );
@@ -132,21 +150,49 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
             offered={draft.offered !== undefined}
           />
         )}
+        {unread && (
+          <p className="meaning reason">
+            <Words text={unread} />
+          </p>
+        )}
         <fieldset className="verdicts">
           <legend>Verdict</legend>
-          {verdicts.map(([verdict, label]) => (
-            <label key={verdict}>
-              <input
-                type="radio"
-                name="verdict"
-                required
-                checked={draft.verdict === verdict}
-                onChange={() => change({ verdict })}
-              />
-              {label}
-            </label>
-          ))}
+          {verdicts.map(([verdict, label]) => {
+            const starting = startOf(verdict);
+            return (
+              <div key={verdict}>
+                <label>
+                  <input
+                    type="radio"
+                    name="verdict"
+                    required
+                    checked={draft.verdict === verdict}
+                    onChange={() => change({ verdict })}
+                    aria-describedby={starting && `${id}${verdict}`}
+                  />
+                  {label}
+                </label>
+                {starting && (
+                  <span id={`${id}${verdict}`} className={starting.warning || starting.note ? 'before' : 'meaning'}>
+                    {starting.warning || starting.note ? (
+                      <Before {...starting} />
+                    ) : starting.stage ? (
+                      `Starts the Stage ${starting.stage}.`
+                    ) : (
+                      'Starts nothing now.'
+                    )}
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </fieldset>
+        {starts?.some(({ note }) => note) && <p className="meaning">{doAgain(workItem.merged)}</p>}
+        {chosen?.reason && !unread && (
+          <p className="meaning reason">
+            <Words text={chosen.reason} /> An agent that runs later reads the Review.
+          </p>
+        )}
         <label>
           Text
           <textarea rows={4} value={draft.text} onChange={(event) => change({ text: event.target.value })} />
@@ -209,7 +255,7 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
         >
           Add a comment on a line
         </button>
-        <Decided sending={sending} decision={decision} />
+        <Decided sending={sending} decision={decision} workItem={workItem} />
         <button type="submit">
           Submit the Review
           {draft.offered && (draft.offered.commit ? <> of {draft.offered.commit.slice(0, 12)}</> : ' without a commit')}

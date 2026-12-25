@@ -49,7 +49,7 @@ const (
 	startupMaximumRecoveries       = 100_000
 	// The installed repositories are listed when Omnigrex starts and when GitHub
 	// tells of a change, and again after this interval, for a webhook that was
-	// lost. After a failure they are listed again sooner.
+	// lost. After a failure, also one that a page caused, they are listed again sooner.
 	repositoryListInterval = time.Hour
 	repositoryListRetry    = time.Minute
 )
@@ -524,7 +524,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		consumeResults(configurable.Mirror, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "mirror to the Linked Issue", "error", err)
 		}),
-		consumeResults(func(ctx context.Context) (bool, error) { return false, configurable.FindRepositories(ctx) }, repositoryListInterval, repositoryListRetry, func(err error) {
+		consumeResults(func(ctx context.Context) (bool, error) {
+			return false, configurable.FindRepositoriesAgain(ctx, repositoryListInterval)
+		}, repositoryListRetry, repositoryListRetry, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "find the installed repositories; what could not be listed stays as it was", "error", err)
 		}),
 		executionWorker.Run,

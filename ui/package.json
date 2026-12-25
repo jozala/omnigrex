@@ -12,7 +12,7 @@
     "format": "biome check --write .",
     "test": "node --test tests/*.test.ts",
     "check": "npm run check:client && npm run check:types && npm run check:lint && npm test",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test && playwright test --config playwright.program.config.ts"
   },
   "dependencies": {
     "openapi-fetch": "0.17.0",

@@ -4,7 +4,7 @@
 
 The development Workflow gives a repository the behavior of the legacy code-defined Workflow.
 A Developer implements the Work Item and opens a Change Proposal, a CI gate waits for its checks and lets the Developer repair failures, and a Reviewer approves it or requests changes that the Developer addresses.
-Agents can ask the humans a question, a stuck Work Item moves to Human Handoff, and closing the Work Item with its Issue stops the work.
+Agents can ask the humans a question, a stuck Work Item moves to Human Handoff, and closing the Work Item stops the work.
 A person merges the approved Change Proposal, which [closes the Work Item](../users/workflow-and-labels.md#after-a-merge).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml).
@@ -17,10 +17,11 @@ Copy [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/developm
 
 The Definition declares the legacy labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:developing` of the three Developer Stages, `omnigrex:waiting-for-ci` of the `ci` Stage, and `omnigrex:reviewing` of the `review` Stage.
 Change or remove an indicator to show other labels, or none.
+They show only on a [Linked Issue](README.md#what-people-see-of-your-workflow); the UI shows the state of every Work Item without them.
 A repository that still holds the `.omnigrex/github.yaml` file of an earlier version can delete it: Omnigrex ignores it, and doctor says so.
 
 A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
-An invalid Definition does not bind: Omnigrex removes the binding label and explains why in a comment.
+An invalid Definition starts nothing: the UI offers no Workflow of the repository and says why, and on an Issue Omnigrex removes the binding label and explains why in a comment.
 
 ## Provide the Agent Profiles
 
@@ -32,9 +33,9 @@ The three Developer Stages share one Profile, so they continue one Agent Session
 
 ## Start work
 
-Add the label `omnigrex:workflow:development` to an Issue; you need at least repository write permission.
-The file name is the Workflow name, so the binding label of a copy saved as `.omnigrex/workflows/<name>.yaml` is `omnigrex:workflow:<name>`.
-After a Human Handoff, add `omnigrex:run` to the Issue or to its pull request to resume; see [Resume in the configurable coordinator](../users/human-handoffs.md#resume-in-the-configurable-coordinator).
+People choose the Workflow when they [create a Work Item](../users/first-work-item.md#1-create-the-work-item), or add its binding label to an Issue.
+The file name is the Workflow name: a copy saved as `.omnigrex/workflows/<name>.yaml` is `<name>` in the UI, and its binding label is `omnigrex:workflow:<name>`.
+After a Human Handoff, they [resume the work](../users/human-handoffs.md#resume-the-work).
 
 ## What the Workflow does
 
@@ -47,7 +48,6 @@ After a Human Handoff, add `omnigrex:run` to the Issue or to its pull request to
 | `review_fix` | `developer` | `review` requested changes | 2 |
 
 An approving review completes the Attempt.
-While `ci` waits, the Issue shows `omnigrex:waiting-for-ci`, and while `review` runs, it shows `omnigrex:reviewing`.
 The `ci` Stage selects the checks that branch protection or rulesets require on the base branch, or every observed check when none is required, and hands the Work Item off when they have not finished after 2 hours.
 To gate on named checks instead, replace `checks: required` with a list; see [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages).
 
@@ -58,20 +58,50 @@ Every agent Stage takes the `work_item` input, so its prompt quotes the Work Ite
 Every agent Stage's instructions name the description of the Work Item as the requirement, together with what humans wrote in its conversation, also when Omnigrex wrote the description, such as a plan that a [planning Workflow](planning-workflow.md) published, since the agents' built-in guidance otherwise treats Omnigrex-authored text as context.
 The `ci_fix`, `review`, and `review_fix` instructions carry the repair and fix-loop guidance: a CI repair reads the failing checks' diagnostics and keeps earlier review findings addressed, a review of a changed head checks the earlier findings again, and a fix addresses every finding and says in its summary what changed since the review.
 The Developer's and the Reviewer's own guidance, which Omnigrex adds to every Stage they run, requires a fresh mergeability check against the default branch before a Change Proposal is declared published or approved; see [Stage inputs](../reference/repository-configuration.md#stage-inputs) for what a Stage's prompt can carry.
-Omnigrex posts a notice of every Human Handoff itself, so the Workflow needs no `on_handoff` comment for it.
+Omnigrex tells of every Human Handoff itself, in the UI and on the Linked Issue, so the Workflow needs no `on_handoff` comment for it.
 The notice says how to resume, explains why the work stopped, quotes the detail, and for a `blocked` outcome shows the agent's reason, without the deployment's credentials; see [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
 Add a `github_comment` to `on_handoff` only to say something beside the notice, such as whom to ask in your team.
 
 A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
 Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).
 Because the push trigger has `reactivates: [completed]`, a push also starts a new Attempt after the Work Item completed.
-During a Human Handoff a push only moves the head, as in the legacy Workflow: the work stays stopped until a human adds `omnigrex:run`, which resumes it on the pushed head.
+During a Human Handoff a push only moves the head, as in the legacy Workflow: the work stays stopped until a human resumes it, on the pushed head.
 Write `reactivates: true` to let a push also resume a Work Item in Human Handoff, or remove `reactivates` so that a push starts nothing once an Attempt ended; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+
+## Let a person's Review start work
+
+In the template, a [Review](../reference/repository-configuration.md#reviews) that a person gives, in the UI or on GitHub, starts nothing.
+The agents read it when they next work on the Work Item, and a person who asks for changes also has to resume the work.
+
+To let a person's requested changes start the Developer, add a `review` trigger to `review_fix`, and make its `event` input optional, because a Review by a person comes without an event:
+
+```yaml
+stages:
+  review_fix:
+    # ...
+    inputs: [work_item, change_proposal, {event: {optional: true}}, {review: {optional: true}}]
+    triggers:
+      - omnigrex_event: review.changes_requested
+      - review: changes_requested
+        reactivates: [completed]
+```
+
+The first trigger is the Reviewer agent's verdict, and the second one a person's.
+The `review` input gives the Developer the person's Review with its inline comments.
+`reactivates: [completed]` lets it start work on a completed Work Item, which is where most people review; without it, a Review counts only while an Attempt is active.
+The instructions of the Stage speak of "the review that the event reports", so let them name the Review that started the Stage, too.
+
+A Review that a person gives while an agent works waits until that Stage has ended.
+When the agent Reviewer approves meanwhile, the Attempt ends and the Developer does not start, which the timeline tells; the person then gives the Review again, or resumes the work.
+
+A Review that only comments never starts a Stage, and `review: approved` works in the same way for an approval.
+On GitHub the trigger needs repository write permission, or the `actor` that you name; [in the UI it needs none](../reference/repository-configuration.md#reviews).
+An approval in the UI can start a Stage, but it is a comment on the pull request and never counts for a branch that requires approving reviews: people give that approval on GitHub.
 
 ## Change budgets
 
 `max_activations_per_attempt` limits how often each agent Stage runs in one Attempt.
-A Stage whose budget is used up moves the Work Item to Human Handoff, and resuming with `omnigrex:run` starts a new Attempt with fresh budgets.
+A Stage whose budget is used up moves the Work Item to Human Handoff, and resuming starts a new Attempt with fresh budgets.
 A Stage's `on_limit_exhausted` may instead route its first exhaustion in an Attempt to another Stage; see [Routing an exhausted budget](../reference/repository-configuration.md#routing-an-exhausted-budget).
 Budgets are never reset within an Attempt, also not by a passing CI run.
 

@@ -60,10 +60,16 @@ func runListing(t *testing.T, binding Binding) {
 		activeAttempt(repositories, t, create(t, repositories, "work-item-2"))
 		completedAttempt(repositories, t, create(t, repositories, "work-item-3"))
 		handedOffAttempt(repositories, t, create(t, repositories, "work-item-4"))
-		closedWorkItem(repositories, t, create(t, repositories, "work-item-5"))
+		closed := closedWorkItem(repositories, t, create(t, repositories, "work-item-5"))
 		dormantWorkItem(repositories, t, create(t, repositories, "work-item-6"))
+		wrote := omnigrexEntry("wrote")
+		wrote.Author = repository.Person{Kind: repository.PersonOmnigrexUser, Name: "Ann", ExternalID: "7"}
+		if _, err := repositories.Conversation.Record(t.Context(), closed.ID, wrote); err != nil {
+			t.Fatal(err)
+		}
 		other := newWorkItem("work-item-7", "y")
 		other.Repository = repository.CodeRepository{ID: 9124, Owner: "acme", Name: "gadgets"}
+		other.Texts[0].Author = wrote.Author
 		if _, err := repositories.WorkItems.Create(t.Context(), other); err != nil {
 			t.Fatal(err)
 		}
@@ -89,6 +95,7 @@ func runListing(t *testing.T, binding Binding) {
 			{repository.ListFilter{Standing: notStarted, Repository: "gadgets"}, nil},
 			{repository.ListFilter{Standing: notStarted, Workflow: "x"}, []int64{1}},
 			{repository.ListFilter{Standing: notStarted, Repository: here, Workflow: "y"}, nil},
+			{repository.ListFilter{Involving: wrote.Author.ExternalID}, []int64{7, 5}},
 		} {
 			var numbers []int64
 			for _, item := range list(t, repositories, tc.filter) {

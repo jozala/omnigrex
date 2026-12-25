@@ -458,6 +458,11 @@ func (server *Server) Close() {
 // URL is the base URL of the HTTP API for github.NewAPIClient.
 func (server *Server) URL() string { return server.http.URL }
 
+// Client is an HTTP client for the API that keeps its connections until Close. Those
+// of http.DefaultClient end whenever any other fake GitHub of the test process closes,
+// so that parallel scenarios would open thousands of them.
+func (server *Server) Client() *http.Client { return server.http.Client() }
+
 // AppJWT returns the App JWT of slug that the API accepts for App endpoints.
 // An unknown slug yields a JWT the API rejects.
 func (server *Server) AppJWT(slug string) string { return "fake-app-jwt." + slug }

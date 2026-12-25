@@ -1,26 +1,31 @@
 # Omnigrex
 
-**A self-hosted platform for coordinating software-development agents through GitHub.**
+**A self-hosted platform on which software-development agents deliver changes, and people decide.**
 
-Turn a GitHub Issue into a Change Proposal produced by a Developer agent and evaluated by a separate Reviewer agent.
-Omnigrex owns the Work Item with its conversation and manages the Workflow, agent permissions, persistent Agent Sessions, retries, and human handoffs, while you go on working with Issues and Pull Requests in GitHub.
+Describe a piece of work, and a Developer agent writes the change, your checks run, and a separate Reviewer agent evaluates it.
+You follow the work in the Omnigrex UI, answer the agents when they ask, and merge the Pull Request on GitHub.
 
 ```text
-GitHub Issue -> Developer -> Pull Request -> Reviewer -> Human review
-                   ^                           |
-                   +---- requested changes ----+
+Work Item -> Developer -> Pull Request -> checks -> Reviewer -> you merge
+                 ^                                      |
+                 +--------- requested changes ----------+
 ```
+
+Omnigrex owns the Work Item with its conversation, and manages the Workflow, agent permissions, persistent Agent Sessions, retries, and human handoffs.
+GitHub is the Code Host, with the repositories, Pull Requests, and checks.
+A GitHub Issue is an option: a Work Item can have one, and people who prefer Issues can work through them.
 
 ## What works today
 
-Each repository defines its Workflows.
-It commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, and adding the label `omnigrex:workflow:<name>` to an Issue starts it on a Work Item, which the Issue then mirrors.
-The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
-The [planned-development Workflow](docs/repository-owners/planning-workflow.md) adds a Planner whose plan replaces the description, and a human starts the implementation with `/omnigrex implement` or asks for a new plan with `/omnigrex replan`.
-[New-Issue planning](docs/repository-owners/new-issue-planning.md) publishes the plan as a new Work Item instead, on which a human then starts the development Workflow.
-[Milestone delivery](docs/repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with a human, who approves it with `/omnigrex dispatch`; a Dispatcher then starts its slices, each slice plans, writes acceptance tests, implements, passes CI and two reviews, and merges on its own, and the Planner accepts the delivery against the approved design.
-[Commands and labels](docs/users/commands.md) lists every `/omnigrex` command and Omnigrex label.
-Moving from a legacy installation is a [fresh installation](docs/operators/omnigrex-2-cutover.md).
+- **The [Omnigrex UI](docs/users/omnigrex-ui.md)** has an overview of all Work Items, an inbox of those that need a person, a page for each Work Item with everything that people and agents said, and the usage and estimated cost.
+  It updates by itself, and works on a phone.
+- **[Work through GitHub](docs/users/first-work-item.md#the-same-way-through-a-github-issue)** with labels and `/omnigrex` commands on an Issue, beside the UI or instead of it.
+- **Workflows of your own**: each repository commits its [Workflow Definitions](docs/reference/repository-configuration.md#workflow-definition-files), and can start from these:
+  - [Development](docs/repository-owners/development-workflow.md): implementation, checks with repairs, and a review with fixes.
+  - [Planned development](docs/repository-owners/planning-workflow.md): a Planner first writes a plan, and a person decides when to implement it.
+  - [New-Issue planning](docs/repository-owners/new-issue-planning.md): the plan becomes a Work Item of its own.
+  - [Milestone delivery](docs/repository-owners/deliver-a-milestone.md): a Planner designs a milestone with you, and a Dispatcher delivers it in slices, which are tested, reviewed, and merged on their own.
+
 See the [current status](docs/README.md#current-status) for details.
 
 The platform underneath:
@@ -49,15 +54,13 @@ It is not a list of shipped features.
 | Build, test, or contribute to Omnigrex | [Contributing](CONTRIBUTING.md) |
 
 If you are self-hosting for your own project, first deploy an installation, then connect the repository, then create your first Work Item.
-There is no separate end-user application to install: GitHub is the everyday interface.
-
-Work starts when a person starts a Workflow in the [Omnigrex UI](docs/reference/repository-configuration.md#acting-in-omnigrex-itself), or one with repository write permission adds its binding label to an Issue, or when a Dispatcher Stage of another Work Item starts it; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
+The UI is part of the installation; an operator [turns it on](docs/operators/omnigrex-ui.md) behind a proxy that signs people in, or for one person without a proxy.
 
 ## Documentation
 
 The [documentation hub](docs/README.md) provides audience-specific reading paths and reference material.
 
-- [Users](docs/users/README.md): start work, plan it, follow reviews, and handle human handoffs.
+- [Users](docs/users/README.md): create work, follow it, answer agents, and handle human handoffs.
 - [Repository owners](docs/repository-owners/README.md): connect repositories and configure Agent Profiles, skills, and environments.
 - [Operators](docs/operators/README.md): install, monitor, back up, restore, and upgrade.
 - [Contributors](docs/contributors/README.md): development, architecture, testing, and runtime qualification.

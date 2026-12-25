@@ -51,8 +51,10 @@ stages:
           # its Workflow.
           - work_item_create: {include_agent_output: true}
           - github_comment: >-
-              To implement the plan, add the label omnigrex:workflow:development
-              to the new Issue, a sub-issue of this one.
+              To implement the plan, start the Workflow development on the
+              new Work Item in Omnigrex, or add the label
+              omnigrex:workflow:development to the new Issue, a sub-issue of
+              this one.
       needs_input:
         kind: needs_human_input
         description: Declare after you asked the humans a question with request_clarification and need their answer to continue.

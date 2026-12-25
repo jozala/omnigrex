@@ -142,7 +142,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if config.Coordinator == nil {
 		return nil, errors.New("memorytarget: a coordinator constructor is required")
 	}
-	client, err := githubapi.NewAPIClient(nil, environment.GitHub.URL())
+	client, err := githubapi.NewAPIClient(environment.GitHub.Client(), environment.GitHub.URL())
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: GitHub API client: %w", err)
 	}

@@ -63,6 +63,10 @@ type OverviewItem struct {
 	// ChangeProposal is the name of the Change Proposal, and
 	// ChangeProposalURL the link to it, as the provider gives both.
 	ChangeProposal, ChangeProposalURL string
+	// Merged is whether the Change Proposal was merged, as far as Omnigrex knows, after
+	// which no agent works on the Work Item again, also not on an answer that it waits
+	// for (UI-Q55).
+	Merged bool
 	// CIOutcome is what the checks of the Change Proposal last came to, one of
 	// repository.ChecksOutcomes, or "" before the first ones ended.
 	CIOutcome string
@@ -105,6 +109,7 @@ func (coordinator *Coordinator) overviewItem(standing repository.Standing, item 
 	row := OverviewItem{
 		Reference: repository.WorkItemName(item.Number), Title: coordinator.redact(item.Title), Repository: item.Repository.Owner + "/" + item.Repository.Name,
 		Workflow: item.Workflow, State: stateOf(standing, item), ActiveStage: item.ActiveStage, Started: item.Started, Usage: sumOf(used),
+		Merged: item.ChangeProposalEnd.State == repository.ChangeProposalMerged,
 	}
 	if len(item.ChangeProposal) != 0 {
 		row.ChangeProposal, row.ChangeProposalURL = coordinator.config.Provider.NameChangeProposal(item.ChangeProposal)

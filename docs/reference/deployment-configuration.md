@@ -84,7 +84,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
 | `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
 | `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
-| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until the UI is released; see [GitHub collaboration](../operators/github-collaboration.md) |
+| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; see [how people work](../operators/omnigrex-ui.md#choose-how-people-work) for which value to choose, and [GitHub collaboration](../operators/github-collaboration.md) |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
 | `OMNIGREX_DOCKER_AGENT_NETWORK` | Private agent network, must match the selected Compose network |
@@ -107,7 +107,7 @@ Close such a Work Item to take it out.
 A completed Work Item is missing in the inbox when the event of the reopening of its pull request is lost, or when an older closing arrives after it, until work on the Work Item goes on with that pull request.
 It is missing, too, when Omnigrex recorded no open pull request for it: when the pull request was reopened while an agent worked whose outcome did not verify it, or when an agent opened one and ended with an outcome of the kind `done`.
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
-Every text there, in the inbox, and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
+Every text there, in the inbox, in the overview, and on the page "Usage" has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
 The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
@@ -124,6 +124,8 @@ Let only the proxy reach it, and have the proxy replace these headers on every r
 With the supplied Compose files, set `OMNIGREX_UI_ADDR=omnigrex-ui:8082`: the name is the orchestrator's on the network `ui`, which is there for the UI alone.
 Do not listen on every interface, as `:8082` does: with the Docker backend, agent containers share the `agent` network with the orchestrator and would reach the listener, too.
 Everyone who passes the proxy may do everything that the UI offers, whatever their role in a repository is.
+[Doctor](../operators/health-and-diagnostics.md#repository-preflight) passes its check `ui` with a notice when the UI is on without `OMNIGREX_UI_URL`, when `OMNIGREX_UI_URL` is set while the UI is off, so that links on GitHub lead nowhere, and when the UI and GitHub collaboration are both off, so that nobody can use Omnigrex.
+It cannot see whether a proxy sets the headers.
 
 The supplied Compose files publish no port for the listener.
 Attach a proxy that runs in a container to the `ui` network, `omnigrex-ui` by default, and let it forward to `omnigrex-ui:8082`.
@@ -143,7 +145,7 @@ When a page opens, it reads what it shows at once, and once more when its stream
 Several changes in a short time are one read, and between two reads of its own accord a page waits 2 seconds, or 3 seconds in the overview.
 Each model call that is stored is such a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
 The page "Usage" adds up every call that there ever was, so it reads again at most every 30 seconds, and when its tab is shown again.
-What a person can do is read again only when the state or the active Stage changed, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
+What a person can do is read again only when a Stage or an Attempt started or ended, when the state changed, when somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
 A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
 After a refusal for any reason, the page reads the Change Proposal again, and when that is at another commit, the form says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
 Until the page knows the new commit, the button stays as it was, and Omnigrex refuses the next click again.

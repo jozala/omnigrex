@@ -113,6 +113,14 @@ const told: { entry: Schemas['TimelineEntry']; seen: (string | RegExp)[] }[] = [
   },
   { entry: { kind: 'stage_ended', at: minute(6), stage: 'develop' }, seen: ['develop', /ended/i] },
   {
+    entry: { kind: 'stage_dropped', at: minute(6), stage: 'respond' },
+    seen: ['respond', /did not start, because .* new commit/],
+  },
+  {
+    entry: { kind: 'stage_not_started', at: minute(6), stage: 'respond' },
+    seen: ['respond', /did not start, because the work ended or stopped/],
+  },
+  {
     entry: {
       kind: 'message',
       at: minute(7),

@@ -19,20 +19,38 @@ Tests live in the package whose code they specify.
 Fixtures shared by the MCP gateway, GitHub capability provider, and clarification tests live in `internal/mcp/mcptest`, which only tests import.
 The dead-code gate exempts that package and fails if any production package imports it.
 
-## Browser suite of the UI
+## Browser suites of the UI
 
 ```sh
 mise run test-ui-browser
 ```
 
-This builds the UI and drives it with Playwright in the Chromium that the pinned Playwright version names.
-The task downloads that browser into `ui/node_modules` and needs neither Docker nor an orchestrator.
+This builds the UI and drives it with Playwright, in two suites, in the Chromium that the pinned Playwright version names.
+The task downloads that browser into `ui/node_modules` and needs no Docker and no deployment; the second suite needs Go.
 On Linux, Chromium also needs system libraries, which `cd ui && sudo env "PATH=$PATH" npx playwright install-deps chromium` installs on Debian and Ubuntu.
 The pages have the Content Security Policy that Omnigrex sends, from `internal/ui/content-security-policy.txt`, and a page that breaks it fails its test.
+
+### The pages alone
+
 The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
 `ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
 `ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
-What the orchestrator answers is not their subject: the scenarios and the deployment smoke cover it.
+What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
+Put here what one page does, such as a refusal, an empty list, or a text that is too long.
+
+### The program behind the pages
+
+The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty overview to a merged Change Proposal.
+Its configuration, `ui/playwright.program.config.ts`, starts the Go test `TestServesTheUIToABrowser` of `internal/scenario/configurabletarget`, which serves the UI over a fake Code Host and scripted agents at `127.0.0.1:4197`.
+That test has the build tag `browser`, so `go test ./...` leaves it out.
+Put here only what a person does across several pages, because a run takes longer and its failures say less.
+
+To run one suite after a build with `mise run ui-build`, in `ui/`:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 npx playwright test
+PLAYWRIGHT_BROWSERS_PATH=0 npx playwright test --config playwright.program.config.ts
+```
 
 ## Docker-backed integration
 

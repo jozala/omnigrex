@@ -6,6 +6,10 @@
 
 Restore only a PostgreSQL dump, runtime-state archive, and applicable native journal from the same stopped-orchestrator [backup window](backup.md).
 The procedure below replaces current operational and Session state.
+**What people did in the UI after the backup is lost for good**: new Work Items, answers, comments, instructions, edits, and Reviews.
+Only Omnigrex has a complete record of them, so no webhook brings them back.
+What Omnigrex mirrored to a Linked Issue or a pull request can still be read there.
+If the current installation still runs, first copy what matters from its pages.
 Use the original deployment `COMPOSE_FILE` with matching storage overrides and logical namespaces.
 
 Restore matching `.env`, secrets, revision, compatibility artifacts, and every exact Runtime Profile image first.
@@ -88,6 +92,7 @@ Never use `docker compose down --volumes` for ordinary deployment, backup, or re
 ## Remove leftover branches
 
 Work Items created after the backup are lost, and new ones get their numbers again.
+So a link on GitHub to a lost one, such as `W-12`, can later lead to another Work Item.
 Only PostgreSQL runs now; before you start the orchestrator, read the highest number of the restored Work Items:
 
 ```sh
@@ -114,6 +119,14 @@ Preserve the original logical namespace instead of remapping state to new names.
 
 Omnigrex learns of comments, of edits of an Issue, and of the reviews of people and bots only from webhooks, so what they wrote after the backup or while ingress was closed is missing from the [conversations](../reference/repository-configuration.md#the-conversation-of-a-work-item) and stays missing.
 Redeliver those webhooks, `issue_comment`, `issues`, and `pull_request_review`, from the Developer App's **Recent deliveries** while GitHub still lists them, or ask people to repeat what matters in a new comment.
+Nothing can be redelivered of what people did in the UI after the backup, so ask them to do it again there.
+
+### Actions that people repeat
+
+A person can use a button again whose first use the restore undid, such as **Resume** on the same Work Item.
+When that Work Item has a Linked Issue that already shows the first one, Omnigrex takes the two for the same, so the Issue keeps the comment from before the restore.
+The page of the Work Item shows the new action with its note, and the action itself works.
+If the note matters on the Issue, too, write it there; [decision 0106](../decisions/0106-own-work-items-in-omnigrex.md) has the reason.
 
 ## Restore a supplemental Session export
 
@@ -135,7 +148,7 @@ Restart the unchanged deployment and run preflight as above.
 ## Rehearse recovery
 
 Perform drills in a non-production environment.
-A complete drill continues a retained test Participant and observes the same Session/runtime identity and image binding in a fresh Execution Environment, for example by resuming a test Work Item in Human Handoff with `omnigrex:run`.
+A complete drill continues a retained test Participant and observes the same Session/runtime identity and image binding in a fresh Execution Environment, for example by resuming a test Work Item in Human Handoff.
 Confirm History Replay without a new model prompt using the [state recovery and upgrade gates](../contributors/runtime-qualification.md#pi-upgrade-and-state-recovery-qualification).
 There is currently no operator-facing History Replay UI.
 Fixture archive round-trips alone do not establish production Session Continuation.

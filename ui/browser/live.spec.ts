@@ -399,6 +399,52 @@ test('what a person can do is read again only after what can change it', async (
   }
 });
 
+// The Stage and the state stay the same, but its last run is taken, or another person's Review waits, or the change was
+// merged. A message changes nothing.
+test('what a person can do is as new as the timeline', async ({ page, events }) => {
+  const again: Schemas['Action'] = { kind: 'declared', name: 'again', admissible: true, key: 'again' };
+  const runs = (count: number): Schemas['TimelineEntry'][] =>
+    Array.from({ length: count }, () => ({ kind: 'stage_started', at, stage: 'planning' }));
+  await showsPage(page, waits, runs(1), [again]);
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  const button = page.getByRole('button', { name: 'again' });
+  await expect(button).toHaveAccessibleDescription('');
+  await reads.forget();
+
+  await showsPage(page, waits, [...runs(1), said('Said by Carl.')], [again]);
+  events.changed('W-3');
+  await expect(page.getByText('Said by Carl.')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(reads.of(actionsPath)).toBe(0);
+
+  const warning = 'the Stage planning used up its runs in this Attempt.';
+  await showsPage(page, waits, [...runs(2), said('Said by Carl.')], [{ ...again, warning }]);
+  events.changed('W-3');
+  await expect(button).toHaveAccessibleDescription(warning);
+  expect(reads.of(actionsPath)).toBe(1);
+});
+
+// Neither has an entry in the timeline, nor changes the state.
+test('what a person can do is read again once the change can be merged, and once it was', async ({ page, events }) => {
+  const done = { ...farewell, state: 'completed' as const, active_stage: undefined };
+  const shows = (changed: Partial<Schemas['WorkItemPage']>) =>
+    answer(page, { pages: [{ ...pageOf(done), ...changed }], actions: { 'W-3': { actions: [close] } } });
+  await shows({});
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await reads.forget();
+  for (const [index, changed] of [
+    { after_merge: 'stays_open' as const },
+    { work_item: { ...done, merged: true } },
+  ].entries()) {
+    await shows(changed);
+    events.changed('W-3');
+    await expect.poll(() => reads.of(actionsPath)).toBe(index + 1);
+  }
+});
+
 for (const { place, path, api } of [
   { place: 'the overview', path: '/', api: '/api/work-items' },
   { place: 'the inbox', path: '/inbox', api: '/api/inbox' },

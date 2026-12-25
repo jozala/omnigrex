@@ -132,7 +132,8 @@ type OfferedWorkflows struct {
 }
 
 // Workflows are the Workflows that a person may start in the installed repository
-// name, for a new Work Item, or ErrNoRepository. One that only another Workflow
+// name, for a new Work Item, or ErrNoRepository, also when only the Code Host knows that
+// Omnigrex is not installed there any more. One that only another Workflow
 // starts is none of them (UI-Q38).
 func (coordinator *Coordinator) Workflows(ctx context.Context, name string) (OfferedWorkflows, error) {
 	in, err := coordinator.installedRepository(ctx, name)
@@ -140,6 +141,10 @@ func (coordinator *Coordinator) Workflows(ctx context.Context, name string) (Off
 		return OfferedWorkflows{}, err
 	}
 	set, unreadable, err := coordinator.loadDefinitions(ctx, coordinator.readsForPerson(ctx, integration.WorkItemReference{Repository: in}))
+	if refused := notAdmitted(""); errors.As(err, &refused) {
+		// The stored list still has it, such as after a lost webhook.
+		return OfferedWorkflows{}, ErrNoRepository
+	}
 	if err != nil {
 		return OfferedWorkflows{}, err
 	}

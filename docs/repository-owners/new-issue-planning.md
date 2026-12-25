@@ -20,7 +20,7 @@ The Definition declares `omnigrex:planning` as the Stage's status, and the indic
 
 ## What the Workflow does
 
-1. A human adds the label `omnigrex:workflow:planning` to an Issue, which starts the `planning` Stage.
+1. A human starts the Workflow `planning` on a Work Item, in the UI or with the label `omnigrex:workflow:planning` on an Issue, which starts the `planning` Stage.
 2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans a question or declare itself blocked.
 3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 4. The `work_item_create` action creates the new Work Item with the title of the planned one and the plan as its description; no Workflow runs on it.
@@ -32,9 +32,10 @@ Close it yourself when the new one makes it redundant.
 
 ## Implement the plan
 
-Read the new Issue and edit its description if the plan needs a change.
-Then add the label `omnigrex:workflow:development` to the new Issue; you need at least repository write permission.
-The development Workflow starts on the new Issue, and its Developer reads the whole plan from the description through the `work_item` input.
+Read the new Work Item and edit its description if the plan needs a change.
+Then start `development` on it, in the UI or with the label `omnigrex:workflow:development` on its Issue.
+The UI lists it with the state "Not started" until then.
+Its Developer reads the whole plan from the description through the `work_item` input.
 The input names the new Work Item as opened by Omnigrex, and the development Workflow's agent Stages name the description of the Work Item as the requirement, also when Omnigrex wrote it, so its agents implement the plan.
 A Workflow of your own that you start on a Planned Work Item needs the same instruction, since the Role guidance otherwise treats text that Omnigrex wrote as context.
 A Planned Work Item pins no plan: no Dispatcher started it, so its agents' `get_plan` lists only its own plans, and the plan it was created from is its description.

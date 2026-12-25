@@ -34,6 +34,7 @@ type workItem struct {
 	ActiveStage    string                    `json:"active_stage,omitempty"`
 	ChangeProposal *changeProposal           `json:"change_proposal,omitempty"`
 	CIOutcome      string                    `json:"ci_outcome,omitempty"`
+	Merged         bool                      `json:"merged,omitempty"`
 	StartedAt      time.Time                 `json:"started_at,omitzero"`
 	Usage          *usage                    `json:"usage,omitempty"`
 }
@@ -75,7 +76,7 @@ func (handler handler) workItems(response http.ResponseWriter, request *http.Req
 func workItemOf(item coordinator.OverviewItem) workItem {
 	row := workItem{
 		Reference: item.Reference, Title: item.Title, Repository: item.Repository, Workflow: item.Workflow, State: item.State,
-		ActiveStage: item.ActiveStage, CIOutcome: item.CIOutcome,
+		ActiveStage: item.ActiveStage, CIOutcome: item.CIOutcome, Merged: item.Merged,
 	}
 	if !item.Started.IsZero() {
 		row.StartedAt = item.Started.UTC()

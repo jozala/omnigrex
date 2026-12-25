@@ -79,7 +79,7 @@ Complete these focused procedures before startup:
 
 1. [Create the GitHub Apps](github-apps.md) and install both on the managed repositories.
 2. [Place secrets and set file groups](secrets.md), and select [API-key or ChatGPT subscription authentication](provider-authentication.md).
-3. [Configure HTTPS ingress](#https-ingress).
+3. [Configure HTTPS ingress](#https-ingress), and choose [how people work with Omnigrex](omnigrex-ui.md#choose-how-people-work): the UI is off until you turn it on.
 4. If required, add [operator agent guidance](agent-policy.md) and storage overrides to the selected Compose file set.
 5. Coordinate [repository configuration](../repository-owners/connect-a-repository.md) with each owner.
 
@@ -153,7 +153,7 @@ Run repository doctor for every managed repository and require every line to rep
 Use the Developer App's Advanced page to inspect or redeliver a real webhook and require HTTP `202 Accepted`.
 Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
 Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
-Users then start work on an Issue by adding the binding label of a Workflow Definition on the default branch; see [Your first Work Item](../users/first-work-item.md).
+Then give people the address of [the UI](omnigrex-ui.md), if you turned it on, and [Your first Work Item](../users/first-work-item.md).
 To replace an installation with an earlier schema baseline, follow [Installations that need a fresh database](upgrades.md#installations-that-need-a-fresh-database) instead.
 
 ## HTTPS ingress
@@ -168,7 +168,7 @@ OMNIGREX_HTTP_PORT=127.0.0.1:8080
 The proxy must terminate publicly trusted TLS, preserve the raw body and `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event` headers, and forward `POST /webhooks/github` without changing its path.
 Allow bodies up to 25 MiB and complete request headers within five seconds and the request within fifteen seconds.
 Keep port 8081 and the agent network private.
-The UI has a listener of its own, which is off by default and needs an authentication proxy; see [the UI listener](../reference/deployment-configuration.md#the-ui-listener).
+The UI has a listener of its own, which is off by default and needs a proxy that signs people in; see [The Omnigrex UI](omnigrex-ui.md).
 
 A minimal host-level Caddy configuration is:
 
@@ -189,17 +189,7 @@ Omnigrex does not consume forwarded-client headers or require the proxy to suppl
 
 ### A proxy for the UI
 
-The proxy in front of [the UI listener](../reference/deployment-configuration.md#the-ui-listener) signs people in, and also carries [the event stream](../reference/deployment-configuration.md#live-updates) with which pages update by themselves.
-For the stream it needs three things:
-
-- No buffering of `GET /api/events`: each event has to reach the browser at once.
-- An idle timeout of the connection to Omnigrex above 15 seconds, and no limit on how long a response may last.
-- HTTP/2 or HTTP/3 towards the browser, which needs HTTPS, so that many open windows do not use up the six connections that a browser has over HTTP/1.1.
-
-Caddy 2 with a plain `reverse_proxy` does so without further settings, and nginx 1.30 with `http2 on` for its listener and `proxy_set_header Host $host` beside its `proxy_pass`, both tested over HTTPS and HTTP/2 with a stream of 100 seconds.
-Without that `Host`, nginx passes on the address of `proxy_pass` instead, and Omnigrex [needs the original one](../reference/deployment-configuration.md#the-ui-listener) for writes.
-nginx does not buffer the stream because Omnigrex sends `X-Accel-Buffering: no` with it; do not turn that off with `proxy_ignore_headers`, and keep `proxy_read_timeout`, which is 60 seconds by default, above 15 seconds.
-For another proxy, look in its documentation for the three settings.
-When a stream is buffered or cut, pages still work, but they update late or say that they do not update by themselves.
+The UI needs a proxy that signs people in, unless only you use it.
+[The Omnigrex UI](omnigrex-ui.md#turn-it-on-behind-a-proxy) has a complete example that takes the place of the proxy above and serves the webhook as well, and [lists what another proxy has to do](omnigrex-ui.md#another-proxy).
 
 Next: [Health and diagnostics](health-and-diagnostics.md), then [backup](backup.md).

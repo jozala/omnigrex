@@ -244,7 +244,7 @@ func (coordinator *Coordinator) admitsIssue(ctx context.Context, item repository
 	if unlisted, err := coordinator.unlisted(ctx, item.Repository); err != nil || !unlisted {
 		return err
 	}
-	_, err := coordinator.readsForPerson(ctx, coordinator.referenceOf(item)).DefaultBranchCommit(ctx)
+	_, err := coordinator.readsForPerson(ctx, coordinator.referenceOf(item)).open()
 	if refused := notAdmitted(""); errors.As(err, &refused) {
 		return refused
 	}
@@ -283,12 +283,14 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 		if err := coordinator.admitsLink(ctx, *item); err != nil {
 			return "", err
 		}
+		if _, err := coordinator.readsForPerson(ctx, coordinator.referenceOf(*item)).open(); err != nil {
+			return "", codeHostFailure{err}
+		}
 		existing, err := coordinator.config.Provider.ReadIssue(ctx, item.Repository, number)
 		unlinkable := integration.Unlinkable("")
 		if refused := errors.As(err, &unlinkable); err != nil && !refused {
-			return "", codeHostFailure{coordinator.unlessInstalled(ctx, item.Repository, err)}
+			return "", codeHostFailure{err}
 		}
-		coordinator.reached(ctx, coordinator.referenceOf(*item))
 		if unlinkable != "" {
 			return "", refusal("%s.", unlinkable)
 		}

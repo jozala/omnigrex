@@ -193,8 +193,10 @@ type Coordinator struct {
 	resumptions *resumptionBackoff
 	// activity is what goes on now, for the UI.
 	activity *activity
-	// finding is held while FindRepositories runs.
+	// finding is held while FindRepositories runs, and guards foundAt, when it last
+	// succeeded, or the zero time after a failure.
 	finding sync.Mutex
+	foundAt time.Time
 	// gaps are the owners of whom the stored list may lack repositories, since
 	// FindRepositories could not read theirs. It is nil until this process listed
 	// them, and changes only while finding is held.

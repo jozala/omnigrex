@@ -185,7 +185,10 @@ type ChangeProposalEnd struct {
 }
 
 // ChangeProposalEnds are the ends of a Change Proposal.
-var ChangeProposalEnds = []string{"merged", "closed"}
+var ChangeProposalEnds = []string{ChangeProposalMerged, "closed"}
+
+// ChangeProposalMerged is the end after which nothing works on the Work Item again.
+const ChangeProposalMerged = "merged"
 
 // AttemptState is the lifecycle state of an Attempt.
 type AttemptState string
@@ -988,9 +991,15 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 //
 // Gone are the Participants that are not current, so they never run again
 // (collaboration.Admission.Gone).
+//
+// Ended is why no agent reads any input any more, or "" (collaboration.Admission.Ended):
+// after the merge no Turn starts, and input reaches a running agent only with its next
+// one, which would hand the Attempt off in place of the outcome that the agent could
+// still declare (UI-Q55).
 type HumanInputRoute struct {
 	Running       string
 	Refusal       string
+	Ended         string
 	RoundsRetired bool
 	Gone          []string
 }
@@ -1007,6 +1016,7 @@ const (
 	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Please send it again once a Stage that can wait for input runs."
 	refusalDeclared           = "Not queued: the current Stage already declared its outcome, so its agent will not read this. Please send it again once the next Stage starts."
 	refusalSettling           = "Not queued: the current Stage's agent already ended its Turn and the Stage is finishing, so its agent will not read this. Please send it again once work resumes."
+	inputEnded                = "Not queued: the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
 	refusalWaitingForCI       = "Not queued: the current Stage waits for the CI checks of the Change Proposal and runs no agent, so no agent would read this. Please send it again once the next Stage starts."
 )
 
@@ -1014,6 +1024,14 @@ const (
 // input, with restored the Definition of that Attempt. Without an ACTIVE
 // activation, nothing runs.
 func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputRoute {
+	route := item.humanInputRoute(restored)
+	if item.ChangeProposalEnd.State == ChangeProposalMerged {
+		route.Ended = inputEnded
+	}
+	return route
+}
+
+func (item WorkItem) humanInputRoute(restored definition.Definition) HumanInputRoute {
 	var activations []Activation
 	var gone []string
 	for _, participant := range item.Participants {

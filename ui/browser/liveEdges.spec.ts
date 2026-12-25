@@ -647,6 +647,8 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     outcome: 'noted',
     text: 'Read.',
   };
+  const note =
+    'the Stage `thorough_review` starts once the Stage `documentation_and_websites` has ended, unless the work ends or stops first or the Change Proposal has a new commit by then.';
   // Verdana is as wide as the font of many Linux systems, which have it in place of Verdana.
   const wide = (size: string) =>
     page.evaluate((size) => {
@@ -668,6 +670,13 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     workItems: [long],
     inbox: [{ work_item: long, needed: [round] }],
     pages: [{ ...pageOf(long), stage_usage: [{ stage: 'thorough_review', usage }] }],
+    actions: {
+      'W-3': {
+        actions: [{ kind: 'declared', name: 'check', admissible: true, note, key: 'check' }],
+        review_commit: 'a'.repeat(40),
+        review_starts: [{ verdict: 'changes_requested', stage: 'thorough_review', note }],
+      },
+    },
     usage: [
       { repository: long.repository, usage, work_items: [{ reference: long.reference, title: long.title, usage }] },
     ],
@@ -675,6 +684,9 @@ test('no page scrolls sideways with a wide font and long names, on either side o
   for (const path of ['/', '/usage', '/work-items/W-3', '/inbox']) {
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
+    if (path.startsWith('/work-items')) {
+      await expect(page.getByText('starts once the Stage')).toHaveCount(2);
+    }
     await wide('120%');
     for (const width of [320, 390, 1151, 1152, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 });

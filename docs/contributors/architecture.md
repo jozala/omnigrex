@@ -45,6 +45,25 @@ Durable Agent Participants own their Agent Sessions and immutable Runtime Profil
 An Execution Backend creates disposable environments; it does not own the business Workflow or durable conversation identity.
 Repository code runs without GitHub credentials and reaches business capabilities through authenticated, scoped MCP.
 
+## The UI and its event stream
+
+`ui/` is a React application that only talks to the REST API, whose contract `api/openapi.yaml` comes first: the client of the application is generated from it, and the scenarios hold what `internal/ui` answers against it.
+The binary embeds the built application, and one listener serves both ([decision 0111](../decisions/0111-serve-the-ui-behind-an-authentication-proxy.md)).
+`internal/ui` holds no rules of its own: it takes the person from the headers, refuses writes of other origins, and calls the coordinator, which decides.
+
+A page learns what changed from one event stream, and then reads it again from the API:
+
+```text
+write to a Work Item -> repository.Announcing -+
+                                               +-> Coordinator.Listen -> GET /api/events -> page -> GET /api/...
+Agent Events of a running Turn ----------------+
+```
+
+The stream names the Work Items that changed, and says for each running Turn its Stage, its last tool, and its steps.
+It carries no text of a Work Item, and nothing in it is stored: a page that lost it connects again and reads everything anew.
+So a page works without the stream, too, but does not update by itself.
+[Live updates](../reference/deployment-configuration.md#live-updates) has the times and limits, and `ui/src/live/` the application's side.
+
 ## Execution platform and Workflow coordination
 
 The Workflow coordinator decides which Agent Turn should run, interprets its outcome, charges budgets, and chooses continuation.
