@@ -299,8 +299,13 @@ for (const { when, knows } of [
       events.changed('W-3');
       await expect(form).toContainText('at bbbbbbbbbbbb');
     }
+    // A screen reader tells what comes into a region that is there already.
+    const told = form.locator('[aria-live=polite]');
+    await expect(told).toHaveCount(1);
+    await expect(told).toBeEmpty();
     await form.getByRole('button', { name: 'Submit the Review', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText(refusal);
+    await expect(told).toContainText('The Change Proposal is at bbbbbbbbbbbb');
     const offered = form.getByRole('button', { name: 'Submit the Review of bbbbbbbbbbbb' });
     await expect(offered).toBeVisible();
     await expect(form).toContainText('Of the commit aaaaaaaaaaaa, the one that you saw.');
@@ -322,6 +327,61 @@ for (const { when, knows } of [
     expect(commitsOf(writes)).toEqual([first, second]);
   });
 }
+
+test('a Review that is accepted leaves the form, also when the page learns of a new commit meanwhile', async ({
+  page,
+}) => {
+  await showsCommit(page, first, 'develop');
+  const read = Promise.withResolvers<void>();
+  const accepted = Promise.withResolvers<void>();
+  const writes = await decides(page, 'W-3/reviews', async (write) => {
+    if (write > 1) {
+      await accepted.promise;
+      return byAnn;
+    }
+    await showsCommit(page, second, 'develop');
+    await page.route('**/api/work-items/W-3/actions', async (route) => {
+      await read.promise;
+      await route.fallback();
+    });
+    return { accepted: false, reason: 'Omnigrex is busy.' };
+  });
+  await page.goto('/work-items/W-3');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await form.getByRole('textbox', { name: 'Text' }).fill('Well done.');
+  const submit = form.getByRole('button', { name: 'Submit the Review', exact: true });
+  await submit.click();
+  await expect(page.getByRole('alert')).toContainText('Omnigrex is busy.');
+  await submit.click();
+  await expect.poll(() => writes.length).toBe(2);
+  read.resolve();
+  await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
+  accepted.resolve();
+  await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
+  await expect(form.getByRole('radio', { name: 'Approve' })).not.toBeChecked();
+});
+
+test('a Review is offered for no other commit while nobody can tell the commit', async ({ page, events }) => {
+  await showsCommit(page, first, 'develop');
+  const unknown = { actions: [], review_unavailable: 'the Code Host cannot be reached now. Try again later.' };
+  await decides(page, 'W-3/reviews', async () => {
+    await answer(page, { pages: [pageOf(greeting)], actions: { 'W-3': unknown } });
+    return { accepted: false, reason: unknown.review_unavailable };
+  });
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await form.getByRole('button', { name: 'Submit the Review' }).click();
+  await expect(form.locator('.meaning.reason')).toContainText(unknown.review_unavailable);
+  await expect(form.getByRole('button', { name: 'Submit the Review', exact: true })).toBeVisible();
+
+  await showsCommit(page, second, 'review');
+  events.changed('W-3');
+  await expect(form.getByRole('button', { name: 'Submit the Review of bbbbbbbbbbbb' })).toBeVisible();
+});
 
 test('a Review of a Change Proposal that is gone stands alone only when the person says so', async ({ page }) => {
   await showsCommit(page, first, 'develop');
