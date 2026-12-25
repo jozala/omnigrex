@@ -98,7 +98,9 @@ test('a footnote and its reference lead to each other, also when two texts name 
   await page.goto('/work-items/W-1');
 
   const entry = page.getByRole('article');
-  await entry.getByRole('link', { name: '1', exact: true }).click();
+  const reference = entry.getByRole('link', { name: '1', exact: true });
+  await expect(reference).toHaveAccessibleDescription('Footnotes');
+  await reference.click();
   await expect(page.locator(':target')).toContainText('Note on the size.');
   await entry.getByRole('link', { name: 'Back to reference 1' }).click();
   await expect(page.locator(':target')).toHaveText('1');

@@ -24,7 +24,7 @@ const greeting: Schemas['WorkItemPage'] = {
       questions: [
         {
           id: 'q',
-          text: 'Which **tone** has the `greeting`?',
+          text: 'Which **tone** has the `greeting`? ![A sketch](https://images.example/sketch.png)',
           options: [
             { id: 'warm', label: 'Warm' },
             { id: 'brief', label: 'Brief' },
@@ -99,7 +99,7 @@ test('the recommended option is marked, and an answer repeats its question as pl
   const options = entries.nth(1).getByRole('listitem').getByRole('listitem');
   await expect(options).toHaveText(['Warm', 'Brief (recommended)']);
   await expect(entries.nth(2).getByRole('listitem').getByRole('paragraph')).toHaveText([
-    'Which tone has the greeting?',
+    'Which tone has the greeting? A sketch',
     'Warm',
   ]);
 });

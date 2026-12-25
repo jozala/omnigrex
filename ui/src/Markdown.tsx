@@ -12,13 +12,22 @@ function onlySafe(url: string): string | undefined {
 
 const InLink = createContext(false);
 
-function Link({ id, href, children, 'aria-label': label }: JSX.IntrinsicElements['a']) {
+/** What the IDs of the footnotes of a text begin with, since two texts of the page may name theirs alike. */
+const Footnotes = createContext('');
+
+function Link({ id, href, children, ...rest }: JSX.IntrinsicElements['a']) {
+  const footnotes = useContext(Footnotes);
   if (!href) {
     return children;
   }
   if (href.startsWith('#')) {
     return (
-      <a id={id} href={href} aria-label={label}>
+      <a
+        id={id}
+        href={href}
+        aria-label={rest['aria-label']}
+        aria-describedby={rest['aria-describedby'] && footnotes + rest['aria-describedby']}
+      >
         {children}
       </a>
     );
@@ -38,12 +47,24 @@ function Image({ src, alt }: JSX.IntrinsicElements['img']) {
 
 const headings = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
+/** Only the heading above the footnotes has an ID. */
+function Heading({ as: Level, id, children }: JSX.IntrinsicElements['h1'] & { as: (typeof headings)[number] }) {
+  const footnotes = useContext(Footnotes);
+  return <Level id={id && footnotes + id}>{children}</Level>;
+}
+
 /** Every heading of the text goes below that of the section that it is in, which has the level `under`. */
 function componentsUnder(under: 1 | 2): Components {
   const shifted = headings.map((heading, index) => {
-    const Heading = headings[Math.min(index + under, headings.length - 1)] ?? 'h6';
-    // The one above footnotes has the same ID in every text of the page.
-    return [heading, ({ children }: JSX.IntrinsicElements['h1']) => <Heading>{children}</Heading>];
+    const as = headings[Math.min(index + under, headings.length - 1)] ?? 'h6';
+    return [
+      heading,
+      ({ id, children }: JSX.IntrinsicElements['h1']) => (
+        <Heading as={as} id={id}>
+          {children}
+        </Heading>
+      ),
+    ];
   });
   return { a: Link, img: Image, ...Object.fromEntries(shifted) };
 }
@@ -62,26 +83,29 @@ type Props = {
  * Text that an agent or a person wrote, whom nobody has to trust: HTML in it stays text, and it loads nothing.
  */
 export function Markdown({ text, under = 2, file = false }: Props) {
-  // Two texts of the page may have a footnote with the same name.
   const footnotes = useId();
   return (
     <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={file ? [remarkGfm] : [remarkGfm, remarkBreaks]}
-        remarkRehypeOptions={{ clobberPrefix: footnotes }}
-        components={components[under]}
-        urlTransform={(url) => (url.startsWith(`#${footnotes}`) ? url : onlySafe(url))}
-      >
-        {text}
-      </ReactMarkdown>
+      <Footnotes value={footnotes}>
+        <ReactMarkdown
+          remarkPlugins={file ? [remarkGfm] : [remarkGfm, remarkBreaks]}
+          remarkRehypeOptions={{ clobberPrefix: footnotes }}
+          components={components[under]}
+          urlTransform={(url) => (url.startsWith(`#${footnotes}`) ? url : onlySafe(url))}
+        >
+          {text}
+        </ReactMarkdown>
+      </Footnotes>
     </div>
   );
 }
 
-/** The words of a Markdown text, without its signs and its form. */
+const words: Components = { img: ({ alt }) => alt };
+
+/** The words of a Markdown text, with those of its images, and without its signs and its form. */
 export function Words({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} allowedElements={[]} unwrapDisallowed>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={words} allowedElements={['img']} unwrapDisallowed>
       {text}
     </ReactMarkdown>
   );
