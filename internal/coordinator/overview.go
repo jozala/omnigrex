@@ -107,7 +107,7 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 		if len(item.ChangeProposal) != 0 {
 			row.ChangeProposal, row.ChangeProposalURL = coordinator.config.Provider.NameChangeProposal(item.ChangeProposal)
 			// The last checks may be those of a Change Proposal that this one replaced.
-			if checked, _ := coordinator.config.Provider.NameChangeProposal(item.LastChecks.ChangeProposal); checked == row.ChangeProposal {
+			if coordinator.config.Provider.SameChangeProposal(item.LastChecks.ChangeProposal, item.ChangeProposal) {
 				row.CIOutcome = item.LastChecks.Outcome
 			}
 		}
