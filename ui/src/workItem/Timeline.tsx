@@ -19,31 +19,44 @@ type Props = {
  */
 export function Timeline({ entries, workItem, onSent }: Props) {
   const [amended, setAmended] = useState<string>();
+  const [left, setLeft] = useState<string>();
   const rounds = new Map(
     entries.filter((entry) => entry.kind === 'question_round').map((entry) => [entry.reference, entry.questions]),
   );
 
   /** What a person can do with an entry: answer it, or amend it. */
-  function writing({ kind, open, reference, questions }: TimelineEntry): ReactNode {
+  function writing({ kind, open = false, reference, questions }: TimelineEntry): ReactNode {
     if (reference === undefined) {
       return null;
     }
-    if (open && questions) {
-      return <AnswerForm workItem={workItem} round={reference} questions={questions} onSent={onSent} />;
+    if (questions) {
+      return <AnswerForm workItem={workItem} round={reference} questions={questions} open={open} onSent={onSent} />;
     }
     if (!amendable.includes(kind)) {
       return null;
     }
-    if (amended !== reference) {
+    if (amended === undefined) {
       return (
-        <button type="button" className="quiet" aria-label={`Amend ${reference}`} onClick={() => setAmended(reference)}>
+        <button
+          ref={left === reference ? focus : undefined}
+          type="button"
+          className="quiet"
+          aria-label={`Amend ${reference}`}
+          onClick={() => setAmended(reference)}
+        >
           Amend
         </button>
       );
     }
-    return (
-      <AmendmentForm workItem={workItem} target={reference} onClose={() => setAmended(undefined)} onSent={onSent} />
-    );
+    // Another amendment would take the place of the one that the person writes.
+    if (amended !== reference) {
+      return null;
+    }
+    const close = () => {
+      setAmended(undefined);
+      setLeft(reference);
+    };
+    return <AmendmentForm workItem={workItem} target={reference} onClose={close} onSent={onSent} />;
   }
 
   return (
@@ -79,6 +92,11 @@ export function Timeline({ entries, workItem, onSent }: Props) {
 
 /** What a person gave an agent, which they can correct. */
 const amendable: TimelineEntryKind[] = ['answer', 'amendment', 'steering'];
+
+/** Focuses the button that opened a form when it is there again. */
+function focus(button: HTMLButtonElement | null) {
+  button?.focus();
+}
 
 function CommentForm({ workItem, onSent }: { workItem: string; onSent: () => void }) {
   const params = (key: string) => ({ path: { reference: workItem }, header: { 'Idempotency-Key': key } });
@@ -119,9 +137,8 @@ function AmendmentForm(props: { workItem: string; target: string; onClose: () =>
             }),
         },
       ]}
-      onSent={({ status }) => {
-        // Who amended it before is told in the form.
-        if (status === 'accepted') {
+      onSent={(finished) => {
+        if (finished) {
           onClose();
         }
         onSent();

@@ -3,21 +3,34 @@ import { type Answer, api, type Question } from '../api/client';
 import { Decided } from '../Decided';
 import { Markdown, Words } from '../Markdown';
 import { useWrites } from '../writes';
+import { Questions } from './Questions';
 
-type Props = { workItem: string; round: string; questions: Question[]; onSent: () => void };
+type Props = {
+  workItem: string;
+  round: string;
+  questions: Question[];
+  /** Whether the round waits for an answer now. */
+  open: boolean;
+  /** Called when something was done with the answers. */
+  onSent: () => void;
+};
 
 type Given = Omit<Answer, 'question'>;
 
-/** The open questions of a round, which one submission answers (UI-Q9). It asks before it leaves one out (UI-Q39). */
-export function AnswerForm({ workItem, round, questions, onSent }: Props) {
+/**
+ * The questions of a round. While it is open, one submission answers it (UI-Q9), and the form asks before it leaves one
+ * out (UI-Q39). Answers that Omnigrex did not take stay when the round is not open any more.
+ */
+export function AnswerForm({ workItem, round, questions, open, onSent }: Props) {
   const [given, setGiven] = useState<Record<string, Given>>({});
-  const [sent, setSent] = useState(false);
+  const [taken, setTaken] = useState<typeof given>();
   const confirmation = useRef<HTMLDialogElement>(null);
   const confirmed = useId();
   const { sending, decision, submit } = useWrites();
 
   const answers = questions.flatMap(({ id }) => answerOf(id, given[id]));
   const unanswered = questions.filter(({ id }) => !answers.some(({ question }) => question === id));
+  const unsent = answers.length > 0 && given !== taken;
 
   async function send() {
     confirmation.current?.close();
@@ -27,33 +40,40 @@ export function AnswerForm({ workItem, round, questions, onSent }: Props) {
         body: { target: round, answers },
       }),
     );
+    if (decided?.status === 'accepted') {
+      setTaken(given);
+    }
     if (decided?.status === 'accepted' || decided?.status === 'done_before') {
-      // The round is answered. The page shows it so once it has read its data again.
-      setSent(true);
       onSent();
     }
   }
 
   return (
-    <form className="writing" onSubmit={(event) => event.preventDefault()}>
-      {questions.map((question) => (
-        <Answering
-          key={question.id}
-          question={question}
-          given={given[question.id] ?? {}}
-          fixed={sending || sent}
-          onChange={(next) => setGiven((before) => ({ ...before, [question.id]: next }))}
-        />
-      ))}
-      <div className="buttons">
-        <button
-          type="button"
-          disabled={sent}
-          onClick={() => (unanswered.length === 0 ? send() : confirmation.current?.showModal())}
-        >
-          Send answers
-        </button>
-      </div>
+    <>
+      {open || unsent ? (
+        <form className="writing" onSubmit={(event) => event.preventDefault()}>
+          {!open && <p className="meaning">This round does not wait for an answer any more. You did not send this:</p>}
+          {questions.map((question) => (
+            <Answering
+              key={question.id}
+              question={question}
+              given={given[question.id] ?? {}}
+              onChange={(next) => setGiven((before) => ({ ...before, [question.id]: next }))}
+            />
+          ))}
+          <div className="buttons">
+            <button
+              type="button"
+              disabled={given === taken}
+              onClick={() => (unanswered.length === 0 ? send() : confirmation.current?.showModal())}
+            >
+              Send answers
+            </button>
+          </div>
+        </form>
+      ) : (
+        <Questions questions={questions} />
+      )}
       <Decided sending={sending} decision={decision} />
       <dialog ref={confirmation} aria-labelledby={confirmed}>
         <h2 id={confirmed}>
@@ -76,7 +96,7 @@ export function AnswerForm({ workItem, round, questions, onSent }: Props) {
           </button>
         </div>
       </dialog>
-    </form>
+    </>
   );
 }
 
@@ -86,8 +106,8 @@ function answerOf(question: string, { option, text = '' }: Given = {}): Answer[]
   return option || written ? [{ question, ...(option && { option }), ...(written && { text }) }] : [];
 }
 
-function Answering(props: { question: Question; given: Given; fixed: boolean; onChange: (given: Given) => void }) {
-  const { question, given, fixed, onChange } = props;
+function Answering(props: { question: Question; given: Given; onChange: (given: Given) => void }) {
+  const { question, given, onChange } = props;
   const asked = useId();
   return (
     <fieldset aria-labelledby={asked}>
@@ -101,7 +121,6 @@ function Answering(props: { question: Question; given: Given; fixed: boolean; on
               key={id}
               type="button"
               aria-pressed={given.option === id}
-              disabled={fixed}
               // A second click takes the choice back, for an answer in words alone.
               onClick={() => onChange({ ...given, option: given.option === id ? undefined : id })}
             >
@@ -116,7 +135,6 @@ function Answering(props: { question: Question; given: Given; fixed: boolean; on
         <textarea
           rows={2}
           value={given.text ?? ''}
-          readOnly={fixed}
           onChange={(event) => onChange({ ...given, text: event.target.value })}
         />
       </label>

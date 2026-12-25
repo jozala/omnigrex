@@ -20,7 +20,7 @@ type Props = {
   author: Author;
   /** The questions that an answer is about. */
   asked: Question[];
-  /** What a person can write to the entry. For an open round it shows the questions. */
+  /** What a person can write to the entry. For a round it shows the questions, too. */
   writing?: ReactNode;
 };
 
@@ -46,7 +46,7 @@ export function ConversationEntry({ entry, author, asked, writing }: Props) {
       {entry.deleted && <p className="meaning">This was deleted on the Code Host.</p>}
       {entry.cause && <p>{entry.cause}</p>}
       {entry.text && <Markdown text={entry.text} />}
-      {entry.questions && !entry.open && <Questions questions={entry.questions} />}
+      {entry.questions && !writing && <Questions questions={entry.questions} />}
       {entry.answers && <Answers answers={entry.answers} asked={asked} />}
       {entry.review && <ReviewDetails review={entry.review} />}
       {writing}

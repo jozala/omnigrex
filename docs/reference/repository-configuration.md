@@ -496,7 +496,8 @@ A comment is accepted in every state, and an agent reads it when its next work s
 An instruction and an amendment, which do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do, are refused when no agent would read them.
 
 Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
-What Omnigrex refuses changes nothing, and the page says why and keeps what the person wrote.
+What Omnigrex refuses changes nothing, and the page says why.
+The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
 With a [Linked Issue](#mirroring-to-the-linked-issue), all of it appears there under the person's name.
 
 ### Reviews
