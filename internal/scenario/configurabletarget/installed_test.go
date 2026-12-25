@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
 // Omnigrex starts while GitHub is down and offers the repositories that it knew
@@ -84,6 +86,52 @@ func TestAWorkItemOfAnUninstalledRepositoryTellsSo(t *testing.T) {
 	})
 }
 
+// Nor can anything else be done there that needs GitHub: the page of a Work Item in
+// Human Handoff says why for a new Issue, for the resume, for the actions of its
+// Workflow, and for a Review, and tells nobody to try again. What Omnigrex does alone
+// works.
+func TestWhatNeedsAnUninstalledRepositoryTellsSo(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "installed-repository-offered/uninstalled during a Human Handoff", movingFiles(actionsWorkflow), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		second := run.AddRepository(gadgets, run.files)
+		run.restarts()
+		item := greeting
+		item.Repository, item.Workflow = gadgetsName, "delivery"
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, "The file name needs a decision."))
+		run.creates(item, "W-1")
+		run.Step()
+		moving := &movingRun{run.pageRun}
+		moving.inState("human_handoff")
+		resume := moving.sees("resume")
+		if offer := run.mirrorOffer("W-1"); !resume.Admissible || offer.Key == "" {
+			t.Fatalf("before the uninstallation the page offers %+v and the Issue %+v, want both possible", resume, offer)
+		}
+		second.SetRepositoryInstalled(false)
+		run.Step()
+
+		const reason = "Omnigrex is not installed on " + gadgetsName + "."
+		if listed := moving.offered(); listed.Unavailable != reason || listed.ReviewUnavailable != reason || moving.sees("resume").Reason != reason {
+			t.Errorf("the API lists %+v, want that the resume, the declared actions, and a Review are not possible because %q", listed, reason)
+		}
+		if offer := run.mirrorOffer("W-1"); offer.Reason != reason || offer.Key != "" {
+			t.Errorf("the page offers the Issue %+v, want none because %q", offer, reason)
+		}
+		moving.wantNothingFrom("what needs the repository", func() {
+			for path, body := range map[string]any{
+				"/mirror": nil, "/resume": map[string]string{"note": "Call it greeting.md."}, "/actions/revisit": map[string]string{"text": "Again."},
+				"/reviews": givenReview{Verdict: "approved"},
+			} {
+				if refused := run.acted("W-1", path, body); refused.Accepted || refused.Reason != reason {
+					t.Errorf("%s = %+v, want it refused because %q", path, refused, reason)
+				}
+			}
+		})
+		closing := run.acted("W-1", "/close", nil)
+		run.wantAccepted("closing", &closing, byAnn)
+	})
+}
+
 // An Issue that does not exist is refused in plain words. A missing permission is
 // no refusal, and what GitHub said of it is only in the log (decision 0111).
 func TestALinkThatFailsForGoodIsNoRefusal(t *testing.T) {
@@ -98,8 +146,8 @@ func TestALinkThatFailsForGoodIsNoRefusal(t *testing.T) {
 		link := workItemsPath + "/W-1/mirror/link"
 		failed := run.post(link, "a", annSigned, map[string]int{"number": existing})
 		run.wantStatus("linking without the permission", http.MethodPost, link, failed, http.StatusInternalServerError)
-		if strings.Contains(failed.Body.String(), "integration") {
-			t.Errorf("the failure says %s, want nothing of GitHub's", failed.Body)
+		if said := failed.Body.String(); strings.Contains(said, "integration") || !strings.Contains(said, "Whoever runs Omnigrex has to check") {
+			t.Errorf("the failure says %s, want who has to act, and nothing of GitHub's", said)
 		}
 	})
 }

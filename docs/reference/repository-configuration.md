@@ -513,6 +513,7 @@ After a Human Handoff the page shows why the work stopped, and beside that Resum
 Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
 When two people see the same Work Item and use the same one of these buttons, start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
 While GitHub cannot be read, only what needs it is not possible, and the page says so and why: starting a Workflow, linking an Issue that exists, resuming, reviewing, and an action whose Stage works on the pull request.
+It tells the person to try again later during an outage only; when GitHub refuses Omnigrex the access, whoever runs Omnigrex has to act.
 Closing, reopening, asking for a new Issue, and the other actions of an active Attempt still work.
 What an action starts waits for GitHub for about two hours, and then the Work Item moves to Human Handoff.
 Without an active Attempt, the default branch tells which actions there are, so the page then says that they are missing.
@@ -534,7 +535,7 @@ With a [Linked Issue](#mirroring-to-the-linked-issue), all that people do and wr
 What Omnigrex refuses changes nothing, and the page says why and shows the Work Item as it is then.
 The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
 
-A Work Item stays when Omnigrex is uninstalled from its repository, but no Workflow can be started and no Issue linked, and the page says why.
+A Work Item stays when Omnigrex is uninstalled from its repository, but nothing on it that needs GitHub is possible then, nor a new Issue, and the page says why.
 
 ### Reviews
 

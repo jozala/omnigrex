@@ -122,14 +122,9 @@ func (coordinator *Coordinator) ResumeWork(ctx context.Context, workItem string,
 }
 
 // StartWorkflow starts workflow on the Work Item, as its binding label on the
-// Linked Issue does (UI-Q28, Q29). It is refused in a repository that Omnigrex is
-// not installed on any more.
+// Linked Issue does (UI-Q28, Q29).
 func (coordinator *Coordinator) StartWorkflow(ctx context.Context, workItem, workflow string, submission Submission) (ActionResult, error) {
-	result, err := coordinator.move(ctx, workItem, startOf(workflow), submission, humanEvent{kind: triggerBinding, value: workflow})
-	if err != nil {
-		return resultOf(ActionResult{}, coordinator.unlessInstalled(ctx, workItem, err))
-	}
-	return result, nil
+	return coordinator.move(ctx, workItem, startOf(workflow), submission, humanEvent{kind: triggerBinding, value: workflow})
 }
 
 func startOf(workflow string) string { return ActionStart + ":" + workflow }
@@ -188,7 +183,9 @@ func (coordinator *Coordinator) acted(ctx context.Context, workItem string, kind
 // move applies event, an action that moves the Workflow, as admit decides it.
 // The entry of the action is stored in the save of its change, so it tells for
 // good that the key was used and by whom. The effects of an accepted action
-// stay due when running them fails here, so the effect worker runs them.
+// stay due when running them fails here, so the effect worker runs them. An action
+// that needs the Code Host is refused in a repository that Omnigrex is not installed
+// on any more.
 func (coordinator *Coordinator) move(ctx context.Context, workItem, action string, submission Submission, event humanEvent) (ActionResult, error) {
 	submission, operation, err := submission.checked(action)
 	if err != nil {
@@ -210,9 +207,9 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if len(item.Attempts) == 0 && event.kind != triggerBinding {
 			return ActionResult{Reason: notStarted}, nil
 		}
-		admitted, err := coordinator.admit(ctx, coordinator.readsWhenNeeded(ctx, item), event, item, nil)
+		admitted, err := coordinator.admit(ctx, coordinator.readsForPerson(ctx, coordinator.referenceOf(item)), event, item, nil)
 		if err != nil {
-			return ActionResult{}, err
+			return resultOf(ActionResult{}, err)
 		}
 		if !admitted.admits() {
 			// Looked up again: an equal submission may have been accepted since,
@@ -416,13 +413,14 @@ type Available struct {
 }
 
 // AvailableActions returns what people can do with the Work Item. Everything shares
-// its reads, so while the Code Host does not answer, only one of them waits for it.
+// its reads, so each thing is read once, and while the Code Host does not answer, only
+// one of them waits for it.
 func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem string) (Available, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
 		return Available{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	reads := coordinator.readsWhenNeeded(ctx, item)
+	reads := readingOnce(coordinator.readsForPerson(ctx, coordinator.referenceOf(item)))
 	actions, err := coordinator.availableActions(ctx, reads, item)
 	if err != nil {
 		return Available{}, err
@@ -434,31 +432,18 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 // availableActions returns the Human Actions of the Work Item as it is now, by
 // the rules that admit them (admit, collaboration.State.Accept): the declared
 // ones of the Definition that they are matched on, in Stage name order, and
-// then the built-in ones, with a start of each Workflow that the default branch
-// defines. An action that requires a text is admissible when only the text is
-// missing. While the Code Host cannot be read, an action that needs it is not
-// admissible and says so, and every other one is as always (UI-Q41). Nothing is
-// left out in silence, also when the Definitions of the default branch are invalid:
-// one action without a name tells why the others of its kind are missing.
+// then the built-in ones, with the starts that the Work Item offers. An action
+// that requires a text is admissible when only the text is missing. While the Code
+// Host cannot be read, an action that needs it is not admissible and says so, and
+// every other one is as always (UI-Q41). Nothing is left out in silence, also when
+// the Definitions of the default branch are invalid: one action without a name
+// tells why the others of its kind are missing.
 func (coordinator *Coordinator) availableActions(ctx context.Context, reads integration.Reads, item repository.WorkItem) ([]AvailableAction, error) {
 	var actions []AvailableAction
 	add := func(action AvailableAction, name string, event humanEvent, on *governing) error {
-		action.Key = actionKey(item, name)
-		event.delivery, event.asked = action.Key, true
-		admitted, err := coordinator.admit(ctx, reads, event, item, on)
-		reason, failed := unread(err, "which this action needs")
-		switch {
-		case failed:
-			action.Reason = reason
-		case err != nil:
-			return err
-		case admitted.admits():
-			action.Admissible = true
-		default:
-			action.Reason = admitted.reason
-		}
+		action, err := coordinator.offered(ctx, reads, item, action, name, event, on)
 		actions = append(actions, action)
-		return nil
+		return err
 	}
 	// Read after the Work Item: a key made from later entries is one that nobody
 	// used yet.
@@ -466,27 +451,20 @@ func (coordinator *Coordinator) availableActions(ctx context.Context, reads inte
 	if err != nil {
 		return nil, err
 	}
-	set, err := coordinator.definitions.Load(ctx, reads)
-	unknown, failed := unread(err, "so nobody can tell which Workflows could start")
+	starts, err := coordinator.starts(ctx, reads, item)
+	unknown, failed := coordinator.missing(ctx, item, err, "so nobody can tell which Workflows could start")
 	switch {
 	case failed && ctx.Err() != nil:
 		// The person gave the request up, so the Code Host did not fail.
 		return nil, err
-	case err == nil:
-		for _, name := range set.Names() {
-			loaded, _ := set.Definition(name)
-			start := AvailableAction{Name: ActionStart, Workflow: name}
-			if err := add(start, startOf(name), humanEvent{kind: triggerBinding, value: name}, &governing{definition: loaded, set: set}); err != nil {
-				return nil, err
-			}
-		}
-	case errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
-		actions = append(actions, AvailableAction{Name: ActionStart, Reason: definition.LoadFailure(err)})
 	case failed:
-		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so not everything that people can do with a Work Item is known", "work_item", item.ID, "error", err)
 		actions = append(actions, AvailableAction{Name: ActionStart, Reason: unknown})
+	case err != nil:
+		return nil, err
+	case starts.Unreadable != "":
+		actions = append(actions, AvailableAction{Name: ActionStart, Reason: starts.Unreadable})
 	default:
-		return nil, fmt.Errorf("load the Workflow Definitions: %w", err)
+		actions = append(actions, starts.Starts...)
 	}
 	if len(item.Attempts) == 0 {
 		actions = append(actions, AvailableAction{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)})
@@ -525,6 +503,26 @@ func (coordinator *Coordinator) availableActions(ctx context.Context, reads inte
 	actions = append(actions, stateActions(item, changes)...)
 	actions = append(actions, AvailableAction{Name: ActionComment, Admissible: true})
 	return append(actions, availableInputs(item, on.definition, state, coordinator.config.Now())...), nil
+}
+
+// offered is action, the one that event asks for, with its key by name and whether the
+// rules on admit it on item now, or why not.
+func (coordinator *Coordinator) offered(ctx context.Context, reads integration.Reads, item repository.WorkItem, action AvailableAction, name string, event humanEvent, on *governing) (AvailableAction, error) {
+	action.Key = actionKey(item, name)
+	event.delivery, event.asked = action.Key, true
+	admitted, err := coordinator.admit(ctx, reads, event, item, on)
+	reason, failed := unread(err, "which this action needs")
+	switch {
+	case failed:
+		action.Reason = reason
+	case err != nil:
+		return action, err
+	case admitted.admits():
+		action.Admissible = true
+	default:
+		action.Reason = admitted.reason
+	}
+	return action, nil
 }
 
 // actionKey is the idempotency key of an action that moves the Workflow of

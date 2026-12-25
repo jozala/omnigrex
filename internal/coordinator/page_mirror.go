@@ -85,7 +85,10 @@ func (coordinator *Coordinator) mirroringOf(ctx context.Context, item repository
 	case item.Issue.ID != 0:
 		mirror.Name, mirror.URL = coordinator.config.Provider.NameSubject(item.Issue), coordinator.config.Provider.SubjectURL(item.Repository, item.Issue)
 	case !pending:
-		if mirror.Reason = coordinator.linkRefusal(item, lanes); mirror.Reason == "" {
+		if mirror.Reason, err = coordinator.linkRefusal(ctx, item, lanes); err != nil {
+			return nil, nil, err
+		}
+		if mirror.Reason == "" {
 			mirror.Key = linkKey(item)
 		}
 	}

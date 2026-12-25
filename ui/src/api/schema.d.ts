@@ -319,7 +319,7 @@ export interface paths {
         };
         /**
          * What a person can do now to move the Work Item forward
-         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. One that Omnigrex would refuse now is in the list, too, with the reason. While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
+         * @description The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has. The Workflows that can be started are in listWorkflowStarts. One that Omnigrex would refuse now is in the list, too, with the reason. While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
          */
         get: operations["listActions"];
         put?: never;
@@ -874,7 +874,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Omnigrex could not serve the request, which can succeed when it is sent again. */
+        /** @description Omnigrex could not serve the request, which can succeed when it is sent again, or the Code Host does not let Omnigrex read what the request needs, until whoever runs Omnigrex gives it access. */
         Failed: {
             headers: {
                 [name: string]: unknown;

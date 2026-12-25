@@ -67,7 +67,8 @@ func TestTheInstalledRepositoriesAreKnownOnceTheyWereListed(t *testing.T) {
 }
 
 // A failure to read an Issue is no refusal while Omnigrex is installed on the
-// repository, or does not know, or while the Code Host is down (UI-Q41).
+// repository, or does not know. It lasts until somebody acts, unless the Code Host is
+// down (UI-Q41).
 func TestAFailureToReadAnIssueIsNoRefusal(t *testing.T) {
 	refused, outage := errors.New("GitHub refused it"), transient{errors.New("GitHub is down")}
 	for name, test := range map[string]struct {
@@ -76,13 +77,17 @@ func TestAFailureToReadAnIssueIsNoRefusal(t *testing.T) {
 	}{
 		"in an installed repository": {refused, []repository.CodeRepository{{ID: 3, Owner: "fake", Name: "home"}}},
 		"without any list":           {refused, nil},
-		"during an outage":           {outage, []repository.CodeRepository{{ID: 4, Owner: "fake", Name: "other"}}},
+		"during an outage":           {outage, []repository.CodeRepository{{ID: 3, Owner: "fake", Name: "home"}}},
 	} {
 		run := mirroringOf(t, false)
 		run.must(run.config.Repositories.Installed.Replace(t.Context(), test.installed))
 		run.provider.fail = func(string) error { return test.failure }
-		if result, err := run.LinkIssue(t.Context(), run.reference.ID, 9, byAnn("1")); !errors.Is(err, test.failure) || result != (ActionResult{}) {
+		result, err := run.LinkIssue(t.Context(), run.reference.ID, 9, byAnn("1"))
+		if !errors.Is(err, test.failure) || result != (ActionResult{}) {
 			t.Errorf("%s LinkIssue() = %+v, %v, want the failure", name, result, err)
+		}
+		if NeedsAccess(err) != (test.failure == refused) {
+			t.Errorf("%s NeedsAccess(%v) = %t, want it exactly for what lasts until somebody acts", name, err, NeedsAccess(err))
 		}
 	}
 }

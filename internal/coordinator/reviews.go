@@ -19,8 +19,7 @@ const actionReview = "review"
 // can tell (Available).
 func (coordinator *Coordinator) reviewCommit(ctx context.Context, reads integration.Reads, item repository.WorkItem) (commit, unknown string, err error) {
 	_, proposal, err := judged(ctx, reads, item)
-	if unknown, failed := unread(err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
-		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so the commit that a Review judges is not known", "work_item", item.ID, "error", err)
+	if unknown, failed := coordinator.missing(ctx, item, err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
 		return "", unknown, nil
 	}
 	return proposal.Head, "", err
@@ -127,10 +126,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 // review on the Code Host, and completes its entry with the Change Proposal that
 // it judges, if there is one. It refuses a Review of another commit than its head.
 func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEvent, item repository.WorkItem) (admission, error) {
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return admission{}, err
-	}
+	reads := coordinator.readsForPerson(ctx, coordinator.referenceOf(item))
 	reference, proposal, err := judged(ctx, reads, item)
 	if err != nil {
 		return admission{}, err

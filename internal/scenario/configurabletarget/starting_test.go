@@ -16,6 +16,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -34,7 +35,7 @@ func TestARepeatedCreationFinishesWhatTheFirstCouldNot(t *testing.T) {
 		var first creation
 		run.submits(workItemsPath, key, annSigned, both, &first)
 		end()
-		run.wantRefusal("the start while GitHub is down", first.Start, "the Code Host cannot be reached now. Try it again later.")
+		run.wantRefusal("the start while GitHub is down", first.Start, "the Code Host cannot be reached now, so this did not happen. Try again later.")
 		run.wantAccepted("asking for the Issue while GitHub is down", first.Mirror, byAnn)
 
 		run.develops()
@@ -505,8 +506,99 @@ func TestAnEditClearsNothingThatItLeavesOut(t *testing.T) {
 	})
 }
 
-// The page of a Work Item reads each thing on GitHub once, however many Workflows
-// it offers, before there is a Change Proposal and with one.
+// The core tells the same of the starts in its list of all actions as in that of the
+// starts alone, which the page shows: the same Workflows, with the same keys and
+// reasons, and why there are none. The API has them in one of its lists only.
+func TestEveryListTellsTheSameOfTheStarts(t *testing.T) {
+	t.Parallel()
+	files := lifecycleFiles(t, mergedActions)
+	startScenario(t, "work-item-created-not-started/one source of the starts", files, "", func(t *testing.T, run *startRun) {
+		wantSame := func(when string, unreadable bool) {
+			t.Helper()
+			var list struct {
+				Workflows  []workflowStart `json:"workflows"`
+				Unreadable string          `json:"unreadable"`
+			}
+			run.read(proxied, workItemsPath+"/W-1/workflows", annSigned, &list)
+			want := list.Workflows
+			if unreadable {
+				want = append(want, workflowStart{Reason: list.Unreadable})
+			}
+			available, err := run.core.Available(t.Context(), "W-1")
+			run.must(err)
+			var got []workflowStart
+			for _, action := range available {
+				if action.Kind == configurabletarget.ActionStart {
+					got = append(got, workflowStart{Name: action.Name, Admissible: action.Admissible, Reason: action.Reason, Key: action.Key})
+				}
+			}
+			if len(got) == 0 || !slices.Equal(got, want) || (list.Unreadable != "") != unreadable {
+				t.Errorf("%s the actions have the starts\n%+v\nand the page has\n%+v, unreadable because %q", when, got, list.Workflows, list.Unreadable)
+			}
+			if slices.ContainsFunc(got, func(start workflowStart) bool { return start.Name == releaseFlow }) {
+				t.Errorf("%s the Workflow %s is offered, which only another one starts", when, releaseFlow)
+			}
+			for _, action := range (&movingRun{run.pageRun}).offered().Actions {
+				if action.Kind == string(configurabletarget.ActionStart) {
+					t.Errorf("%s the API offers %+v among the actions, too", when, action)
+				}
+			}
+		}
+		run.creates(greeting, "W-1")
+		wantSame("before the first start", false)
+		run.develops()
+		start := run.acted("W-1", "/start", map[string]string{"workflow": developmentFlow})
+		run.wantAccepted("the start", &start, byAnn)
+		wantSame("while an Attempt is active", false)
+		run.Step()
+		wantSame("after the Attempt", false)
+		run.CommitDefaultBranch(run.bob, map[string]string{".omnigrex/workflows/broken.yaml": "version: 7\n"})
+		wantSame("with an invalid Definition", true)
+	})
+}
+
+// While GitHub cannot be read, a Work Item is created and its Issue asked for all the
+// same, and only its Workflow does not start (UI-Q41; decision 0110). The person learns
+// whether trying again helps or somebody has to act.
+func TestACreationTellsWhetherTryingAgainHelps(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-started-without-issue/when GitHub cannot be read", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		both, of := greeting, workItemsPath+"/W-"
+		both.Workflow, both.Mirror = developmentFlow, true
+		number := 0
+		for how, failure := range codeHostFailures {
+			number++
+			reference := fmt.Sprintf("W-%d", number)
+			end := run.GitHub().InjectOutage(failure.fault)
+			created := run.creates(both, reference)
+			run.wantAccepted("asking for the Issue", created.Mirror, byAnn)
+			if created.Start == nil || created.Start.Accepted || !failure.says(created.Start.Reason) {
+				t.Errorf("while the Code Host %s the start is %s, want why it did not happen, and to try again only if that may help", how, asJSON(created.Start))
+			}
+			status := http.StatusServiceUnavailable
+			if failure.lasts {
+				status = http.StatusInternalServerError
+			}
+			path := fmt.Sprint(of, number, "/workflows")
+			listed := run.request(proxied, nil, http.MethodGet, path, annSigned)
+			run.wantStatus("while the Code Host "+how, http.MethodGet, path, listed, status)
+			path = fmt.Sprint(of, number, "/start")
+			started := run.post(path, "key-1", annSigned, map[string]string{"workflow": developmentFlow})
+			run.wantStatus("while the Code Host "+how, http.MethodPost, path, started, status)
+			for _, response := range []*httptest.ResponseRecorder{listed, started} {
+				if !failure.says(response.Body.String()) {
+					t.Errorf("while the Code Host %s the API says %s, want to try again only if that may help", how, response.Body)
+				}
+			}
+			end()
+		}
+	})
+}
+
+// The page of a Work Item reads each thing on GitHub once for each of its lists,
+// however many actions and Workflows it offers, before there is a Change Proposal and
+// with one.
 func TestThePageReadsEachThingOnGitHubOnce(t *testing.T) {
 	t.Parallel()
 	startScenario(t, "work-item-created-not-started/reads", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
@@ -517,22 +609,25 @@ func TestThePageReadsEachThingOnGitHubOnce(t *testing.T) {
 		run.creates(developed, "W-2")
 		run.Step()
 		for _, reference := range []string{"W-1", "W-2"} {
-			before := len(run.GitHub().Requests())
-			run.startable(reference)
-			run.shows(reference)
-			read := map[string]int{}
-			for _, request := range run.GitHub().Requests()[before:] {
-				read[request.Path]++
-			}
-			for path, times := range read {
-				if times != 1 {
-					t.Errorf("the page of %s reads %s %d times, want once", reference, path, times)
-				}
-			}
+			page := workItemsPath + "/" + reference
 			// The repository, its default branch, two directories with 8 Definitions
 			// and 3 Agent Profiles, and what belongs to the branch of the Work Item.
-			if len(read) != 16 {
-				t.Errorf("the page of %s reads %d things, want 16: %q", reference, len(read), slices.Sorted(maps.Keys(read)))
+			for path, want := range map[string]int{page: 0, page + "/workflows": 16, page + "/actions": 16} {
+				before := len(run.GitHub().Requests())
+				var answered any
+				run.read(proxied, path, annSigned, &answered)
+				read := map[string]int{}
+				for _, request := range run.GitHub().Requests()[before:] {
+					read[request.Path]++
+				}
+				for thing, times := range read {
+					if times != 1 {
+						t.Errorf("%s reads %s %d times, want once", path, thing, times)
+					}
+				}
+				if len(read) != want {
+					t.Errorf("%s reads %d things, want %d: %q", path, len(read), want, slices.Sorted(maps.Keys(read)))
+				}
 			}
 		}
 	})

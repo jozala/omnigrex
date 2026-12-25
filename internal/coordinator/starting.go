@@ -115,8 +115,8 @@ func (coordinator *Coordinator) submittedWorkItem(ctx context.Context, wanted Ne
 func (coordinator *Coordinator) besideCreation(ctx context.Context, item repository.WorkItem, result ActionResult, err error) *ActionResult {
 	if err != nil {
 		result = ActionResult{Reason: "Omnigrex failed to do it. Try it again."}
-		if integration.Unreachable(err) {
-			result.Reason = "the Code Host cannot be reached now. Try it again later."
+		if reason, failed := unread(err, "so this did not happen"); failed {
+			result.Reason = reason
 		}
 		coordinator.config.Logger.WarnContext(ctx, "a Work Item was created without all that was asked for", "work_item", item.ID, "error", err)
 	}
@@ -139,11 +139,7 @@ func (coordinator *Coordinator) Workflows(ctx context.Context, name string) (Off
 	if err != nil {
 		return OfferedWorkflows{}, err
 	}
-	reads, err := coordinator.reads(ctx, "", integration.WorkItemReference{Repository: in})
-	if err != nil {
-		return OfferedWorkflows{}, err
-	}
-	set, unreadable, err := coordinator.loadDefinitions(ctx, reads)
+	set, unreadable, err := coordinator.loadDefinitions(ctx, coordinator.readsForPerson(ctx, integration.WorkItemReference{Repository: in}))
 	if err != nil {
 		return OfferedWorkflows{}, err
 	}
@@ -163,23 +159,29 @@ type WorkflowStarts struct {
 	Unreadable string
 }
 
-// WorkflowStarts returns the starts of the Work Item as it is now: each Workflow
-// that a person may start on it, with the reason when that is not possible now.
-// One that only another Workflow starts is left out, unless a Dispatcher started
-// the Work Item into it and a person may start it over (M7-Q71).
+// WorkflowStarts returns the starts of the Work Item as it is now (starts). In a
+// repository that Omnigrex is not installed on any more there are none for that
+// reason, and when the Code Host cannot be read, that is a failure.
 func (coordinator *Coordinator) WorkflowStarts(ctx context.Context, workItem string) (WorkflowStarts, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
 		return WorkflowStarts{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return coordinator.withoutStarts(ctx, item.ID, err)
+	offered, err := coordinator.starts(ctx, readingOnce(coordinator.readsForPerson(ctx, coordinator.referenceOf(item))), item)
+	if refused := notAdmitted(""); errors.As(err, &refused) {
+		return WorkflowStarts{Unreadable: coordinator.redact(string(refused))}, nil
 	}
-	reads = readingOnce(reads)
+	return offered, err
+}
+
+// starts are the starts of item as it is now, for every list that has them: each
+// Workflow that a person may start on it, with the reason when that is not possible
+// now. One that only another Workflow starts is left out, unless a Dispatcher started
+// the Work Item into it and a person may start it over (M7-Q71).
+func (coordinator *Coordinator) starts(ctx context.Context, reads integration.Reads, item repository.WorkItem) (WorkflowStarts, error) {
 	set, unreadable, err := coordinator.loadDefinitions(ctx, reads)
 	if err != nil {
-		return coordinator.withoutStarts(ctx, item.ID, err)
+		return WorkflowStarts{}, err
 	}
 	offered := WorkflowStarts{Unreadable: coordinator.redact(unreadable)}
 	for _, name := range set.Names() {
@@ -191,25 +193,13 @@ func (coordinator *Coordinator) WorkflowStarts(ctx context.Context, workItem str
 				continue
 			}
 		}
-		start := AvailableAction{Name: ActionStart, Workflow: name, Key: actionKey(item, startOf(name))}
-		admitted, err := coordinator.admit(ctx, reads, humanEvent{kind: triggerBinding, value: name, delivery: start.Key, asked: true}, item, &governing{definition: loaded, set: set})
+		start, err := coordinator.offered(ctx, reads, item, AvailableAction{Name: ActionStart, Workflow: name}, startOf(name), humanEvent{kind: triggerBinding, value: name}, &governing{definition: loaded, set: set})
 		if err != nil {
 			return WorkflowStarts{}, err
-		}
-		if start.Admissible = admitted.admits(); !start.Admissible {
-			start.Reason = admitted.reason
 		}
 		offered.Starts = append(offered.Starts, start)
 	}
 	return offered, nil
-}
-
-// withoutStarts are the starts of a Work Item whose Workflows cannot be read
-// because of err: none, for the reason that Omnigrex is not installed on its
-// repository, or else the failure (unlessInstalled).
-func (coordinator *Coordinator) withoutStarts(ctx context.Context, workItem string, err error) (WorkflowStarts, error) {
-	refused, err := resultOf(ActionResult{}, coordinator.unlessInstalled(ctx, workItem, err))
-	return WorkflowStarts{Unreadable: refused.Reason}, err
 }
 
 // loadDefinitions loads the Definitions of the current default branch, or tells

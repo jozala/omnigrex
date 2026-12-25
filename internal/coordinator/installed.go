@@ -85,21 +85,26 @@ func (coordinator *Coordinator) installedRepository(ctx context.Context, name st
 // notInstalledOn is why a person can do nothing that needs the repository name.
 func notInstalledOn(name string) error { return refusal("Omnigrex is not installed on %s.", name) }
 
-// unlessInstalled is err, for which something in the repository of a Work Item
-// failed on the Code Host, or that Omnigrex is not installed there, as it is known
-// from the stored list, which no trying again helps. An outage tells nothing of that.
-func (coordinator *Coordinator) unlessInstalled(ctx context.Context, workItem string, err error) error {
+// uninstalled reports whether Omnigrex is known to be installed on in no more: it is
+// not in the stored list.
+func (coordinator *Coordinator) uninstalled(ctx context.Context, in repository.CodeRepository) (bool, error) {
+	installed, err := coordinator.config.Repositories.Installed.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	return coordinator.listed(installed) && !slices.ContainsFunc(installed, func(listed repository.CodeRepository) bool { return listed.ID == in.ID }), nil
+}
+
+// unlessInstalled is err, for which something in the repository in failed on the Code
+// Host, or that Omnigrex is not installed there, which no trying again helps. An
+// outage tells nothing of that.
+func (coordinator *Coordinator) unlessInstalled(ctx context.Context, in repository.CodeRepository, err error) error {
 	if integration.Unreachable(err) {
 		return err
 	}
-	item, failure := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
-	if failure != nil {
+	if gone, failure := coordinator.uninstalled(ctx, in); failure != nil || !gone {
 		return err
 	}
-	installed, failure := coordinator.config.Repositories.Installed.List(ctx)
-	if failure != nil || !coordinator.listed(installed) || slices.ContainsFunc(installed, func(listed repository.CodeRepository) bool { return listed.ID == item.Repository.ID }) {
-		return err
-	}
-	coordinator.config.Logger.InfoContext(ctx, "a person asked for something in a repository that Omnigrex is not installed on", "work_item", workItem, "error", err)
-	return notInstalledOn(item.Repository.FullName())
+	coordinator.config.Logger.InfoContext(ctx, "a person asked for something in a repository that Omnigrex is not installed on", "repository", in.FullName(), "error", err)
+	return notInstalledOn(in.FullName())
 }
