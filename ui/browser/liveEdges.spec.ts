@@ -239,6 +239,65 @@ test('a Review stays of the commit that the person saw until Omnigrex refused it
   expect(writes[2]?.key).toBe(writes[1]?.key);
 });
 
+const actionsPath = '/api/work-items/W-3/actions';
+const showsStage = (page: Page, stage: string) =>
+  answer(page, {
+    pages: [pageOf({ ...greeting, active_stage: stage })],
+    actions: { 'W-3': { actions: [{ kind: 'declared', name: `leave ${stage}`, admissible: true, key: stage }] } },
+  });
+
+test('a tab that was opened in the background shows what is possible now', async ({ page, events }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  });
+  await showsStage(page, 'develop');
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'leave develop' })).toBeVisible();
+  await reads.forget();
+  // The state and the Stage are the same, but another action is offered.
+  await answer(page, {
+    pages: [pageOf(greeting)],
+    actions: { 'W-3': { actions: [{ kind: 'close', admissible: true, key: 'close:0' }] } },
+  });
+  await showTab(page, 'visible');
+  await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await page.waitForTimeout(1500);
+  expect(reads.of(actionsPath)).toBe(1);
+});
+
+test('an answer that comes after the tab was hidden asks the Code Host once it is shown', async ({ page, events }) => {
+  await showsStage(page, 'develop');
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'leave develop' })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await reads.forget();
+
+  await showsStage(page, 'review');
+  let release = () => {};
+  const hidden = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/work-items/W-3', async (route) => {
+    await hidden;
+    await route.fallback();
+  });
+  events.changed('W-3');
+  await expect.poll(() => reads.of('/api/work-items/W-3')).toBe(1);
+  await showTab(page, 'hidden');
+  release();
+  await expect(page.getByRole('main')).toContainText('review');
+  await page.waitForTimeout(1500);
+  expect(reads.of(actionsPath)).toBe(0);
+  await showTab(page, 'visible');
+  await expect(page.getByRole('button', { name: 'leave review' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(reads.of(actionsPath)).toBe(1);
+  expect(reads.of('/api/work-items/W-3/workflows')).toBe(1);
+});
+
 test('the line about a question leads to it', async ({ page }) => {
   const round = (reference: string, open?: boolean): Schemas['TimelineEntry'] => ({
     kind: 'question_round',
