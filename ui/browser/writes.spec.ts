@@ -292,3 +292,24 @@ test('a page that cannot be read again keeps what it shows and what the person w
   await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('Greet them by name.');
   await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');
 });
+
+test('what an agent declared does not look like the answer to a write', async ({ page }) => {
+  const by = { ...handoff, author: { kind: 'agent', name: 'Developer' } } as const;
+  const declared = (['outcome', 'stage_output'] as const).map((kind) => ({
+    ...by,
+    kind,
+    stage: 'look',
+    outcome: 'done',
+  }));
+  await answer(page, { pages: [page1('idle', declared)] });
+  await page.goto('/work-items/W-1');
+  const entries = page.getByRole('article');
+  await expect(entries).toHaveCount(2);
+  const edges = await entries.evaluateAll((all) =>
+    all.map((entry) => {
+      const { borderInlineStart, padding } = getComputedStyle(entry);
+      return { borderInlineStart, padding };
+    }),
+  );
+  expect(edges[0]).toEqual(edges[1]);
+});

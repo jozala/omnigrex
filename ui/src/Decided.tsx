@@ -23,7 +23,7 @@ export function Decided({ sending, decision }: { sending: boolean; decision?: De
   // A screen reader tells what changes in a status that is there already.
   const role = sending || done ? 'status' : 'alert';
   return (
-    <p key={role} ref={said} role={role} tabIndex={-1} className={decision && `outcome reason ${role}`}>
+    <p key={role} ref={said} role={role} tabIndex={-1} className={decision && `decision reason ${role}`}>
       {decision ? textOf(decision) : 'Sending…'}
     </p>
   );

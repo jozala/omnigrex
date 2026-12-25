@@ -517,13 +517,13 @@ button:disabled {
   grid-column: 1 / -1;
 }
 
-.outcome {
+.decision {
   padding: 0.5rem 0.75rem;
   border-inline-start: 3px solid var(--accent);
   overflow-wrap: anywhere;
 }
 
-.outcome.alert {
+.decision.alert {
   border-color: var(--bad);
 }
 
