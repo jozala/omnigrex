@@ -33,8 +33,8 @@ func EmbeddedApplication() fs.FS {
 // serveApplication serves the files of application, or, without one, the page
 // that tells how to build it. The build names every file under /assets/ after
 // its content, so a browser keeps these and asks for the others again. The page
-// of a Work Item has a path of its own, at which the application starts, too. It
-// lists no directory.
+// of a Work Item and the usage have paths of their own, at which the application
+// starts, too. It lists no directory.
 func serveApplication(application fs.FS) http.Handler {
 	if application == nil {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -52,6 +52,10 @@ func serveApplication(application fs.FS) http.Handler {
 			response.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			response.Header().Set("Cache-Control", "no-cache")
+		}
+		if request.URL.Path == "/usage" {
+			http.ServeFileFS(response, request, application, "index.html")
+			return
 		}
 		if reference, page := strings.CutPrefix(request.URL.Path, "/work-items/"); page {
 			if _, valid := repository.WorkItemNumber(reference); valid {

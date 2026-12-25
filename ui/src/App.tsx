@@ -1,5 +1,6 @@
 import { api } from './api/client';
 import { Overview } from './overview/Overview';
+import { UsagePage } from './usage/UsagePage';
 import { useLoaded } from './useLoaded';
 import { Plan } from './workItem/Plan';
 import { WorkItemPage } from './workItem/WorkItemPage';
@@ -11,6 +12,7 @@ export function App() {
         <a className="brand" href="/">
           Omnigrex
         </a>
+        <a href="/usage">Usage</a>
         <SignedIn />
       </header>
       <main>
@@ -21,10 +23,13 @@ export function App() {
 }
 
 /**
- * What the address names: a plan revision, a Work Item, or else the overview. The links between them load the
+ * What the address names: the usage, a plan revision, a Work Item, or else the overview. The links between them load the
  * application again, so the browser itself takes care of the history and the focus.
  */
 function View() {
+  if (window.location.pathname === '/usage') {
+    return <UsagePage />;
+  }
   const reference = window.location.pathname.match(/^\/work-items\/([^/]+)$/)?.[1];
   const revision = new URLSearchParams(window.location.search).get('plan');
   if (reference === undefined) {

@@ -17,6 +17,7 @@ type workItemPage struct {
 	Description   string          `json:"description,omitempty"`
 	Timeline      []timelineEntry `json:"timeline"`
 	PlanRevisions []planRevision  `json:"plan_revisions"`
+	StageUsage    []stageUsage    `json:"stage_usage,omitempty"`
 }
 
 type planRevision struct {
@@ -114,6 +115,9 @@ func (handler handler) workItemPage(response http.ResponseWriter, request *http.
 	}
 	for _, revision := range page.PlanRevisions {
 		shown.PlanRevisions = append(shown.PlanRevisions, planRevision{Reference: revision.Reference, WrittenAt: revision.WrittenAt.UTC(), Published: revision.Published})
+	}
+	for _, stage := range page.StageUsage {
+		shown.StageUsage = append(shown.StageUsage, stageUsage{Stage: stage.Stage, Usage: usageOf(stage.Usage)})
 	}
 	answer(response, http.StatusOK, shown)
 }

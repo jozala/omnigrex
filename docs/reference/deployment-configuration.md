@@ -103,6 +103,10 @@ The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Ch
 Every text there and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the summary and the output that an agent declared, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
+The overview, the page of a Work Item, and the page at `/usage` tell the tokens and the estimated cost of the model calls, by Work Item, by Stage, and by repository.
+The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
+Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
+An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
 The page is as of the time when it was opened; open it again to see what is new.
 It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.

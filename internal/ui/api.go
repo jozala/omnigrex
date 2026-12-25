@@ -35,6 +35,7 @@ type workItem struct {
 	ChangeProposal *changeProposal           `json:"change_proposal,omitempty"`
 	CIOutcome      string                    `json:"ci_outcome,omitempty"`
 	StartedAt      time.Time                 `json:"started_at,omitzero"`
+	Usage          *usage                    `json:"usage,omitempty"`
 }
 
 type changeProposal struct {
@@ -71,11 +72,6 @@ func (handler handler) workItems(response http.ResponseWriter, request *http.Req
 	answer(response, http.StatusOK, list)
 }
 
-// usage answers getUsage. It is the stub of M9 slice U7, which has no usage yet.
-func (handler handler) usage(response http.ResponseWriter, _ *http.Request) {
-	refuse(response, http.StatusNotImplemented, "Omnigrex does not tell the usage yet.")
-}
-
 func workItemOf(item coordinator.OverviewItem) workItem {
 	row := workItem{
 		Reference: item.Reference, Title: item.Title, Repository: item.Repository, Workflow: item.Workflow, State: item.State,
@@ -83,6 +79,10 @@ func workItemOf(item coordinator.OverviewItem) workItem {
 	}
 	if !item.Started.IsZero() {
 		row.StartedAt = item.Started.UTC()
+	}
+	if item.Usage != nil {
+		used := usageOf(*item.Usage)
+		row.Usage = &used
 	}
 	if item.ChangeProposal != "" {
 		row.ChangeProposal = &changeProposal{Name: item.ChangeProposal, URL: item.ChangeProposalURL}

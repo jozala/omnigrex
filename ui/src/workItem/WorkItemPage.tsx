@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { api } from '../api/client';
 import { Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
+import { WorkItemUsage } from '../usage/WorkItemUsage';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { Facts } from './Facts';
@@ -44,6 +45,9 @@ export function WorkItemPage({ reference }: { reference: string }) {
             )}
           </section>
           {page.data.plan_revisions.length > 0 && <PlanRevisions revisions={page.data.plan_revisions} />}
+          {page.data.work_item.usage && (
+            <WorkItemUsage usage={page.data.work_item.usage} stages={page.data.stage_usage ?? []} />
+          )}
           <Timeline entries={page.data.timeline} />
         </>
       )}
