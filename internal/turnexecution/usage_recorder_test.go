@@ -137,6 +137,7 @@ func TestUsageIsRecordedWhateverBecomesOfTheTurn(t *testing.T) {
 		"stopped with the worker": {end: func(ctx context.Context, stop func()) error { stop(); return untilStopped(ctx, stop) }},
 		"without its lease": {end: untilStopped, prepare: func(fixture *workerFixture) {
 			fixture.turn.heartbeatErrAfterOperation, fixture.turn.heartbeatErr = "prompt", errLaunchFenceLost
+			fixture.config.HeartbeatInterval = time.Millisecond
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
