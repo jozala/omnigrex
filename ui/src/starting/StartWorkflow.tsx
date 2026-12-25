@@ -55,7 +55,7 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
       {starts.status === 'failed' && (
         <LoadingFailed title="The Workflows could not be loaded" reason={starts.reason} again={readAgain} />
       )}
-      {list && <Starts list={list} chosen={chosen} sending={sending} onChoose={setChosen} onStart={start} />}
+      {list && <Starts list={list} chosen={chosen} onChoose={setChosen} onStart={start} />}
       <Decided sending={sending} decision={decision} />
     </section>
   );
@@ -64,7 +64,6 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
 function Starts(props: {
   list: WorkflowStartList;
   chosen: string;
-  sending: boolean;
   onChoose: (workflow: string) => void;
   onStart: (workflow: string, key: string) => void;
 }) {
@@ -98,7 +97,7 @@ function Starts(props: {
           ))}
         </select>
       </label>
-      <button type="submit" disabled={props.sending || !start?.admissible}>
+      <button type="submit" disabled={!start?.admissible}>
         Start
       </button>
       {[...reasons].map(

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas, test } from './api';
+import { answer, expect, type Schemas, test, withoutScrollAnchoring } from './api';
 
 // What a person meets on the way to starting work when something is missing (M9 slice U5).
 
@@ -197,6 +197,93 @@ test('an edit that is taken back after its answer was lost is saved', async ({ p
   await expect(title).toHaveCount(0);
   // The description was never sent, so it is still left out.
   expect(writes.map(({ body }) => body)).toEqual([{ title: 'Say hello' }, { title: 'Add a greeting' }]);
+});
+
+test('an edit that is cancelled after its answer was lost shows what Omnigrex has now', async ({ page }) => {
+  const pages = [greeting];
+  await answer(page, {
+    pages,
+    writes: {
+      '/api/work-items/W-5/texts': () => {
+        pages[0] = { ...greeting, work_item: { ...greeting.work_item, title: 'Say hello' } };
+        return { error: 'Omnigrex could not do this. Try again.' };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('textbox', { name: 'Title' }).fill('Say hello');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('alert')).toContainText('Omnigrex could not do this.');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Say hello');
+});
+
+test('a button keeps the focus when what it sent failed, and sends nothing twice', async ({ page }) => {
+  const failed = () => ({ error: 'Omnigrex could not do this. Try again.' });
+  const below = '/api/work-items/W-5';
+  const writes = await answer(page, {
+    pages: [{ ...greeting, mirror: { kind: 'Ticket', key: 'mirror' } }],
+    starts: { 'W-5': [{ name: 'delivery', admissible: true, key: 'start:delivery' }] },
+    repositories: { repositories: [{ name: 'acme/widgets' }] },
+    workflows: { 'acme/widgets': [] },
+    writes: Object.fromEntries(
+      [`${below}/start`, `${below}/mirror`, `${below}/mirror/link`, `${below}/texts`, '/api/work-items'].map((path) => [
+        path,
+        failed,
+      ]),
+    ),
+  });
+  const fails = async (region: string, name: string, path: string) => {
+    const letGo = await hold(page, path);
+    const section = page.getByRole('region', { name: region, exact: true });
+    const button = (region ? section : page).getByRole('button', { name, exact: true });
+    await button.dblclick();
+    await expect(page.getByText('Sending')).toBeVisible();
+    await expect(button).toBeFocused();
+    letGo();
+    await expect((region ? section : page).getByRole('alert')).toContainText('Omnigrex could not do this.');
+    await expect(button).toBeFocused();
+  };
+  await page.goto('/work-items/W-5');
+  await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
+  await fails('Start a Workflow', 'Start', `${below}/start`);
+  await fails('Ticket', 'Create a new Ticket', `${below}/mirror`);
+  await page.getByLabel('Ticket number').fill('12');
+  await fails('Ticket', 'Link this Ticket', `${below}/mirror/link`);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('textbox', { name: 'Title' }).fill('Say hello');
+  await fails('Description', 'Save', `${below}/texts`);
+  await page.goto('/work-items/new');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  await page.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
+  await fails('', 'Create Work Item', '/api/work-items');
+  expect(writes.map(({ path }) => path)).toEqual([
+    `${below}/start`,
+    `${below}/mirror`,
+    `${below}/mirror/link`,
+    `${below}/texts`,
+    '/api/work-items',
+  ]);
+});
+
+test('an edit that is taken back while it is on its way is not lost', async ({ page }) => {
+  await answer(page, {
+    pages: [greeting],
+    writes: { '/api/work-items/W-5/texts': () => ({ accepted: true, by: ann }) },
+  });
+  const letGo = await hold(page, '/api/work-items/W-5/texts');
+  await page.goto('/work-items/W-5');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const title = page.getByRole('textbox', { name: 'Title' });
+  await title.fill('Say hello');
+  await title.press('Enter');
+  await expect(page.getByText('Sending')).toBeVisible();
+  await title.fill('Add a greeting');
+  await title.press('Enter');
+  letGo();
+  await expect(page.getByText('Done, by Ann Nowak.')).toBeVisible();
+  await expect(title).toHaveValue('Add a greeting');
 });
 
 test('an edit that is not saved stays when the state of the Work Item changes', async ({ page }) => {
@@ -494,12 +581,7 @@ test('Workflows that cannot be read again stay, and a link leads to its entry al
     await loading;
     await route.fallback();
   });
-  // Not every browser keeps what is on the screen there when something above it grows.
-  await page.addInitScript(() => {
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.overflowAnchor = 'none';
-    });
-  });
+  await withoutScrollAnchoring(page);
   await page.goto('/work-items/W-5#R1');
   const asked = page.getByRole('listitem').getByText('Which tone?');
   await expect(asked).toBeInViewport();
