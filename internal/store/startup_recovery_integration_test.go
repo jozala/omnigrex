@@ -592,9 +592,8 @@ func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaseDuration := 250 * time.Millisecond
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "live-at-startup", leaseDuration, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "live-at-startup", time.Minute, 1); err != nil {
 		t.Fatal(err)
 	}
 	identity := store.AgentTurnRuntimeIdentity{
@@ -613,6 +612,7 @@ func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t
 	go func() { done <- monitor.Run(monitorCtx) }()
 	time.Sleep(50 * time.Millisecond)
 	assertRuntimeDisposition(t, databases[0], ctx, identity, store.AgentTurnRuntimeLive)
+	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
