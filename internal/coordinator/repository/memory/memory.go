@@ -23,7 +23,7 @@ import (
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
 	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, conversations: map[string][]repository.Entry{}, shown: map[string]repository.ShownTexts{}, lanes: map[string][]repository.MirrorJob{}, effects: map[string][]uint64{}, users: map[string]repository.User{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}, Installed: installed{shared}}
+	return repository.Announcing(repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}, Installed: installed{shared}}, &repository.Changes{})
 }
 
 type store struct {

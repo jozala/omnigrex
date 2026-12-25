@@ -60,6 +60,8 @@ type Repositories struct {
 	Mirroring        Mirroring
 	Users            Users
 	Installed        InstalledRepositories
+	// Changes tells of the writes to the Work Items through these ports.
+	Changes *Changes
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
