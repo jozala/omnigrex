@@ -535,10 +535,18 @@ func (source *publicationTestCaptureSource) ReadWorkspace(ctx context.Context, r
 	return consume(bytes.NewReader(content))
 }
 
+// gitCommand is git with arguments in directory. A commit would start maintenance
+// that goes on after it, whose lock file comes and goes while a test lists the
+// repository.
+func gitCommand(directory string, arguments ...string) *exec.Cmd {
+	command := exec.Command("git", append([]string{"-c", "maintenance.auto=false"}, arguments...)...)
+	command.Dir = directory
+	return command
+}
+
 func gitRun(t *testing.T, directory string, arguments ...string) {
 	t.Helper()
-	command := exec.Command("git", arguments...)
-	command.Dir = directory
+	command := gitCommand(directory, arguments...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", arguments, err, output)
 	}
@@ -546,8 +554,7 @@ func gitRun(t *testing.T, directory string, arguments ...string) {
 
 func gitOutput(t *testing.T, directory string, arguments ...string) string {
 	t.Helper()
-	command := exec.Command("git", arguments...)
-	command.Dir = directory
+	command := gitCommand(directory, arguments...)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", arguments, err, output)
