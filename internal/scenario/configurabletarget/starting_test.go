@@ -384,6 +384,70 @@ func TestTwoPeopleWhoWantAnIssueGetOne(t *testing.T) {
 	})
 }
 
+// Turning GitHub collaboration off gives up an Issue that still waits to be created,
+// without a failure (UI-Q42). On again, the Issue can be asked for anew, by the same
+// person and by another one, and also after an earlier failure (UI-Q12).
+func TestAnIssueCanBeAskedForAfterTheIntegrationWasOff(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "ui-born-work-item-gets-issue/asked for before the integration was off", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		again := map[string]map[string]string{"W-1": annSigned, "W-2": carlSigned}
+		used := map[string][]string{}
+		asks := func(when, reference string, person map[string]string) {
+			t.Helper()
+			offer := run.mirrorOffer(reference)
+			if offer.Key == "" || slices.Contains(used[reference], offer.Key) {
+				t.Errorf("%s %s offers an Issue as %+v, want another key than %q", when, reference, offer, used[reference])
+			}
+			used[reference] = append(used[reference], offer.Key)
+			var result repeatable
+			run.submits(workItemsPath+"/"+reference+"/mirror", offer.Key, person, nil, &result)
+			if !result.Accepted || result.Repeated != "" {
+				t.Errorf("%s asking for the Issue of %s is %s, want it accepted as a new request", when, reference, asJSON(result))
+			}
+		}
+		offAndOn := func() {
+			t.Helper()
+			for _, off := range []bool{true, false} {
+				run.must(run.observed.Restart(func(deployment *scenario.Deployment) { deployment.GitHubCollaborationOff = off }))
+				run.Step()
+			}
+		}
+		run.creates(greeting, "W-1")
+		run.creates(greeting, "W-2")
+
+		end := run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusForbidden})
+		for reference := range again {
+			asks("at first", reference, annSigned)
+		}
+		offAndOn()
+		for reference, person := range again {
+			asks("after it was off", reference, person)
+		}
+		for range 72 {
+			run.AdvanceClock(time.Hour)
+			run.Step()
+		}
+		for reference, person := range again {
+			asks("after a failure", reference, person)
+		}
+		offAndOn()
+		end()
+		for reference, person := range again {
+			asks("after a failure and being off", reference, person)
+		}
+		run.Step()
+		settle(run.Run)
+		for reference := range again {
+			if mirror := run.shows(reference).Mirror; mirror == nil || mirror.URL == "" {
+				t.Errorf("the page of %s tells of the mirror %s, want its Issue", reference, asJSON(mirror))
+			}
+		}
+		if issues := run.GitHub().Projection().Issues; len(issues) != 2 {
+			t.Errorf("Issues = %+v, want one for each Work Item", issues)
+		}
+	})
+}
+
 // An edit through the API changes only what the request names, and needs something
 // to change (UI-Q5).
 func TestAnEditClearsNothingThatItLeavesOut(t *testing.T) {

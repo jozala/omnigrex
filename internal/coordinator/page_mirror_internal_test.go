@@ -52,14 +52,14 @@ func (run *mirroringRun) givesUp(lane repository.MirrorLane) {
 // page tells why.
 func TestThePageTellsThatTheIssueIsBeingCreated(t *testing.T) {
 	run := mirroringOf(t, false)
-	run.tellsOfMirroring("without an Issue", &PageMirror{Kind: "Issue", Key: "mirror"})
+	run.tellsOfMirroring("without an Issue", &PageMirror{Kind: "Issue", Key: "mirror:0"})
 	run.did(run.Close(t.Context(), run.reference.ID, run.anew()))
 	run.tellsOfMirroring("while it is closed", &PageMirror{Kind: "Issue", Reason: "W-1 is closed; reopen it first."})
 	run.did(run.Reopen(t.Context(), run.reference.ID, run.anew()))
 	run.did(run.CreateIssue(t.Context(), run.reference.ID, run.anew()))
 	run.tellsOfMirroring("after asking for one", &PageMirror{Kind: "Issue", Pending: true})
 	run.givesUp(repository.MirrorIssue)
-	run.tellsOfMirroring("after giving up", &PageMirror{Kind: "Issue", Key: fmt.Sprintf("mirror:%d", run.now.UnixMicro())}, "work_item: ISSUE linked false")
+	run.tellsOfMirroring("after giving up", &PageMirror{Kind: "Issue", Key: "mirror:1"}, "work_item: ISSUE linked false")
 	run.did(run.CreateIssue(t.Context(), run.reference.ID, run.anew()))
 	run.tellsOfMirroring("after asking again", &PageMirror{Kind: "Issue", Pending: true})
 }

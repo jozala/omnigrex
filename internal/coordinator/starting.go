@@ -56,7 +56,8 @@ func (coordinator *Coordinator) CreateWorkItem(ctx context.Context, wanted NewWo
 		created.ActionResult = repeatOf(item.Texts[0].Author, submission.By)
 	}
 	if wanted.Mirror {
-		submission.Key = firstLink
+		// Nobody asked for an Issue before its creation.
+		submission.Key = linkKey(repository.WorkItem{})
 		result, err := coordinator.CreateIssue(ctx, item.ID, submission)
 		created.Mirror = coordinator.besideCreation(ctx, item, result, err)
 	}

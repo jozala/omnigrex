@@ -86,25 +86,17 @@ func (coordinator *Coordinator) mirroringOf(ctx context.Context, item repository
 		mirror.Name, mirror.URL = coordinator.config.Provider.NameSubject(item.Issue), coordinator.config.Provider.SubjectURL(item.Repository, item.Issue)
 	case !pending:
 		if mirror.Reason = coordinator.linkRefusal(item, lanes); mirror.Reason == "" {
-			mirror.Key = linkKey(lanes)
+			mirror.Key = linkKey(item)
 		}
 	}
 	return mirror, failures, nil
 }
 
-// firstLink is the idempotency key of the first Issue that a Work Item gets.
-const firstLink = "mirror"
-
-// linkKey is the idempotency key of creating or linking an Issue for a Work Item
-// without one, whose lanes are given (UI-Q12). Asking for one can fail, and then
-// asking again has a new key.
-func linkKey(lanes []repository.MirrorJob) string {
-	for _, lane := range lanes {
-		if lane.Lane == repository.MirrorIssue && lane.Failure != "" {
-			return fmt.Sprintf("%s:%d", firstLink, lane.FailedAt.UnixMicro())
-		}
-	}
-	return firstLink
+// linkKey is the idempotency key of creating or linking an Issue for item, which has
+// none (UI-Q12). Every request for one changes it, so once a request ended without an
+// Issue, however it did, asking again is another one.
+func linkKey(item repository.WorkItem) string {
+	return fmt.Sprintf("mirror:%d", item.Mirror.Changes)
 }
 
 // creatingIssue reports whether the mirroring still has to create the Linked
