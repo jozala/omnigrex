@@ -215,6 +215,29 @@ time {
   color: var(--bad);
 }
 
+/* What an agent does now, below its Stage. The words tell how the tool goes. */
+.activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.activity > * {
+  min-width: 0;
+}
+
+.activity .running {
+  color: var(--good);
+}
+
+.activity .failed {
+  color: var(--bad);
+}
+
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));

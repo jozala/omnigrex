@@ -1,18 +1,29 @@
 import type { ReactNode } from 'react';
-import type { WorkItem } from '../api/client';
+import type { TimelineEntry, WorkItem } from '../api/client';
 import { ChangeProposal, LastCI, Started, State, useNow } from '../facts';
+import { Activity } from '../live/Activity';
+import { useRunningTurns } from '../live/useCurrent';
 import { states } from '../overview/filters';
 
 /** Where the Work Item stands. A fact that it does not have is left out. */
-export function Facts({ workItem }: { workItem: WorkItem }) {
+export function Facts({ workItem, timeline }: { workItem: WorkItem; timeline: TimelineEntry[] }) {
   const now = useNow();
+  const turns = useRunningTurns()(workItem.reference);
+  const round = workItem.state === 'waiting_for_input' && timeline.find(({ open }) => open)?.reference;
   return (
     <>
       <dl className="facts">
         <Fact name="State">
           <State state={workItem.state} />
         </Fact>
-        <Fact name="Stage">{workItem.active_stage}</Fact>
+        <Fact name="Stage">
+          {(workItem.active_stage || turns.length > 0) && (
+            <>
+              {workItem.active_stage}
+              <Activity turns={turns} stage={workItem.active_stage} />
+            </>
+          )}
+        </Fact>
         <Fact name="Workflow">{workItem.workflow}</Fact>
         <Fact name="Repository">{workItem.repository}</Fact>
         <Fact name="Change Proposal">
@@ -21,7 +32,15 @@ export function Facts({ workItem }: { workItem: WorkItem }) {
         <Fact name="Last CI">{workItem.ci_outcome && <LastCI outcome={workItem.ci_outcome} />}</Fact>
         <Fact name="Started">{workItem.started_at && <Started at={workItem.started_at} now={now} />}</Fact>
       </dl>
-      <p className="meaning">{states[workItem.state].meaning}</p>
+      <p className="meaning">
+        {states[workItem.state].meaning}
+        {round && (
+          <>
+            {' '}
+            <a href={`#${round}`}>Answer {round}</a>
+          </>
+        )}
+      </p>
     </>
   );
 }

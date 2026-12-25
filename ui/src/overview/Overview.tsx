@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { api, type WorkItem } from '../api/client';
+import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed, Notice } from '../Notice';
-import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { choices, type Filters, narrow, readFilters, type StateFilter, states, writeFilters } from './filters';
 import { WorkItemTable } from './WorkItemTable';
@@ -10,11 +10,15 @@ import { WorkItemTable } from './WorkItemTable';
 export function Overview() {
   const [filters, setFilters] = useFilters();
   useTitle('Work Items');
-  const list = useLoaded(filters.state, (signal) =>
-    api.GET('/api/work-items', {
-      params: { query: filters.state === 'active' ? {} : { state: filters.state } },
-      signal,
-    }),
+  const list = useCurrent(
+    filters.state,
+    (signal) =>
+      api.GET('/api/work-items', {
+        params: { query: filters.state === 'active' ? {} : { state: filters.state } },
+        signal,
+      }),
+    // It adds up every model call of every Work Item.
+    { pause: 3000 },
   );
   const workItems = list.status === 'loaded' ? list.data.work_items : [];
   const shown = narrow(workItems, filters);

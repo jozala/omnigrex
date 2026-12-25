@@ -1,0 +1,139 @@
+import { answer, expect, type Schemas } from './api';
+import { readsOf, test } from './events';
+
+// What the page does when the event stream or a read does not work (M9 slice U6), and what an update leaves alone, beyond
+// live.spec.ts.
+
+const at = '2026-12-20T09:00:00Z';
+const greeting: Schemas['WorkItem'] = {
+  reference: 'W-3',
+  title: 'Add a farewell',
+  repository: 'acme/widgets',
+  workflow: 'delivery',
+  state: 'running',
+  active_stage: 'develop',
+};
+const pageOf = (item: Schemas['WorkItem'], timeline: Schemas['TimelineEntry'][] = []): Schemas['WorkItemPage'] => ({
+  work_item: item,
+  timeline,
+  plan_revisions: [],
+});
+
+for (const status of [401, 403]) {
+  test(`a refused stream with ${status} causes few requests, and alarms nobody`, async ({ page }) => {
+    await answer(page, { pages: [pageOf(greeting)] });
+    let asked = 0;
+    await page.route('**/api/events', (route) => {
+      asked++;
+      return route.fulfill({ status, json: { error: 'No.' } satisfies Schemas['Error'] });
+    });
+    const reads = readsOf(page);
+    await page.goto('/work-items/W-3');
+    await expect(page.getByRole('main')).toContainText('Add a farewell');
+    await reads.forget();
+    await page.waitForTimeout(6000);
+    expect(asked).toBeGreaterThan(1);
+    expect(asked).toBeLessThanOrEqual(6);
+    expect(reads.all()).toEqual([]);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+}
+
+test('a page that is not current for long says so quietly, until it is', async ({ page, events }) => {
+  await page.clock.install();
+  events.answers('with an error');
+  await answer(page, { workItems: [greeting] });
+  await page.goto('/');
+  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
+  const behind = page.getByText('This page does not update by itself now.');
+  await page.clock.runFor(20_000);
+  await expect(behind).toHaveCount(0);
+  await page.clock.runFor(15_000);
+  await expect(behind).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  events.answers('at once');
+  await page.clock.runFor(60_000);
+  await expect(behind).toHaveCount(0);
+});
+
+test('an update that fails leaves what there is, and comes later', async ({ page, events }) => {
+  await answer(page, { inbox: [{ work_item: greeting, needed: [] }] });
+  await page.goto('/inbox');
+  await expect(page.getByText('Add a farewell')).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  let failed = 0;
+  await page.route('**/api/inbox*', (route) => {
+    failed++;
+    return route.fulfill({ status: 500, json: { error: 'Omnigrex could not read the inbox.' } });
+  });
+  events.changed('W-3');
+  await expect.poll(() => failed).toBeGreaterThan(0);
+  await page.waitForTimeout(1500);
+  expect(failed).toBeLessThanOrEqual(4);
+  await expect(page.getByText('Add a farewell')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await answer(page, { inbox: [{ work_item: { ...greeting, title: 'Add a goodbye' }, needed: [] }] });
+  await expect(page.getByText('Add a goodbye')).toBeVisible({ timeout: 15_000 });
+});
+
+test('a tab that is shown again without a stream reads once', async ({ page, events }) => {
+  await answer(page, { workItems: [greeting] });
+  const reads = readsOf(page);
+  await page.goto('/');
+  await expect.poll(events.open).toBe(1);
+  await reads.forget();
+  const show = (state: string) =>
+    page.evaluate((now) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await show('hidden');
+  await expect.poll(events.open).toBe(0);
+  events.answers('later');
+  await answer(page, { workItems: [{ ...greeting, title: 'Add a goodbye' }] });
+  await show('visible');
+  await expect(page.getByRole('row', { name: 'W-3' })).toContainText('Add a goodbye');
+  expect(reads.of('/api/work-items')).toBe(1);
+});
+
+test('the line about a question leads to it', async ({ page }) => {
+  const round = (reference: string, open?: boolean): Schemas['TimelineEntry'] => ({
+    kind: 'question_round',
+    at,
+    author: { kind: 'agent', name: 'developer' },
+    reference,
+    open,
+    questions: [{ id: 'q', text: `What about ${reference}?` }],
+  });
+  await answer(page, {
+    pages: [pageOf({ ...greeting, state: 'waiting_for_input' }, [round('R1'), round('R2', true)])],
+  });
+  await page.goto('/work-items/W-3');
+  await page.getByRole('link', { name: 'Answer R2' }).click();
+  await expect(page).toHaveURL(/#R2$/);
+  await expect(page.locator('#R2')).toBeInViewport();
+});
+
+test('a person writes on when somebody else takes the action away', async ({ page, events }) => {
+  const actions: Schemas['Action'][] = [
+    { kind: 'declared', name: 'polish', input: 'optional', admissible: true, key: 'polish-1' },
+    { kind: 'close', admissible: true, key: 'close-1' },
+  ];
+  await answer(page, { pages: [pageOf(greeting)], actions: { 'W-3': { actions } } });
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const text = page.getByRole('textbox', { name: /polish/ });
+  await text.fill('Mind the commas.');
+  await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
+  await answer(page, {
+    pages: [pageOf({ ...greeting, state: 'closed', active_stage: undefined })],
+    actions: { 'W-3': { actions: [{ kind: 'reopen', admissible: true, key: 'reopen-1' }] } },
+  });
+  events.changed('W-3');
+  await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible();
+  await expect(text).toBeFocused();
+  await expect(text).toHaveValue('Mind the commas.');
+  expect(await text.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
+    2, 7,
+  ]);
+});

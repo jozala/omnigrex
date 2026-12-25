@@ -1,10 +1,11 @@
 import { useEffect, useReducer, useRef } from 'react';
-import { api } from '../api/client';
+import { api, type WorkItemPage as Page } from '../api/client';
+import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
 import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
 import { StartWorkflow } from '../starting/StartWorkflow';
-import { latest, useLoaded } from '../useLoaded';
+import { type Loaded, latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { Actions } from './Actions';
 import { Facts } from './Facts';
@@ -20,18 +21,23 @@ export function WorkItemPage({ reference }: { reference: string }) {
   // Every write reads all of it again.
   const [version, readAgain] = useReducer((before: number) => before + 1, 0);
   const params = { path: { reference } };
-  const page = useLoaded(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), version);
+  const page = useCurrent(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), {
+    of: reference,
+    pause: 2000,
+    version,
+  });
+  const shown = latest(page);
+  const possible = usePossible(page, version);
   const actions = useLoaded(
     reference,
     (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
-    version,
+    possible,
   );
   const starts = useLoaded(
     reference,
     (signal) => api.GET('/api/work-items/{reference}/workflows', { params, signal }),
-    version,
+    possible,
   );
-  const shown = latest(page);
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
   const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
@@ -68,7 +74,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
       {shown && (
         <>
-          <Facts workItem={shown.work_item} />
+          <Facts workItem={shown.work_item} timeline={shown.timeline} />
           <MirrorFailures failures={shown.mirror_failures} />
           <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
@@ -91,4 +97,40 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
     </>
   );
+}
+
+/**
+ * Counts up when what a person can do may have changed, which asks the Code Host: once page was read after a write, after
+ * the tab was hidden, or with another state or Stage. A message, new texts, or a tool of the agent change nothing of it.
+ */
+function usePossible(page: Loaded<Page>, version: number): number {
+  const [possible, changed] = useReducer((before: number) => before + 1, 0);
+  const known = useRef<{ version: number; stands?: string }>(undefined);
+  const hidden = useRef(false);
+  useEffect(() => {
+    const hide = () => {
+      hidden.current ||= document.visibilityState === 'hidden';
+    };
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a write counts only once the page was read after it, which makes another page.
+  useEffect(() => {
+    if (page.status === 'loading') {
+      return;
+    }
+    const item = latest(page)?.work_item;
+    const stands = item && `${item.state} ${item.active_stage}`;
+    const before = known.current;
+    known.current = { version, stands };
+    const shownAgain = hidden.current && document.visibilityState !== 'hidden';
+    if (shownAgain) {
+      hidden.current = false;
+    }
+    // The first read goes beside that of the page.
+    if (before && (shownAgain || before.version !== version || before.stands !== stands)) {
+      changed();
+    }
+  }, [page]);
+  return possible;
 }

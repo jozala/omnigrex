@@ -51,7 +51,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
           </a>
         </p>
       )}
-      {mirror.pending && <p>The {mirror.kind} is being created. Load the page again later to see it.</p>}
+      {mirror.pending && <p>The {mirror.kind} is being created.</p>}
       {!mirror.url && !mirror.pending && (
         <>
           <button type="button" disabled={sending || refused} onClick={create}>

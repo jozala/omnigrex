@@ -1054,7 +1054,7 @@ components:
       type: object
       additionalProperties: false
       required: [work_item, stage]
-      description: What an agent does now. After a restart of Omnigrex it is known again with the next report of the agent.
+      description: What an agent does now. Omnigrex keeps it in memory alone, while the Turn runs, and forgets it with the end of the Turn.
       properties:
         work_item: {type: string, description: "The reference of the Work Item, such as W-12."}
         stage: {type: string, description: "The Stage that the Turn runs."}

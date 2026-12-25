@@ -1,9 +1,12 @@
 import type { WorkItem } from '../api/client';
 import { ChangeProposal, LastCI, Started, State, useNow } from '../facts';
+import { Activity } from '../live/Activity';
+import { useRunningTurns } from '../live/useCurrent';
 
 /** The rows of the overview. On a phone each row is a card, whose cells name their column (data-label). */
 export function WorkItemTable({ workItems }: { workItems: WorkItem[] }) {
   const now = useNow();
+  const turnsOf = useRunningTurns();
   return (
     <table className="work-items">
       <thead>
@@ -30,7 +33,10 @@ export function WorkItemTable({ workItems }: { workItems: WorkItem[] }) {
             <td data-label="State">
               <State state={item.state} />
             </td>
-            <td data-label="Stage">{item.active_stage}</td>
+            <td data-label="Stage">
+              {item.active_stage}
+              <Activity turns={turnsOf(item.reference)} stage={item.active_stage} />
+            </td>
             <td data-label="Change Proposal">
               {item.change_proposal && <ChangeProposal proposal={item.change_proposal} />}
             </td>

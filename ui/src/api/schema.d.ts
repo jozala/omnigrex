@@ -847,7 +847,7 @@ export interface components {
         RunningTurns: {
             turns: components["schemas"]["RunningTurn"][];
         };
-        /** @description What an agent does now. After a restart of Omnigrex it is known again with the next report of the agent. */
+        /** @description What an agent does now. Omnigrex keeps it in memory alone, while the Turn runs, and forgets it with the end of the Turn. */
         RunningTurn: {
             /** @description The reference of the Work Item, such as W-12. */
             work_item: string;

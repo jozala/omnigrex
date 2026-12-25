@@ -98,19 +98,22 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
           {handoff.text && <Markdown text={handoff.text} />}
         </div>
       )}
-      {ofKind('resume')
-        .filter((action) => action.admissible || handoff || textFor(action) !== '')
-        .map(shown)}
-      {ofKind('declared').map(shown)}
-      {list?.unavailable && (
-        <p className="meaning reason">
-          <Words text={list.unavailable} />
-        </p>
-      )}
-      {gone.map(shown)}
-      {ofKind('close', 'reopen')
-        .filter(({ admissible }) => admissible)
-        .map(shown)}
+      {/* One list, so that a form in which somebody writes stays the same one when its action goes. */}
+      {[
+        ...ofKind('resume')
+          .filter((action) => action.admissible || handoff || textFor(action) !== '')
+          .map(shown),
+        ...ofKind('declared').map(shown),
+        list?.unavailable && (
+          <p key="unavailable" className="meaning reason">
+            <Words text={list.unavailable} />
+          </p>
+        ),
+        ...gone.map(shown),
+        ...ofKind('close', 'reopen')
+          .filter(({ admissible }) => admissible)
+          .map(shown),
+      ]}
     </section>
   );
 }
