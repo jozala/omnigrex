@@ -124,10 +124,15 @@ const manyChanges = 100_000
 
 // opensStream serves the UI over repositories on a listener of its own, opens the stream
 // there, and tells of changes. stop ends the listener within two seconds, or returns why
-// it could not.
-func opensStream(t *testing.T, repositories repository.Repositories, changes int) (reader net.Conn, stop func() error, log *bytes.Buffer) {
+// it could not. ended is closed once Omnigrex ended the stream.
+func opensStream(t *testing.T, repositories repository.Repositories, changes int) (reader net.Conn, stop func() error, log *bytes.Buffer, ended <-chan struct{}) {
 	t.Helper()
 	handler, log := handlerOf(t, repositories, nil)
+	served := make(chan struct{})
+	stream := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		defer close(served)
+		handler.ServeHTTP(response, request)
+	})
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +144,7 @@ func opensStream(t *testing.T, repositories repository.Repositories, changes int
 	ctx, end := context.WithCancel(t.Context())
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- server.RunHandlerForPeople(ctx, address, 2*time.Second, slog.New(slog.DiscardHandler), "ui", handler)
+		stopped <- server.RunHandlerForPeople(ctx, address, 2*time.Second, slog.New(slog.DiscardHandler), "ui", stream)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if reader, err = net.Dial("tcp", address); err == nil {
@@ -150,6 +155,10 @@ func opensStream(t *testing.T, repositories repository.Repositories, changes int
 		}
 	}
 	t.Cleanup(func() { _ = reader.Close() })
+	// Otherwise the system may let the buffers grow until they take manyChanges.
+	if err := reader.(*net.TCPConn).SetReadBuffer(4096); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := io.WriteString(reader, "GET /api/events HTTP/1.1\r\nHost: omnigrex.example\r\nRemote-User: ann\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +174,7 @@ func opensStream(t *testing.T, repositories repository.Repositories, changes int
 	return reader, func() error {
 		end()
 		return <-stopped
-	}, log
+	}, log, served
 }
 
 // An open stream does not hold up the end of Omnigrex, whatever it waits for: the store,
@@ -183,14 +192,14 @@ func TestAStreamDoesNotHoldUpTheShutdown(t *testing.T) {
 	t.Run("while it reads the store", func(t *testing.T) {
 		repositories, asked := memory.New(), make(chan struct{})
 		repositories.WorkItems = waitingWorkItems{repositories.WorkItems, asked}
-		_, stop, log := opensStream(t, repositories, 1)
+		_, stop, log, _ := opensStream(t, repositories, 1)
 		<-asked
 		ends(t, stop, log)
 	})
 	t.Run("while its reader takes nothing", func(t *testing.T) {
 		repositories, reads := memory.New(), &atomic.Int64{}
 		repositories.WorkItems = numberedWorkItems{repositories.WorkItems, reads}
-		_, stop, log := opensStream(t, repositories, manyChanges)
+		_, stop, log, _ := opensStream(t, repositories, manyChanges)
 		// Once it writes what nobody takes, it reads nothing more either.
 		for before := int64(0); reads.Load() != before || before == 0; time.Sleep(500 * time.Millisecond) {
 			before = reads.Load()
@@ -206,14 +215,18 @@ func TestAReaderThatTakesNothingIsDisconnected(t *testing.T) {
 	eventsTaken = 200 * time.Millisecond
 	repositories := memory.New()
 	repositories.WorkItems = numberedWorkItems{repositories.WorkItems, &atomic.Int64{}}
-	reader, stop, _ := opensStream(t, repositories, manyChanges)
-	time.Sleep(2 * time.Second)
+	reader, stop, _, ended := opensStream(t, repositories, manyChanges)
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the stream goes on while its reader takes nothing, want it ended")
+	}
 	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	// What was on its way still arrives, and then the end.
 	if _, err := io.Copy(io.Discard, reader); errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Error("the stream goes on after its reader took nothing, want it ended")
+		t.Error("the connection stays open after its stream ended, want it closed")
 	}
 	if err := stop(); err != nil {
 		t.Error(err)
