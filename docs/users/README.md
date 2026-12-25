@@ -28,6 +28,14 @@ A Workflow that plans first also runs a Planner agent.
 The agents have separate persistent Agent Sessions and separate GitHub App identities for development and reviews.
 You remain responsible for assessing the result and deciding whether to merge it, unless the Workflow has a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), which merges the head that the Reviewer approved; then you are responsible for the Workflow and branch rules that let it merge.
 
+## Pages that update by themselves
+
+In Omnigrex's own UI, the overview, the inbox, and the page of a Work Item show what changes a few seconds later, whoever changed it, so you do not have to load them again.
+While an agent works, they also show its Stage, the tool that it called last with whether that runs, is done, or failed, and how many steps it used of its budget.
+What you are writing, an option that you chose, and your place on the page stay when the page updates.
+When Omnigrex cannot tell a page what changes, such as during a restart, the page goes on working and catches up by itself; if that takes longer than half a minute, it says so at the top.
+A plan that you read in full and the form for a new Work Item do not change while they are open.
+
 [Documentation hub](../README.md)
 
 For ordinary agent questions or new direction during active work, see [clarification and steering](clarification.md).

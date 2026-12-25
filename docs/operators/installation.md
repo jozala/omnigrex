@@ -187,4 +187,18 @@ Do not attach it to `backend`, which holds PostgreSQL, or to `agent`.
 Restrict direct HTTP-port access with a host firewall when loopback binding is unavailable.
 Omnigrex does not consume forwarded-client headers or require the proxy to supply them.
 
+### A proxy for the UI
+
+The proxy in front of [the UI listener](../reference/deployment-configuration.md#the-ui-listener) signs people in, and also carries [the event stream](../reference/deployment-configuration.md#live-updates) with which pages update by themselves.
+For the stream it needs three things:
+
+- No buffering of `GET /api/events`: each event has to reach the browser at once.
+- An idle timeout of the connection to Omnigrex above 15 seconds, and no limit on how long a response may last.
+- HTTP/2 or HTTP/3 towards the browser, which needs HTTPS, so that many open windows do not use up the six connections that a browser has over HTTP/1.1.
+
+Caddy 2 with a plain `reverse_proxy` and nginx 1.30 with a plain `proxy_pass` do so without further settings, as tested over HTTPS and HTTP/2 with a stream of 100 seconds.
+nginx needs `http2 on` for its listener, and does not buffer the stream because Omnigrex sends `X-Accel-Buffering: no` with it; do not turn that off with `proxy_ignore_headers`, and keep `proxy_read_timeout`, which is 60 seconds by default, above 15 seconds.
+For another proxy, look in its documentation for the three settings.
+When a stream is buffered or cut, pages still work, but they update late or say that they do not update by themselves.
+
 Next: [Health and diagnostics](health-and-diagnostics.md), then [backup](backup.md).

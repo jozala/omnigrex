@@ -110,7 +110,7 @@ The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Ch
 Every text there, in the inbox, and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
-The page is as of the time when it was opened, or when the person last did something on it; open it again to see what is new.
+An open page [updates by itself](#live-updates).
 It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.
@@ -128,6 +128,25 @@ The proxy must pass on the original `Host` header, because Omnigrex compares it 
 
 Omnigrex stores the user, the name, and the email address of everyone who opened the UI, and takes over a name or an address that changed.
 It writes none of them to its logs or telemetry, and the traces of the UI hold neither the address nor any header of a request.
+
+### Live updates
+
+The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds, and show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
+What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
+An open page has one event stream, `GET /api/events`, which names the Work Items that changed; the page then reads them again.
+Several changes in a short time are one read, and between two reads of its own accord a page waits 2 seconds, or 3 seconds in the overview.
+What a person can do is read again only when the state or the active Stage changed, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
+Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory; whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
+
+Each visible window or tab holds one connection for its stream; a tab that is not visible closes it, and reads once when it is shown again.
+A browser opens at most six connections to one host over HTTP/1.1, so with six or more visible windows of Omnigrex the pages would wait for each other; a proxy that serves the UI over HTTP/2 or HTTP/3 has no such limit.
+The stream sends a line at least every 15 seconds, also when nothing happens, so a proxy may cut connections that are silent for longer, but not sooner.
+Omnigrex disconnects a reader that takes nothing for 10 seconds, and ends every stream when it stops.
+A page whose stream ends, or cannot be opened, works on, tries again after a second at first and after about a minute in the end, and reads everything again once the stream is there; after 30 seconds without one it says that it does not update by itself now.
+Omnigrex checks who a person is when the stream opens, so a stream that is open stays open after their sign-in ended, until it breaks off; it names Work Items, Stages, and tools, and no text.
+See [a proxy for the UI](../operators/installation.md#a-proxy-for-the-ui) for what the proxy needs.
+
+### One person without a proxy
 
 `OMNIGREX_UI_SINGLE_USER` is for one person who runs Omnigrex for themselves, without a proxy.
 It answers only at `localhost`, at an IP address, or at the host in `OMNIGREX_UI_URL`, at any port, and refuses every other name with status 403, so that no site whose name leads to the listener can act for that person; to open it at a name of your own, set `OMNIGREX_UI_URL`.
