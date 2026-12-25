@@ -152,9 +152,10 @@ paths:
   /api/work-items/{reference}/texts:
     post:
       operationId: editTexts
-      summary: Replace the title and the description of the Work Item
+      summary: Replace the title, the description, or both of the Work Item
       description: >-
         The last write wins, whoever made it and wherever.
+        What the request leaves out stays as it is.
       parameters:
         - $ref: "#/components/parameters/Reference"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -162,7 +163,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/WorkItemTexts"}
+            schema: {$ref: "#/components/schemas/TextEdit"}
       responses:
         "200": {$ref: "#/components/responses/Decided"}
         "400": {$ref: "#/components/responses/Invalid"}
@@ -440,6 +441,20 @@ components:
       properties:
         title: {type: string}
         description: {type: string, description: "The description, as Markdown, empty for none."}
+    TextEdit:
+      description: What a person changed of the texts.
+      anyOf:
+        - $ref: "#/components/schemas/WorkItemTexts"
+        - type: object
+          additionalProperties: false
+          required: [title]
+          properties:
+            title: {type: string}
+        - type: object
+          additionalProperties: false
+          required: [description]
+          properties:
+            description: {type: string, description: "The description, as Markdown, empty for none."}
     WorkflowToStart:
       type: object
       additionalProperties: false

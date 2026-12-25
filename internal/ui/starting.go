@@ -142,10 +142,7 @@ func (handler handler) editTexts(response http.ResponseWriter, request *http.Req
 		Description *string `json:"description"`
 	}
 	handler.write(response, request, &texts, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
-		if texts.Title == nil || texts.Description == nil {
-			return coordinator.ActionResult{}, fmt.Errorf("an edit has a title and a description: %w", repository.ErrInvalid)
-		}
-		return handler.coordinator.ReplaceTexts(request.Context(), workItem, *texts.Title, *texts.Description, submission)
+		return handler.coordinator.ReplaceTexts(request.Context(), workItem, texts.Title, texts.Description, submission)
 	})
 }
 

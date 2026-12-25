@@ -65,12 +65,14 @@ test('Workflows that Omnigrex cannot run are not offered, and the reason shows',
   await expect(page.getByText(unreadable)).toBeVisible();
 });
 
-test('an edit that is cancelled changes nothing', async ({ page }) => {
+test('an edit that is cancelled or changes nothing sends nothing', async ({ page }) => {
   const writes = await answer(page, { pages: [greeting] });
   await page.goto('/work-items/W-5');
   await page.getByRole('button', { name: 'Edit' }).click();
   await page.getByRole('textbox', { name: 'Title' }).fill('Say hello');
   await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Greet new contributors.')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Add a greeting');
   expect(writes).toEqual([]);
@@ -90,12 +92,13 @@ async function hold(page: Page, path: string): Promise<() => void> {
 }
 
 test('what is changed while an edit is on its way stays to be saved', async ({ page }) => {
+  const texts = { title: 'Add a greeting', description: 'Greet new contributors.' };
   const pages = [greeting];
-  await answer(page, {
+  const writes = await answer(page, {
     pages,
     writes: {
       '/api/work-items/W-5/texts': ({ body }) => {
-        const { title, description } = body as Schemas['WorkItemTexts'];
+        const { title, description } = Object.assign(texts, body);
         pages[0] = { ...greeting, work_item: { ...greeting.work_item, title }, description };
         return { accepted: true, by: ann };
       },
@@ -115,6 +118,8 @@ test('what is changed while an edit is on its way stays to be saved', async ({ p
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(description).toHaveCount(0);
   await expect(page.getByText('Say it in Polish.')).toBeVisible();
+  // Each says only what the person changed, so it takes back nothing that somebody else changed meanwhile.
+  expect(writes.map(({ body }) => body)).toEqual([{ title: 'Say hello' }, { description: 'Say it in Polish.' }]);
 });
 
 test('a creation that is on its way cannot be changed, and can again when it failed', async ({ page }) => {

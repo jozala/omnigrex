@@ -20,6 +20,7 @@ export type NewWorkItem = components['schemas']['NewWorkItem'];
 export type CreationResult = components['schemas']['CreationResult'];
 export type WorkflowStartList = components['schemas']['WorkflowStartList'];
 export type WorkItemTexts = components['schemas']['WorkItemTexts'];
+export type TextEdit = components['schemas']['TextEdit'];
 export type Mirror = components['schemas']['Mirror'];
 export type MirrorFailure = components['schemas']['MirrorFailure'];
 

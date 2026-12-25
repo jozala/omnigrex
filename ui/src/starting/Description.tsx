@@ -1,18 +1,38 @@
 import { useState } from 'react';
-import { api, type WorkItemPage, type WorkItemTexts } from '../api/client';
+import { api, type TextEdit, type WorkItemPage, type WorkItemTexts } from '../api/client';
 import { Decided } from '../Decided';
 import { Markdown } from '../Markdown';
 import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
 import './starting.css';
 
+/** What a person writes, and the texts that they started from or saved last. */
+type Draft = { from: WorkItemTexts; texts: WorkItemTexts };
+
+/** What the person changed. The rest is left out, so that saving takes back nothing that somebody else changed meanwhile. */
+function editOf({ from, texts }: Draft): TextEdit | undefined {
+  if (texts.description === from.description) {
+    return texts.title === from.title ? undefined : { title: texts.title };
+  }
+  return texts.title === from.title ? { description: texts.description } : texts;
+}
+
 /** The description of the Work Item, and the form that edits it with the title (UI-Q5). */
 export function Description({ page, readAgain }: { page: WorkItemPage; readAgain: () => void }) {
   const { sending, decision, submit } = useWrites();
-  const [texts, setTexts] = useState<WorkItemTexts>();
+  const [draft, setDraft] = useState<Draft>();
   const { reference, title } = page.work_item;
+  const current = { title, description: page.description ?? '' };
 
-  async function save(body: WorkItemTexts) {
+  const change = (changed: Partial<WorkItemTexts>) =>
+    setDraft((now) => now && { ...now, texts: { ...now.texts, ...changed } });
+
+  async function save(saved: Draft) {
+    const body = editOf(saved);
+    if (body === undefined) {
+      setDraft(undefined);
+      return;
+    }
     const decided = await submit(body, (key) =>
       api.POST('/api/work-items/{reference}/texts', {
         params: { path: { reference }, header: { 'Idempotency-Key': key } },
@@ -21,7 +41,7 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
     );
     if (decided?.status === 'accepted') {
       // What the person changed while the texts were on their way is still to be saved.
-      setTexts((now) => (now === body ? undefined : now));
+      setDraft((now) => (now === saved ? undefined : now && { ...now, from: saved.texts }));
       readAgain();
     }
   }
@@ -29,12 +49,12 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
   return (
     <section aria-labelledby="description">
       <h2 id="description">Description</h2>
-      {texts ? (
+      {draft ? (
         <form
           className="starting"
           onSubmit={(event) => {
             event.preventDefault();
-            save(texts);
+            save(draft);
           }}
         >
           <label>
@@ -42,10 +62,10 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
             <input
               type="text"
               required
-              value={texts.title}
+              value={draft.texts.title}
               onChange={(event) => {
                 notBlank(event);
-                setTexts({ ...texts, title: event.target.value });
+                change({ title: event.target.value });
               }}
             />
           </label>
@@ -53,15 +73,15 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
             Description
             <textarea
               rows={10}
-              value={texts.description}
-              onChange={(event) => setTexts({ ...texts, description: event.target.value })}
+              value={draft.texts.description}
+              onChange={(event) => change({ description: event.target.value })}
             />
           </label>
           <div className="buttons">
             <button type="submit" disabled={sending}>
               Save
             </button>
-            <button type="button" disabled={sending} onClick={() => setTexts(undefined)}>
+            <button type="button" disabled={sending} onClick={() => setDraft(undefined)}>
               Cancel
             </button>
           </div>
@@ -73,7 +93,7 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
           ) : (
             <p className="meaning">There is no description.</p>
           )}
-          <button type="button" onClick={() => setTexts({ title, description: page.description ?? '' })}>
+          <button type="button" onClick={() => setDraft({ from: current, texts: current })}>
             Edit
           </button>
         </>

@@ -161,7 +161,7 @@ func (actions HumanActions) Act(ctx context.Context, workItem string, action Hum
 	case ActionStart:
 		result, err = actions.startWorkflow(ctx, id, action.Name, submission)
 	case ActionEdit:
-		result, err = core.ReplaceTexts(ctx, id, action.Target, action.Text, submission)
+		result, err = core.ReplaceTexts(ctx, id, &action.Target, &action.Text, submission)
 	case ActionClose:
 		result, err = core.Close(ctx, id, submission)
 	case ActionReopen:

@@ -3,6 +3,7 @@ package configurabletarget_test
 import (
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -182,5 +183,26 @@ func TestTwoPeopleWhoWantAnIssueGetOne(t *testing.T) {
 			refused := run.acted("W-3", path, body)
 			run.wantRefusal(path+" of a closed Work Item", &refused, closed.Reason)
 		}
+	})
+}
+
+// An edit through the API changes only what the request names, and needs something
+// to change (UI-Q5).
+func TestAnEditClearsNothingThatItLeavesOut(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "title-and-description-edited/one of them", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		run.creates(greeting, "W-1")
+		title := run.acted("W-1", "/texts", map[string]string{"title": "Say hello"})
+		run.wantAccepted("the edit of the title", &title, byAnn)
+		if page := run.shows("W-1"); page.WorkItem.Title != "Say hello" || page.Description != unlinkedDescription {
+			t.Errorf("the page has the title %q and the description %q, want the new title alone", page.WorkItem.Title, page.Description)
+		}
+		description := run.acted("W-1", "/texts", map[string]string{"description": "Say it."})
+		run.wantAccepted("the edit of the description", &description, byAnn)
+		if page := run.shows("W-1"); page.WorkItem.Title != "Say hello" || page.Description != "Say it." {
+			t.Errorf("the page has the title %q and the description %q, want both edits", page.WorkItem.Title, page.Description)
+		}
+		texts := workItemsPath + "/W-1/texts"
+		run.wantStatus("an edit of nothing", http.MethodPost, texts, run.post(texts, "a", annSigned, map[string]string{}), http.StatusBadRequest)
 	})
 }

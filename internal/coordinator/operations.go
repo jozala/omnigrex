@@ -40,14 +40,17 @@ func refusal(format string, arguments ...any) error {
 }
 
 // ReplaceTexts replaces the title and the description of the Work Item with a
-// revision by the submission's person (UI-Q5), which keeps the key. Texts that
-// the Work Item has already are accepted without a revision.
-func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, title, description string, submission Submission) (ActionResult, error) {
+// revision by the submission's person (UI-Q5), which keeps the key. One that is nil
+// stays as it is now, so an edit of the other one takes back nothing that changed
+// meanwhile. Texts that the Work Item has already are accepted without a revision.
+func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem string, title, description *string, submission Submission) (ActionResult, error) {
 	submission, operation, err := submission.checked("edit")
 	if err != nil {
 		return ActionResult{}, err
 	}
-	title = strings.TrimSpace(title)
+	if title == nil && description == nil {
+		return ActionResult{}, fmt.Errorf("an edit has a title or a description: %w", repository.ErrInvalid)
+	}
 	result := ActionResult{}
 	_, err = coordinator.change(ctx, workItem, func(item *repository.WorkItem) error {
 		result = ActionResult{Accepted: true, By: submission.By}
@@ -55,20 +58,25 @@ func (coordinator *Coordinator) ReplaceTexts(ctx context.Context, workItem, titl
 			result = repeatOf(item.Texts[index].Author, submission.By)
 			return errUnchanged
 		}
-		if err := coordinator.checkTitle(title); err != nil {
-			return err
-		}
 		latest := item.Texts[len(item.Texts)-1]
-		if latest.Title == title && latest.Description == description {
-			return errUnchanged
-		}
-		// A description from the Code Host may be longer, and a new title keeps it.
-		if latest.Description != description {
-			if err := checkDescription(description); err != nil {
+		edited := repository.TextRevision{Title: latest.Title, Description: latest.Description, Author: submission.By, At: coordinator.config.Now(), Operation: operation}
+		// A text from the Code Host may be one that nobody could write here, and stays.
+		if title != nil && strings.TrimSpace(*title) != latest.Title {
+			edited.Title = strings.TrimSpace(*title)
+			if err := coordinator.checkTitle(edited.Title); err != nil {
 				return err
 			}
 		}
-		item.Texts = append(item.Texts, repository.TextRevision{Title: title, Description: description, Author: submission.By, At: coordinator.config.Now(), Operation: operation})
+		if description != nil && *description != latest.Description {
+			edited.Description = *description
+			if err := checkDescription(edited.Description); err != nil {
+				return err
+			}
+		}
+		if edited.Title == latest.Title && edited.Description == latest.Description {
+			return errUnchanged
+		}
+		item.Texts = append(item.Texts, edited)
 		coordinator.requestIssueWrite(item)
 		return nil
 	})

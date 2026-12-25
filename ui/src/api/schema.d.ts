@@ -123,8 +123,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace the title and the description of the Work Item
-         * @description The last write wins, whoever made it and wherever.
+         * Replace the title, the description, or both of the Work Item
+         * @description The last write wins, whoever made it and wherever. What the request leaves out stays as it is.
          */
         post: operations["editTexts"];
         delete?: never;
@@ -338,6 +338,13 @@ export interface components {
         };
         WorkItemTexts: {
             title: string;
+            /** @description The description, as Markdown, empty for none. */
+            description: string;
+        };
+        /** @description What a person changed of the texts. */
+        TextEdit: components["schemas"]["WorkItemTexts"] | {
+            title: string;
+        } | {
             /** @description The description, as Markdown, empty for none. */
             description: string;
         };
@@ -815,7 +822,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkItemTexts"];
+                "application/json": components["schemas"]["TextEdit"];
             };
         };
         responses: {
