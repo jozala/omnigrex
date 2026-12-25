@@ -61,7 +61,7 @@ func TestABodyThatTheContractDoesNotDescribeIsRefused(t *testing.T) {
 func TestAWriteRequiresItsMembers(t *testing.T) {
 	handler, _ := handlerOf(t, memory.New(), nil)
 	for path, bodies := range map[string]map[string]string{
-		"/answers":    {`{"answers": []}`: "target", `{"target": "R1"}`: "answers", `{"target": "R1", "answers": []}`: ""},
+		"/answers":    {`{"answers": []}`: "target", `{"target": "R1"}`: "answers", `{"target": "R1", "answers": [{"question": "q1"}, {"text": "Yes."}]}`: "question", `{"target": "R1", "answers": []}`: ""},
 		"/amendments": {`{"text": "Yes."}`: "target", `{"target": "A1"}`: "text", `{"target": "A1", "text": "Yes."}`: ""},
 		"/steering":   {`{}`: "text", `{"text": "Yes."}`: ""},
 	} {

@@ -66,7 +66,7 @@ func (handler handler) write(response http.ResponseWriter, request *http.Request
 
 // readBody reads the JSON of request into body, and returns why it is not one value
 // with only what body has, or "". The API has no null, which Go would take for a
-// field that is absent. A body with a method required has the fields that it names.
+// field that is absent. A body with a method lacks has what the contract requires.
 func readBody(response http.ResponseWriter, request *http.Request, body any) string {
 	sent, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maxBody))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
@@ -98,15 +98,21 @@ func readBody(response http.ResponseWriter, request *http.Request, body any) str
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return invalid + ": something follows it."
 	}
-	if asking, asks := body.(interface{ required() []string }); asks {
-		members := map[string]json.RawMessage{}
-		if err := json.Unmarshal(sent, &members); err != nil {
-			return invalid + "."
+	if asking, asks := body.(interface{ lacks(sent []byte) string }); asks {
+		if name := asking.lacks(sent); name != "" {
+			return invalid + ": it has no " + name + "."
 		}
-		for _, name := range asking.required() {
-			if members[name] == nil {
-				return invalid + ": it has no " + name + "."
-			}
+	}
+	return ""
+}
+
+// absent is the first of names that object, a JSON object, does not have, or "".
+func absent(object []byte, names ...string) string {
+	members := map[string]json.RawMessage{}
+	_ = json.Unmarshal(object, &members)
+	for _, name := range names {
+		if members[name] == nil {
+			return name
 		}
 	}
 	return ""

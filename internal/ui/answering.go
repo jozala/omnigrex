@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -14,14 +15,14 @@ type message struct {
 	Text string `json:"text"`
 }
 
-func (message) required() []string { return []string{"text"} }
+func (message) lacks(sent []byte) string { return absent(sent, "text") }
 
 type amendment struct {
 	Target string `json:"target"`
 	Text   string `json:"text"`
 }
 
-func (amendment) required() []string { return []string{"target", "text"} }
+func (amendment) lacks(sent []byte) string { return absent(sent, "target", "text") }
 
 // roundAnswer names the questions and options as the page shows them. One whose
 // ID holds a credential of the deployment is shown without it, so it cannot be
@@ -31,7 +32,21 @@ type roundAnswer struct {
 	Answers []questionAnswer `json:"answers"`
 }
 
-func (roundAnswer) required() []string { return []string{"target", "answers"} }
+func (roundAnswer) lacks(sent []byte) string {
+	if name := absent(sent, "target", "answers"); name != "" {
+		return name
+	}
+	var body struct {
+		Answers []json.RawMessage `json:"answers"`
+	}
+	_ = json.Unmarshal(sent, &body)
+	for _, answer := range body.Answers {
+		if name := absent(answer, "question"); name != "" {
+			return name
+		}
+	}
+	return ""
+}
 
 // comment answers writeComment.
 func (handler handler) comment(response http.ResponseWriter, request *http.Request) {
