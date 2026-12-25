@@ -98,17 +98,17 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-So far, the UI shows the overview of the Work Items of all repositories and a page for each of them, and people cannot act in it yet.
+So far, the UI shows the overview of the Work Items of all repositories, a page for each of them, and the page "Usage" at `/usage`, and people cannot act in it yet.
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
 Every text there and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the summary and the output that an agent declared, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
-The overview, the page of a Work Item, and the page at `/usage` tell the tokens and the estimated cost of the model calls, by Work Item, by Stage, and by repository.
+The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
 The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
 Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
 An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
-The page is as of the time when it was opened; open it again to see what is new.
-It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
+Every page is as of the time when it was opened; open it again to see what is new.
+The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.
 **Anyone who reaches the listener around the proxy can claim to be anyone, because Omnigrex believes the headers.**

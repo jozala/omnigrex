@@ -33,7 +33,8 @@ The UI is a React application in `ui/`, written in TypeScript and built with Vit
 Change it first, run `mise run ui-generate`, and commit the client together with it; `ui-check` fails while the two differ.
 Scenarios in `internal/scenario/configurabletarget` hold what the orchestrator answers against the same contract.
 
-Go work needs no Node: `go build ./cmd/omnigrex` also compiles without the built UI, and such a binary serves a page that says how to build it.
+Building Omnigrex needs no Node: `go build ./cmd/omnigrex` also compiles without the built UI, and such a binary serves a page that says how to build it.
+The Go tests of `agent/pi` need it, because they run the event projection of the agent runner.
 Both orchestrator images build the UI in a stage of their own, so they always contain it.
 `mise run ui-dev` needs an orchestrator that serves its UI, which is simplest in the [single-user mode](../reference/deployment-configuration.md#the-ui-listener).
 The texts that the UI shows come from agents and from people outside of the deployment, so render Markdown with `ui/src/Markdown.tsx` alone, which keeps HTML as text, drops unsafe links, and shows an image as a link.
