@@ -115,8 +115,8 @@ func submissionOf(response http.ResponseWriter, request *http.Request, body any)
 		refuse(response, http.StatusBadRequest, fmt.Sprintf("A write needs an Idempotency-Key of at most %d bytes.", coordinator.MaxSubmissionKey))
 		return coordinator.Submission{}, false
 	}
-	if !readBody(response, request, body) {
-		refuse(response, http.StatusBadRequest, "The request is not the JSON that the API describes, or it is too large.")
+	if reason := readBody(response, request, body); reason != "" {
+		refuse(response, http.StatusBadRequest, reason)
 		return coordinator.Submission{}, false
 	}
 	user := personOf(request)

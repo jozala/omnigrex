@@ -117,7 +117,7 @@ func (handler handler) withPerson(next http.Handler) http.Handler {
 		}
 		user, err := handler.coordinator.SeeUser(request.Context(), id, name, email)
 		if err != nil {
-			handler.logger.ErrorContext(request.Context(), "record the person of a UI request", "error", err)
+			handler.logFailed(request, "record the person of a UI request", err)
 			deny(response, http.StatusInternalServerError, "Omnigrex could not read who you are. Try again.")
 			return
 		}

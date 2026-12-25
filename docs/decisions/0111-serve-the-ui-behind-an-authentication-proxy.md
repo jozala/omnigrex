@@ -26,6 +26,11 @@ Traces of the listener hold neither the address nor any header of a request, and
 The application renders Markdown with `react-markdown`, which builds elements instead of HTML text, so HTML in a text of an agent or a commenter stays text.
 Only links to `http`, `https`, and `mailto` addresses stay links, and an image is a link to it, so opening a page tells no other site about it.
 
+## Amendment (2026-12-25, writes)
+A refusal by the rules of the Workflow is an answer with status 200 and its reason, and no failure of the request.
+Status 503 says that the Code Host cannot be reached now, during an outage or a rate limit, and that the same request may succeed later under its key; a missing permission or a rejected credential is status 500, because somebody has to act.
+The body of a write has at most 256 KiB, which leaves room for the longest description that Omnigrex takes and for the longest comment that GitHub takes.
+
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.
 Pages rendered by Go would avoid a Node toolchain, but Mariusz prefers a REST API with a TypeScript framework.

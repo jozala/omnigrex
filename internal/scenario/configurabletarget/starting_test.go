@@ -31,13 +31,17 @@ func TestARepeatedCreationFinishesWhatTheFirstCouldNot(t *testing.T) {
 
 		run.develops()
 		for range 2 {
-			var repeated creation
+			// The contract has repeated, and only the first answer lacks it.
+			var repeated struct {
+				creation
+				Repeated string `json:"repeated"`
+			}
 			run.submits(workItemsPath, key, annSigned, both, &repeated)
 			run.wantAccepted("the repeated creation", &repeated.decided, byAnn)
 			run.wantAccepted("the start of the repeated creation", repeated.Start, byAnn)
 			run.wantAccepted("the Issue of the repeated creation", repeated.Mirror, byAnn)
-			if repeated.Reference != first.Reference {
-				t.Errorf("the repeated creation is %s, want %s again", asJSON(repeated), first.Reference)
+			if repeated.Reference != first.Reference || repeated.Repeated != "by_you" {
+				t.Errorf("the repeated creation is %s, want %s again, repeated by the same person", asJSON(repeated), first.Reference)
 			}
 			run.Step()
 		}

@@ -231,7 +231,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		}
 		return ActionResult{Accepted: true, By: submission.By}, nil
 	}
-	return ActionResult{}, fmt.Errorf("apply the Human Action %s to Work Item %s: %w", operation, workItem, repository.ErrStale)
+	return ActionResult{}, fmt.Errorf("apply the Human Action %s to Work Item %s: %w", action, workItem, repository.ErrStale)
 }
 
 // notStarted is why a Work Item that nobody started, which runs no Workflow,
