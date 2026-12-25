@@ -18,9 +18,10 @@ const (
 	eventsQuiet = 14 * time.Second
 	// eventsMerged is how long what happens is gathered into one write.
 	eventsMerged = 100 * time.Millisecond
-	// eventsTaken is how long a reader may take to accept one write.
-	eventsTaken = 10 * time.Second
 )
+
+// eventsTaken is how long a reader may take to accept one write. Tests shorten it.
+var eventsTaken = 10 * time.Second
 
 // events answers streamEvents, in the goroutine of the request alone, until the
 // reader leaves or is too slow, or the listener stops. A failure ends it, too: the
@@ -32,9 +33,6 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 	listener := handler.coordinator.Listen()
 	defer listener.Leave()
 	controller := http.NewResponseController(response)
-	// The listener gives a request a time to be read, after which it would end this
-	// one, although that was read.
-	_ = controller.SetReadDeadline(time.Time{})
 	header := response.Header()
 	header.Set("Content-Type", "text/event-stream")
 	header.Set("X-Accel-Buffering", "no")

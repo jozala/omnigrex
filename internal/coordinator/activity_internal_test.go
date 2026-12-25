@@ -138,6 +138,11 @@ func TestTheLastToolIsShown(t *testing.T) {
 	if err := activity.begin(t.Context(), execution.Key{AgentTurnID: "turn", ExecutionEpoch: 1}, "r1", activationOf(began)); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-listener.News():
+	default:
+		t.Error("nobody is told that the Turn began")
+	}
 	starts := func(tool, call string) agentevent.OperationalMetadata {
 		return agentevent.OperationalMetadata{ToolName: tool, ToolCallID: call}
 	}
@@ -190,6 +195,12 @@ func TestNobodyWhoListensCausesNoReads(t *testing.T) {
 	activity.changed("item", nil)
 	if len(listener.changed) != 0 || len(activity.listeners) != 0 {
 		t.Error("who left is still told")
+	}
+	for index := range maxReferences + 1 {
+		activity.refer(fmt.Sprint(index), "W-1")
+	}
+	if kept := len(activity.references); kept == 0 || kept > maxReferences {
+		t.Errorf("%d references are kept, want at most %d", kept, maxReferences)
 	}
 	if got := []int{compareReferences("W-9", "W-10"), compareReferences("W-21", "W-10"), compareReferences("W-3", "W-3")}; got[0] >= 0 || got[1] <= 0 || got[2] != 0 || slices.Contains(got[:2], 0) {
 		t.Errorf("the references are ordered as %v", got)

@@ -37,9 +37,8 @@ func (failingUsers) See(context.Context, repository.User) (repository.User, erro
 	return repository.User{}, errors.New("the store is away")
 }
 
-// handlerOf is a handler over repositories alone, and its log. The coordinator is
-// configured with changes.
-func handlerOf(t *testing.T, repositories repository.Repositories, application fstest.MapFS, changes ...func(*coordinator.Config)) (http.Handler, *bytes.Buffer) {
+// coreOf is a coordinator over repositories alone, configured with changes.
+func coreOf(t *testing.T, repositories repository.Repositories, changes ...func(*coordinator.Config)) *coordinator.Coordinator {
 	t.Helper()
 	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://mcp.example"})
 	if err != nil {
@@ -57,9 +56,16 @@ func handlerOf(t *testing.T, repositories repository.Repositories, application f
 	if err != nil {
 		t.Fatal(err)
 	}
+	return core
+}
+
+// handlerOf is a handler over repositories alone, and its log. The coordinator is
+// configured with changes.
+func handlerOf(t *testing.T, repositories repository.Repositories, application fstest.MapFS, changes ...func(*coordinator.Config)) (http.Handler, *bytes.Buffer) {
+	t.Helper()
 	var log bytes.Buffer
 	config := Config{
-		Coordinator: core, Logger: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Coordinator: coreOf(t, repositories, changes...), Logger: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Identity: Identity{UserHeader: "Remote-User", NameHeader: "Remote-Name", EmailHeader: "Remote-Email"},
 	}
 	if application != nil {

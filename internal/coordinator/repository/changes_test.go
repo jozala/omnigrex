@@ -200,8 +200,9 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 			return err
 		},
 	}
-	// silent change nothing that a person sees of a Work Item. Mirroring.Retire ends the
-	// lanes when Omnigrex starts without GitHub collaboration, before it serves a page.
+	// silent change nothing that a person sees of a Work Item. Mirroring.Retire runs
+	// again and again while GitHub collaboration is off, when a page shows nothing of the
+	// lanes that it ends.
 	silent := []string{
 		"WorkItems.Get", "WorkItems.Linked", "WorkItems.Numbered", "WorkItems.WithChangeProposal", "WorkItems.List", "WorkItems.Needs", "WorkItems.DueEffects", "WorkItems.Answered",
 		"Conversation.List", "Conversation.WithComment", "Conversation.ShowTexts",
