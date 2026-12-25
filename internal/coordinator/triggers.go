@@ -270,9 +270,35 @@ func unmatched(item repository.WorkItem, event humanEvent, declared bool) string
 }
 
 // merged reports whether the Work Item's Change Proposal was merged, as far as
-// Omnigrex knows, after which no work starts on it again (UI-Q55).
+// Omnigrex knows, after which no agent works on it again (UI-Q55).
 func merged(item repository.WorkItem) bool {
 	return item.ChangeProposalEnd.State == repository.ChangeProposalMerged
+}
+
+// worksAfterMerge reports whether stage still does its work once the Change Proposal was
+// merged while the Attempt is active, such as one that publishes a plan, or one that
+// merges, which takes the merge in. A Turn of an agent would only hand the Attempt off,
+// and the checks of the Change Proposal's head gate nothing any more (UI-Q55).
+func worksAfterMerge(stage definition.Stage) bool {
+	return stage.Evaluated() && (!stage.OutcomesVerifyHead() || stage.UsesApprovedHead())
+}
+
+// wouldStart is the Stage that event, which subscription matches, starts in the ACTIVE
+// Attempt of item: its own, or the one that runs in its place when it used up its budget
+// (engine.refuse).
+func (coordinator *Coordinator) wouldStart(item repository.WorkItem, event humanEvent, subscription subscribed) definition.Stage {
+	next := item.Clone()
+	trying := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
+	if _, admitted := trying.request(subscription.stage, event.trigger(), "", event.delivery, nil, false); admitted {
+		return subscription.stage
+	}
+	trying.refuse(subscription.stage, event.trigger(), event.delivery, nil)
+	if requested, found := requestOf(next, event.delivery); found {
+		if stage, found := subscription.definition.Stage(requested.Stage); found {
+			return stage
+		}
+	}
+	return subscription.stage
 }
 
 // refusalReason is why a refusal starts nothing, for a person who acts through
@@ -581,9 +607,7 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 			return refusing(noChangeProposal(stage)), nil
 		}
 	}
-	// No person starts work on a merged Change Proposal, also not while the Attempt is
-	// active, where a Turn would only hand it off (UI-Q55).
-	if merged(item) {
+	if merged(item) && !worksAfterMerge(coordinator.wouldStart(item, event, subscription)) {
 		return refusing(integration.Refusal{Cause: integration.RefusedMerged}), nil
 	}
 	// While an activation is active, no request is dequeued, so only live needs the

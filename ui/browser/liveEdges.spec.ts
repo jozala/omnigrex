@@ -648,7 +648,7 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     text: 'Read.',
   };
   const note =
-    'the Stage `thorough_review` starts once the Stage `documentation_and_websites` has ended, unless the work ends or stops first or the Change Proposal has a new commit by then. The timeline tells if it did not start, and then you can do it again or resume the work.';
+    'the Stage `thorough_review` starts once the Stage `documentation_and_websites` has ended, unless the work ends or stops first or the Change Proposal has a new commit by then.';
   // Verdana is as wide as the font of many Linux systems, which have it in place of Verdana.
   const wide = (size: string) =>
     page.evaluate((size) => {

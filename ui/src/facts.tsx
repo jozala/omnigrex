@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CIOutcome, WorkItem, WorkItemState } from './api/client';
+import type { CIOutcome, WorkItem } from './api/client';
 import { elapsed } from './overview/elapsed';
 import { states } from './overview/filters';
 
@@ -7,7 +7,11 @@ import { states } from './overview/filters';
 
 const outcomes: Record<CIOutcome, string> = { passed: 'Passed', failed: 'Failed', timed_out: 'Timed out' };
 
-export function State({ state }: { state: WorkItemState }) {
+/** The state of a Work Item. After the merge, a question that is still there needs no answer any more (UI-Q55). */
+export function State({ of: { state, merged } }: { of: Pick<WorkItem, 'state' | 'merged'> }) {
+  if (merged && state === 'waiting_for_input') {
+    return <span className="state">No answer needed</span>;
+  }
   return <span className={`state ${state}`}>{states[state].label}</span>;
 }
 

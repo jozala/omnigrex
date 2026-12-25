@@ -59,7 +59,7 @@ func (coordinator *Coordinator) Inbox(ctx context.Context, involving string) ([]
 	inbox := make([]InboxItem, 0, len(ids))
 	for _, id := range ids {
 		row := rows[id]
-		needed := coordinator.needed(neededKinds[row.State], needs[id])
+		needed := coordinator.needed(neededKinds[row.State], needs[id], !row.Merged)
 		// Somebody answered what it waits for, and only its next Turn is missing.
 		if row.State == StateWaitingForInput && len(needed) == 0 {
 			continue
@@ -87,14 +87,14 @@ func (coordinator *Coordinator) changeProposalOpen(item repository.ListedWorkIte
 }
 
 // needed are the entries of kind of needs as the timeline shows them: every
-// question round, and the last one of any other kind.
-func (coordinator *Coordinator) needed(kind repository.EntryKind, needs []repository.Need) []TimelineEntry {
+// question round, which is open when answers are, and the last one of any other kind.
+func (coordinator *Coordinator) needed(kind repository.EntryKind, needs []repository.Need, answers bool) []TimelineEntry {
 	entries := []TimelineEntry{}
 	for _, need := range needs {
 		if need.Entry.Kind != kind {
 			continue
 		}
-		spoken, stage := said{Entry: need.Entry, round: need.Round, open: true}, ""
+		spoken, stage := said{Entry: need.Entry, round: need.Round, open: answers}, ""
 		if kind != repository.EntryQuestions {
 			entries = entries[:0]
 		}

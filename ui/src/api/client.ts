@@ -18,7 +18,6 @@ export type DiffSide = components['schemas']['DiffSide'];
 export type InboxEntry = components['schemas']['InboxEntry'];
 export type Action = components['schemas']['Action'];
 export type ActionList = components['schemas']['ActionList'];
-export type ReviewStart = components['schemas']['ReviewStart'];
 export type ReviewSubmission = components['schemas']['ReviewSubmission'];
 export type ActionResult = components['schemas']['ActionResult'];
 export type NewWorkItem = components['schemas']['NewWorkItem'];

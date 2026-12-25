@@ -1,4 +1,5 @@
 import { type ReactNode, useId, useState } from 'react';
+import { doAgain } from '../again';
 import {
   type Action,
   type ActionList,
@@ -13,6 +14,7 @@ import { LoadingFailed } from '../Notice';
 import { notBlank } from '../notBlank';
 import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
+import { Before } from './Before';
 
 /** The states in which a Workflow Attempt is active, which closing ends. */
 const active: WorkItemState[] = ['running', 'waiting_for_input', 'idle'];
@@ -35,6 +37,7 @@ type Props = {
 export function Actions({ workItem, timeline, actions, readAgain }: Props) {
   const { sending, decision, write } = useWrites();
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const mergedId = useId();
   if (actions.status === 'loading') {
     return (
       <section aria-labelledby="actions" className="actions">
@@ -75,6 +78,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
       text={textFor(action)}
       onText={(text) => change(action, text)}
       onRun={() => run(action)}
+      told={action.merged ? mergedId : undefined}
     >
       {action.stage && <p className="meaning">Starts a new Attempt at the Stage {action.stage}.</p>}
       {action.kind === 'close' && active.includes(workItem.state) && (
@@ -83,6 +87,10 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
     </ActionForm>
   );
   const ofKind = (...kinds: Action['kind'][]) => offered.filter(({ kind }) => kinds.includes(kind));
+  const moves = [
+    ...ofKind('resume').filter((action) => action.admissible || handoff || textFor(action) !== ''),
+    ...ofKind('declared'),
+  ];
   const gone = Object.values(drafts)
     .filter(({ action, text }) => text !== '' && !offered.some((other) => idOf(other) === idOf(action)))
     .map(({ action }) => ({ ...action, admissible: false, reason: 'this action is not offered now.' }));
@@ -99,12 +107,16 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
           {handoff.text && <Markdown text={handoff.text} />}
         </div>
       )}
+      {/* What several actions share stands once. */}
+      {moves.some(({ merged }) => merged) && (
+        <p id={mergedId} className="meaning">
+          The Change Proposal was merged, so the disabled actions that give no other reason do not start any more.
+        </p>
+      )}
+      {moves.some(({ note }) => note) && <p className="meaning">{doAgain}</p>}
       {/* One list, so that a form in which somebody writes stays the same one when its action goes. */}
       {[
-        ...ofKind('resume')
-          .filter((action) => action.admissible || handoff || textFor(action) !== '')
-          .map(shown),
-        ...ofKind('declared').map(shown),
+        ...moves.map(shown),
         list?.unavailable && (
           <p key="unavailable" className="meaning reason">
             <Words text={list.unavailable} />
@@ -130,9 +142,11 @@ function ActionForm(props: {
   text: string;
   onText: (text: string) => void;
   onRun: () => void;
+  /** The ID of the element that tells already why the action is not possible now. */
+  told?: string;
   children?: ReactNode;
 }) {
-  const { action, takesText, text, onText, onRun, children } = props;
+  const { action, takesText, text, onText, onRun, told, children } = props;
   const id = useId();
   const name = action.name ?? names[action.kind];
   const required = action.input === 'required';
@@ -147,14 +161,14 @@ function ActionForm(props: {
       <div id={id}>
         {action.description && <p>{action.description}</p>}
         {children}
-        {action.warning && (
-          <p className="reason warning">
-            <Words text={action.warning} />
+        {(action.warning || action.note) && (
+          <p className="before">
+            <Before {...action} />
           </p>
         )}
-        {(action.note ?? action.reason) && (
+        {action.reason && !told && (
           <p className="meaning reason">
-            <Words text={action.note ?? action.reason ?? ''} />
+            <Words text={action.reason} />
           </p>
         )}
       </div>
@@ -179,7 +193,7 @@ function ActionForm(props: {
       {!takesText && action.admissible && text !== '' && (
         <p className="meaning reason">{name} takes no text now, so this one is not sent.</p>
       )}
-      <button type="submit" disabled={!action.admissible} aria-describedby={id}>
+      <button type="submit" disabled={!action.admissible} aria-describedby={told ? `${id} ${told}` : id}>
         {name}
       </button>
     </form>

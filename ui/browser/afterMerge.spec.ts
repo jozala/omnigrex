@@ -37,15 +37,14 @@ test('after the merge no page promises that an agent starts, goes on, or reads a
   const at = '2026-12-24T10:00:00Z';
   const page7 = (state: Schemas['WorkItem']['state'], merged: boolean): Schemas['WorkItemPage'] => ({
     ...page6(),
-    work_item: { ...banner, state },
-    merged,
+    work_item: { ...banner, state, merged },
     timeline: [
       {
         kind: 'question_round',
         at,
         author: { kind: 'agent', name: 'developer' },
         reference: 'R1',
-        open: true,
+        open: !merged,
         questions: [{ id: 'q1', text: 'Which colour?' }],
       },
       { kind: 'steering', at, author: { kind: 'user', name: 'Ann Nowak' }, reference: 'A1', text: 'Make it red.' },
@@ -60,11 +59,13 @@ test('after the merge no page promises that an agent starts, goes on, or reads a
     await answer(page, { pages: [page7(state, true)] });
     await page.goto('/work-items/W-6');
     await expect(main).toContainText('The Change Proposal was merged, so no agent starts work on it again.');
-    await expect(main).toContainText('so no agent reads a comment any more');
+    await expect(main).toContainText('When nothing is left to do, close this Work Item.');
+    await expect(main).not.toContainText('Waiting for input');
+    await expect(main).toContainText('so no agent reads this any more');
     await expect(main).not.toContainText(promise);
     await expect(page.getByRole('button', { name: 'Send answers' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Amend A1' }).click();
-    await expect(main).toContainText('only an agent that works now reads this');
+    await expect(main.getByText('so no agent reads this any more')).toHaveCount(2);
     await expect(main).not.toContainText(promise);
   }
 });
@@ -75,6 +76,32 @@ test('the inbox says what a completed Work Item waits for', async ({ page }) => 
   const merges = page.getByText('A person now merges the Change Proposal on the Code Host.');
   await expect(page.getByRole('listitem').filter({ hasText: 'W-6' }).filter({ has: merges })).toBeVisible();
   await expect(merges).toHaveCount(1);
+});
+
+test('after the merge the inbox asks no question, and tells to close the Work Item', async ({ page }) => {
+  const at = '2026-12-24T10:00:00Z';
+  const asks = (merged: boolean): Schemas['InboxEntry'] => ({
+    work_item: { ...banner, state: 'waiting_for_input', merged },
+    needed: [
+      {
+        kind: 'question_round',
+        at,
+        reference: 'R1',
+        open: !merged,
+        questions: [{ id: 'q1', text: 'Which colour?' }],
+      },
+    ],
+  });
+  const [main, link] = [page.getByRole('main'), page.getByRole('link', { name: 'Add a banner' })];
+  await answer(page, { inbox: [asks(false)] });
+  await page.goto('/inbox');
+  await expect(main).toContainText('Which colour?');
+  await expect(link).toHaveAttribute('href', '/work-items/W-6#R1');
+  await answer(page, { inbox: [asks(true)] });
+  await page.goto('/inbox');
+  await expect(main).toContainText('When nothing is left to do, close this Work Item.');
+  await expect(main).not.toContainText(/Which colour|Waiting for input/);
+  await expect(link).toHaveAttribute('href', '/work-items/W-6');
 });
 
 const waits = (work_item: Schemas['WorkItem']): Schemas['InboxEntry'] => ({ work_item, needed: [] });

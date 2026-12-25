@@ -495,6 +495,8 @@ export interface components {
             active_stage?: string;
             change_proposal?: components["schemas"]["ChangeProposal"];
             ci_outcome?: components["schemas"]["CIOutcome"];
+            /** @description Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then or reads what people write, whatever its state is, so one that is waiting_for_input does not go on with an answer. A Stage that runs no agent, such as one that publishes a plan, may still start while the Attempt is active. */
+            merged?: boolean;
             /**
              * Format: date-time
              * @description When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time.
@@ -527,7 +529,7 @@ export interface components {
         };
         InboxEntry: {
             work_item: components["schemas"]["WorkItem"];
-            /** @description The entries of the timeline that tell what the person has to do, as the timeline has them: the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed. */
+            /** @description The entries of the timeline that tell what the person has to do, or had to do before the merge, as the timeline has them: the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed. */
             needed: components["schemas"]["TimelineEntry"][];
         };
         Message: {
@@ -694,8 +696,6 @@ export interface components {
             plan_revisions: components["schemas"]["PlanRevision"][];
             /** @description What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item. */
             stage_usage?: components["schemas"]["StageUsage"][];
-            /** @description Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then, whatever its state is, so only one that still runs reads an instruction. */
-            merged?: boolean;
             /**
              * @description What becomes of a completed Work Item once a person merges its open Change Proposal, which is what it waits for: Omnigrex closes it, or it stays open, as the Workflow says. Absent for any other Work Item.
              * @enum {string}
@@ -754,7 +754,7 @@ export interface components {
             target?: string;
             /** @description Why an amendment of this answer, amendment, or instruction would be refused now, for a person to read, absent while one is accepted and in the inbox. */
             amendment_refusal?: string;
-            /** @description Whether the Work Item waits for an answer to the question round now, absent when it does not. */
+            /** @description Whether the Work Item waits for an answer to the question round now, absent when it does not, also after the merge. */
             open?: boolean;
             /** @description The questions of a question round. */
             questions?: components["schemas"]["Question"][];
@@ -844,9 +844,9 @@ export interface components {
             verdict: "approved" | "changes_requested" | "commented";
             /** @description The Stage that starts, at once, or after another one, which note tells, absent when none does. */
             stage?: string;
-            /** @description That the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work, for a person to read before, absent for any other. */
+            /** @description That the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work or to start another Stage, for a person to read before, absent for any other. */
             warning?: string;
-            /** @description That the Stage waits for another one, and what makes it not start after all, for a person to read before, absent when it starts at once. */
+            /** @description That what starts waits for another Stage, and what makes it not start after all, for a person to read before, absent when it starts at once. When it did not start, the timeline tells that; the person can then do it again if it is offered, or resume the work. */
             note?: string;
             /** @description Why the Review does nothing, for a person to read, absent when it does something. */
             reason?: string;
@@ -870,11 +870,13 @@ export interface components {
             admissible: boolean;
             /** @description Why the action is not admissible, for a person to read, absent for an admissible one. */
             reason?: string;
+            /** @description Whether the reason is that the Change Proposal was merged, which many actions share, absent for any other reason. */
+            merged?: boolean;
             /** @description The Stage at which an admissible resume starts a new Attempt, absent for every other action. */
             stage?: string;
             /** @description That the Stage of an admissible action used up its runs in this Attempt, and what the action does in its place, such as to stop the Stage that runs now, for a person to read before, absent for any other. */
             warning?: string;
-            /** @description That the Stage of an admissible action waits for another one, and what makes it not start after all, for a person to read before, absent when it starts at once. */
+            /** @description That what starts waits for another Stage, and what makes it not start after all, for a person to read before, absent when it starts at once. When it did not start, the timeline tells that; the person can then do it again if it is offered, or resume the work. */
             note?: string;
             /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
             key: string;

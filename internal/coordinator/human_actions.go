@@ -102,7 +102,8 @@ func repeatOf(first, by repository.Person) ActionResult {
 // one, of which ActionStart exists once for each Workflow. A Declared one without a
 // Name, or an ActionStart without a Workflow, stands for all of them while nobody
 // can tell which there are, and has the Reason. Reason is why it is
-// not Admissible now, as acting would be refused. Stage is the one at which an
+// not Admissible now, as acting would be refused, and Merged whether that is the merge of
+// the Change Proposal, which many actions share. Stage is the one at which an
 // Admissible ActionResume starts a new Attempt. Warning is what else a person should
 // know before an Admissible one that stops work or starts another Stage, and Note before
 // one that has to wait (beforehand). Key is the idempotency key
@@ -115,6 +116,7 @@ type AvailableAction struct {
 	Workflow           string
 	Admissible         bool
 	Reason             string
+	Merged             bool
 	Stage              string
 	Warning, Note      string
 	Key                string
@@ -375,10 +377,13 @@ func (coordinator *Coordinator) admitInput(ctx context.Context, item repository.
 // Attempt (repository.Collaboration.AdmitHumanInput).
 const retiredInput = "the work that this belongs to has ended, so no agent would read it."
 
+// mergedInput is why no agent reads what people say once the Change Proposal was merged.
+const mergedInput = "the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
+
 // inactiveInput is why item, which has no active Attempt, takes no human input.
 func inactiveInput(item repository.WorkItem) string {
 	if merged(item) {
-		return "the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
+		return mergedInput
 	}
 	return "no work is active on the Work Item, so no agent would read this. Write a comment instead, which the agent reads when work starts again."
 }
@@ -557,36 +562,36 @@ func (coordinator *Coordinator) offered(ctx context.Context, reads integration.R
 		action.Warning, action.Note = beforehand(admitted, event.delivery)
 	default:
 		action.Reason = admitted.reason
+		action.Merged = action.Reason == refusalReason(integration.Refusal{Cause: integration.RefusedMerged}) ||
+			admitted.refusal != nil && admitted.refusal.Cause == integration.RefusedMerged
 	}
 	return action, nil
 }
 
 // beforehand is what a person should know before the human trigger of occurrence, which
 // admitted admits, when it does not just start its Stage. warning tells that the Stage
-// used up its budget, and what happens in its place. note tells that the Stage waits
-// for another one, and how the request is lost meanwhile: the running Stage ends the
+// used up its budget, and what happens in its place. note tells that what starts waits
+// for another Stage, and how the request is lost meanwhile: the running Stage ends the
 // Attempt or hands it off, also by what else happens to it, or the Change Proposal gets
-// a new commit, when the request is for one. The timeline tells of each.
+// a new commit, when the request is for one. The timeline tells of each. After the merge a
+// Stage that asked a question never ends, so nothing behind it starts.
 func beforehand(admitted admission, occurrence string) (warning, note string) {
 	if admitted.outcome == refused {
-		return spentBudget(admitted, occurrence), ""
+		warning = spentBudget(admitted, occurrence)
 	}
 	stage, dropped := waiting(admitted.next, occurrence)
 	if stage == "" {
-		return "", ""
+		return warning, ""
 	}
-	requested, _ := requestOf(admitted.next, occurrence)
-	return "", fmt.Sprintf("the Stage `%s` starts once the Stage `%s` has ended, %s", requested.Stage, stage, unless(dropped))
-}
-
-// unless completes a sentence on a queued request with how it is lost, and what a person
-// does then. dropped is whether a new commit loses it, too.
-func unless(dropped bool) string {
 	commit := ""
 	if dropped {
 		commit = " or the Change Proposal has a new commit by then"
 	}
-	return "unless the work ends or stops first" + commit + ". The timeline tells if it did not start, and then you can do it again or resume the work."
+	requested, _ := requestOf(admitted.next, occurrence)
+	if merged(admitted.next) && slices.ContainsFunc(admitted.next.Waits, repository.Wait.Open) {
+		return warning, fmt.Sprintf("the Stage `%s` would wait for the Stage `%s`, which waits for an answer, and after the merge no answer continues it.", requested.Stage, stage)
+	}
+	return warning, fmt.Sprintf("the Stage `%s` starts once the Stage `%s` has ended, unless the work ends or stops first%s.", requested.Stage, stage, commit)
 }
 
 // spentBudget tells what the human trigger of occurrence does, for a person to read,
@@ -603,11 +608,7 @@ func spentBudget(admitted admission, occurrence string) string {
 		return does + "moves the work to Human Handoff."
 	}
 	handling, _ := requestOf(admitted.next, occurrence)
-	does += fmt.Sprintf("starts the Stage `%s` in its place", handling.Stage)
-	if stage, dropped := waiting(admitted.next, occurrence); stage != "" {
-		return does + fmt.Sprintf(", once the Stage `%s` has ended, %s", stage, unless(dropped))
-	}
-	return does + "."
+	return does + fmt.Sprintf("starts the Stage `%s` in its place.", handling.Stage)
 }
 
 // actionKey is the idempotency key of an action that moves the Workflow of
@@ -692,7 +693,7 @@ func inputRefusals(item repository.WorkItem, restored definition.Definition, sta
 	return func(command, target string) string {
 		tried := state
 		receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
-			Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true,
+			Active: true, ParticipantID: route.Running, Refusal: route.Refusal, Ended: route.Ended, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true,
 			Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: command}, At: now,
 		})
 		if receipt.ResponseID != "" {

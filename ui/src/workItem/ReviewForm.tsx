@@ -1,10 +1,12 @@
 import { useId, useState } from 'react';
-import { type ActionList, api, type Review, type ReviewStart, type ReviewSubmission } from '../api/client';
+import { doAgain } from '../again';
+import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { notBlank } from '../notBlank';
 import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
+import { Before } from './Before';
 
 const verdicts: [Review['verdict'], string][] = [
   ['approved', 'Approve'],
@@ -171,9 +173,9 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
                   {label}
                 </label>
                 {starting && (
-                  <span id={`${id}${verdict}`} className={classOf(starting)}>
+                  <span id={`${id}${verdict}`} className={starting.warning || starting.note ? 'before' : 'meaning'}>
                     {starting.warning || starting.note ? (
-                      <Words text={starting.warning ?? starting.note ?? ''} />
+                      <Before {...starting} />
                     ) : starting.stage ? (
                       `Starts the Stage ${starting.stage}.`
                     ) : (
@@ -185,6 +187,7 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
             );
           })}
         </fieldset>
+        {starts?.some(({ note }) => note) && <p className="meaning">{doAgain}</p>}
         {chosen?.reason && !unread && (
           <p className="meaning reason">
             <Words text={chosen.reason} /> An agent that runs later reads the Review.
@@ -260,11 +263,6 @@ export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
       </form>
     </section>
   );
-}
-
-/** What starts nothing or starts at once is a sentence of the page, and any other one of the API. */
-function classOf({ warning, note }: ReviewStart) {
-  return warning ? 'meaning reason warning' : note ? 'meaning reason' : 'meaning';
 }
 
 /**

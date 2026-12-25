@@ -435,7 +435,10 @@ test('what a person can do is read again once the change can be merged, and once
   await page.goto('/work-items/W-3');
   await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
   await reads.forget();
-  for (const [index, changed] of [{ after_merge: 'stays_open' as const }, { merged: true }].entries()) {
+  for (const [index, changed] of [
+    { after_merge: 'stays_open' as const },
+    { work_item: { ...done, merged: true } },
+  ].entries()) {
     await shows(changed);
     events.changed('W-3');
     await expect.poll(() => reads.of(actionsPath)).toBe(index + 1);

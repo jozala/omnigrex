@@ -75,12 +75,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
       {shown && (
         <>
-          <Facts
-            workItem={shown.work_item}
-            timeline={shown.timeline}
-            merged={shown.merged}
-            afterMerge={shown.after_merge}
-          />
+          <Facts workItem={shown.work_item} timeline={shown.timeline} afterMerge={shown.after_merge} />
           <MirrorFailures failures={shown.mirror_failures} />
           <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
@@ -98,7 +93,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
             entries={shown.timeline}
             workItem={reference}
             steeringRefusal={shown.steering_refusal}
-            merged={shown.merged}
+            merged={shown.work_item.merged}
             onSent={readAgain}
           />
         </>
@@ -169,7 +164,7 @@ function standing(page?: Page): string | undefined {
       page.work_item.state,
       page.work_item.active_stage,
       page.after_merge,
-      page.merged,
+      page.work_item.merged,
       page.timeline.filter(({ kind }) => !saying.includes(kind)).length,
     ])
   );

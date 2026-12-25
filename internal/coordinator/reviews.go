@@ -32,15 +32,15 @@ type ReviewStart struct{ Verdict, Stage, Warning, Note, Reason string }
 // rules governed, or why nobody can tell, and why no agent reads a Review any more.
 func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration.Reads, item repository.WorkItem, governed func() (governing, error), reference json.RawMessage, head string, available *Available) error {
 	if merged(item) {
-		available.ReviewUnread = refusalReason(integration.Refusal{Cause: integration.RefusedMerged})
+		available.ReviewUnread = mergedInput
 	}
 	if head == "" {
 		return nil
 	}
 	available.ReviewCommit = head
 	// What the end of the work hinders is the same for every verdict.
-	hindered := available.ReviewUnread
-	if hindered == "" && item.Closed {
+	hindered := ""
+	if _, active := item.ActiveAttempt(); !active && (merged(item) || item.Closed) {
 		hindered = refusalReason(closedRefusal(humanEvent{}, item))
 	}
 	var on *governing

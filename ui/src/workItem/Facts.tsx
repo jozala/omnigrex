@@ -8,8 +8,6 @@ import { states } from '../overview/filters';
 type Props = {
   workItem: WorkItem;
   timeline: TimelineEntry[];
-  /** Whether the Change Proposal was merged, after which no agent starts work or goes on after a question (UI-Q55). */
-  merged?: boolean;
   afterMerge?: WorkItemPage['after_merge'];
 };
 
@@ -19,16 +17,23 @@ const onceMerged: Partial<Record<WorkItem['state'], string>> = {
   idle: 'Nothing runs or is queued.',
 };
 
+/** What the merge means for the work, and what a person does with what remains. */
+export function onceMergedAdvice(state: WorkItem['state']): string {
+  const over =
+    'The Change Proposal was merged, so no agent starts work on it again. Further work needs a new Work Item.';
+  return state === 'closed' ? over : `${over} When nothing is left to do, close this Work Item.`;
+}
+
 /** Where the Work Item stands. A fact that it does not have is left out. */
-export function Facts({ workItem, timeline, merged = false, afterMerge }: Props) {
+export function Facts({ workItem, timeline, afterMerge }: Props) {
   const now = useNow();
   const turns = useRunningTurns()(workItem.reference);
-  const round = workItem.state === 'waiting_for_input' && !merged && timeline.find(({ open }) => open)?.reference;
+  const round = workItem.state === 'waiting_for_input' && timeline.find(({ open }) => open)?.reference;
   return (
     <>
       <dl className="facts">
         <Fact name="State">
-          <State state={workItem.state} />
+          <State of={workItem} />
         </Fact>
         <Fact name="Stage">
           {(workItem.active_stage || turns.length > 0) && (
@@ -47,9 +52,8 @@ export function Facts({ workItem, timeline, merged = false, afterMerge }: Props)
         <Fact name="Started">{workItem.started_at && <Started at={workItem.started_at} now={now} />}</Fact>
       </dl>
       <p className="meaning">
-        {(merged && onceMerged[workItem.state]) || states[workItem.state].meaning}
-        {merged &&
-          ' The Change Proposal was merged, so no agent starts work on it again. Further work needs a new Work Item.'}
+        {(workItem.merged && onceMerged[workItem.state]) || states[workItem.state].meaning}
+        {workItem.merged && ` ${onceMergedAdvice(workItem.state)}`}
         {round && (
           <>
             {' '}

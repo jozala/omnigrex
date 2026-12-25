@@ -618,6 +618,7 @@ components:
         active_stage: {type: string, description: "The Stage that runs, waits for input, or is queued first, absent when there is none."}
         change_proposal: {$ref: "#/components/schemas/ChangeProposal"}
         ci_outcome: {$ref: "#/components/schemas/CIOutcome"}
+        merged: {type: boolean, description: "Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then or reads what people write, whatever its state is, so one that is waiting_for_input does not go on with an answer. A Stage that runs no agent, such as one that publishes a plan, may still start while the Attempt is active."}
         started_at: {type: string, format: date-time, description: "When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time."}
         usage:
           description: What all Turns of the Work Item used so far, absent when none reported any, and always in the inbox, which does not read it.
@@ -657,7 +658,7 @@ components:
         needed:
           type: array
           description: >-
-            The entries of the timeline that tell what the person has to do, as the timeline has them:
+            The entries of the timeline that tell what the person has to do, or had to do before the merge, as the timeline has them:
             the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed.
           items: {$ref: "#/components/schemas/TimelineEntry"}
     Message:
@@ -866,7 +867,6 @@ components:
           type: array
           description: What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item.
           items: {$ref: "#/components/schemas/StageUsage"}
-        merged: {type: boolean, description: "Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then, whatever its state is, so only one that still runs reads an instruction."}
         after_merge:
           type: string
           description: >-
@@ -916,7 +916,7 @@ components:
         reference: {type: string, description: "The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1."}
         target: {type: string, description: "The reference of the round that was answered, or of the input that was amended."}
         amendment_refusal: {type: string, description: "Why an amendment of this answer, amendment, or instruction would be refused now, for a person to read, absent while one is accepted and in the inbox."}
-        open: {type: boolean, description: "Whether the Work Item waits for an answer to the question round now, absent when it does not."}
+        open: {type: boolean, description: "Whether the Work Item waits for an answer to the question round now, absent when it does not, also after the merge."}
         questions:
           type: array
           description: The questions of a question round.
@@ -1048,8 +1048,8 @@ components:
       properties:
         verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
         stage: {type: string, description: "The Stage that starts, at once, or after another one, which note tells, absent when none does."}
-        warning: {type: string, description: "That the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work, for a person to read before, absent for any other."}
-        note: {type: string, description: "That the Stage waits for another one, and what makes it not start after all, for a person to read before, absent when it starts at once."}
+        warning: {type: string, description: "That the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work or to start another Stage, for a person to read before, absent for any other."}
+        note: {type: string, description: "That what starts waits for another Stage, and what makes it not start after all, for a person to read before, absent when it starts at once. When it did not start, the timeline tells that; the person can then do it again if it is offered, or resume the work."}
         reason: {type: string, description: "Why the Review does nothing, for a person to read, absent when it does something."}
     Action:
       type: object
@@ -1062,9 +1062,10 @@ components:
         input: {type: string, description: "Whether a declared action takes a text.", enum: [none, optional, required]}
         admissible: {type: boolean, description: "Whether Omnigrex would accept the action now. One that requires a text is admissible when only the text is missing."}
         reason: {type: string, description: "Why the action is not admissible, for a person to read, absent for an admissible one."}
+        merged: {type: boolean, description: "Whether the reason is that the Change Proposal was merged, which many actions share, absent for any other reason."}
         stage: {type: string, description: "The Stage at which an admissible resume starts a new Attempt, absent for every other action."}
         warning: {type: string, description: "That the Stage of an admissible action used up its runs in this Attempt, and what the action does in its place, such as to stop the Stage that runs now, for a person to read before, absent for any other."}
-        note: {type: string, description: "That the Stage of an admissible action waits for another one, and what makes it not start after all, for a person to read before, absent when it starts at once."}
+        note: {type: string, description: "That what starts waits for another Stage, and what makes it not start after all, for a person to read before, absent when it starts at once. When it did not start, the timeline tells that; the person can then do it again if it is offered, or resume the work."}
         key: {type: string, description: "The Idempotency-Key of the action for everyone who sees the Work Item as it is now."}
     ActionInput:
       type: object

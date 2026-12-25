@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef } from 'react';
+import { doAgain } from './again';
 import { Words } from './Markdown';
 import type { Decision } from './writes';
 
@@ -38,7 +39,7 @@ function textOf(decision: Decision): ReactNode {
         decision.waitsFor &&
           `The Stage ${decision.waitsFor} has not ended yet, so this starts after it, unless the work ends or stops first${
             decision.dropped ? ' or the Change Proposal has a new commit by then' : ''
-          }. The timeline tells if it did not start, and then you can do it again or resume the work.`,
+          }. ${doAgain}`,
       ]
         .filter(Boolean)
         .join(' ');

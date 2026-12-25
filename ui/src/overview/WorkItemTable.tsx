@@ -34,7 +34,7 @@ export function WorkItemTable({ workItems }: { workItems: WorkItem[] }) {
               <td data-label="Repository">{item.repository}</td>
               <td data-label="Workflow">{item.workflow}</td>
               <td data-label="State">
-                <State state={item.state} />
+                <State of={item} />
               </td>
               <td data-label="Stage">
                 {item.active_stage}

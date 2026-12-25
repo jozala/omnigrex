@@ -22,7 +22,6 @@ type workItemPage struct {
 	MirrorFailures []mirrorFailure `json:"mirror_failures,omitempty"`
 	// SteeringRefusal is coordinator.WorkItemPage.SteeringRefusal.
 	SteeringRefusal string       `json:"steering_refusal,omitempty"`
-	Merged          bool         `json:"merged,omitempty"`
 	AfterMerge      string       `json:"after_merge,omitempty"`
 	StageUsage      []stageUsage `json:"stage_usage,omitempty"`
 }
@@ -119,7 +118,7 @@ func (handler handler) workItemPage(response http.ResponseWriter, request *http.
 	shown := workItemPage{
 		WorkItem: workItemOf(page.WorkItem), Description: page.Description,
 		Timeline: make([]timelineEntry, 0, len(page.Timeline)), PlanRevisions: make([]planRevision, 0, len(page.PlanRevisions)),
-		SteeringRefusal: page.SteeringRefusal, Merged: page.Merged, AfterMerge: string(page.AfterMerge),
+		SteeringRefusal: page.SteeringRefusal, AfterMerge: string(page.AfterMerge),
 	}
 	for _, entry := range page.Timeline {
 		shown.Timeline = append(shown.Timeline, timelineEntryOf(entry))

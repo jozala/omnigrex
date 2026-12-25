@@ -38,9 +38,6 @@ type WorkItemPage struct {
 	// SteeringRefusal is why no agent of the Work Item takes an instruction now,
 	// or "" while one does.
 	SteeringRefusal string
-	// Merged is whether the Change Proposal was merged, as far as Omnigrex knows, after
-	// which no Stage works on the Work Item again (UI-Q55).
-	Merged bool
 	// AfterMerge is what becomes of a completed Work Item once a person merges its
 	// open Change Proposal, which is what it waits for, or "" for any other one.
 	AfterMerge AfterMerge
@@ -174,7 +171,7 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 		}
 	}
 	return WorkItemPage{
-		Mirror: mirror, MirrorFailures: failures, Merged: merged(item), AfterMerge: afterMerge,
+		Mirror: mirror, MirrorFailures: failures, AfterMerge: afterMerge,
 		WorkItem:        overview,
 		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:        timeline,

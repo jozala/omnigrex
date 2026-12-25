@@ -47,15 +47,7 @@ export function Timeline({ entries, workItem, steeringRefusal, merged = false, o
       return null;
     }
     if (questions) {
-      return (
-        <AnswerForm
-          workItem={workItem}
-          round={reference}
-          questions={questions}
-          open={open && !merged}
-          onSent={onSent}
-        />
-      );
+      return <AnswerForm workItem={workItem} round={reference} questions={questions} open={open} onSent={onSent} />;
     }
     if (!amendable.includes(kind)) {
       return null;
@@ -181,7 +173,7 @@ function CommentForm(props: { workItem: string; steeringRefusal?: string; merged
       label="Comment or instruction"
       hint={
         merged
-          ? 'The Change Proposal was merged, so no agent reads a comment any more. An instruction only reaches an agent that works now.'
+          ? 'The Change Proposal was merged, so no agent reads this any more.'
           : 'An agent reads a comment when its next work starts. An instruction reaches the agent that works or waits now.'
       }
       sendings={[
@@ -216,7 +208,7 @@ function AmendmentForm(props: {
       label={`Amendment of ${target}`}
       hint={
         merged
-          ? `The Change Proposal was merged, so only an agent that works now reads this, if ${target} was for it.`
+          ? 'The Change Proposal was merged, so no agent reads this any more.'
           : `It goes to the agent that ${target} was for. When that agent does not run now, it reads it when it next runs.`
       }
       sendings={[

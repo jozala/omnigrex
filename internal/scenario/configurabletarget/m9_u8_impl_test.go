@@ -36,7 +36,7 @@ type reviewStart struct {
 
 type listedAction struct {
 	Kind, Name, Reason, Warning, Note string
-	Admissible                        bool
+	Admissible, Merged                bool
 }
 
 // reads is what the API lists of W-1 beside its actions.
@@ -295,7 +295,7 @@ func TestAnActionOverItsBudgetTellsWhatItDoes(t *testing.T) {
 			"the Stage `polish` used up its runs in this Attempt, so this stops the Stage `translate`, which has not ended, and moves the work to Human Handoff.", true},
 		"with on_limit_exhausted": {routed,
 			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place.",
-			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `translate` has ended, " + unlessItStops, false},
+			"the Stage `polish` used up its runs in this Attempt, so this starts the Stage `look` in its place.", false},
 	} {
 		workflow := v4Replace(t, tc.workflow, "  look:\n    profile: developer\n    instructions: Look at the Work Item.\n    inputs: [work_item]\n",
 			"  look:\n    profile: developer\n    instructions: Look at the Work Item.\n    inputs: [work_item]\n    max_activations_per_attempt: 9\n")
@@ -397,9 +397,8 @@ func TestReopenedMergedWorkNeedsANewWorkItem(t *testing.T) {
 // How a request that waits behind another Stage is lost, when it is of no commit, and
 // when it is.
 const (
-	unlessItStops      = "unless the work ends or stops first" + thenAgain
-	unlessItStopsOrNew = "unless the work ends or stops first or the Change Proposal has a new commit by then" + thenAgain
-	thenAgain          = ". The timeline tells if it did not start, and then you can do it again or resume the work."
+	unlessItStops      = "unless the work ends or stops first."
+	unlessItStopsOrNew = "unless the work ends or stops first or the Change Proposal has a new commit by then."
 )
 
 // queueWorkflow is actedWorkflow with the Stage fix, which may ask and which an action
@@ -512,7 +511,7 @@ func TestTheStageInPlaceOfAnotherWaits(t *testing.T) {
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
 		run.acts(configurabletarget.ActionDeclared, "fix", "")
 		run.wantReviewStarts("over the runs of respond", reviewStart{Reason: "no Stage of the Workflow"},
-			reviewStart{Stage: "look", Warning: "the Stage `respond` used up its runs in this Attempt, so this starts the Stage `look` in its place, once the Stage `fix` has ended, " + unlessItStops},
+			reviewStart{Stage: "look", Warning: "the Stage `respond` used up its runs in this Attempt, so this starts the Stage `look` in its place.", Note: "the Stage `look` starts once the Stage `fix` has ended, " + unlessItStops},
 			reviewStart{Reason: "no Stage of the Workflow"})
 		if stage, dropped := run.submits("changes_requested"); stage != "fix" || dropped {
 			t.Errorf("the Stage in place of respond waits for %q, dropped on a new commit: %t, want fix and false", stage, dropped)
@@ -583,6 +582,7 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 		return strings.Replace(workflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
 	}
 	const newWork = "was merged, so no Stage works on it again. Further work needs a new Work Item."
+	const unread = "the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
 	for name, tc := range map[string]struct {
 		workflow, state          string
 		learns, reopens, running bool
@@ -615,17 +615,17 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 				}
 				run.inState(tc.state)
 				listed := run.reads()
-				if !strings.HasSuffix(listed.ReviewUnread, newWork) {
-					t.Errorf("a Review is read by nobody because %q, want the merge", listed.ReviewUnread)
+				if listed.ReviewUnread != unread {
+					t.Errorf("a Review is read by nobody because %q, want %q", listed.ReviewUnread, unread)
 				}
 				for _, start := range listed.ReviewStarts {
-					if start.Stage != "" || start.Warning != "" || start.Note != "" || start.Reason != listed.ReviewUnread {
+					if start.Stage != "" || start.Warning != "" || start.Note != "" || start.Reason == "" || start.Verdict == "changes_requested" && !strings.HasSuffix(start.Reason, newWork) {
 						t.Errorf("a Review after the merge starts %+v, want nothing because of the merge", start)
 					}
 				}
 				for _, action := range listed.Actions {
 					works := action.Kind == "declared" || action.Kind == "resume" && !active
-					if (tc.learns || active) && works && (action.Admissible || !strings.HasSuffix(action.Reason, newWork)) {
+					if (tc.learns || active) && works && (action.Admissible || !action.Merged || !strings.HasSuffix(action.Reason, newWork)) {
 						t.Errorf("the action %s%s is %+v, want it refused with the merge as the reason", action.Kind, action.Name, action)
 					}
 				}
@@ -633,21 +633,50 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 					return
 				}
 				var page struct {
-					Merged          bool   `json:"merged"`
+					WorkItem struct {
+						Merged bool `json:"merged"`
+					} `json:"work_item"`
+					Timeline []struct {
+						Open bool `json:"open"`
+					} `json:"timeline"`
 					SteeringRefusal string `json:"steering_refusal"`
 				}
 				run.read(proxied, workItemsPath+"/W-1", annSigned, &page)
-				if !page.Merged {
+				if !page.WorkItem.Merged {
 					t.Error("the page does not tell of the merge")
 				}
-				if refused := strings.HasSuffix(page.SteeringRefusal, "Further work needs a new Work Item."); refused == tc.running {
-					t.Errorf("an instruction is refused with %q, want the merge as the reason unless an agent runs", page.SteeringRefusal)
-				}
-				if tc.state == "waiting_for_input" {
-					answered, err := run.core.Act(t.Context(), "W-1", configurabletarget.HumanAction{Kind: configurabletarget.ActionAnswer, Target: "R1", Text: "In Polish.", By: ann, Key: "answer-1"})
-					if run.must(err); answered.Accepted || !strings.HasSuffix(answered.Reason, "Further work needs a new Work Item.") {
-						t.Errorf("the answer = %+v, want it refused with the merge as the reason", answered)
+				for _, entry := range page.Timeline {
+					if entry.Open {
+						t.Error("a question round waits for an answer that no agent goes on with")
 					}
+				}
+				if page.SteeringRefusal != unread {
+					t.Errorf("an instruction is refused with %q, want %q", page.SteeringRefusal, unread)
+				}
+				for _, input := range []configurabletarget.HumanAction{{Kind: configurabletarget.ActionAnswer, Target: "R1"}, {Kind: configurabletarget.ActionSteer}} {
+					if input.Target != "" && tc.state != "waiting_for_input" {
+						continue
+					}
+					input.Text, input.By, input.Key = "In Polish.", ann, string(input.Kind)+"-1"
+					given, err := run.core.Act(t.Context(), "W-1", input)
+					if run.must(err); given.Accepted || given.Reason != "Not queued: "+unread {
+						t.Errorf("the input %s = %+v, want it refused with the merge as the reason", input.Kind, given)
+					}
+				}
+				var inbox struct {
+					Entries []struct {
+						Needed []struct {
+							Open bool `json:"open"`
+						} `json:"needed"`
+					} `json:"entries"`
+				}
+				run.read(proxied, "/api/inbox", annSigned, &inbox)
+				if !tc.running && (len(inbox.Entries) != 1 || slices.ContainsFunc(inbox.Entries[0].Needed, func(entry struct {
+					Open bool `json:"open"`
+				}) bool {
+					return entry.Open
+				})) {
+					t.Errorf("the inbox has %+v, want W-1, which somebody may close, without an open question round", inbox)
 				}
 				if stage, _ := run.submits("changes_requested"); stage != "" {
 					t.Errorf("the Review waits for %q, want it to start nothing", stage)
@@ -661,6 +690,9 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 				run.Script(baseline.Developer, scriptedagent.Hook(func(context.Context) error { check(); return nil }), scriptedagent.Finish("fixed", "Fixed it."))
 				run.acts(configurabletarget.ActionDeclared, "fix", "")
 				run.inState("idle")
+				if fixed := run.item(1).Attempts[0].Activations[1]; fixed.Outcome != "fixed" {
+					t.Errorf("the outcome of the agent that ran = %q, want the one that it declared", fixed.Outcome)
+				}
 				return
 			}
 			turns := len(run.AgentTurns())
@@ -678,12 +710,13 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 
 // After the merge of an active Attempt, Omnigrex refuses an amendment that the agent
 // would read when it next runs, and does not say that another Workflow could start once
-// the Attempt has ended. A Review starts nothing, also no Stage without an agent.
-func TestMergedWorkStartsNothingMore(t *testing.T) {
+// the Attempt has ended. An approving Review does not start the checks of its Change
+// Proposal.
+func TestMergedWorkReadsAndChecksNothingMore(t *testing.T) {
 	t.Parallel()
 	workflow := strings.NewReplacer("version: 1\n", "version: 1\nclose_on_merge: false\n",
 		"      - omnigrex_action: check\n", "      - review: approved\n      - omnigrex_action: check\n").Replace(queueWorkflow)
-	movingScenario(t, "merged-work-starts-nothing-more", movingFiles(workflow), func(t *testing.T, run *movingRun) {
+	movingScenario(t, "merged-work-reads-and-checks-nothing-more", movingFiles(workflow), func(t *testing.T, run *movingRun) {
 		run.proposes()
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
 		run.acts(configurabletarget.ActionDeclared, "fix", "")
