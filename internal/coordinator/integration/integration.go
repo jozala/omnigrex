@@ -240,6 +240,10 @@ var ErrInvalidTrigger = errors.New("invalid trigger")
 // longer act on. Act reports such a failure as ErrPermanent.
 var ErrPermanent = errors.New("the provider failure is permanent")
 
+// ErrNotInstalled marks a failure of a provider request for which the Code Host said
+// that Omnigrex is not installed on the repository.
+var ErrNotInstalled = errors.New("Omnigrex is not installed there")
+
 // Unreachable reports whether err is that the Code Host cannot be reached now,
 // such as during an outage or within a rate limit, so that the same request may
 // succeed later. A provider marks such a failure with a method Transient that
@@ -692,11 +696,18 @@ type Handoff struct {
 	Detail string
 }
 
-// InstalledRepositories are the repositories that Omnigrex is installed on.
-// Unread is why a part of them is as it was in the last list, or nil.
+// InstalledRepositories are the repositories that Omnigrex is installed on. Those
+// of the owners in Unread are as they were in the last list.
 type InstalledRepositories struct {
 	Repositories []repository.CodeRepository
-	Unread       error
+	Unread       []UnreadRepositories
+}
+
+// UnreadRepositories is that the repositories of Owner could not be listed because
+// of Err.
+type UnreadRepositories struct {
+	Owner string
+	Err   error
 }
 
 // Provider is the integration provider of the core's Work Items.

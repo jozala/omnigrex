@@ -1,11 +1,14 @@
 package configurabletarget_test
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -130,6 +133,128 @@ func TestWhatNeedsAnUninstalledRepositoryTellsSo(t *testing.T) {
 		closing := run.acted("W-1", "/close", nil)
 		run.wantAccepted("closing", &closing, byAnn)
 	})
+}
+
+// Omnigrex is installed again on the repository of a Work Item, and the webhook of that
+// is lost (UI-Q4). Whoever acts there is not told that it is not installed: a new Issue,
+// a link, and a new Work Item ask GitHub, and the page is right as soon as anything
+// read the repository.
+func TestAMissedInstallationLocksNobodyOut(t *testing.T) {
+	t.Parallel()
+	inGadgets := greeting
+	inGadgets.Repository = gadgetsName
+	const reason = "Omnigrex is not installed on " + gadgetsName + "."
+	for name, act := range map[string]func(t *testing.T, run *startRun){
+		"by the actions of the page": func(t *testing.T, run *startRun) {
+			var list any
+			run.read(proxied, workItemsPath+"/W-1/actions", annSigned, &list)
+			if offer := run.mirrorOffer("W-1"); offer.Reason != "" || offer.Key == "" {
+				t.Errorf("after the actions were read the page offers the Issue %+v, want it possible", offer)
+			}
+		},
+		"by a new Issue": func(t *testing.T, run *startRun) {
+			created := run.acted("W-1", "/mirror", nil)
+			run.wantAccepted("asking for an Issue", &created, byAnn)
+			run.Step()
+			if page := run.shows("W-1"); page.Mirror == nil || page.Mirror.Name == "" {
+				t.Errorf("the page has the mirror %s, want the new Issue", asJSON(page.Mirror))
+			}
+		},
+		"by a link": func(t *testing.T, run *startRun) {
+			// The Issue does not exist, which only the repository can tell.
+			if refused := run.acted("W-1", "/mirror/link", map[string]int{"number": 99}); refused.Reason != "Issue #99 does not exist in "+gadgetsName+"." {
+				t.Errorf("linking an Issue that does not exist = %+v, want that it does not", refused)
+			}
+		},
+		"by a new Work Item": func(_ *testing.T, run *startRun) { run.creates(inGadgets, "W-2") },
+	} {
+		startScenario(t, "installed-repository-offered/installed again without a webhook, found "+name, conversationFiles(), "", func(t *testing.T, run *startRun) {
+			run.Step()
+			second := run.AddRepository(gadgets, run.files)
+			run.restarts()
+			run.creates(inGadgets, "W-1")
+			second.SetRepositoryInstalled(false)
+			run.Step()
+			second.SetRepositoryInstalled(true)
+			run.GitHub().LoseDeliveries()
+			if offer := run.mirrorOffer("W-1"); offer.Reason != reason {
+				t.Fatalf("the page offers the Issue %+v, want what the last list says", offer)
+			}
+			act(t, run)
+			run.wantOffered("once GitHub answered for it", gadgetsName, widgetsName)
+		})
+	}
+}
+
+// Omnigrex starts, and GitHub does not list the repositories of an installation (UI-Q4).
+// A repository that the last list lacks may be one of them, so nobody is told that
+// Omnigrex is not installed there unless GitHub says so.
+func TestAListThatCannotBeReadLocksNobodyOut(t *testing.T) {
+	t.Parallel()
+	inGadgets := greeting
+	inGadgets.Repository = gadgetsName
+	for name, listing := range map[string]struct{ status, creation int }{
+		"now":      {http.StatusServiceUnavailable, http.StatusServiceUnavailable},
+		"for good": {http.StatusForbidden, http.StatusInternalServerError},
+	} {
+		startScenario(t, "installed-repository-offered/a list that cannot be read "+name, conversationFiles(), "", func(t *testing.T, run *startRun) {
+			run.Step()
+			second := run.AddRepository(gadgets, run.files)
+			run.restarts()
+			for _, reference := range []string{"W-1", "W-2"} {
+				run.creates(inGadgets, reference)
+			}
+			second.SetRepositoryInstalled(false)
+			run.Step()
+			second.SetRepositoryInstalled(true)
+			run.GitHub().LoseDeliveries()
+			run.GitHub().InjectOutage(fakegithub.Fault{Method: http.MethodGet, Path: "/installation/repositories", Status: listing.status, Message: "It cannot be listed"})
+			run.restarts()
+			run.wantOffered("after a start without a list", widgetsName)
+			if offer := run.mirrorOffer("W-1"); offer.Reason != "" || offer.Key == "" {
+				t.Errorf("the page offers the Issue %+v, want it possible", offer)
+			}
+			response := run.post(workItemsPath, "a", annSigned, inGadgets)
+			run.wantStatus("creating a Work Item there", http.MethodPost, workItemsPath, response, listing.creation)
+			created := run.acted("W-1", "/mirror", nil)
+			run.wantAccepted("asking for an Issue", &created, byAnn)
+
+			second.SetRepositoryInstalled(false)
+			run.GitHub().LoseDeliveries()
+			if refused := run.acted("W-2", "/mirror", nil); refused.Reason != "Omnigrex is not installed on "+gadgetsName+"." {
+				t.Errorf("asking for an Issue after the uninstallation = %+v, want it refused for that", refused)
+			}
+		})
+	}
+}
+
+// A repository that Omnigrex is not installed on is no failure to look into, so the page
+// of its Work Item logs no warning.
+func TestAnUninstalledRepositoryLogsNoWarning(t *testing.T) {
+	t.Parallel()
+	log := &bytes.Buffer{}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Logger = slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	}}
+	run, maintainer, issue := composedRun(t, composed, actionFiles())
+	run.Script(baseline.Developer, scriptedagent.Finish("looked", "Looked at the greeting."))
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	settle(run)
+	run.GitHub().ChangeInstallation(fakegithub.InstallationDeleted)
+	run.Step()
+	log.Reset()
+	id, err := composed.repositories.WorkItems.Numbered(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available, err := composed.coordinator().AvailableActions(t.Context(), id)
+	if err != nil || !strings.Contains(available.ReviewUnknown, "Omnigrex is not installed on") {
+		t.Errorf("AvailableActions() = %+v, %v, want that Omnigrex is not installed", available, err)
+	}
+	if log.String() != "" {
+		t.Errorf("the log is %q, want no warning", log)
+	}
 }
 
 // An Issue that does not exist is refused in plain words. A missing permission is

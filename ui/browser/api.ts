@@ -174,6 +174,15 @@ export async function decides(
   return writes;
 }
 
+/** Has page not keep what is on the screen there when something above it grows, as not every browser does. */
+export async function withoutScrollAnchoring(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      document.documentElement.style.overflowAnchor = 'none';
+    });
+  });
+}
+
 function missing(what: string): Schemas['Error'] {
   return { error: `There is no ${what}.` };
 }

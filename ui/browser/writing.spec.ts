@@ -1,4 +1,4 @@
-import { answer, decides, expect, type Schemas, test } from './api';
+import { answer, decides, expect, type Schemas, test, withoutScrollAnchoring } from './api';
 
 // What the forms of M9 slice U3 decide beside inbox.spec.ts and answering.spec.ts.
 
@@ -392,7 +392,9 @@ test('a link to a round leads there at once, and nobody is disturbed who answers
 });
 
 test('nobody is disturbed who chose an option or scrolled while the actions load', async ({ page }) => {
-  await answer(page, pageWith(...Array.from({ length: 30 }, () => ({ ...steered, reference: undefined })), round));
+  // With entries after the round, the page does not end there, so its length does not scroll it.
+  const others = Array.from({ length: 30 }, () => ({ ...steered, reference: undefined }));
+  await answer(page, pageWith(...others, round, ...others));
   let load = () => {};
   await page.route('**/api/work-items/W-3/actions', async (route) => {
     await new Promise<void>((resolve) => {
@@ -402,6 +404,7 @@ test('nobody is disturbed who chose an option or scrolled while the actions load
   });
   const loading = page.getByText('Loading what you can do…');
   const warm = page.getByRole('group', { name: 'Which tone?' }).getByRole('button', { name: 'Warm' });
+  await withoutScrollAnchoring(page);
   await page.goto('/work-items/W-3#R1');
   await warm.click();
   await expect(warm).toBeFocused();

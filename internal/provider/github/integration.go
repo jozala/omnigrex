@@ -189,7 +189,7 @@ func (provider *Integration) InstalledRepositories(ctx context.Context, last []R
 		found.Repositories = append(found.Repositories, Repository(listed))
 	}
 	for _, unread := range installed.Unread {
-		found.Unread = errors.Join(found.Unread, explained(unread.Err))
+		found.Unread = append(found.Unread, integration.UnreadRepositories{Owner: unread.Account, Err: explained(unread.Err)})
 		for _, stored := range last {
 			if strings.EqualFold(stored.Owner, unread.Account) && !slices.ContainsFunc(found.Repositories, func(listed Repository) bool { return listed.ID == stored.ID }) {
 				found.Repositories = append(found.Repositories, stored)
@@ -199,10 +199,23 @@ func (provider *Integration) InstalledRepositories(ctx context.Context, last []R
 	return found, nil
 }
 
-// credential returns the Developer App's credential of a repository.
+// notInstalled is a failure that is integration.ErrNotInstalled, with the text and the
+// diagnostics of what GitHub answered.
+type notInstalled struct{ error }
+
+func (failure notInstalled) Unwrap() error { return failure.error }
+
+func (notInstalled) Is(target error) bool { return target == integration.ErrNotInstalled }
+
+// credential returns the Developer App's credential of a repository. For one that the
+// App is not installed on, GitHub finds no installation, or refuses a token of the
+// installation that reaches it (integration.ErrNotInstalled).
 func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
 	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name, repository.ID)
 	if err != nil {
+		if status := githubapi.SafeFailureDiagnostics(err).HTTPStatus; status == http.StatusNotFound || status == http.StatusUnprocessableEntity {
+			err = notInstalled{err}
+		}
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
 	return credential, nil

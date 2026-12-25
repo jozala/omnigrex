@@ -31,6 +31,9 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
     setDraft((now) => now && { ...now, texts: { ...now.texts, ...changed } });
 
   async function save(saved: Draft) {
+    if (sending) {
+      return;
+    }
     const body = editOf(saved);
     if (body === undefined) {
       setDraft(undefined);
@@ -52,6 +55,14 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
         delete from[sent];
       }
       setDraft((now) => now && { ...now, from });
+    }
+  }
+
+  function cancel() {
+    setDraft(undefined);
+    if (decision?.status === 'failed') {
+      // Omnigrex may have taken the texts all the same.
+      readAgain();
     }
   }
 
@@ -87,10 +98,8 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
             />
           </label>
           <div className="buttons">
-            <button type="submit" disabled={sending}>
-              Save
-            </button>
-            <button type="button" disabled={sending} onClick={() => setDraft(undefined)}>
+            <button type="submit">Save</button>
+            <button type="button" disabled={sending} onClick={cancel}>
               Cancel
             </button>
           </div>

@@ -1181,7 +1181,8 @@ func TestRefusedOperationsChangeNothing(t *testing.T) {
 			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
 		}, "Issue #9 is closed."},
 		"a link where Omnigrex is not installed": {false, func(run *mirroringRun) (ActionResult, error) {
-			run.must(run.config.Repositories.Installed.Replace(t.Context(), []repository.CodeRepository{{ID: 4, Owner: "fake", Name: "other"}}))
+			run.listing().found.Repositories = []repository.CodeRepository{other}
+			run.must(run.FindRepositories(t.Context()))
 			run.provider.fail = func(string) error { return errOutage }
 			return run.LinkIssue(t.Context(), "work-item-1", 9, byAnn("1"))
 		}, "Omnigrex is not installed on fake/home."},
@@ -1536,6 +1537,8 @@ type stateReads struct {
 }
 
 func (reads stateReads) Open(context.Context) (bool, error) { return reads.open, nil }
+
+func (stateReads) DefaultBranchCommit(context.Context) (string, error) { return "c0", nil }
 
 func (provider *mirroringProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
 	read := stateReads{open: !provider.closed}
