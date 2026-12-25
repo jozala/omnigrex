@@ -498,7 +498,8 @@ Closing asks nothing further: it cancels an active Attempt, as closing the Linke
 When two people see the same Work Item and do the same, it happens once, and the second one learns who did it.
 What Omnigrex refuses changes nothing, and the page says why and keeps what the person wrote.
 While GitHub cannot be read, only what needs it is not possible, and the page says so and why: resuming, reviewing, and an action whose Stage works on the pull request.
-Closing, reopening, and the other actions of an active Attempt still work, and what they start waits until GitHub answers again.
+Closing, reopening, and the other actions of an active Attempt still work.
+What an action starts waits for GitHub for about two hours, and then the Work Item moves to Human Handoff.
 Without an active Attempt, the default branch tells which actions there are, so the page then says that they are missing.
 
 ### Reviews
@@ -624,6 +625,7 @@ Its name is a lowercase word of letters, digits, and inner hyphens of at most 32
 `description` is required and tells the person who chooses the action what it does, in at most 300 characters, which Omnigrex shows on one line.
 `input` says whether the action takes a text: `optional`, the default, `required`, or `none`.
 The text reaches the Stage as its `comment` input, cut to 4000 characters, and stands whole in the action's entry of the [conversation](#the-conversation-of-a-work-item).
+A Stage whose `inputs` have neither `comment` nor `work_item` does not get the text, so declare its action with `input: none`.
 A text given to an action with `input: none` does not stop the action and is no input of its Stage, but its entry in the conversation keeps it.
 A Stage that requires the `comment` input cannot declare an action with `input: none`.
 
