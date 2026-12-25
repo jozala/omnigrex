@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -130,5 +131,33 @@ func TestTheReasonAgainstAStartHasNoCredential(t *testing.T) {
 	}
 	if len(list.Workflows) != 1 || list.Workflows[0].Admissible || !strings.Contains(list.Workflows[0].Reason, "Attempt 1 of the Workflow `[REDACTED]` is active") {
 		t.Errorf("GET = %d %+v, want one Workflow that cannot start, for a reason without its name", response.StatusCode, list)
+	}
+}
+
+// uninstalledProvider is a Code Host that has no installation of Omnigrex.
+type uninstalledProvider struct{ noProvider }
+
+func (uninstalledProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
+	return nil, integration.ErrNotInstalled
+}
+
+// The Workflows of a repository that is listed, but from which Omnigrex was removed,
+// are refused as those of one that was never listed (UI-Q4).
+func TestTheWorkflowsOfARepositoryWithoutOmnigrexAreRefused(t *testing.T) {
+	repositories := memory.New()
+	if _, err := repositories.Installed.Replace(t.Context(), []repository.CodeRepository{{ID: 1, Owner: "acme", Name: "widgets"}}); err != nil {
+		t.Fatal(err)
+	}
+	handler, log := handlerOf(t, repositories, nil, func(config *coordinator.Config) { config.Provider = uninstalledProvider{} })
+	response := get(t, handler, "/api/workflows?repository=acme/widgets", map[string]string{"Remote-User": "ann"})
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "Omnigrex is not installed on the repository acme/widgets.") {
+		t.Errorf("GET = %d %s, want 404 that says that Omnigrex is not installed there", response.StatusCode, body)
+	}
+	if strings.Contains(log.String(), "level=ERROR") {
+		t.Errorf("the log is %q, want no failure of Omnigrex", log)
 	}
 }
