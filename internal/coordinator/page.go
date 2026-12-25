@@ -99,7 +99,7 @@ type TimelineEntry struct {
 
 // Page returns the page of the Work Item that reference names, or ErrNoWorkItem.
 func (coordinator *Coordinator) Page(ctx context.Context, reference string) (WorkItemPage, error) {
-	id, err := coordinator.referenced(ctx, reference)
+	id, err := coordinator.WorkItemID(ctx, reference)
 	if err != nil {
 		return WorkItemPage{}, err
 	}
@@ -132,7 +132,7 @@ func writtenPlans(item repository.WorkItem, conversation []said) []PlanRevision 
 // Item that reference names, without the credentials of the deployment, or
 // ErrNoWorkItem or ErrNoPlanRevision.
 func (coordinator *Coordinator) PlanText(ctx context.Context, reference, revision string) (string, error) {
-	id, err := coordinator.referenced(ctx, reference)
+	id, err := coordinator.WorkItemID(ctx, reference)
 	if err != nil {
 		return "", err
 	}
@@ -148,8 +148,8 @@ func (coordinator *Coordinator) PlanText(ctx context.Context, reference, revisio
 	return "", ErrNoPlanRevision
 }
 
-// referenced is the ID of the Work Item that reference names, or ErrNoWorkItem.
-func (coordinator *Coordinator) referenced(ctx context.Context, reference string) (string, error) {
+// WorkItemID is the ID of the Work Item that reference names, or ErrNoWorkItem.
+func (coordinator *Coordinator) WorkItemID(ctx context.Context, reference string) (string, error) {
 	number, valid := repository.WorkItemNumber(reference)
 	if !valid {
 		return "", ErrNoWorkItem
