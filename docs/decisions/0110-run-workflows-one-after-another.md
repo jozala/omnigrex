@@ -47,6 +47,10 @@ On a Work Item without a Linked Issue, every label and comment action is skipped
 A label, a command, or `omnigrex:run` on the pull request of such a Work Item does nothing and is logged, while pushes and reviews still count, because they belong to the Code Host.
 The Source Work Item hears of `merged` first, then of the end of an Attempt that the merge cancelled, and then of the closing.
 
+## Amendment (2026-12-25)
+The query of the possible actions is whole or an error: while GitHub cannot be read it shows an error also while an Attempt is active, instead of leaving the starts out, since nobody could tell what a shorter list lacks.
+Closing and reopening do not read GitHub and still work then.
+
 ## Rationale
 Running Workflows in parallel on one Work Item was rejected, because they would share one Change Proposal and one queue; parallel work uses separate Work Items.
 Leaving every Work Item open after its merge would fill the overview with finished work.

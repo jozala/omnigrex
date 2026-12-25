@@ -42,6 +42,13 @@ When the runtime accepted a Turn but its answer to Omnigrex was lost, and the wo
 An event on a pull request finds its Work Item by the recorded Change Proposal, and by the marker in the pull request's description only while none is recorded, so replacing the description does not stop commands and labels.
 When Omnigrex stops after it accepted an answer, an amendment, or a steering and before it recorded the entry, the agent still gets the input, and the conversation shows it only once the same submission is repeated (accepted, UI-Q42).
 
+## Amendment (2026-12-25)
+The query also gives close and reopen, for a Work Item that nobody started, too.
+Their key counts how often people closed and reopened the Work Item in Omnigrex, so everyone who sees the same state has the same key, and each closing after a reopening has a new one.
+After the Linked Issue was closed and reopened on GitHub, a page from before still closes the Work Item, because it shows it open, as it is.
+In Omnigrex a refusal names no command and no label, since a button does the same there; the replies on GitHub still do.
+A submission in the UI that has a key of its own keeps it while its content is the same and Omnigrex did not accept it, so a repetition acts once also when an answer was lost, and changed content is another submission.
+
 ## Rationale
 Letting people emit any `omnigrex_event` was rejected: it could skip a gate, for example by emitting the event of passed checks, and an event has no description to show.
 A button that starts any Stage was rejected for now, because it also skips gates and nobody has needed it yet.

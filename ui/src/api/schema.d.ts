@@ -432,7 +432,7 @@ export interface components {
                 "application/json": components["schemas"]["ActionResult"];
             };
         };
-        /** @description The request is no valid input, such as one without a usable Idempotency-Key, or with a field that there is not. */
+        /** @description The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, or with a body of more than 1 MiB. */
         Invalid: {
             headers: {
                 [name: string]: unknown;

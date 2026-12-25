@@ -8,7 +8,7 @@ import {
   type WorkItemState,
 } from '../api/client';
 import { Decided } from '../Decided';
-import { Markdown } from '../Markdown';
+import { Markdown, Words } from '../Markdown';
 import { LoadingFailed } from '../Notice';
 import type { Loaded } from '../useLoaded';
 import { useWrites } from '../writes';
@@ -119,7 +119,11 @@ function ActionForm(props: {
       <div id={id}>
         {action.description && <p>{action.description}</p>}
         {children}
-        {action.reason && <p className="meaning reason">{action.reason}</p>}
+        {action.reason && (
+          <p className="meaning reason">
+            <Words text={action.reason} />
+          </p>
+        )}
       </div>
       {/* A text that was refused stays, though the action may not be possible any more. */}
       {takesText && (action.admissible || text !== '') && (

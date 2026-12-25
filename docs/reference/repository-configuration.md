@@ -485,15 +485,26 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-The Omnigrex UI only shows Work Items so far; in a later release, people do there what they do on GitHub today: start, answer, run actions, review, resume, and close.
+On the page of a Work Item in the [Omnigrex UI](deployment-configuration.md#the-ui-listener), people run the [actions that its Workflow declares](#workflow-triggers), resume, close, reopen, and give [Reviews](#reviews).
+In a later release they also start Work Items, write, and answer there; until then they do that through GitHub.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
-Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
+Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on GitHub.
+
+Each declared action has a button with its name and its description, and a field for the text that it takes.
+One that is not possible now is disabled and says why.
+Resume takes an optional note for the agent, and after a Human Handoff the page shows beside it why the work stopped.
+Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
+
+When two people see the same Work Item and do the same, it happens once, and the second one learns who did it.
+What Omnigrex refuses changes nothing, and the page says why and keeps what the person wrote.
+While GitHub cannot be reached, the page shows an error instead of the actions, because the Workflow Definitions and the pull request decide what is possible; only closing and reopening still work, on a page that was opened before.
 
 ### Reviews
 
 A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
-A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), on the head that the Change Proposal has at that moment.
+A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), on the head of its Change Proposal; the form names that commit, and when the Change Proposal moved on before the person submitted the Review, Omnigrex refuses it, so that nobody judges a change that they did not see.
+The form takes comments on single lines of the new file.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
 A Dispatcher does not have that tool and reads them with `list_conversation`, which returns every Review too.
