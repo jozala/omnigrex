@@ -508,6 +508,20 @@ paths:
         "401": {$ref: "#/components/responses/Refused"}
         "403": {$ref: "#/components/responses/ForeignOrigin"}
         "500": {$ref: "#/components/responses/Failed"}
+  /api/usage:
+    get:
+      operationId: getUsage
+      summary: What the agents used, by repository and Work Item
+      description: It holds only what reported usage, so a repository or a Work Item without any is not in it.
+      responses:
+        "200":
+          description: The usage of the repositories, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UsageByRepository"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
 components:
   parameters:
     Reference:
@@ -605,6 +619,9 @@ components:
         change_proposal: {$ref: "#/components/schemas/ChangeProposal"}
         ci_outcome: {$ref: "#/components/schemas/CIOutcome"}
         started_at: {type: string, format: date-time, description: "When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time."}
+        usage:
+          description: What all Turns of the Work Item used so far, absent when none reported any, and always in the inbox, which does not read it.
+          $ref: "#/components/schemas/Usage"
     WorkItemState:
       type: string
       description: >-
@@ -843,6 +860,10 @@ components:
           type: array
           description: The plan revisions, from P1 on, without their texts.
           items: {$ref: "#/components/schemas/PlanRevision"}
+        stage_usage:
+          type: array
+          description: What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item.
+          items: {$ref: "#/components/schemas/StageUsage"}
         steering_refusal: {type: string, description: "Why an instruction would be refused now, for a person to read, absent while one is accepted."}
     PlanRevision:
       type: object
@@ -1038,7 +1059,7 @@ components:
       additionalProperties: false
       required: [work_item]
       description: >-
-        Something of a Work Item changed that this API shows, such as its state, its texts, or its conversation.
+        Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, or what its agents used.
         What the API answers has the change already.
       properties:
         work_item: {type: string, description: "The reference of the Work Item, such as W-12."}
@@ -1070,3 +1091,71 @@ components:
       properties:
         name: {type: string, description: "The name of the tool, such as bash or publish_changes."}
         status: {type: string, enum: [running, succeeded, failed]}
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, models]
+      description: >-
+        The sum of the finished model calls that agents reported, those of Turns that failed or were cancelled included.
+        No token is in two of the counts.
+      properties:
+        input_tokens: {type: integer, description: "The tokens that the models read, without those that a cache served or took in."}
+        output_tokens: {type: integer}
+        cache_read_tokens: {type: integer}
+        cache_write_tokens: {type: integer}
+        cost: {$ref: "#/components/schemas/Cost"}
+        models:
+          type: array
+          description: The parts of the sum by model. When one of them has no cost, the cost of the sum leaves its tokens out.
+          items: {$ref: "#/components/schemas/ModelUsage"}
+    ModelUsage:
+      type: object
+      additionalProperties: false
+      required: [model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens]
+      properties:
+        model: {type: string, description: "The model with its provider, as an Agent Profile selects it."}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        cache_read_tokens: {type: integer}
+        cache_write_tokens: {type: integer}
+        cost: {$ref: "#/components/schemas/Cost"}
+    Cost:
+      type: string
+      pattern: ^[0-9]+(\.[0-9]+)?$
+      description: >-
+        An estimate in US dollars, from the list prices that the agent runtime has, as an exact decimal number.
+        Absent when no model that was used has a price, which does not mean that it was free.
+    StageUsage:
+      type: object
+      additionalProperties: false
+      required: [stage, usage]
+      properties:
+        stage: {type: string}
+        usage: {$ref: "#/components/schemas/Usage"}
+    UsageByRepository:
+      type: object
+      additionalProperties: false
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items: {$ref: "#/components/schemas/RepositoryUsage"}
+    RepositoryUsage:
+      type: object
+      additionalProperties: false
+      required: [repository, usage, work_items]
+      properties:
+        repository: {type: string, description: "The repository, as owner/name."}
+        usage: {$ref: "#/components/schemas/Usage"}
+        work_items:
+          type: array
+          description: The Work Items of the repository that used something, in every state. Their usage adds up to that of the repository.
+          items: {$ref: "#/components/schemas/WorkItemUsage"}
+    WorkItemUsage:
+      type: object
+      additionalProperties: false
+      required: [reference, title, usage]
+      properties:
+        reference: {type: string, description: "The reference of the Work Item, such as W-12."}
+        title: {type: string}
+        usage: {$ref: "#/components/schemas/Usage"}

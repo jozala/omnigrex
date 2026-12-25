@@ -33,8 +33,8 @@ func EmbeddedApplication() fs.FS {
 // serveApplication serves the files of application, or, without one, the page
 // that tells how to build it. The build names every file under /assets/ after
 // its content, so a browser keeps these and asks for the others again. The inbox,
-// the page of a Work Item, and the one that creates one have paths of their own, at
-// which the application starts, too. It lists no directory.
+// the usage, the page of a Work Item, and the one that creates one have paths of
+// their own, at which the application starts, too. It lists no directory.
 func serveApplication(application fs.FS) http.Handler {
 	if application == nil {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -68,5 +68,5 @@ func startsApplication(path string) bool {
 		_, valid := repository.WorkItemNumber(reference)
 		return valid || reference == "new"
 	}
-	return path == "/inbox"
+	return path == "/inbox" || path == "/usage"
 }

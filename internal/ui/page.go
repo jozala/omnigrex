@@ -21,7 +21,8 @@ type workItemPage struct {
 	Mirror         *mirror         `json:"mirror,omitempty"`
 	MirrorFailures []mirrorFailure `json:"mirror_failures,omitempty"`
 	// SteeringRefusal is coordinator.WorkItemPage.SteeringRefusal.
-	SteeringRefusal string `json:"steering_refusal,omitempty"`
+	SteeringRefusal string       `json:"steering_refusal,omitempty"`
+	StageUsage      []stageUsage `json:"stage_usage,omitempty"`
 }
 
 type planRevision struct {
@@ -125,6 +126,9 @@ func (handler handler) workItemPage(response http.ResponseWriter, request *http.
 		shown.PlanRevisions = append(shown.PlanRevisions, planRevision{Reference: revision.Reference, WrittenAt: revision.WrittenAt.UTC(), Published: revision.Published})
 	}
 	mirroringOf(page, &shown)
+	for _, stage := range page.StageUsage {
+		shown.StageUsage = append(shown.StageUsage, stageUsage{Stage: stage.Stage, Usage: usageOf(stage.Usage)})
+	}
 	answer(response, http.StatusOK, shown)
 }
 

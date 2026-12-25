@@ -167,6 +167,7 @@ func TestAnswersCarryTheirHeaders(t *testing.T) {
 		{"/assets/gone.js", ann, http.StatusNotFound, ""},
 		{"/assets/", ann, http.StatusNotFound, ""},
 		{"/work-items/W-12", ann, http.StatusOK, "no-cache"},
+		{"/usage", ann, http.StatusOK, "no-cache"},
 		{"/work-items/W-0", ann, http.StatusNotFound, ""},
 		{"/work-items/W-012", ann, http.StatusNotFound, ""},
 		{"/work-items/W-12/", ann, http.StatusNotFound, ""},

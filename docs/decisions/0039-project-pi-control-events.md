@@ -5,7 +5,7 @@ decision-makers: [Implementation agent]
 ---
 # Project Pi events at the owned RPC subscription
 
-[Decision 0112](0112-store-model-usage-per-turn.md) amends this record: it adds usage numbers to the projection; until milestone M9 delivers it, the behavior below stays.
+[Decision 0112](0112-store-model-usage-per-turn.md) amends this record: it adds the usage numbers and the model of each finished model call to the projection.
 
 ## Context
 Pi 1.0.4 serializes `agent_end.messages` even though Omnigrex uses `agent_settled` and assistant stop evidence, not that transcript, to settle an Agent Turn.

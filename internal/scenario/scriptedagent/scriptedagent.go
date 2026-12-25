@@ -51,6 +51,7 @@ const (
 	KindInvoke             Kind = "invoke"
 	KindRead               Kind = "read"
 	KindReport             Kind = "report"
+	KindModelCall          Kind = "model_call"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -60,7 +61,8 @@ const (
 // output a Finish declares with its outcome, "" for none (M6-Q5), and
 // Compose, when set, returns the Finish's outcome, summary, and output when
 // it runs, for a declaration built from what the Turn read. Tool and
-// Arguments are the tool call of an Invoke, and Events what a Report reports.
+// Arguments are the tool call of an Invoke, Events what a Report reports, and
+// Usage what a ModelCall used.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
@@ -72,6 +74,7 @@ type Intent struct {
 	Tool                          string
 	Arguments                     map[string]any
 	Events                        []agentevent.AgentEvent
+	Usage                         agentevent.ModelUsage
 }
 
 // Report reports events of the live Turn to the execution platform, as the
@@ -157,6 +160,12 @@ func Read(tool string, arguments map[string]any) Intent {
 	}
 	return Intent{Kind: KindRead, Tool: tool, Arguments: maps.Clone(arguments)}
 }
+
+// ModelCall is a finished model call that used usage: the agent runtime
+// observes it live, as the Pi adapter does, and the Turn goes on with the
+// intents after it. It binds to no tool call. The same usage twice is a call
+// that is observed again.
+func ModelCall(usage agentevent.ModelUsage) Intent { return Intent{Kind: KindModelCall, Usage: usage} }
 
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
@@ -349,6 +358,10 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 		case KindInvoke, KindRead:
 			if intent.Tool == "" {
 				return errors.New("scriptedagent: an invoke needs a tool")
+			}
+		case KindModelCall:
+			if intent.Usage.Call == "" || intent.Usage.Model == "" {
+				return errors.New("scriptedagent: a model call needs its identity and a model")
 			}
 		case KindOutlastStop:
 			if index != 0 {

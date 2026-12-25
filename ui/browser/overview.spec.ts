@@ -3,6 +3,8 @@ import { answer, expect, test } from './api';
 
 const twoHoursAgo = () => new Date(Date.now() - 125 * 60_000).toISOString();
 
+const tokens = { input_tokens: 1200, output_tokens: 340, cache_read_tokens: 0, cache_write_tokens: 0 };
+
 const workItems = (): WorkItem[] => [
   {
     reference: 'W-3',
@@ -14,6 +16,7 @@ const workItems = (): WorkItem[] => [
     change_proposal: { name: 'Pull Request #7', url: 'https://code.example/acme/widgets/pull/7' },
     ci_outcome: 'passed',
     started_at: twoHoursAgo(),
+    usage: { ...tokens, cost: '4.2', models: [{ model: 'openai/gpt-6.1-sol', ...tokens, cost: '4.2' }] },
   },
   { reference: 'W-2', title: 'Look at the docs', repository: 'acme/gadgets', workflow: 'audit', state: 'idle' },
   { reference: 'W-1', title: 'Add a logo', repository: 'acme/widgets', state: 'not_started' },
@@ -43,6 +46,7 @@ test('the overview lists the active Work Items', async ({ page }) => {
     'Pull Request #7',
     'Passed',
     '2 h 5 min ago',
+    '$4.20',
   ]);
   const proposal = row.getByRole('link', { name: 'Pull Request #7' });
   await expect(proposal).toHaveAttribute('href', 'https://code.example/acme/widgets/pull/7');

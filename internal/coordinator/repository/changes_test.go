@@ -66,6 +66,15 @@ func (mirroring writtenMirroring) Save(context.Context, repository.MirrorJob, re
 	return mirroring.write()
 }
 
+type writtenModelCalls struct {
+	repository.ModelCalls
+	*written
+}
+
+func (calls writtenModelCalls) Record(context.Context, repository.ModelCall) error {
+	return calls.write()
+}
+
 type writtenCollaboration struct {
 	repository.Collaboration
 	*written
@@ -138,6 +147,9 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 		"Mirroring.Save": func(ports repository.Repositories) error {
 			return ports.Mirroring.Save(ctx, repository.MirrorJob{WorkItem: item.ID}, repository.MirrorJob{WorkItem: item.ID})
 		},
+		"ModelCalls.Record": func(ports repository.Repositories) error {
+			return ports.ModelCalls.Record(ctx, repository.ModelCall{WorkItem: item.ID})
+		},
 		"Collaboration.Open": func(ports repository.Repositories) error {
 			return ports.Collaboration.Open(ctx, item.ID, repository.CollaborationChannel{})
 		},
@@ -180,7 +192,7 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 	silent := []string{
 		"WorkItems.Get", "WorkItems.Linked", "WorkItems.Numbered", "WorkItems.WithChangeProposal", "WorkItems.List", "WorkItems.Needs", "WorkItems.DueEffects", "WorkItems.Answered",
 		"Conversation.List", "Conversation.WithComment", "Conversation.ShowTexts",
-		"Mirroring.Due", "Mirroring.Lanes", "Mirroring.Retire",
+		"Mirroring.Due", "Mirroring.Lanes", "Mirroring.Retire", "ModelCalls.Sum",
 		"Collaboration.FindCollaborationWorkItem", "Collaboration.Get", "Collaboration.Record", "Collaboration.GetClarificationRound", "Collaboration.GetRequestRejection",
 		"Collaboration.GetResolutionRejection", "Collaboration.HasHumanInputAssessmentEffect",
 		"StartedWorkItems.Get", "StartedWorkItems.List", "StartedWorkItems.Source",
@@ -212,7 +224,7 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 			binding, changes := &written{err: test.err}, &repository.Changes{}
 			ports := repository.Announcing(repository.Repositories{
 				WorkItems: writtenItems{written: binding}, Conversation: writtenConversation{written: binding},
-				Mirroring: writtenMirroring{written: binding}, Collaboration: writtenCollaboration{written: binding},
+				Mirroring: writtenMirroring{written: binding}, ModelCalls: writtenModelCalls{written: binding}, Collaboration: writtenCollaboration{written: binding},
 			}, changes)
 			var told []string
 			changes.Listen(func(workItem string, saved *repository.WorkItem) {

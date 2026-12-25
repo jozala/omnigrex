@@ -183,6 +183,12 @@ for (const mode of ['threshold', 'overflow', 'overflow-guard', 'summary-failure'
       assert.equal(durable.includes('"type":"compaction"'), false);
       return;
     }
+    if (mode === 'threshold') {
+      const used = f.wire.filter(e => 'usage' in e);
+      assert.deepEqual(used.map(e => [e.type, e.usage.model, e.usage.output > 0]),
+        ['message_end', 'compaction_end', 'message_end'].map(type => [type, 'diagnostic/controlled', true]), 'each call and the summary must tell their usage');
+      assert.equal(new Set(used.map(e => e.usage.call)).size, 3, 'each call must have its own identity');
+    }
     assert.ok(durable.includes(summary), 'summary belongs in protected Session state');
     if (mode === 'overflow-guard') {
       assert.equal(f.summaries, 1, 'exhausted recovery must not compact again');

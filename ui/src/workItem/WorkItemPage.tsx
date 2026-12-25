@@ -5,6 +5,7 @@ import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
 import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
 import { StartWorkflow } from '../starting/StartWorkflow';
+import { WorkItemUsage } from '../usage/WorkItemUsage';
 import { type Loaded, latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { Actions } from './Actions';
@@ -81,6 +82,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           <Description page={shown} readAgain={readAgain} />
           {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
+          {shown.work_item.usage && <WorkItemUsage usage={shown.work_item.usage} stages={shown.stage_usage ?? []} />}
           <ReviewForm
             reference={reference}
             commit={latest(actions)?.review_commit}

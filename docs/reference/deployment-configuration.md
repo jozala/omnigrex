@@ -98,7 +98,7 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-The UI shows the overview of the Work Items of all repositories, the inbox, and a page for each Work Item.
+The UI shows the overview of the Work Items of all repositories, the inbox, a page for each Work Item, and the page "Usage" at `/usage`.
 People [create Work Items, start Workflows on them, move them forward, and write to their agents](repository-configuration.md#acting-in-omnigrex-itself) in it.
 The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
 Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
@@ -110,8 +110,13 @@ The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Ch
 Every text there, in the inbox, and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
+The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
+The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
+Calls can be missing from these figures, and the log then says so: Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
+Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
+An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
 An open page [updates by itself](#live-updates).
-It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
+The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.
 **Anyone who reaches the listener around the proxy can claim to be anyone, because Omnigrex believes the headers.**
@@ -135,6 +140,8 @@ The overview, the inbox, and the page of a Work Item follow what changes, whoeve
 What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
 An open page has one event stream, `GET /api/events`, which names the Work Items that changed; the page then reads them again.
 Several changes in a short time are one read, and between two reads of its own accord a page waits 2 seconds, or 3 seconds in the overview.
+Each model call that is stored is such a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+The page "Usage" adds up every call that there ever was, so it reads again at most every 30 seconds, and when its tab is shown again.
 What a person can do is read again only when the state or the active Stage changed, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
 Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory; whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
 

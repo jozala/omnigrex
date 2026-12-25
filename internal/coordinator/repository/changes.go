@@ -76,6 +76,7 @@ func Announcing(repositories Repositories, changes *Changes) Repositories {
 	repositories.Collaboration = announcedCollaboration{repositories.Collaboration, changes}
 	repositories.Conversation = announcedConversation{repositories.Conversation, changes}
 	repositories.Mirroring = announcedMirroring{repositories.Mirroring, changes}
+	repositories.ModelCalls = announcedModelCalls{repositories.ModelCalls, changes}
 	return repositories
 }
 
@@ -134,6 +135,17 @@ type announcedMirroring struct {
 func (mirroring announcedMirroring) Save(ctx context.Context, stored, next MirrorJob) error {
 	err := mirroring.Mirroring.Save(ctx, stored, next)
 	mirroring.changes.wrote(stored.WorkItem, err)
+	return err
+}
+
+type announcedModelCalls struct {
+	ModelCalls
+	changes *Changes
+}
+
+func (calls announcedModelCalls) Record(ctx context.Context, call ModelCall) error {
+	err := calls.ModelCalls.Record(ctx, call)
+	calls.changes.wrote(call.WorkItem, err)
 	return err
 }
 

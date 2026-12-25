@@ -35,6 +35,7 @@ type workItem struct {
 	ChangeProposal *changeProposal           `json:"change_proposal,omitempty"`
 	CIOutcome      string                    `json:"ci_outcome,omitempty"`
 	StartedAt      time.Time                 `json:"started_at,omitzero"`
+	Usage          *usage                    `json:"usage,omitempty"`
 }
 
 type changeProposal struct {
@@ -78,6 +79,10 @@ func workItemOf(item coordinator.OverviewItem) workItem {
 	}
 	if !item.Started.IsZero() {
 		row.StartedAt = item.Started.UTC()
+	}
+	if item.Usage != nil {
+		used := usageOf(*item.Usage)
+		row.Usage = &used
 	}
 	if item.ChangeProposal != "" {
 		row.ChangeProposal = &changeProposal{Name: item.ChangeProposal, URL: item.ChangeProposalURL}

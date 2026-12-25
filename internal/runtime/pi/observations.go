@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 )
 
+// toolID is the form of the identity of a tool call, and of a model call.
 var toolID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 // Optional measurements cannot turn malformed/missing fields into protocol
@@ -75,6 +77,50 @@ func knownCall(id string) string {
 		return ""
 	}
 	return id
+}
+
+// A finished model call uses far less than these bounds. Whatever exceeds them
+// is no measurement and would spoil every sum that it is in.
+const (
+	maximumCallTokens  = 100_000_000
+	maximumCallCostUSD = 10_000
+)
+
+var modelName = regexp.MustCompile(`^[!-~]{1,128}/[!-~]{1,128}$`)
+
+// modelUsage reads the usage that the event of a finished model call carries. It
+// is nil for an event without one, as an older Agent Image sends it, and valid is
+// false when the runtime reported what cannot be.
+func modelUsage(content json.RawMessage) (usage *agentevent.ModelUsage, valid bool) {
+	if len(content) == 0 {
+		return nil, true
+	}
+	var wire struct {
+		Call       string  `json:"call"`
+		Model      string  `json:"model"`
+		Input      uint64  `json:"input"`
+		Output     uint64  `json:"output"`
+		CacheRead  uint64  `json:"cacheRead"`
+		CacheWrite uint64  `json:"cacheWrite"`
+		Cost       float64 `json:"cost"`
+	}
+	if json.Unmarshal(content, &wire) != nil || !toolID.MatchString(wire.Call) || !modelName.MatchString(wire.Model) {
+		return nil, false
+	}
+	if most := max(wire.Input, wire.Output, wire.CacheRead, wire.CacheWrite); most == 0 || most > maximumCallTokens ||
+		wire.Cost < 0 || wire.Cost > maximumCallCostUSD {
+		return nil, false
+	}
+	usage = &agentevent.ModelUsage{
+		Call: wire.Call, Model: wire.Model, InputTokens: wire.Input, OutputTokens: wire.Output,
+		CacheReadTokens: wire.CacheRead, CacheWriteTokens: wire.CacheWrite,
+	}
+	// Pi reports a cost of 0 for a model that its list has no price for. The
+	// shortest decimal number of the float has the digits that Pi wrote.
+	if wire.Cost > 0 {
+		usage.CostUSD = strconv.FormatFloat(wire.Cost, 'f', -1, 64)
+	}
+	return usage, true
 }
 
 func temporaryFilesystems(data json.RawMessage) []agentevent.TemporaryFilesystem {

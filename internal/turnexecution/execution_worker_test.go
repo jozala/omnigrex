@@ -675,6 +675,7 @@ type workerFixture struct {
 	connection   *workerConnection
 	workspace    *workerWorkspace
 	subscription turnexecution.SubscriptionAccess
+	events       agentevent.Sink
 	config       turnexecution.ExecutionWorkerConfig
 }
 
@@ -715,6 +716,7 @@ func newWorkerFixture() *workerFixture {
 func (fixture *workerFixture) dependencies() turnexecution.ExecutionWorkerDependencies {
 	return turnexecution.ExecutionWorkerDependencies{
 		Turns: fixture.source, Launcher: fixture.launcher, Workspace: fixture.workspace, Subscription: fixture.subscription,
+		AgentEventSink: fixture.events,
 	}
 }
 

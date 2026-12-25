@@ -408,8 +408,8 @@ type connection struct {
 	// instructions are the composed instructions that the launch configured.
 	instructions string
 	nextID       int
-	// reporting is whose events the agent reports.
-	reporting agentevent.Context
+	// events is the context of the Agent Events of the live Turn.
+	events agentevent.Context
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
@@ -422,13 +422,13 @@ func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCurs
 	return cursor, nil
 }
 
-func (connection *connection) SetAgentEventContext(reporting agentevent.Context) {
-	connection.reporting = reporting
+func (connection *connection) SetAgentEventContext(events agentevent.Context) {
+	connection.events = events
 }
 
 // report gives events to sink as those of the Turn that the connection runs now.
 func (connection *connection) report(ctx context.Context, sink agentevent.Sink, events []agentevent.AgentEvent) error {
-	owner := connection.reporting
+	owner := connection.events
 	for _, event := range events {
 		event.WorkflowID, event.RetryOfTurnID, event.AssignmentID, event.AgentSessionID = owner.WorkflowID, owner.RetryOfTurnID, owner.AssignmentID, owner.AgentSessionID
 		event.TurnID, event.ExecutionEpoch, event.ControlRevision = owner.TurnID, owner.ExecutionEpoch, owner.ControlRevision
@@ -508,8 +508,12 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, sink ag
 			}
 			continue
 		}
-		if intent.Kind == KindReport {
-			if err := connection.report(ctx, sink, intent.Events); err != nil {
+		if intent.Kind == KindReport || intent.Kind == KindModelCall {
+			events := intent.Events
+			if intent.Kind == KindModelCall {
+				events = []agentevent.AgentEvent{{Kind: "model_usage", Metadata: agentevent.OperationalMetadata{Status: "running", ModelUsage: &intent.Usage}}}
+			}
+			if err := connection.report(ctx, sink, events); err != nil {
 				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: report: %w", err))
 			}
 			continue

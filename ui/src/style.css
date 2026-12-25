@@ -62,6 +62,8 @@ h2 {
 }
 
 .site-header nav {
+  display: flex;
+  gap: var(--space);
   margin-inline-end: auto;
 }
 
@@ -197,6 +199,26 @@ button:disabled {
 .state,
 time {
   white-space: nowrap;
+}
+
+.figure {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (width >= 72rem) {
+  .work-items .figure {
+    text-align: end;
+  }
+}
+
+.no-price {
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.work-items .total :is(th, td) {
+  font-weight: 600;
 }
 
 /* The words tell the state and the outcome. The colour only helps to find what needs a person. */
@@ -524,6 +546,10 @@ code {
 main > section,
 main > .markdown {
   max-width: 60rem;
+}
+
+main > section.wide {
+  max-width: none;
 }
 
 .markdown > :first-child {

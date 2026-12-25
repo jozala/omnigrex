@@ -28,6 +28,8 @@ type WorkItemPage struct {
 	Timeline []TimelineEntry
 	// PlanRevisions are the plan revisions, from P1 on.
 	PlanRevisions []PlanRevision
+	// StageUsage is what the Turns of each Stage used that reported any.
+	StageUsage []StageUsage
 	// Mirror is the Linked Issue that the Work Item has or could have, or nil
 	// while GitHub collaboration is off, and MirrorFailures are the parts of the
 	// mirroring that do not work.
@@ -122,6 +124,11 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
+	listed := repository.Listed(item)
+	used, err := coordinator.usedBy(ctx, []repository.ListedWorkItem{listed})
+	if err != nil {
+		return WorkItemPage{}, err
+	}
 	mirror, failures, err := coordinator.mirroringOf(ctx, item)
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the mirroring of %s: %w", reference, err)
@@ -135,10 +142,11 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	}
 	return WorkItemPage{
 		Mirror: mirror, MirrorFailures: failures,
-		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
+		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), listed, used[item.Number]),
 		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:        timeline,
 		PlanRevisions:   writtenPlans(item, conversation),
+		StageUsage:      stageUsage(item, used[item.Number]),
 		SteeringRefusal: steering,
 	}, nil
 }

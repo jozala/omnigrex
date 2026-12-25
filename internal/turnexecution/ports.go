@@ -21,6 +21,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
@@ -160,6 +161,11 @@ type Description struct {
 	// ProviderAuthEntitled is the explicit provider-auth entitlement of the
 	// Turn's validated model selection.
 	ProviderAuthEntitled bool
+	// RecordUsage keeps what a finished model call of the Turn used, whatever
+	// becomes of the Turn, and a call that it was given before counts once. The
+	// platform calls it while the Turn goes on, and only logs its failure. nil
+	// keeps no usage.
+	RecordUsage func(context.Context, agentevent.ModelUsage) error
 }
 
 // Repository is the checked repository prerequisite of one launch.
