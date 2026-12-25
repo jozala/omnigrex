@@ -1047,6 +1047,7 @@ export interface operations {
             401: components["responses"]["Refused"];
             403: components["responses"]["ForeignOrigin"];
             500: components["responses"]["Failed"];
+            503: components["responses"]["Unreachable"];
         };
     };
     getWorkItem: {

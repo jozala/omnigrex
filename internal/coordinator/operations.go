@@ -214,6 +214,9 @@ func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string
 		if err := coordinator.admitsLink(ctx, *item); err != nil {
 			return "", err
 		}
+		if err := coordinator.admitsIssue(ctx, *item); err != nil {
+			return "", err
+		}
 		if item.Mirror.Asked.IsZero() {
 			item.Mirror.Asked = now
 		}
@@ -228,37 +231,42 @@ func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.
 	if err != nil {
 		return err
 	}
-	reason, err := coordinator.linkRefusal(ctx, item, lanes)
-	if err != nil {
-		return err
-	}
-	if reason != "" {
+	if reason := coordinator.linkRefusal(item, lanes); reason != "" {
 		return notAdmitted(reason)
 	}
 	return nil
 }
 
-// linkRefusal is why no Issue can be created for item, whose lanes are given, or
-// linked to it: it has one, one is being created, it is closed, GitHub
-// collaboration is off, or Omnigrex is not installed on its repository any more. It is
-// "" when one can.
-func (coordinator *Coordinator) linkRefusal(ctx context.Context, item repository.WorkItem, lanes []repository.MirrorJob) (string, error) {
+// admitsIssue refuses a new Issue for item in a repository that Omnigrex is not
+// installed on. It asks the Code Host only when the stored list lacks the repository.
+// While nobody can tell, the Issue is asked for, and the mirroring creates it later.
+func (coordinator *Coordinator) admitsIssue(ctx context.Context, item repository.WorkItem) error {
+	if unlisted, err := coordinator.unlisted(ctx, item.Repository); err != nil || !unlisted {
+		return err
+	}
+	_, err := coordinator.readsForPerson(ctx, coordinator.referenceOf(item)).DefaultBranchCommit(ctx)
+	if refused := notAdmitted(""); errors.As(err, &refused) {
+		return refused
+	}
+	return ctx.Err()
+}
+
+// linkRefusal is why Omnigrex can neither create an Issue for item, whose lanes are
+// given, nor link one to it: it has one, one is being created, it is closed, or GitHub
+// collaboration is off. It is "" without such a reason.
+func (coordinator *Coordinator) linkRefusal(item repository.WorkItem, lanes []repository.MirrorJob) string {
 	name := repository.WorkItemName(item.Number)
 	switch {
 	case coordinator.config.CollaborationOff:
-		return "GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked.", nil
+		return "GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked."
 	case item.Issue.ID != 0:
-		return fmt.Sprintf("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue)), nil
+		return fmt.Sprintf("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue))
 	case item.Closed:
-		return name + " is closed; reopen it first.", nil
+		return name + " is closed; reopen it first."
 	case creatingIssue(item, lanes):
-		return "an Issue for " + name + " is being created already.", nil
+		return "an Issue for " + name + " is being created already."
 	}
-	gone, err := coordinator.uninstalled(ctx, item.Repository)
-	if err != nil || !gone {
-		return "", err
-	}
-	return notInstalledOn(item.Repository.FullName()).Error(), nil
+	return ""
 }
 
 // LinkIssue links the Work Item, which has no Linked Issue, to the open Issue
@@ -276,11 +284,13 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 			return "", err
 		}
 		existing, err := coordinator.config.Provider.ReadIssue(ctx, item.Repository, number)
-		if unlinkable := integration.Unlinkable(""); errors.As(err, &unlinkable) {
-			return "", refusal("%s.", unlinkable)
+		unlinkable := integration.Unlinkable("")
+		if refused := errors.As(err, &unlinkable); err != nil && !refused {
+			return "", codeHostFailure{coordinator.unlessInstalled(ctx, item.Repository, err)}
 		}
-		if err != nil {
-			return "", codeHostFailure{err}
+		coordinator.reached(ctx, item.Repository)
+		if unlinkable != "" {
+			return "", refusal("%s.", unlinkable)
 		}
 		issue = existing.Issue
 		item.Issue = issue

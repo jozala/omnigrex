@@ -536,6 +536,7 @@ What Omnigrex refuses changes nothing, and the page says why and shows the Work 
 The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
 
 A Work Item stays when Omnigrex is uninstalled from its repository, but nothing on it that needs GitHub is possible then, nor a new Issue, and the page says why.
+After it is installed again, the page may still say so for a moment when GitHub's message about that was lost; load the page again.
 
 ### Reviews
 

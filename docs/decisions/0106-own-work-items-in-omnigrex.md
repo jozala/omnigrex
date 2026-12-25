@@ -38,8 +38,8 @@ The comment of an entry is found again by the entry's kind and operation, and no
 Closing a Work Item asks GitHub nothing: the Change Proposal that an action needs and the Work Item has not recorded is looked for when it is the action's turn.
 Recording an entry is what posts a message or a question round: the agent's call succeeds then, the comment follows, and a waiting label may show before the comment with the questions.
 A temporary failure is tried again with growing pauses and holds back the later entries of its Work Item for the same place, so Reviews on the pull request and entries on the Issue do not wait for each other; a definite refusal, or the last try, gives the entry up and goes on, and the failure shows on the Work Item until mirroring works again.
-Comments, answers, amendments, steering, edits, closing, reopening, and asking for a new Issue need nothing from GitHub.
-Linking an existing Issue does: one that cannot be read, is closed, is a pull request, or belongs to a Work Item is refused, and nothing changes.
+Comments, answers, amendments, steering, edits, closing, reopening, and asking for a new Issue need nothing from GitHub, except that a new Issue in a repository that Omnigrex does not have among the installed ones asks GitHub first (amended 2026-12-25).
+Linking an existing Issue does need it: one that does not exist, is closed, is a pull request, or belongs to a Work Item is refused, and while GitHub cannot be read, linking fails (status 503 in an outage, and 500 for a missing permission, see [decision 0111](0111-serve-the-ui-behind-an-authentication-proxy.md)); nothing changes in either case (amended 2026-12-25).
 So does an action that starts a new Attempt, such as a resume, because it runs the Definition of the default branch, and one whose Stage works on the Change Proposal (amended 2026-12-25: a queued Stage that waits with a revision of the Change Proposal no longer makes other actions need GitHub); Mariusz decided that while GitHub cannot be read, such an action shows an error, changes nothing, and can be repeated under its key (UI-Q41).
 Editing, closing, reopening, and asking for or linking an Issue act once under their key, as the actions of [decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) do: a repeated one changes nothing and returns who acted first.
 An edit that changes nothing leaves no trace and keeps its key free.
@@ -93,6 +93,12 @@ It reads the whole list at its start, every hour, and on every webhook about an 
 A read that fails changes nothing: Omnigrex starts and works with the last list, and reads again after a minute.
 When a single installation fails, only the repositories of its account stay as they were, so that one that fails for good holds up no other.
 A repository that is no longer in the list keeps its Work Items.
+That a repository is missing in the list is never a reason by itself to refuse what a person asks for there, since the list can be an hour old and may lack an account that GitHub did not list.
+Omnigrex then asks GitHub: when the repository answers, the write goes on, and the list is read again.
+When GitHub says that Omnigrex is not installed there, or cannot be read while the list was read completely, the write is refused with "Omnigrex is not installed on" the repository.
+When GitHub cannot be read and the list was not read completely, linking, starting, and creating a Work Item fail as the outage or the missing permission that it is, and a new Issue is accepted and created later.
+The list is complete for an account once the running Omnigrex read its repositories, and until a repository answers that the list lacks; an account whose repositories it could not read yet is the only one that has a gap.
+The page of a Work Item reads nothing from GitHub, so it says "not installed" from a complete list only, and stops when anything that was read for a person, such as its actions, found the repository.
 A person's creation of a Work Item is one submission, whose key and content give the Work Item its identity.
 A repetition finds that Work Item and does what the first one could not, such as the start of the Workflow after GitHub was away.
 The same key with other content is another submission, so nobody adds a start or an Issue to the Work Item in the name of the person who created it.

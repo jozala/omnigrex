@@ -120,6 +120,7 @@ paths:
         "401": {$ref: "#/components/responses/Refused"}
         "403": {$ref: "#/components/responses/ForeignOrigin"}
         "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
   /api/work-items/{reference}:
     get:
       operationId: getWorkItem
