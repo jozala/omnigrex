@@ -140,6 +140,11 @@ func TestPiDeployBackendRequirements(t *testing.T) {
 			if orchestrator.Environment["OMNIGREX_EXECUTION_BACKEND"] != backend {
 				t.Fatal("incorrect operational selection")
 			}
+			// The proxy of the UI shares the network ui with the orchestrator, so
+			// the gateway of the agents listens on their network alone.
+			if got := orchestrator.Environment["OMNIGREX_MCP_ADDR"]; got != "omnigrex-mcp:8081" {
+				t.Errorf("the MCP gateway listens on %q, want omnigrex-mcp:8081", got)
+			}
 			socket := false
 			for _, volume := range orchestrator.Volumes {
 				if volume.Target == "/var/run/docker.sock" {
