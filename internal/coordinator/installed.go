@@ -68,6 +68,7 @@ func (coordinator *Coordinator) findRepositories(ctx context.Context) error {
 // which a person can create a Work Item, in their order, and whether Omnigrex
 // knows them: until it listed them once, an empty list tells nothing.
 func (coordinator *Coordinator) InstalledRepositories(ctx context.Context) ([]string, bool, error) {
+	gaps := coordinator.gaps.Load()
 	installed, err := coordinator.config.Repositories.Installed.List(ctx)
 	if err != nil {
 		return nil, false, err
@@ -76,19 +77,15 @@ func (coordinator *Coordinator) InstalledRepositories(ctx context.Context) ([]st
 	for _, listed := range installed {
 		names = append(names, listed.FullName())
 	}
-	return names, coordinator.listed(installed), nil
-}
-
-// listed reports whether installed, the stored list, tells anything: it was read
-// whole on the Code Host by this process, or has any repository.
-func (coordinator *Coordinator) listed(installed []repository.CodeRepository) bool {
-	gaps := coordinator.gaps.Load()
-	return len(installed) != 0 || gaps != nil && len(*gaps) == 0
+	// An empty list tells something only if this process read it whole.
+	return names, len(installed) != 0 || gaps != nil && len(*gaps) == 0, nil
 }
 
 // gapOf is why the stored list may lack a repository of owner on which Omnigrex is
 // installed, or nil when this process read all of them. An earlier process does not
-// count, since nobody knows what it could read.
+// count, since nobody knows what it could read. Whoever judges the stored list asks
+// before reading it, because FindRepositories may store another list at any time: what
+// a newer reading was able to read says nothing about an older list.
 func (coordinator *Coordinator) gapOf(owner string) error {
 	gaps := coordinator.gaps.Load()
 	if gaps == nil {
@@ -113,11 +110,11 @@ func (coordinator *Coordinator) installedRepository(ctx context.Context, name st
 		return in, err
 	}
 	failure := coordinator.FindRepositories(ctx)
+	owner, _, _ := strings.Cut(name, "/")
+	gap := coordinator.gapOf(owner)
 	if in, err = coordinator.storedRepository(ctx, named); !errors.Is(err, ErrNoRepository) {
 		return in, err
 	}
-	owner, _, _ := strings.Cut(name, "/")
-	gap := coordinator.gapOf(owner)
 	if gap == nil {
 		return repository.CodeRepository{}, ErrNoRepository
 	}
@@ -156,8 +153,9 @@ func (coordinator *Coordinator) unlisted(ctx context.Context, in repository.Code
 // in: it lacks it, and was read whole. Only the page of a Work Item, which reads
 // nothing on the Code Host, and a read there that failed rely on that.
 func (coordinator *Coordinator) uninstalled(ctx context.Context, in repository.CodeRepository) (bool, error) {
+	whole := coordinator.gapOf(in.Owner) == nil
 	unlisted, err := coordinator.unlisted(ctx, in)
-	return unlisted && coordinator.gapOf(in.Owner) == nil, err
+	return unlisted && whole, err
 }
 
 // unlessInstalled is err, for which something in the repository in failed on the Code

@@ -300,3 +300,57 @@ func TestANewWorkItemFindsARepositoryThatTheListLacks(t *testing.T) {
 		}
 	}
 }
+
+// overtakenList runs overtake between a reading of the stored list and its use, once
+// skip readings are over.
+type overtakenList struct {
+	repository.InstalledRepositories
+	skip     int
+	overtake func()
+}
+
+func (list *overtakenList) List(ctx context.Context) ([]repository.CodeRepository, error) {
+	stored, err := list.InstalledRepositories.List(ctx)
+	if overtake := list.overtake; overtake != nil && list.skip == 0 {
+		list.overtake = nil
+		overtake()
+	}
+	list.skip--
+	return stored, err
+}
+
+// A list with a gap that somebody reads while Omnigrex reads all of it again still tells
+// nothing: that the new list is whole says nothing about the old one (UI-Q4).
+func TestAnOldListIsNotJudgedByWhatANewerReadingKnows(t *testing.T) {
+	refused := errors.New("GitHub refused it")
+	for name, test := range map[string]struct {
+		skip  int
+		tells func(run *mirroringRun) (bool, error)
+	}{
+		"the page of a Work Item": {0, func(run *mirroringRun) (bool, error) { return run.uninstalled(t.Context(), home) }},
+		"the list for a new one": {0, func(run *mirroringRun) (bool, error) {
+			_, known, err := run.InstalledRepositories(t.Context())
+			return known, err
+		}},
+		// It reads the list itself before, in vain.
+		"the creation of one": {2, func(run *mirroringRun) (bool, error) {
+			_, err := run.installedRepository(t.Context(), "fake/home")
+			if errors.Is(err, refused) {
+				err = nil
+			}
+			return errors.Is(err, ErrNoRepository), err
+		}},
+	} {
+		run := mirroringOf(t, false)
+		provider := run.listing()
+		provider.found.Unread = []integration.UnreadRepositories{{Owner: "fake", Err: refused}}
+		run.must(run.FindRepositories(t.Context()))
+		run.config.Repositories.Installed = &overtakenList{InstalledRepositories: run.config.Repositories.Installed, skip: test.skip, overtake: func() {
+			provider.found = integration.InstalledRepositories{Repositories: []repository.CodeRepository{home}}
+			run.must(run.FindRepositories(t.Context()))
+		}}
+		if told, err := test.tells(run); err != nil || told {
+			t.Errorf("%s = %t, %v, want that the old list tells nothing", name, told, err)
+		}
+	}
+}
