@@ -1,6 +1,7 @@
 package configurabletarget_test
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -108,5 +109,78 @@ func TestAStartedWorkItemOffersItsWorkflow(t *testing.T) {
 		run.submits(workItemsPath+"/W-2/start", again.Key, annSigned, map[string]string{"workflow": "slice"}, &result)
 		run.wantAccepted("starting slice over", &result, byAnn)
 		run.Step()
+	})
+}
+
+// mirrorOffer is what the page of a Work Item without a Linked Issue tells of
+// getting one.
+type mirrorOffer struct {
+	Reason string `json:"reason"`
+	Key    string `json:"key"`
+}
+
+func (run *startRun) mirrorOffer(reference string) mirrorOffer {
+	run.t.Helper()
+	var page struct {
+		Mirror mirrorOffer `json:"mirror"`
+	}
+	if !run.read(proxied, workItemsPath+"/"+reference, annSigned, &page) {
+		run.t.FailNow()
+	}
+	return page.Mirror
+}
+
+// repeatable is a decision with what the contract says of a repeated one.
+type repeatable struct {
+	decided
+	Repeated string `json:"repeated"`
+}
+
+// Two people who see the same Work Item create or link its Issue once, and the
+// second one learns who did (UI-Q12). The page of a closed Work Item offers neither
+// and tells the reason for which Omnigrex refuses both.
+func TestTwoPeopleWhoWantAnIssueGetOne(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "ui-born-work-item-gets-issue/asked for by two people", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		existing := run.OpenIssue(run.bob, "Greeting?", "We never greet anyone.")
+		run.Step()
+		for index, wish := range []struct {
+			path string
+			body any
+		}{{"/mirror", nil}, {"/mirror/link", map[string]int{"number": existing}}} {
+			reference := fmt.Sprintf("W-%d", index+1)
+			run.creates(greeting, reference)
+			seen := run.mirrorOffer(reference)
+			if seen.Reason != "" || seen.Key == "" {
+				t.Errorf("%s offers an Issue as %+v, want a key and nothing against it", reference, seen)
+			}
+			for _, person := range []struct {
+				headers  map[string]string
+				repeated string
+			}{{annSigned, ""}, {carlSigned, "by_somebody_else"}, {annSigned, "by_you"}} {
+				var result repeatable
+				run.submits(workItemsPath+"/"+reference+wish.path, seen.Key, person.headers, wish.body, &result)
+				run.wantAccepted(wish.path+" by "+person.headers["Remote-Name"], &result.decided, byAnn)
+				if result.Repeated != person.repeated {
+					t.Errorf("%s by %s is repeated %q, want %q", wish.path, person.headers["Remote-Name"], result.Repeated, person.repeated)
+				}
+			}
+			run.Step()
+			settle(run.Run)
+		}
+		if issues := run.GitHub().Projection().Issues; len(issues) != 2 {
+			t.Errorf("Issues = %+v, want the linked one and a new one", issues)
+		}
+
+		run.creates(greeting, "W-3")
+		run.must(run.core.Close(t.Context(), ann, "W-3"))
+		closed := run.mirrorOffer("W-3")
+		if !strings.Contains(closed.Reason, "W-3 is closed") || closed.Key != "" {
+			t.Errorf("the closed W-3 offers an Issue as %+v, want why it can get none", closed)
+		}
+		for path, body := range map[string]any{"/mirror": nil, "/mirror/link": map[string]int{"number": existing}} {
+			refused := run.acted("W-3", path, body)
+			run.wantRefusal(path+" of a closed Work Item", &refused, closed.Reason)
+		}
 	})
 }

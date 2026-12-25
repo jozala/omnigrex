@@ -11,11 +11,11 @@ import './starting.css';
 /** What mirrors the Work Item on the code host, or how it gets that (UI-Q15). The API has the word for it. */
 export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain: () => void }) {
   const { reference, mirror, readAgain } = props;
-  const { sending, decision, submit } = useWrites();
+  const { sending, decision, write, submit } = useWrites();
   const [number, setNumber] = useState('');
 
   async function ask(content: unknown, send: (key: string) => Promise<Answer<ActionResult>>) {
-    const decided = await submit(content, send);
+    const decided = await (mirror.key ? write(mirror.key, send, content) : submit(content, send));
     if (decided && decided.status !== 'failed') {
       readAgain();
     }
@@ -36,6 +36,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
     );
   };
 
+  const refused = mirror.reason !== undefined;
   return (
     <section aria-labelledby="mirror">
       <h2 id="mirror">{mirror.kind}</h2>
@@ -49,7 +50,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
       {mirror.pending && <p>The {mirror.kind} is being created. Load the page again later to see it.</p>}
       {!mirror.url && !mirror.pending && (
         <>
-          <button type="button" disabled={sending} onClick={create}>
+          <button type="button" disabled={sending || refused} onClick={create}>
             Create a new {mirror.kind}
           </button>
           <form
@@ -70,10 +71,15 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
                 onChange={(event) => setNumber(event.target.value)}
               />
             </label>
-            <button type="submit" disabled={sending}>
+            <button type="submit" disabled={sending || refused}>
               Link this {mirror.kind}
             </button>
           </form>
+          {mirror.reason && (
+            <p className="reason meaning">
+              <Words text={mirror.reason} />
+            </p>
+          )}
         </>
       )}
       <Decided sending={sending} decision={decision} />

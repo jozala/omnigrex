@@ -472,6 +472,8 @@ components:
         name: {type: string, description: "The name that the provider gives it, with its number."}
         url: {type: string, format: uri, description: "The link to it on the Code Host, always present with a name."}
         pending: {type: boolean, description: "Whether it is being created, absent when it is not."}
+        reason: {type: string, description: "Why none can be created or linked now, for a person to read, absent when one can, when there is one, and when it is being created."}
+        key: {type: string, description: "The Idempotency-Key of creating or linking one for everyone who sees the Work Item as it is now, present when that is possible now."}
     MirrorFailure:
       type: object
       additionalProperties: false

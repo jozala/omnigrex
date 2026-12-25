@@ -60,6 +60,8 @@ type mirror struct {
 	Name    string `json:"name,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Pending bool   `json:"pending,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Key     string `json:"key,omitempty"`
 }
 
 type mirrorFailure struct {

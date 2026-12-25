@@ -154,3 +154,47 @@ test('an edit that is not saved stays when the state of the Work Item changes', 
   await expect(page.getByText('Done, by Ann Nowak.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Description' })).toHaveValue('Say it in Polish.');
 });
+
+test('what mirrors a Work Item is asked for with the key of its page, and a second person learns who did', async ({
+  page,
+}) => {
+  const pages: Schemas['WorkItemPage'][] = [{ ...greeting, mirror: { kind: 'Ticket', key: 'mirror' } }];
+  const writes = await answer(page, {
+    pages,
+    writes: {
+      '/api/work-items/W-5/mirror': () => {
+        pages[0] = { ...greeting, mirror: { kind: 'Ticket', pending: true } };
+        return { accepted: true, by: { kind: 'user', name: 'Carl Berg' }, repeated: 'by_somebody_else' };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  await page.getByRole('button', { name: 'Create a new Ticket' }).click();
+  await expect(page.getByText('Carl Berg did this before you, so nothing changed now.')).toBeFocused();
+  await expect(page.getByText('The Ticket is being created.')).toBeVisible();
+  expect(writes.map(({ key }) => key)).toEqual(['mirror']);
+});
+
+test('what cannot be mirrored now says why, also when that changed since the page was read', async ({ page }) => {
+  const reason = 'W-5 is closed; reopen it first.';
+  const pages: Schemas['WorkItemPage'][] = [{ ...greeting, mirror: { kind: 'Ticket', key: 'mirror' } }];
+  await answer(page, {
+    pages,
+    writes: {
+      '/api/work-items/W-5/mirror/link': () => {
+        pages[0] = { ...greeting, mirror: { kind: 'Ticket', reason } };
+        return { accepted: false, reason };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  const link = page.getByRole('button', { name: 'Link this Ticket' });
+  await page.getByLabel('Ticket number').fill('12');
+  await link.click();
+  await expect(page.getByRole('alert')).toContainText(reason);
+  await expect(link).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Create a new Ticket' })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByText(reason)).toBeVisible();
+  await expect(link).toBeDisabled();
+});

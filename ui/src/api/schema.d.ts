@@ -373,6 +373,10 @@ export interface components {
             url?: string;
             /** @description Whether it is being created, absent when it is not. */
             pending?: boolean;
+            /** @description Why none can be created or linked now, for a person to read, absent when one can, when there is one, and when it is being created. */
+            reason?: string;
+            /** @description The Idempotency-Key of creating or linking one for everyone who sees the Work Item as it is now, present when that is possible now. */
+            key?: string;
         };
         MirrorFailure: {
             /**

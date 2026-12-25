@@ -198,28 +198,34 @@ func (coordinator *Coordinator) CreateIssue(ctx context.Context, workItem string
 	})
 }
 
-// admitsLink refuses to link an Issue to a Work Item that has one, or for
-// which one is being created, and to any while GitHub collaboration is
-// off.
+// admitsLink refuses to create or link an Issue for a reason of linkRefusal.
 func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.WorkItem) error {
-	if coordinator.config.CollaborationOff {
-		return refusal("GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked.")
-	}
-	name := repository.WorkItemName(item.Number)
-	if item.Issue.ID != 0 {
-		return refusal("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue))
-	}
-	if item.Closed {
-		return refusal("%s is closed; reopen it first.", name)
-	}
 	lanes, err := coordinator.config.Repositories.Mirroring.Lanes(ctx, item.ID)
 	if err != nil {
 		return err
 	}
-	if creatingIssue(item, lanes) {
-		return refusal("an Issue for %s is being created already.", name)
+	if reason := coordinator.linkRefusal(item, lanes); reason != "" {
+		return notAdmitted(reason)
 	}
 	return nil
+}
+
+// linkRefusal is why no Issue can be created for item, whose lanes are given, or
+// linked to it: it has one, one is being created, it is closed, or GitHub
+// collaboration is off. It is "" when one can.
+func (coordinator *Coordinator) linkRefusal(item repository.WorkItem, lanes []repository.MirrorJob) string {
+	name := repository.WorkItemName(item.Number)
+	switch {
+	case coordinator.config.CollaborationOff:
+		return "GitHub collaboration is turned off for this Omnigrex installation, so no Issue can be created or linked."
+	case item.Issue.ID != 0:
+		return fmt.Sprintf("%s is linked to %s already.", name, coordinator.config.Provider.NameSubject(item.Issue))
+	case item.Closed:
+		return name + " is closed; reopen it first."
+	case creatingIssue(item, lanes):
+		return "an Issue for " + name + " is being created already."
+	}
+	return ""
 }
 
 // LinkIssue links the Work Item, which has no Linked Issue, to the open Issue
