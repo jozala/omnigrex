@@ -1,16 +1,22 @@
 package configurabletarget_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -28,7 +34,7 @@ func TestARepeatedCreationFinishesWhatTheFirstCouldNot(t *testing.T) {
 		var first creation
 		run.submits(workItemsPath, key, annSigned, both, &first)
 		end()
-		run.wantRefusal("the start while GitHub is down", first.Start)
+		run.wantRefusal("the start while GitHub is down", first.Start, "the Code Host cannot be reached now. Try it again later.")
 		run.wantAccepted("asking for the Issue while GitHub is down", first.Mirror, byAnn)
 
 		run.develops()
@@ -53,15 +59,200 @@ func TestARepeatedCreationFinishesWhatTheFirstCouldNot(t *testing.T) {
 	})
 }
 
+// The key of a creation repeats only the same creation (UI-Q12): with other options
+// it creates another Work Item, and does nothing to the first one in its creator's
+// name.
+func TestAKeyWithAnotherCreationIsAnotherOne(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-created-not-started/another creation under its key", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		key, more := uuid.NewString(), greeting
+		more.Workflow, more.Mirror = developmentFlow, true
+		run.develops()
+		for index, item := range []newWorkItem{greeting, more} {
+			var result repeatable
+			created := struct {
+				*repeatable
+				Reference string `json:"reference"`
+			}{repeatable: &result}
+			run.submits(workItemsPath, key, []map[string]string{annSigned, carlSigned}[index], item, &created)
+			if want := fmt.Sprintf("W-%d", index+1); !result.Accepted || result.Repeated != "" || created.Reference != want {
+				t.Errorf("the creation of %+v = %s, want a new Work Item %s", item, asJSON(created), want)
+			}
+			run.Step()
+			settle(run.Run)
+		}
+		if waiting := slices.Sorted(maps.Keys(run.listed("?state=not_started"))); !slices.Equal(waiting, []string{"W-1"}) {
+			t.Errorf("not started are %q, want W-1 as Ann left it", waiting)
+		}
+		run.wantMirror("W-1", 0)
+	})
+}
+
+// Texts that no Work Item can have create none, and the reason tells which text it
+// is and what it can be (UI-Q12).
+func TestACreationWithBadTextsIsRefused(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-created-not-started/bad texts", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		for name, bad := range map[string]struct{ title, description, reason string }{
+			"no title":                       {" ", "", "a title has 1 to 256 characters on one line."},
+			"a title of 257 characters":      {strings.Repeat("ż", 257), "", "a title has 1 to 256 characters on one line."},
+			"a title of two lines":           {"Two\nlines", "", "a title has 1 to 256 characters on one line."},
+			"a title with a NUL":             {"Say\x00hello", "", "a title has 1 to 256 characters on one line."},
+			"a description of 70000 bytes":   {"Say hello", strings.Repeat("a", 70000), "a description has at most 60000 bytes"},
+			"a description with a NUL":       {"Say hello", "Say\x00it", "without NUL characters"},
+			"a title and description so bad": {"", "\x00", "a title has"},
+		} {
+			var refused creation
+			run.submits(workItemsPath, uuid.NewString(), annSigned, newWorkItem{Repository: widgetsName, Title: bad.title, Description: bad.description}, &refused)
+			if run.wantRefusal(name, &refused.decided, bad.reason); refused.Reference != "" {
+				t.Errorf("%s created %s", name, refused.Reference)
+			}
+		}
+		if items := run.storedWorkItems(); len(items) != 0 {
+			t.Errorf("there are %d Work Items, want none", len(items))
+		}
+	})
+}
+
+// Equal creations at the same time create one Work Item, and each gets the answer
+// (UI-Q12).
+func TestEqualCreationsAtTheSameTimeCreateOne(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-started-without-issue/at the same time", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		run.develops()
+		both, key := greeting, uuid.NewString()
+		both.Workflow, both.Mirror = developmentFlow, true
+		responses := make([]*httptest.ResponseRecorder, 8)
+		var group sync.WaitGroup
+		for index := range responses {
+			group.Go(func() { responses[index] = run.post(workItemsPath, key, annSigned, both) })
+		}
+		group.Wait()
+		for _, response := range responses {
+			run.wantStatus("an equal creation", http.MethodPost, workItemsPath, response, http.StatusOK)
+			var result creation
+			run.must(json.Unmarshal(response.Body.Bytes(), &result))
+			run.wantAccepted("the creation", &result.decided, byAnn)
+			run.wantAccepted("its start", result.Start, byAnn)
+			run.wantAccepted("its Issue", result.Mirror, byAnn)
+			if result.Reference != "W-1" {
+				t.Errorf("the creation is %s, want W-1", asJSON(result))
+			}
+		}
+		run.Step()
+		settle(run.Run)
+		if items, issues, stages := run.storedWorkItems(), run.GitHub().Projection().Issues, admittedStages(run.Run); len(items) != 1 || len(issues) != 1 || !slices.Equal(stages, []string{"develop"}) {
+			t.Errorf("there are %d Work Items and %d Issues, and the Stages %q ran, want one of each", len(items), len(issues), stages)
+		}
+	})
+}
+
+// A creation whose start failed is repeated after somebody started the Work Item on
+// its page (UI-Q12): the same Workflow does not start again, and another one that is
+// active refuses it.
+func TestACreationIsRepeatedAfterAStartOnThePage(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "work-item-created-not-started/started before the creation is repeated", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		run.startable(run.creates(greeting, "W-1").Reference)
+		for index, workflow := range []string{developmentFlow, planningFlow} {
+			reference, item, key := fmt.Sprintf("W-%d", index+2), greeting, uuid.NewString()
+			item.Workflow = developmentFlow
+			end := run.codeHostDown()
+			var created creation
+			run.submits(workItemsPath, key, annSigned, item, &created)
+			end()
+			run.wantRefusal("the start while GitHub is down", created.Start)
+
+			if workflow == developmentFlow {
+				run.develops()
+			} else {
+				run.Script(planner, scriptedagent.FinishWithOutput("drafted", "Drafted the plan.", "Write greeting.txt."))
+			}
+			var started decided
+			run.submits(workItemsPath+"/"+reference+"/start", run.startable(reference)[workflow].Key, carlSigned, map[string]string{"workflow": workflow}, &started)
+			byCarl := &timelineAuthor{Kind: "user", Name: carl.Name}
+			run.wantAccepted("the start of "+workflow, &started, byCarl)
+			run.Step()
+
+			var repeated creation
+			run.submits(workItemsPath, key, annSigned, item, &repeated)
+			run.Step()
+			if run.wantAccepted("the repeated creation", &repeated.decided, byAnn); repeated.Reference != reference {
+				t.Errorf("the repeated creation is %s, want %s", asJSON(repeated), reference)
+			}
+			if workflow == developmentFlow {
+				run.wantAccepted("its start", repeated.Start, byCarl)
+			} else {
+				run.wantRefusal("its start", repeated.Start, planningFlow)
+			}
+			if attempts := run.item(int64(index + 2)).Attempts; len(attempts) != 1 {
+				t.Errorf("%s has %d Attempts, want one", reference, len(attempts))
+			}
+		}
+	})
+}
+
+// A failure to create the Issue, and one to write to the linked one, tell what to do
+// on the page that shows them (UI-Q41): the first is tried again there under a new
+// key, after which its page tells that the Issue is being created and no more of the
+// failure.
+func TestAnIssueThatFailedIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "mirror-failure-tells-what-to-do/an Issue", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		existing := run.OpenIssue(run.bob, "Greeting?", "We never greet anyone.")
+		run.creates(greeting, "W-1")
+		run.creates(greeting, "W-2")
+		end := run.GitHub().InjectOutage(
+			fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusForbidden},
+			fakegithub.Fault{Method: http.MethodPatch, Path: issuePathOf(existing), Status: http.StatusForbidden})
+		asked := run.mirrorOffer("W-1").Key
+		var created decided
+		run.submits(workItemsPath+"/W-1/mirror", asked, annSigned, nil, &created)
+		run.wantAccepted("asking for an Issue", &created, byAnn)
+		linked := run.acted("W-2", "/mirror/link", map[string]int{"number": existing})
+		run.wantAccepted("linking", &linked, byAnn)
+		for range 72 {
+			run.AdvanceClock(time.Hour)
+			run.Step()
+		}
+		for reference, advice := range map[string]string{"W-1": "Then create the Issue again here.", "W-2": "Then change the title or the description here"} {
+			if failures := run.shows(reference).MirrorFailures; len(failures) != 1 || failures[0].Part != "work_item" || !strings.Contains(failures[0].Advice, advice) {
+				t.Errorf("the page of %s tells of the failures %s, want the advice %q", reference, asJSON(failures), advice)
+			}
+		}
+		end()
+
+		again := run.mirrorOffer("W-1")
+		if again.Key == asked || again.Key == "" {
+			t.Fatalf("W-1 offers an Issue as %+v after the failure, want another key than %q", again, asked)
+		}
+		run.submits(workItemsPath+"/W-1/mirror", again.Key, annSigned, nil, &created)
+		run.wantAccepted("asking again", &created, byAnn)
+		if page := run.shows("W-1"); len(page.MirrorFailures) != 0 || page.Mirror == nil || !page.Mirror.Pending {
+			t.Errorf("the page tells of the mirror %s and the failures %s, want it pending alone", asJSON(page.Mirror), asJSON(page.MirrorFailures))
+		}
+		run.Step()
+		settle(run.Run)
+		if mirror := run.shows("W-1").Mirror; mirror == nil || mirror.URL == "" {
+			t.Errorf("the page tells of the mirror %s, want the new Issue", asJSON(mirror))
+		}
+	})
+}
+
 // A default branch whose Workflows cannot run offers none, and tells why
-// (UI-Q38), for a new Work Item and for one that there is.
+// without any credential (UI-Q38), for a new Work Item and for one that there is. A
+// refused start hides a credential in its reason, too.
 func TestWorkflowsThatCannotRunAreNotOffered(t *testing.T) {
 	t.Parallel()
 	files := maps.Clone(conversationFiles())
 	broken := ""
 	for path := range files {
 		if strings.HasPrefix(path, ".omnigrex/workflows/") {
-			broken, files[path] = path, "name: [\n"
+			broken, files[path] = path, "version: 1\n"+scenario.ProviderAPIKey+": 1\n"
 		}
 	}
 	startScenario(t, "work-item-created-not-started/broken Workflows", files, "", func(t *testing.T, run *startRun) {
@@ -77,6 +268,13 @@ func TestWorkflowsThatCannotRunAreNotOffered(t *testing.T) {
 			if len(list.Workflows) != 0 || !strings.Contains(list.Unreadable, broken[strings.LastIndex(broken, "/")+1:]) {
 				t.Errorf("%s = %+v, want no Workflow and a reason that names %s", path, list, broken)
 			}
+			if strings.Contains(list.Unreadable, scenario.ProviderAPIKey) || !strings.Contains(list.Unreadable, "[REDACTED]") {
+				t.Errorf("%s tells %q, want it without the credential", path, list.Unreadable)
+			}
+		}
+		refused := run.acted("W-1", "/start", map[string]string{"workflow": scenario.ProviderAPIKey})
+		if run.wantRefusal("starting a credential", &refused, "[REDACTED]"); strings.Contains(refused.Reason, scenario.ProviderAPIKey) {
+			t.Errorf("the start is refused because %q, want it without the credential", refused.Reason)
 		}
 	})
 }

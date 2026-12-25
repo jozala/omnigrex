@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,11 +36,11 @@ type CreatedWorkItem struct {
 }
 
 // CreateWorkItem creates the Work Item that the submission's person wants
-// (UI-Q18). Its identity comes from the submission's key, so a repeated one finds
-// it, whatever else it says, and does what the first one could not do: the
-// Issue and the start have keys of their own in the Work Item, that of the start
-// being the one that its page offers. Asking for the Issue comes first, so that
-// the conversation on it tells of the start.
+// (UI-Q18). Its identity comes from the submission's key with all that is wanted,
+// so a repeated submission finds it and does what the first one could not do, and
+// the same key with anything else is another submission. The Issue and the start
+// have the keys that the page of the new Work Item offers. Asking for the Issue
+// comes first, so that the conversation on it tells of the start.
 func (coordinator *Coordinator) CreateWorkItem(ctx context.Context, wanted NewWorkItem, submission Submission) (CreatedWorkItem, error) {
 	submission, _, err := submission.checked("create")
 	if err != nil {
@@ -67,10 +68,14 @@ func (coordinator *Coordinator) CreateWorkItem(ctx context.Context, wanted NewWo
 	return created, nil
 }
 
-// submittedWorkItem is the Work Item of the submission's key, which it creates as wanted
-// if there is none. It reports whether an equal submission created it before.
+// submittedWorkItem is the Work Item that is wanted under the submission's key, which
+// it creates if there is none. It reports whether an equal submission created it before.
 func (coordinator *Coordinator) submittedWorkItem(ctx context.Context, wanted NewWorkItem, submission Submission) (repository.WorkItem, bool, error) {
-	id := uuid.NewSHA1(integration.Identities, []byte("submitted-work-item:"+submission.Key)).String()
+	content, err := json.Marshal([]any{submission.Key, wanted})
+	if err != nil {
+		return repository.WorkItem{}, false, fmt.Errorf("tell the submitted Work Item from others: %w", err)
+	}
+	id := uuid.NewSHA1(integration.Identities, append([]byte("submitted-work-item:"), content...)).String()
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 	if err == nil {
 		return item, true, nil
