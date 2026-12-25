@@ -55,7 +55,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
 
   async function run(action: Action) {
     const text = takesText(action) ? textFor(action) : '';
-    const decided = await write(action.key, (key) => send(workItem.reference, action, text, key), text);
+    const decided = await write(idOf(action), action.key, (key) => send(workItem.reference, action, text, key), text);
     if (decided?.status === 'accepted') {
       // What was written since the click was not sent.
       setDrafts((before) =>

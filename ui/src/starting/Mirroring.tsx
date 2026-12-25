@@ -18,7 +18,8 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
     if (mirror.key === undefined) {
       return;
     }
-    const decided = await write(mirror.key, send, content);
+    // Both give the Work Item what mirrors it, so without an answer to one, neither may be done a second time.
+    const decided = await write('mirror', mirror.key, send, content);
     if (decided && decided.status !== 'failed') {
       readAgain();
     }
