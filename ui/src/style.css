@@ -411,6 +411,21 @@ main > .markdown {
   color: var(--muted);
 }
 
+.outcome {
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.outcome.alert {
+  border-color: var(--bad);
+}
+
+/* Omnigrex gives its reasons as the end of a sentence. */
+.reason::first-letter {
+  text-transform: uppercase;
+}
+
 @media (width < 72rem) {
   .filters label {
     flex: 1 1 12rem;

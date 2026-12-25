@@ -15,5 +15,6 @@ export type Answer = components['schemas']['Answer'];
 export type Review = components['schemas']['Review'];
 export type InlineComment = components['schemas']['InlineComment'];
 export type DiffSide = components['schemas']['DiffSide'];
+export type ActionResult = components['schemas']['ActionResult'];
 
 export const api = createClient<paths>();
