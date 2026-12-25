@@ -23,6 +23,11 @@ A required input that a Turn would lack, whatever its source except the Change P
 Without an open Change Proposal, a resumed activation that takes `change_proposal` works on none and opens one (V5 r2 E5), and any other activation hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
 The Developer's and the Reviewer's built-in guidance carries the fresh mergeability check and the review rigor of LL2, and the template's `ci_fix`, `review`, and `review_fix` instructions carry the fix loop.
 
+## Amendment (2026-12-25)
+What a resumed Turn is told that humans wrote goes by the order of the conversation's entries and by what caused the Human Handoff, not by the recorded handoff time.
+It is every entry of a human after that of the Human Handoff, and before it the action, the command, or the Review that caused it by exceeding the budget of its Stage, which no agent read, wherever it was given.
+When the Work Item was handed off again before an agent ran, the first of these Human Handoffs and its cause count.
+
 ## Rationale
 Reading at render time shows the Issue as it is when the Turn starts and stores no Issue copies in coordinator tables, while a command's text exists only in its webhook and must be frozen there.
 Bounds and quoting keep human text from crowding or impersonating the prompt (Q18), and the MCP tools keep everything reachable.
