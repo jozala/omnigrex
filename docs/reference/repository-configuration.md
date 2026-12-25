@@ -530,7 +530,7 @@ An instruction and an amendment do what [`/omnigrex steer` and `/omnigrex amend`
 While no agent would read them, the page disables their buttons and says why.
 An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
 When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
-After the merge only an agent that works then still reads an instruction or an amendment, and an answer is refused, because its agent does not go on.
+After the merge every answer, amendment, and instruction is refused, in Omnigrex and on GitHub, also while an agent runs: it reads what people send only in its next Turn, which does not start any more, so it keeps the outcome that it declares now.
 Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
 Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
 
@@ -549,7 +549,7 @@ A Review is an entry of the conversation with a verdict, `approved`, `changes_re
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
 A person can also give a Review [in Omnigrex itself](#acting-in-omnigrex-itself), which needs no repository role, on the head of its Change Proposal; the form names that commit, and when the Change Proposal moved on before the person submitted the Review, Omnigrex refuses it, so that nobody judges a change that they did not see.
 The form says of each verdict which Stage it starts, or that it starts nothing and why, or that it stops the work because the Stage used up its budget.
-After the merge it says that no agent reads a Review any more, and a closed Work Item offers no form.
+After the merge it says that no agent reads a Review any more, although one may still start a Stage that runs no agent, and a closed Work Item offers no form.
 The form takes comments on single lines of the new file.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
@@ -962,7 +962,11 @@ The Definition that decides is the one the Attempt runs with, or the latest Atte
   When that webhook is lost, the Work Item stays open until a person closes it, unless a poll of a `github_merge` Stage, or of a `github_checks` Stage on the Change Proposal, finds the merge, or GitHub closes the Issue.
 
 A Pull Request that is closed without a merge closes nothing.
-With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more, and neither an action nor a Review, a label, or a push starts a Stage, also while the Attempt is active; each reason says that the Change Proposal was merged.
+With `close_on_merge: false` the Work Item and its Issue stay open, but no Workflow starts on it any more.
+While its Attempt is active, an action, a Review, a label, or a push still starts a Stage that runs no agent and needs no open Change Proposal: a `repository_publish` Stage publishes the plan, and a `github_merge` Stage takes the merge in and runs the actions of `merged`.
+It starts no agent, whose Turn would only move the work to Human Handoff, and no `github_checks` Stage on the Change Proposal; the reason says that the Change Proposal was merged.
+For an agent Stage that used up its budget, the Stage that [starts in its place](#routing-an-exhausted-budget) decides.
+A question that is still open then needs no answer, although the Attempt still counts as waiting for one, and the Work Item stays in the inbox until a person closes it.
 An outcome of the active Attempt still starts the Stages that its events trigger.
 
 The Change Proposal's body names its Work Item as `W-<n>`.

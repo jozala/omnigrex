@@ -27,7 +27,9 @@ A Stage that requires the `change_proposal` input, or evaluates the checks of th
 An action whose Stage used up its budget is admissible, and running it goes to the Stage of `on_limit_exhausted` or to Human Handoff, as the trigger always did.
 The query tells beforehand which of the two happens and which Stage that stops, and the UI shows it beside the button, which stays enabled (2026-12-25).
 It also tells when the Stage is queued, so that the end or a Human Handoff of the Attempt before its turn drops it, and a new commit, too, when it is queued for one; the core stays as it is, and the timeline tells what did not start (2026-12-25).
-Once the Change Proposal was merged, no action, Review, or answer starts work, also in an Attempt that is still active, because an agent Turn would only hand it off (2026-12-25).
+Once the Change Proposal was merged, nothing that a person does starts an agent, also in an Attempt that is still active, because its Turn would only hand the Attempt off, nor the checks of the Change Proposal (2026-12-25).
+A Stage that does its work without an agent still starts then, such as one that publishes the plan or one that takes the merge in; when a budget is used up, the Stage of `on_limit_exhausted` decides (2026-12-25).
+Every answer, amendment, and steering is refused after the merge, in Omnigrex and on GitHub, also while an agent runs: only its next Turn would read it, which does not start, and the agent would lose the outcome that it can still declare (2026-12-25).
 A text given to an action with `input: none` is not its input, and the entry of the action keeps it.
 A command on the Linked Issue counts from the moment that the Work Item exists, also before its first agent Turn.
 An action without its required text is refused, and a command on GitHub that lacks it is answered with a comment.
@@ -44,7 +46,7 @@ A Turn that the runtime accepted and that failed before its agent read the promp
 When the runtime accepted a Turn but its answer to Omnigrex was lost, and the work was handed off before the agent declared an outcome, the next Turn gets the note again and may hear that its Agent Session is new (accepted, UI-Q42).
 An event on a pull request finds its Work Item by the recorded Change Proposal, and by the marker in the pull request's description only while none is recorded, so replacing the description does not stop commands and labels.
 When Omnigrex stops after it accepted an answer, an amendment, or a steering and before it recorded the entry, the agent still gets the input, and the conversation shows it only once the same submission is repeated (accepted, UI-Q42).
-Omnigrex refuses an amendment that no agent would read, because its Attempt ended or its agent never runs again, while on GitHub the same amendment is accepted and recorded, and for an ended Attempt as retired (2026-12-25).
+Omnigrex refuses an amendment that no agent would read, because its Attempt ended or its agent never runs again, while on GitHub the same amendment is accepted and recorded, and for an ended Attempt as retired, except after the merge (2026-12-25).
 
 ## Amendment (2026-12-25)
 The query also gives close and reopen, for a Work Item that nobody started, too.

@@ -38,6 +38,7 @@ The inbox lists every Work Item that needs a person, the one that waits longest 
 - the Workflow is idle, or
 - the work is completed and its Pull Request is still open.
 
+A Work Item that a Workflow keeps open [after the merge](workflow-and-labels.md#after-a-merge) can stay there until you close it.
 Each entry says what it needs and leads there.
 **Only Work Items involving me** leaves those that you created or acted on in the UI; it does not know what you did on GitHub.
 The inbox sends no messages, so look into it now and then.
@@ -62,7 +63,7 @@ From top to bottom:
   - **Close** ends the work, and stops an agent that works on it.
     It does not ask again.
     **Reopen** undoes the closing, but starts nothing.
-    After a merge nothing starts on the Work Item any more, also when it was reopened, so create a new one for more work.
+    After a merge no agent starts on the Work Item any more, also when it was reopened, so create a new one for more work.
 - **Start a Workflow**: starts the first one, or another one after the last has ended.
 - **Description**: **Edit** changes the title and the description.
 - **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
@@ -75,8 +76,8 @@ From top to bottom:
   Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); until the merge, agents read it in any case when they next work on the Work Item.
   The form says beside each verdict which Stage it starts, if any.
   A Stage that a Review or an action starts may first wait for another one.
-  It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so; the timeline then tells that it did not start, and you do it again or choose **Resume**.
-  After the merge no agent reads a Review or a comment any more, and the page says so.
+  It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so; the timeline then tells that it did not start, and you do it again if the page still offers it, or choose **Resume**.
+  After the merge no agent reads a Review, a comment, or an instruction any more, and the page says so.
   A closed Work Item offers no Review.
 - **Timeline**: what people and agents said and did, the oldest first.
   Questions are answered here, and **Amend** corrects something that you told an agent.

@@ -99,7 +99,9 @@ Omnigrex learns of the merge from GitHub.
 If that message is lost, the Work Item stays open: choose **Close**.
 
 A Workflow with [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge) keeps the Work Item open.
-Nothing starts on it any more, so create a new one for further work.
+No agent starts on it any more, so create a new one for further work.
+What needs no agent is still possible while the work is active, such as an action that publishes a plan.
+When nothing is left to do, close the Work Item, also when a question is still open: nobody has to answer it.
 Do not write a closing keyword such as `Fixes #12` into its Pull Request or a commit, because GitHub then closes the Issue, which closes the Work Item.
 
 ## Side Pull Requests

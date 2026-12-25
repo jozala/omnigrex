@@ -32,7 +32,7 @@ They differ in when an agent reads them.
 
 An agent reads a comment when its next work on the Work Item starts.
 You can write one in every state, such as what should change before you choose **Resume**.
-After the merge no work starts any more, so no agent reads it.
+After the merge no agent starts any more, so none reads it.
 A comment starts nothing and is no answer.
 
 ### Give an instruction
@@ -41,7 +41,7 @@ An instruction is for the agent that works or waits now.
 It reaches a working agent when its current Turn can end, not in the middle of a step, and the agent takes it into account before it finishes its Stage.
 Use **Close** when work has to stop at once.
 
-When no agent would read an instruction, the button is disabled and the page says why; write a comment instead.
+When no agent would read an instruction, such as after the merge, the button is disabled and the page says why; write a comment instead.
 
 ## Correct what you said
 
