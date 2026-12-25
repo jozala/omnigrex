@@ -86,7 +86,7 @@ A repository that is no longer installed keeps its Work Items and is not offered
 ### 2.6 Usage and cost
 
 The runner passes on the usage and cost that Pi records for each finished model call, summaries included.
-The orchestrator adds them up per Turn and model and stores them with the Turn, whatever its outcome (UI-Q34).
+The orchestrator adds them up per Turn and model and stores them with the Turn, whatever its outcome (UI-Q34) (amended by [decision 0112](../decisions/0112-store-model-usage-per-turn.md): it stores each call and adds them up when somebody reads them).
 The UI sums them per Stage, Work Item, and repository, and calls the amount an estimate.
 
 ## 3. Facts the design relies on
