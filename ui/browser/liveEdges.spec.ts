@@ -614,7 +614,7 @@ test('no page scrolls sideways with a larger font and long names, on either side
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
     await larger('120%');
-    for (const width of [390, 1151, 1152, 1280, 1440]) {
+    for (const width of [320, 390, 1151, 1152, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       const wide = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(wide, `${path} at ${width}`).toBeLessThanOrEqual(width);

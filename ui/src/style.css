@@ -306,7 +306,7 @@ main > section {
   list-style: none;
 }
 
-.inbox h2 {
+.inbox :is(h2, .origin) {
   overflow-wrap: anywhere;
 }
 
