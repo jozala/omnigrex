@@ -247,13 +247,30 @@ func (coordinator *Coordinator) Comment(ctx context.Context, workItem string, su
 	if submission.Text == "" {
 		return ActionResult{Reason: "a comment needs a text."}, nil
 	}
+	at := coordinator.submittedAt()
 	entry, err := coordinator.config.Repositories.Conversation.Record(ctx, workItem, repository.Entry{
-		Kind: repository.EntryMessage, Author: submission.By, At: coordinator.config.Now(), Text: submission.Text, Operation: operation,
+		Kind: repository.EntryMessage, Author: submission.By, At: at, Text: submission.Text, Operation: operation,
 	})
 	if err != nil {
 		return ActionResult{}, fmt.Errorf("record a comment on Work Item %s: %w", workItem, err)
 	}
-	return ActionResult{Accepted: true, By: entry.Author}, nil
+	return submission.became(entry.Author, entry.At, at), nil
+}
+
+// submittedAt is the time of a submission now, as every store keeps it.
+func (coordinator *Coordinator) submittedAt() time.Time {
+	return coordinator.config.Now().UTC().Truncate(time.Microsecond)
+}
+
+// became is the result of the submission, made at the time at, for what is stored
+// under its key, of the person by and the time stored. Another submission with the
+// key may have been stored since this one looked for it, and then this one is its
+// repetition.
+func (submission Submission) became(by repository.Person, stored, at time.Time) ActionResult {
+	if by.Kind == submission.By.Kind && by.ExternalID == submission.By.ExternalID && stored.Equal(at) {
+		return ActionResult{Accepted: true, By: by}
+	}
+	return repeatOf(by, submission.By)
 }
 
 // GiveInput gives human input to an agent of the Work Item (UI-Q10, decision
@@ -282,10 +299,11 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	if err != nil {
 		return ActionResult{}, err
 	}
+	at := coordinator.submittedAt()
 	if !repeated {
 		refusal, err := coordinator.admitInput(ctx, item, collaboration.HumanInput{
 			WorkItemID: workItem, Command: collaboration.Command{Kind: command, Target: target, Body: submission.Text, Answers: submission.Answers},
-			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: coordinator.config.Now(), Repeatable: true,
+			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: at, Repeatable: true,
 		})
 		if err != nil {
 			return ActionResult{}, err
@@ -310,7 +328,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	if repeated {
 		return repeatOf(by, submission.By), nil
 	}
-	return ActionResult{Accepted: true, By: by}, nil
+	return submission.became(by, input.AcceptedAt, at), nil
 }
 
 // admitInput admits input to item, and returns why it was refused, or "".
