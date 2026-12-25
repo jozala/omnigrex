@@ -409,7 +409,7 @@ export interface components {
                 "application/json": components["schemas"]["ActionResult"];
             };
         };
-        /** @description The request is no valid input, such as a write without a usable key or with a member that its schema does not name. */
+        /** @description The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, with a null, or with a body of more than 256 KiB. */
         Invalid: {
             headers: {
                 [name: string]: unknown;

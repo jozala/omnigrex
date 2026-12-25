@@ -32,6 +32,11 @@ Without this, a site whose name comes to resolve to the listener (DNS rebinding)
 An IP address stays allowed whatever it is, because no site can give one another meaning.
 Behind a proxy Omnigrex checks no host: the proxy decides which names it serves, and a request without its headers is refused.
 
+## Amendment (2026-12-25, writes)
+A refusal by the rules of the Workflow is an answer with status 200 and its reason, and no failure of the request.
+Status 503 says that the Code Host cannot be reached now, during an outage or a rate limit, and that the same request may succeed later under its key; a missing permission or a rejected credential is status 500, because somebody has to act.
+The body of a write has at most 256 KiB, which leaves room for the longest description that Omnigrex takes and for the longest comment that GitHub takes.
+
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.
 Pages rendered by Go would avoid a Node toolchain, but Mariusz prefers a REST API with a TypeScript framework.

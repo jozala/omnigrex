@@ -60,7 +60,7 @@ func (handler handler) workItems(response http.ResponseWriter, request *http.Req
 		refuse(response, http.StatusBadRequest, "No Work Item can have the state of the filter.")
 		return
 	case err != nil:
-		handler.logger.ErrorContext(request.Context(), "list the Work Items for the UI", "error", err)
+		handler.logFailed(request, "list the Work Items for the UI", err)
 		refuse(response, http.StatusInternalServerError, "Omnigrex could not read the Work Items. Try again.")
 		return
 	}

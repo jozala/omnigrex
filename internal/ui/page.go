@@ -139,7 +139,7 @@ func (handler handler) refusePage(response http.ResponseWriter, request *http.Re
 	case errors.Is(err, coordinator.ErrNoPlanRevision):
 		refuse(response, http.StatusNotFound, fmt.Sprintf("%s has no plan revision %s.", request.PathValue("reference"), request.PathValue("revision")))
 	default:
-		handler.logger.ErrorContext(request.Context(), "read a "+what+" for the UI", "error", err)
+		handler.logFailed(request, "read a "+what+" for the UI", err)
 		refuse(response, http.StatusInternalServerError, "Omnigrex could not read the "+what+". Try again.")
 	}
 }

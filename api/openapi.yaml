@@ -224,7 +224,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/ActionResult"}
     Invalid:
-      description: The request is no valid input, such as a write without a usable key or with a member that its schema does not name.
+      description: The request is no valid input, such as one without a usable Idempotency-Key, with a field that there is not, with a null, or with a body of more than 256 KiB.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
