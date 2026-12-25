@@ -981,10 +981,14 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 // the retirement in the ordered effect queue. An answer to any round is
 // then refused as if the round were retired already
 // (collaboration.Admission.RoundsRetired).
+//
+// Gone are the Participants that are not current, so they never run again
+// (collaboration.Admission.Gone).
 type HumanInputRoute struct {
 	Running       string
 	Refusal       string
 	RoundsRetired bool
+	Gone          []string
 }
 
 // EffectRetireRounds is the kind of the effect that retires the
@@ -1007,6 +1011,12 @@ const (
 // activation, nothing runs.
 func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputRoute {
 	var activations []Activation
+	var gone []string
+	for _, participant := range item.Participants {
+		if !participant.Current() {
+			gone = append(gone, participant.ID)
+		}
+	}
 	retiring := false
 	if attempt, active := item.ActiveAttempt(); active {
 		activations = attempt.Activations
@@ -1018,7 +1028,7 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		if activation.State != ActivationActive {
 			continue
 		}
-		route := HumanInputRoute{Running: activation.Participant, RoundsRetired: retiring}
+		route := HumanInputRoute{Running: activation.Participant, RoundsRetired: retiring, Gone: gone}
 		if _, waiting := item.Waiting(activation.ID); waiting {
 			return route
 		}
@@ -1037,7 +1047,7 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		}
 		return route
 	}
-	return HumanInputRoute{Refusal: refusalBetweenActivations, RoundsRetired: retiring}
+	return HumanInputRoute{Refusal: refusalBetweenActivations, RoundsRetired: retiring, Gone: gone}
 }
 
 // CannotPause reports whether the ACTIVE activation of participant runs a

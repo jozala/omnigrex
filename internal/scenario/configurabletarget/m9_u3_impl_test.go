@@ -564,6 +564,65 @@ func TestInputForAnAgentThatWentOn(t *testing.T) {
 	})
 }
 
+// An amendment of an instruction reaches its agent also after a resume of the same
+// Workflow, and is not for later any more once it was read. After another Workflow
+// started, that agent never runs again, so the amendment is refused, and the page
+// says so before (UI-Q10, UI-Q12).
+func TestAnAmendmentForAnAgentThatNeverRunsAgainIsRefused(t *testing.T) {
+	t.Parallel()
+	files := inboxFiles()
+	files[".omnigrex/workflows/asking.yaml"] = askingDefinition
+	uiScenario(t, "an-amendment-for-an-agent-that-never-runs-again", files, func(t *testing.T, run *uiRun) {
+		amends := func(when, key string, want late) string {
+			t.Helper()
+			got := run.late(written(ann, toAmend, key, map[string]string{"target": "A1", "text": "Amended by " + key + "."}))
+			reason := got.Reason
+			if got.Reason = ""; got != want || (reason == "") != want.Accepted {
+				t.Errorf("%s: an amendment = %+v with the reason %q, want %+v", when, got, reason, want)
+			}
+			return reason
+		}
+		reads := func(intents ...scriptedagent.Intent) []scriptedagent.Intent {
+			return append([]scriptedagent.Intent{scriptedagent.AssessInputUnresolved("Read it.")}, intents...)
+		}
+		wantsRead := func(turn int, key string) {
+			t.Helper()
+			if prompt := run.wantTurns(turn); !strings.Contains(prompt, "Amended by "+key+".") {
+				t.Errorf("the agent does not get the amendment %s:\n%s", key, prompt)
+			}
+		}
+		run.starts(ann, run.creates(ann, unlinkedTitle), "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		run.accepts(written(ann, toSteer, "steer-1", map[string]string{"text": "Be brief."}), ann)
+		run.Script(baseline.Developer, reads(scriptedagent.Finish("noted", "Noted."))...)
+		run.Step()
+		amends("while the work is idle", "one", late{Accepted: true, DeliveredLater: true})
+		run.must(run.core.Close(t.Context(), ann, "W-1"))
+		run.Step()
+		run.must(run.core.Reopen(t.Context(), ann, "W-1"))
+		run.Step()
+		run.resumes("resume-1", reads(askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked again."))...)
+		wantsRead(3, "one")
+		amends("repeated after its agent read it", "one", late{Accepted: true})
+		amends("while its agent waits in the next Attempt", "two", late{Accepted: true})
+		run.Script(baseline.Developer, reads(scriptedagent.Finish("finished", "Finished."))...)
+		run.Step()
+		wantsRead(4, "two")
+
+		run.starts(ann, "W-1", "asking", askRound(t, greetingRound), scriptedagent.Finish("needs_input", "Asked about the greeting."))
+		reason := amends("while the agent of another Workflow waits", "three", late{})
+		var page told
+		run.read(proxied, workItemsPath+"/W-1", signedIn(ann), &page)
+		for _, entry := range page.Timeline {
+			if entry.Reference == "A1" && (reason == "" || entry.AmendmentRefusal != reason) {
+				t.Errorf("the page refuses to amend A1 because %q, want %q, as Omnigrex does", entry.AmendmentRefusal, reason)
+			}
+		}
+		if page.SteeringRefusal != "" {
+			t.Errorf("the page refuses steering because %q, want the waiting agent to take it", page.SteeringRefusal)
+		}
+	})
+}
+
 // A refusal tells no credential of the deployment, and the log no key of a write.
 func TestAWriteTellsNoSecret(t *testing.T) {
 	t.Parallel()

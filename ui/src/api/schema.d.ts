@@ -84,7 +84,7 @@ export interface paths {
         };
         /**
          * The Work Items of all repositories that need a person
-         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. One whose questions were answered is not among them, also before its agent goes on. Their state tells which of these it is. The one that waits longest for a person comes first.
+         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. Their state tells which of these it is. The one that waits longest for a person comes first. One whose questions were answered is not among them, also before its agent goes on.
          */
         get: operations["getInbox"];
         put?: never;
@@ -126,7 +126,7 @@ export interface paths {
         put?: never;
         /**
          * Answer a question round
-         * @description One submission answers the round. The questions that it leaves out stay open. An answer to a round whose agent went on already is accepted, too, and delivered_later tells that the agent reads it when it next runs.
+         * @description One submission answers the round. The questions that it leaves out stay open. An answer to a round whose agent does not wait for it any more is accepted, too, and delivered_later tells that the agent reads it when it next runs. It is refused when no agent would read it: when the Attempt of the round has ended, or when the agent never runs again on the Work Item.
          */
         post: operations["answerRound"];
         delete?: never;
@@ -146,7 +146,7 @@ export interface paths {
         put?: never;
         /**
          * Amend an accepted answer, amendment, or instruction
-         * @description It goes to the agent that the amended input was for. When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that. It is refused when no agent would read it, such as when the Attempt of the amended input has ended. The amendment_refusal of the input in the timeline tells that before.
+         * @description It goes to the agent that the amended input was for. When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that. It is refused when no agent would read it: when the Attempt of an amended answer has ended, or when the agent never runs again on the Work Item, such as after another Workflow started. The amendment_refusal of the input in the timeline tells that before.
          */
         post: operations["amendInput"];
         delete?: never;

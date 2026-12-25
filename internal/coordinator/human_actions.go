@@ -532,7 +532,7 @@ func inputRefusals(item repository.WorkItem, restored definition.Definition, sta
 	return func(command, target string) string {
 		tried := state
 		receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
-			Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true,
+			Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true,
 			Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: command}, At: now,
 		})
 		if receipt.ResponseID != "" {
