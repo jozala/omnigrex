@@ -1,42 +1,39 @@
-# Use Omnigrex through GitHub
+# Use Omnigrex
 
-Use this guide when your repository is already connected and you want agents to do work in it.
-You work with GitHub Issues, Pull Requests, labels, and comments; [the UI of Omnigrex's own](../reference/deployment-configuration.md#the-ui-listener) shows Work Items, has an inbox of those that need a person, and lets you [create and start them, move them forward, and answer agents](../reference/repository-configuration.md#acting-in-omnigrex-itself), also without an Issue.
+Use this guide when your repository is connected and you want agents to do work in it.
 You do not need deployment access or provider credentials.
 
-The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow, and the planning guide follows the two planning templates; a repository with its own Workflow Definition may use other Stages and labels.
-A repository that adopted [milestone delivery](../repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with you and a Dispatcher deliver it in slices, each a Work Item of its own.
+You work in the Omnigrex UI, a website of your installation: you describe the work, start it, answer the agents, and follow what they do.
+The code stays on GitHub, where you read the Pull Request and merge it.
+Where your operator keeps [GitHub collaboration](../operators/github-collaboration.md) on, you can also do most of it through a GitHub Issue, with labels and comments.
+An installation can offer one of the two ways or both; ask your operator for the address of the UI.
 
 ## Start here
 
-1. [Your first Work Item](first-work-item.md): prepare an Issue, start work, and review the result.
-2. [Workflow and labels](workflow-and-labels.md): understand state, review budgets, and closing or reopening work.
-3. [Planning](planning.md): let a Planner write a plan, give feedback, and start the implementation.
-4. [Human handoffs](human-handoffs.md): resolve blockers and explicitly reactivate automation.
-5. [Commands and labels](commands.md): every `/omnigrex` command and Omnigrex label in one place.
+1. [Your first Work Item](first-work-item.md): from an empty overview to a merged Pull Request.
+2. [The Omnigrex UI](omnigrex-ui.md): the overview, the inbox, the page of a Work Item, usage and cost, and working from a phone.
+3. [Questions and instructions](clarification.md): answer an agent, correct an answer, and change the direction of running work.
+4. [Human handoffs](human-handoffs.md): find out why work stopped, and resume it.
+5. [Planning](planning.md): let a Planner write a plan, give feedback, and start the implementation.
+6. [How work runs](workflow-and-labels.md): starting again, retries, new commits, closing, reopening, and merging.
+7. [Commands and labels](commands.md): every `/omnigrex` command and Omnigrex label for work through GitHub.
 
 If the repository is not ready, ask its owner to follow [Connect a repository](../repository-owners/connect-a-repository.md).
 
 ## What you supervise
 
-Omnigrex keeps a **Work Item** of its own for each piece of work.
-Binding an Issue to a Workflow creates one, and the Issue becomes its **Linked Issue**.
-The two mirror each other: the title, the description, whether they are closed, what people say and do, and what agents say, as [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue) describes.
-A Work Item has a reference such as `W-12`, which its branch and its Pull Requests carry; the number is not the Issue's.
-Omnigrex coordinates its **Workflow** through Developer and Reviewer agents and publishes a **Change Proposal** as a Pull Request.
-A Workflow that plans first also runs a Planner agent.
-The agents have separate persistent Agent Sessions and separate GitHub App identities for development and reviews.
-You remain responsible for assessing the result and deciding whether to merge it, unless the Workflow has a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), which merges the head that the Reviewer approved; then you are responsible for the Workflow and branch rules that let it merge.
+Omnigrex keeps a **Work Item** for each piece of work, with a reference such as `W-12`.
+Its **Workflow** says which agents work on it and in which order; the repository defines its Workflows.
+In the [development Workflow](../repository-owners/development-workflow.md), which these guides follow, a Developer writes the change, checks run, and a Reviewer reviews it.
+A Workflow that [plans first](planning.md) also runs a Planner.
+The agents publish one **Change Proposal** for the Work Item, which is a Pull Request on GitHub.
 
-## Pages that update by themselves
+A Work Item can have a **Linked Issue** on GitHub, and needs none.
+With one, the two [mirror each other](../reference/repository-configuration.md#mirroring-to-the-linked-issue): the title, the description, whether they are closed, and what people and agents say.
 
-In Omnigrex's own UI, the overview, the inbox, and the page of a Work Item show what changes a few seconds later, whoever changed it, so you do not have to load them again.
-While an agent works, the overview and the page of a Work Item also show its Stage, the tool that it called last with whether that runs, is done, or failed, how many steps it used of its budget, and the estimated cost so far.
-The page "Usage" follows at most every 30 seconds.
-What you are writing, an option that you chose, and your place on the page stay when the page updates.
-When Omnigrex cannot tell a page what changes, such as during a restart, the page goes on working and catches up by itself; if that takes longer than half a minute, it says so at the top, and you do not have to load it again, which would lose what you are writing.
-A plan that you read in full and the form for a new Work Item do not change while they are open.
+You remain responsible for the result: read the Pull Request and decide whether to merge it.
+Only a Workflow with a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) merges what the Reviewer approved by itself.
+
+A repository that adopted [milestone delivery](../repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with you and a Dispatcher deliver it in slices, each a Work Item of its own.
 
 [Documentation hub](../README.md)
-
-For ordinary agent questions or new direction during active work, see [clarification and steering](clarification.md).

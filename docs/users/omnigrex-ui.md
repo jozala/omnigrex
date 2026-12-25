@@ -1,0 +1,96 @@
+# The Omnigrex UI
+
+[User guide](README.md) · [Documentation hub](../README.md)
+
+This page says what you find where.
+[Your first Work Item](first-work-item.md) leads you through the UI once.
+
+Everybody who can sign in may do everything here, whatever their role on GitHub is, and the timeline names who did it.
+
+## The overview
+
+The first page lists the Work Items of all repositories.
+It starts with the active ones; choose another **State**, a **Repository**, or a **Workflow** to see others.
+The address of the page keeps your choice, so you can bookmark it or send it to somebody.
+
+| State | What it means |
+| --- | --- |
+| Running | A Stage runs or is about to run |
+| Waiting for input | An agent asked a question and waits for the answer |
+| Idle | The Workflow waits for somebody to choose its next step, such as after a plan |
+| Human Handoff | The work stopped, and a person has to take over |
+| Completed | The Workflow ended with its result |
+| Cancelled | The Workflow was cancelled before its end |
+| Closed | Nothing more happens, for example after the merge |
+| Dormant | It was closed and reopened, and nothing was started since |
+| Not started | It was created without a Workflow |
+
+"Active" means running, waiting for input, or idle, so look in the inbox for what is completed or in Human Handoff.
+
+While an agent works, you also see the tool that it used last and how many steps it used of its budget.
+
+## The inbox
+
+The inbox lists every Work Item that needs a person, the one that waits longest first:
+
+- an agent asked a question,
+- the work is in Human Handoff,
+- the Workflow is idle and waits for its next step, or
+- the work is completed and its Pull Request is still open.
+
+Each entry says what it needs and leads there.
+**Only Work Items involving me** leaves those that you created or acted on in the UI; it does not know what you did on GitHub.
+The inbox sends no messages, so look into it now and then.
+
+## The page of a Work Item
+
+From top to bottom:
+
+- **The facts**: state, Stage, Workflow, repository, Change Proposal, and the last result of the checks.
+- **What you can do**: what is possible now.
+  A button that is not possible now says why.
+  - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed.
+  - A Workflow can have [actions](planning.md) of its own, such as `implement`, each with a description.
+  - **Close** ends the work, and stops an agent that works on it.
+    It does not ask again.
+    **Reopen** undoes the closing, but starts nothing.
+- **Start a Workflow**: starts the first one, or another one after the last has ended.
+- **Description**: **Edit** changes the title and the description.
+- **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
+  You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
+- **Plan revisions**: every plan that a Planner wrote, to read in full.
+- **Usage**: the tokens and the estimated cost, by Stage.
+- **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
+  The Review is of the commit that the page names.
+  Whether it starts work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#let-a-persons-review-start-work); agents read it in any case when they next work on the Work Item.
+- **Timeline**: what people and agents said and did, the oldest first.
+  Questions are answered here, and **Amend** corrects something that you told an agent.
+- **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
+
+When two people do the same thing at the same time, it happens once, and the second one learns who did it.
+
+## Usage and cost
+
+The page **Usage** adds up the tokens and the estimated cost of every repository and Work Item.
+The cost is an estimate in US dollars at list prices, and not what you pay with a subscription.
+It grows while an agent works.
+If it stays empty although agents worked, ask your operator to select [an Agent Image that reports usage](../operators/omnigrex-ui.md#usage-and-cost).
+
+## Working from a phone
+
+The same pages work on a phone.
+The inbox, answering, and resuming are made for it: open the inbox, tap an entry, answer or write a note, and send it.
+In the overview, each Work Item is a card instead of a row.
+
+## Pages that update by themselves
+
+The overview, the inbox, and the page of a Work Item show a change a few seconds later, whoever made it.
+The page **Usage** follows at most every 30 seconds.
+What you are writing, an option that you chose, and your place on the page stay.
+A plan that you read in full and the form for a new Work Item do not change while they are open.
+
+If a page says that it does not update by itself now, wait: it catches up once Omnigrex answers again.
+Do not load it again while you are writing, because that loses the text.
+If a page says that Omnigrex did not answer, your sign-in may have ended; copy what you wrote, and load the page again to sign in.
+
+Next: [Questions and instructions](clarification.md).

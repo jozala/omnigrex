@@ -2,67 +2,126 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-This guide follows the [development Workflow](../repository-owners/development-workflow.md) with its legacy label names; a repository that defines its own Workflow may use other Stages and labels.
+This page leads you from an empty overview to a merged change.
+You do everything in the Omnigrex UI, except the merge, which you do on GitHub.
+To work through a GitHub Issue instead, read [the same way through an Issue](#the-same-way-through-a-github-issue).
+
+The page follows the [development Workflow](../repository-owners/development-workflow.md).
+A repository with a Workflow of its own can have other Stages.
 
 ## Before you start
 
-Ask your repository owner to confirm that both GitHub Apps have access, the required Agent Profiles and a Workflow Definition are on the default branch, and operator preflight and webhook verification have passed.
-The repository must contain the code, instructions, and tools needed to build and verify the requested change.
-Choose a small change with an observable result for your first Work Item.
+- Ask your operator for the address of the UI, and sign in as they tell you.
+- Ask the repository owner whether the repository is [ready](../repository-owners/connect-a-repository.md#confirm-readiness).
+- Choose a small change whose result you can see.
 
-## 1. Describe the work in a GitHub Issue
+## 1. Create the Work Item
 
-Explain the problem, the desired behavior, relevant context, and acceptance criteria.
-For example:
+1. Open the overview, the first page of the UI, and choose **New Work Item**.
+2. Choose the **Repository**.
+3. Write a **Title** and a **Description**.
+4. Choose the **Workflow** `development`, so that the work starts at once.
+5. Leave **Create a new Issue for it** alone, if you see it: you need no Issue.
+6. Choose **Create Work Item**.
+
+The description is what the agents work from, and Markdown works in it.
+Say what is wrong, what you want, and how you will know that it is done:
 
 ```markdown
-## Problem
-The setup instructions omit the required configuration file.
+The setup guide does not mention the configuration file, so new contributors get stuck.
 
-## Desired result
-Update the setup guide so a new contributor can find the example configuration.
+Tell them where the example configuration is and where to copy it.
 
-## Acceptance criteria
-- Link to the existing example file from the setup instructions.
-- Explain where the contributor should copy it.
-- Keep secret values out of the documentation.
+It is done when:
+- the setup guide links to the example file,
+- it says where to put the copy,
+- it shows no secret value.
 ```
 
-The development Workflow starts with implementation, not a requirements interview.
-Resolve important product ambiguities before triggering work.
+The Developer starts to implement at once, so decide the important questions before you start.
+If you want to agree on a plan first, see [Planning](planning.md).
 
-## 2. Add the binding label
+You are now on the page of your Work Item, which has a reference such as `W-1`.
+If the Workflow did not start, the page says why; choose it under **Start a Workflow** once the reason is gone.
 
-Add the Workflow's binding label `omnigrex:workflow:development` to the Issue once; you need repository write permission or higher.
-The label stays on the Issue and binds it to that Workflow.
-If the Definition cannot be used, Omnigrex removes the label and explains why in a comment; ask the repository owner to fix the Definition.
-If nothing happens at all, ask the repository owner to investigate [repository onboarding](../repository-owners/connect-a-repository.md#confirm-readiness).
+## 2. Follow the work
 
-## 3. Follow development and review
+The facts at the top say how far the work is.
+The page updates by itself.
 
-Look for `omnigrex:developing` while the Developer works, the Pull Request it opens, `omnigrex:waiting-for-ci` while Omnigrex waits for the Pull Request's checks, and `omnigrex:reviewing` while the Reviewer works.
-Failing checks send the Change Proposal back to the Developer up to three times, and requested changes up to two times, before the Work Item moves to a Human Handoff.
-An agent may ask you a question on the Issue; see [clarification and steering](clarification.md).
+| State | Stage | What happens |
+| --- | --- | --- |
+| Running | `development` | The Developer writes the change and opens a Pull Request, which then appears as **Change Proposal** |
+| Running | `ci` | Omnigrex waits for the checks of the Pull Request |
+| Running | `ci_fix` | The Developer repairs failed checks |
+| Running | `review` | The Reviewer reads the change |
+| Running | `review_fix` | The Developer works on what the Reviewer asked for |
 
-Agent-authored comments and reviews end with a signature such as:
+The **Timeline** further down tells everything that people and agents said and did.
+You do not have to watch: when somebody is needed, the Work Item appears in the **Inbox**.
 
-```text
-_By Omnigrex: `profile-name` [Role Display Name]_
-```
+## 3. Answer a question
 
-The profile name identifies the participating Agent Profile even when several Profiles share a GitHub App identity.
-Historical comments and system Human Handoff diagnostics may not have this signature.
+An agent that needs a decision asks, and the state becomes **Waiting for input**.
 
-## 4. Review the outcome
+1. Open the Work Item from the **Inbox**, or follow **Answer R1** at the top of its page.
+2. Choose an option for each question, or write your own answer.
+   An option that the agent recommends is marked, and nothing is chosen for you.
+3. Choose **Send answers**.
 
-When `omnigrex:pr-ready` appears on the Issue, inspect the current Pull Request head, tests, and review before deciding whether to merge.
-The label means the Reviewer approved that head after the Workflow's CI gate passed; use GitHub branch protection to enforce mandatory checks at merge.
-A later push to the Pull Request runs the CI gate and the review again.
-Once you merge the Pull Request, Omnigrex closes the Issue; see [After a merge](workflow-and-labels.md#after-a-merge).
+You may leave questions open: the page names them and asks you before it sends the rest.
+The agent goes on as soon as your answers arrive.
 
-If `omnigrex:needs-human` appears, follow [Human handoffs](human-handoffs.md).
-An ordinary comment or a push during a Human Handoff does not restart automation; `omnigrex:run` does.
+If you want to tell a working agent something without being asked, write it under **Write** and choose **Send instruction**.
+See [Questions and instructions](clarification.md) for more.
 
-You have completed the first journey when you can identify the Change Proposal and its review result, or understand the blocker and who must resolve it.
+## 4. Help when the work stopped
 
-Next: [Workflow and labels](workflow-and-labels.md).
+If an agent is blocked, or repairs did not help after a few tries, the state becomes **Human Handoff** and nothing runs.
+
+1. Read the cause under **What you can do**.
+2. Remove the cause, or decide what the agent asks for.
+3. Write what the agent should know into **Note for the agent**.
+4. Choose **Resume**.
+
+The work goes on where it stopped.
+[Human handoffs](human-handoffs.md) explains the causes and who can help with each.
+
+## 5. Look at the result
+
+When the Reviewer approved the change, the state becomes **Completed**, and the Work Item is in the inbox because it now waits for you.
+
+1. Follow the link of the **Change Proposal** to read the Pull Request on GitHub.
+2. Look at the changed files, the checks, and the Review.
+
+If something is missing, write a comment that says what, under **Write**, and then choose **Resume**.
+The Developer starts again, reads your comment, and goes on with the same Pull Request; the checks and the Reviewer follow.
+A Review that you give under **Give a Review** goes to the Pull Request under your name and the agents read it, but in the development Workflow it starts no work by itself.
+
+## 6. Merge on GitHub
+
+Merge the Pull Request on GitHub, as you merge any other.
+A few moments later the Work Item is **Closed** and gone from the inbox.
+You have delivered your first Work Item.
+
+If it is not closed after a few minutes, choose **Close** on its page; see [After a merge](workflow-and-labels.md#after-a-merge).
+
+## The same way through a GitHub Issue
+
+This way needs [GitHub collaboration](../operators/github-collaboration.md), which your operator can turn off, and write permission in the repository.
+The Work Item is the same: people can use the UI and the Issue side by side.
+
+1. **Create and start**: write an Issue with the same content as above, and add the label `omnigrex:workflow:development`.
+   Omnigrex creates the Work Item and links the Issue to it.
+   If it cannot start the Workflow, it removes the label and says why in a comment.
+2. **Follow**: the label of the Issue tells the Stage: `omnigrex:developing`, `omnigrex:waiting-for-ci`, or `omnigrex:reviewing`.
+3. **Answer**: with `omnigrex:waiting-for-input`, look for the comment with the questions, and answer it in a new comment that starts with `/omnigrex answer R1`.
+   An ordinary comment is not an answer.
+4. **Resume**: with `omnigrex:needs-human`, read the comment that explains the cause, write what the agent should know as a comment, and add the label `omnigrex:run`.
+5. **Review and merge**: with `omnigrex:pr-ready`, read the Pull Request and merge it.
+   Omnigrex then closes the Work Item and the Issue.
+   If something is missing, write it as a comment and add `omnigrex:run`.
+
+[Commands and labels](commands.md) lists every label and command.
+
+Next: [The Omnigrex UI](omnigrex-ui.md).

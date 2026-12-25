@@ -1,59 +1,75 @@
 # Planning
 
-[User guide](README.md) · [Clarification and steering](clarification.md) · [Commands and labels](commands.md)
+[User guide](README.md) · [Questions and instructions](clarification.md) · [Commands and labels](commands.md)
 
-A repository that adopts the [planned-development Workflow](../repository-owners/planning-workflow.md) lets a Planner write an implementation plan before any code is written.
-The plan replaces the description of the Work Item and its Issue, you read it and give feedback, and implementation starts only when you say so.
-A repository that adopts [new-Issue planning](../repository-owners/new-issue-planning.md) has the Planner publish the plan as a new Work Item instead, as [Plan in a new Work Item](#plan-in-a-new-work-item) describes.
-The legacy planning command `omnigrex:plan`, its labels, and its tools were removed with the legacy coordinator.
+A Planner can write an implementation plan before any code is written.
+You read the plan, give feedback, and the implementation starts only when you say so.
+This needs the [planned-development Workflow](../repository-owners/planning-workflow.md) in your repository.
+Some repositories plan into [a new Work Item](#plan-in-a-new-work-item) instead.
 
 ## Start planning
 
-Write the Issue as [Your first Work Item](first-work-item.md) describes, then add the label `omnigrex:workflow:planned-development`; you need repository write permission or higher.
-The Planner investigates the Work Item and the repository while the Issue shows `omnigrex:planning`.
-It may ask you a question on the Issue, as [clarification](clarification.md) describes, and continue with your answer.
+Create a Work Item as in [your first Work Item](first-work-item.md#1-create-the-work-item), and choose the Workflow `planned-development`.
+The Planner investigates the description and the repository, and may [ask you questions](clarification.md).
 
-When the plan is ready, Omnigrex replaces the description with it and comments how to continue.
-The Issue then shows `omnigrex:plan-ready`: nothing runs until you comment.
-Your original description is gone from the Issue; Omnigrex keeps it as an earlier revision, and GitHub in the description's edit history.
+When the plan is ready, it replaces the description, and the state becomes **Idle**: nothing runs until you choose the next step.
+The inbox lists the Work Item.
+Your own description is not lost: Omnigrex keeps every revision, and the Issue, if there is one, shows it in its edit history.
+
+Every plan is also kept under **Plan revisions**, as P1, P2, and so on.
 
 ## Give feedback and replan
 
-Write your feedback as a comment, or edit the plan in the description, then comment `/omnigrex replan`.
-You can also put the feedback in the same comment, on the lines after `/omnigrex replan`.
-The Planner reads the current description and the newest entries of the conversation that fit 16,000 characters, and can read older ones with `list_conversation`; it replaces the description with its new plan.
-A new plan overwrites the description, including any edit you made to it while the Planner worked.
-Each plan is also kept as a plan revision, P1, P2, and so on, which the Work Item's agents read with `get_plan`.
-If your repository configures a Workflow that starts Work Items from this one, each started Work Item keeps reading the plan revision that was current when it was created, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
-A replan updates this Work Item's own plan, and the Work Items that are created after it pin the new revision.
-The Planner may plan five times per Attempt, the first plan and four replans; the next `/omnigrex replan` moves the Work Item to [Human Handoff](human-handoffs.md).
+1. Read the plan in the description.
+2. Write your feedback into **Text for replan**, or change the plan yourself with **Edit**.
+   Comments that you wrote on the Work Item count, too.
+3. Choose **replan**.
 
-Replan only before `/omnigrex implement`.
-A `/omnigrex replan` after implementation started does not stop the Developer: it waits until the current Stage ends, runs between Stages, and updates the plan, which the later Stages, such as CI repairs and review, then read.
-Do not comment `/omnigrex implement` again after such a replan: the implementation runs once per Attempt, so a second `/omnigrex implement` after it started moves the Work Item to [Human Handoff](human-handoffs.md) and stops the Stage that is running.
-The comment that follows each plan says so.
+The Planner reads the current description and the conversation, and replaces the description with a new plan.
+It overwrites what you edited while it worked.
+In one Attempt it can plan five times: the first plan and four more.
+One more moves the Work Item to [Human Handoff](human-handoffs.md).
 
 ## Implement the plan
 
-Comment `/omnigrex implement` to start the implementation; you need repository write permission or higher, and a command from anyone else, or from an App or bot, is ignored.
-The Developer implements the plan in the description and opens a pull request, and the work continues as in the [development Workflow](workflow-and-labels.md): CI, review, and repairs, with the same labels.
+Choose **implement**.
+The Developer implements the plan in the description and opens a Pull Request, and the work goes on as in [your first Work Item](first-work-item.md#5-look-at-the-result), with checks, repairs, and a review.
 
-A command waits while a Stage runs.
-If you comment `/omnigrex implement` while the Planner is still working, implementation starts once the plan is published and implements that plan, and `omnigrex:plan-ready` never shows.
-If you comment `/omnigrex replan` and then `/omnigrex implement`, the Developer implements the new plan without anyone reading it first.
+**Choose implement only once.**
+The button stays available while the implementation runs, but a second time stops the running work and moves the Work Item to Human Handoff, because the implementation runs once per Attempt.
+To tell the Developer something, send an [instruction](clarification.md#give-an-instruction) instead.
+
+Replan before you implement, and not after: a replan after the implementation started does not stop the Developer.
+It waits until the running Stage ends, and changes the plan that the later repairs and the review read.
+
+An action that you choose while a Stage runs waits for its end.
+So **implement** during planning starts the implementation as soon as the plan is there, without anybody having read it.
+
+## On GitHub
+
+Add the label `omnigrex:workflow:planned-development` to an Issue to start; the Issue shows `omnigrex:planning`, and then `omnigrex:plan-ready` when the plan is in its description.
+Then comment `/omnigrex replan`, with your feedback on the lines below, or `/omnigrex implement`.
+Everything above holds for the commands, too: use `/omnigrex replan` only before `/omnigrex implement`, and `/omnigrex implement` only once.
+You need write permission in the repository.
 
 ## Agents and the plan
 
-Every agent of the Workflow reads the current description and the newest entries of the conversation when its Turn starts.
-The agent's prompt says that Omnigrex last wrote the description, so agents treat the plan as the requirement only where their Stage instructions say so, as the Developer's do.
-The author of the current description is whoever last changed it, so once you edit the plan, agents read the whole description as yours.
+Every agent reads the current description when it starts, and earlier plans with `get_plan`.
+Agents treat the plan as the requirement where their Stage's instructions say so, as those of the shipped Workflows do.
+Whoever last changed the description counts as its author, so a plan that you edited is yours for them.
+A Work Item that a Workflow starts from this one keeps the plan that was current then, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
 
 ## Plan in a new Work Item
 
-In a repository that adopted [new-Issue planning](../repository-owners/new-issue-planning.md), add the label `omnigrex:workflow:planning` to an Issue; you need repository write permission or higher.
-The Planner may ask you questions in the Issue; then Omnigrex creates a new Work Item with your title and the plan as its description.
-An Issue of its own appears a moment later as a sub-issue of yours and says "Planned in #N" below the plan.
-Read the plan, edit the new Issue if it needs a change, and add `omnigrex:workflow:development` to the new Issue to implement it; your Issue stays open until you close it.
-The agents of the development Workflow read the new Work Item as opened by Omnigrex, and their Stage instructions name its description as the requirement, also when Omnigrex wrote it.
+In a repository with [new-Issue planning](../repository-owners/new-issue-planning.md), the Workflow `planning` leaves your Work Item as it is.
+Start it in the UI, or with the label `omnigrex:workflow:planning` on an Issue.
+When the plan is ready, Omnigrex creates a new Work Item with your title and the plan as its description.
+If yours has an Issue, the new one gets an Issue, too, below yours.
 
-A repository's own Workflow Definition can also give a `PLANNER` Agent Profile a Stage whose `plan_published` outcome publishes the plan elsewhere, as the [repository configuration reference](../reference/repository-configuration.md#other-definition-rules) describes.
+1. Find the new Work Item in the overview, with the state **Not started**.
+2. Read the plan, and edit the description if it needs a change.
+3. Start `development` on it, in the UI or with the label `omnigrex:workflow:development` on its Issue.
+
+Your first Work Item stays open until you close it.
+
+A repository can also publish plans elsewhere; see [published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
