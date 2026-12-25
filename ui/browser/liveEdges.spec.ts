@@ -1,4 +1,5 @@
-import { answer, expect, type Schemas } from './api';
+import type { Page } from '@playwright/test';
+import { answer, decides, expect, type Schemas } from './api';
 import { readsOf, test } from './events';
 
 // What the page does when the event stream or a read does not work (M9 slice U6), and what an update leaves alone, beyond
@@ -19,13 +20,17 @@ const pageOf = (item: Schemas['WorkItem'], timeline: Schemas['TimelineEntry'][] 
   plan_revisions: [],
 });
 
-for (const status of [401, 403]) {
-  test(`a refused stream with ${status} causes few requests, and alarms nobody`, async ({ page }) => {
+for (const { what, answered } of [
+  { what: 'a refusal with 401', answered: { status: 401, json: { error: 'No.' } satisfies Schemas['Error'] } },
+  { what: 'a refusal with 403', answered: { status: 403, json: { error: 'No.' } satisfies Schemas['Error'] } },
+  { what: 'the sign-in page', answered: { status: 200, contentType: 'text/html', body: '<h1>Sign in</h1>' } },
+]) {
+  test(`${what} in place of the stream causes few requests, and alarms nobody`, async ({ page }) => {
     await answer(page, { pages: [pageOf(greeting)] });
     let asked = 0;
     await page.route('**/api/events', (route) => {
       asked++;
-      return route.fulfill({ status, json: { error: 'No.' } satisfies Schemas['Error'] });
+      return route.fulfill(answered);
     });
     const reads = readsOf(page);
     await page.goto('/work-items/W-3');
@@ -50,10 +55,41 @@ test('a page that is not current for long says so quietly, until it is', async (
   await expect(behind).toHaveCount(0);
   await page.clock.runFor(15_000);
   await expect(behind).toBeVisible();
+  await expect(page.getByText('It catches up once Omnigrex answers again.')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   events.answers('at once');
   await page.clock.runFor(60_000);
   await expect(behind).toHaveCount(0);
+});
+
+test('a connection that died without a word is replaced', async ({ page, events }) => {
+  await page.clock.install();
+  await answer(page, { workItems: [greeting] });
+  await page.goto('/');
+  await expect.poll(events.open).toBe(1);
+  await page.clock.runFor(35_000);
+  // A request would need a moment to arrive.
+  await page.waitForTimeout(500);
+  expect(events.asked()).toBe(1);
+  // Omnigrex sends a line at least every 15 seconds, so nothing in 40 seconds is no quiet time.
+  await page.clock.runFor(10_000);
+  await expect.poll(events.asked).toBe(2);
+  await expect.poll(events.open).toBe(1);
+});
+
+test('what an agent did last is not shown while nobody tells what it does', async ({ page, events }) => {
+  events.runs({ work_item: 'W-3', stage: 'develop', tool: { name: 'bash', status: 'running' } });
+  await answer(page, { workItems: [greeting] });
+  await page.goto('/');
+  const activity = page.getByRole('row').getByText('bash running');
+  await expect(activity).toBeVisible();
+  // It changes with every step, so nobody who hears the page is told each.
+  const live = '[aria-live], [role=status], [role=alert], [role=log], output';
+  expect(await activity.evaluate((shown, live) => shown.closest(live) !== null, live)).toBe(false);
+  events.answers('with an error');
+  events.breakOff();
+  await expect(activity).toHaveCount(0);
+  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
 });
 
 test('an update that fails leaves what there is, and comes later', async ({ page, events }) => {
@@ -82,18 +118,225 @@ test('a tab that is shown again without a stream reads once', async ({ page, eve
   await page.goto('/');
   await expect.poll(events.open).toBe(1);
   await reads.forget();
-  const show = (state: string) =>
-    page.evaluate((now) => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }, state);
-  await show('hidden');
+  await showTab(page, 'hidden');
   await expect.poll(events.open).toBe(0);
   events.answers('later');
   await answer(page, { workItems: [{ ...greeting, title: 'Add a goodbye' }] });
-  await show('visible');
+  await showTab(page, 'visible');
   await expect(page.getByRole('row', { name: 'W-3' })).toContainText('Add a goodbye');
   expect(reads.of('/api/work-items')).toBe(1);
+});
+
+const showTab = (page: Page, state: 'hidden' | 'visible') =>
+  page.evaluate((now) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+
+for (const { what, path, prepare, button } of [
+  { what: 'a declared action', path: 'actions/polish', button: 'polish' },
+  { what: 'a resume', path: 'resume', button: 'Resume' },
+  { what: 'closing', path: 'close', button: 'Close' },
+  { what: 'reopening', path: 'reopen', button: 'Reopen' },
+  {
+    what: 'a start',
+    path: 'start',
+    button: 'Start',
+    prepare: (page: Page) => page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery'),
+  },
+  { what: 'a creation of a Ticket', path: 'mirror', button: 'Create a new Ticket' },
+  {
+    what: 'a link to a Ticket',
+    path: 'mirror/link',
+    button: 'Link this Ticket',
+    prepare: (page: Page) => page.getByLabel('Ticket number').fill('7'),
+  },
+] as { what: string; path: string; button: string; prepare?: (page: Page) => Promise<unknown> }[]) {
+  test(`${what} whose answer was lost is not done twice after the page updated`, async ({ page, events }) => {
+    // Each of them is possible again, as after the first one was done and what it caused ended.
+    const shows = (round: number) => {
+      const actions = [
+        { kind: 'declared' as const, name: 'polish', input: 'optional' as const },
+        { kind: 'resume' as const },
+        { kind: 'close' as const },
+        { kind: 'reopen' as const },
+      ].map((action) => ({ ...action, admissible: true, key: `key-${round}` }));
+      const shown = { ...greeting, state: 'human_handoff' as const, title: `Round ${round}`, active_stage: `${round}` };
+      return answer(page, {
+        pages: [{ ...pageOf(shown, [{ kind: 'human_handoff', at }]), mirror: { kind: 'Ticket', key: `key-${round}` } }],
+        actions: { 'W-3': { actions } },
+        starts: { 'W-3': [{ name: 'delivery', admissible: true, key: `key-${round}` }] },
+      });
+    };
+    await shows(1);
+    const by: Schemas['Author'] = { kind: 'user', name: 'Ann Nowak' };
+    const writes = await decides(page, `W-3/${path}`, (write) => {
+      if (write === 1) {
+        return 'lost';
+      }
+      return write === 2 ? { accepted: true, by, repeated: 'by_you' } : { accepted: true, by };
+    });
+    const reads = readsOf(page);
+    await page.goto('/work-items/W-3');
+    await expect.poll(events.open).toBe(1);
+    const act = page.getByRole('button', { name: button, exact: true });
+    await prepare?.(page);
+    await reads.forget();
+    await act.click();
+    await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
+
+    await shows(2);
+    events.changed('W-3');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Round 2');
+    await expect.poll(() => reads.of('/api/work-items/W-3/actions')).toBe(1);
+    await expect.poll(() => reads.of('/api/work-items/W-3/workflows')).toBe(1);
+    await page.waitForTimeout(300);
+    await act.click();
+    await expect(page.getByRole('status')).toContainText('You did this before');
+    expect(writes.map(({ key }) => key)).toEqual(['key-1', 'key-1']);
+    // Now the person knows of the first one, and wants another one.
+    await act.click();
+    await expect.poll(() => writes.map(({ key }) => key)).toEqual(['key-1', 'key-1', 'key-2']);
+  });
+}
+
+test('an unanswered action keeps its key also when another one is done meanwhile', async ({ page }) => {
+  const action = (name: string): Schemas['Action'] => ({ kind: 'declared', name, admissible: true, key: `${name}-1` });
+  await answer(page, {
+    pages: [pageOf(greeting)],
+    actions: { 'W-3': { actions: [action('polish'), action('test')] } },
+  });
+  const by: Schemas['Author'] = { kind: 'user', name: 'Ann Nowak' };
+  const polishes = await decides(page, 'W-3/actions/polish', (write) =>
+    write === 1 ? 'lost' : { accepted: true, by, repeated: 'by_you' },
+  );
+  await decides(page, 'W-3/actions/test', async () => {
+    const next = { ...action('polish'), key: 'polish-2' };
+    await answer(page, { pages: [pageOf(greeting)], actions: { 'W-3': { actions: [next] } } });
+    return { accepted: true, by };
+  });
+  await page.goto('/work-items/W-3');
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
+  await page.getByRole('button', { name: 'test' }).click();
+  await expect(page.getByRole('button', { name: 'test' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByRole('status')).toContainText('You did this before');
+  expect(polishes.map(({ key }) => key)).toEqual(['polish-1', 'polish-1']);
+});
+
+test('a Review stays of the commit that the person saw until Omnigrex refused it', async ({ page, events }) => {
+  const [first, second, third] = ['a', 'b', 'c'].map((digit) => digit.repeat(40)) as [string, string, string];
+  const shows = (commit: string, stage: string) =>
+    answer(page, {
+      pages: [pageOf({ ...greeting, active_stage: stage })],
+      actions: { 'W-3': { actions: [], review_commit: commit } },
+    });
+  await shows(first, 'develop');
+  const refusal = 'the Change Proposal is at another commit by now than the one that you reviewed.';
+  const by: Schemas['Author'] = { kind: 'user', name: 'Ann Nowak' };
+  const writes = await decides(page, 'W-3/reviews', async (write) => {
+    if (write === 1) {
+      return { accepted: false, reason: refusal };
+    }
+    return write === 2 ? 'lost' : { accepted: true, by };
+  });
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Approve' }).check();
+  await form.getByRole('button', { name: /Add a comment/ }).click();
+  await form.getByRole('textbox', { name: 'File' }).fill('docs/greeting.md');
+  await form.getByLabel('Line').fill('12');
+  await form.getByRole('textbox', { name: 'Comment' }).fill('Say this in one sentence.');
+  const submit = form.getByRole('button', { name: 'Submit the Review' });
+  const commits = () => writes.map(({ body }) => (body as Schemas['ReviewSubmission']).commit);
+
+  await shows(second, 'review');
+  events.changed('W-3');
+  await expect(form).toContainText('Of the commit aaaaaaaaaaaa, the one from when you began.');
+  await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
+  await submit.click();
+  await expect(page.getByRole('alert')).toContainText(refusal);
+  await expect(form).toContainText('Of the commit bbbbbbbbbbbb');
+  await expect(form).not.toContainText('newer');
+  await expect(form.getByRole('textbox', { name: 'Comment' })).toHaveValue('Say this in one sentence.');
+
+  // From then on it is of the commit that the refusal showed, also when its answer is lost.
+  await shows(third, 'polish');
+  events.changed('W-3');
+  await expect(form).toContainText('at cccccccccccc, which is newer than bbbbbbbbbbbb');
+  await submit.click();
+  await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
+  await submit.click();
+  await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  expect(commits()).toEqual([first, second, second]);
+  expect(writes[2]?.key).toBe(writes[1]?.key);
+});
+
+const actionsPath = '/api/work-items/W-3/actions';
+const showsStage = (page: Page, stage: string) =>
+  answer(page, {
+    pages: [pageOf({ ...greeting, active_stage: stage })],
+    actions: { 'W-3': { actions: [{ kind: 'declared', name: `leave ${stage}`, admissible: true, key: stage }] } },
+  });
+
+test('a tab that was opened in the background shows what is possible now', async ({ page, events }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  });
+  await showsStage(page, 'develop');
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'leave develop' })).toBeVisible();
+  await reads.forget();
+  // Many tabs would use up the connections of the browser.
+  expect(events.asked()).toBe(0);
+  // The state and the Stage are the same, but another action is offered.
+  await answer(page, {
+    pages: [pageOf(greeting)],
+    actions: { 'W-3': { actions: [{ kind: 'close', admissible: true, key: 'close:0' }] } },
+  });
+  await showTab(page, 'visible');
+  await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await page.waitForTimeout(1500);
+  expect(reads.of(actionsPath)).toBe(1);
+});
+
+test('an answer that comes after the tab was hidden asks the Code Host once it is shown', async ({ page, events }) => {
+  await showsStage(page, 'develop');
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'leave develop' })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await reads.forget();
+
+  await showsStage(page, 'review');
+  let release = () => {};
+  const hidden = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/work-items/W-3', async (route) => {
+    await hidden;
+    await route.fallback();
+  });
+  events.changed('W-3');
+  await expect.poll(() => reads.of('/api/work-items/W-3')).toBe(1);
+  // This one makes another read due.
+  events.changed('W-3');
+  await page.waitForTimeout(300);
+  await showTab(page, 'hidden');
+  release();
+  await expect(page.getByRole('main')).toContainText('review');
+  await page.waitForTimeout(3000);
+  expect(reads.of('/api/work-items/W-3')).toBe(1);
+  expect(reads.of(actionsPath)).toBe(0);
+  await showTab(page, 'visible');
+  await expect(page.getByRole('button', { name: 'leave review' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(reads.of(actionsPath)).toBe(1);
+  expect(reads.of('/api/work-items/W-3/workflows')).toBe(1);
 });
 
 test('the line about a question leads to it', async ({ page }) => {
@@ -175,15 +418,10 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
   expect(reads.of('/api/usage')).toBeGreaterThanOrEqual(2);
   expect(reads.of('/api/usage')).toBeLessThanOrEqual(4);
 
-  const show = (state: string) =>
-    page.evaluate((now) => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }, state);
-  await show('hidden');
+  await showTab(page, 'hidden');
   await expect.poll(events.open).toBe(0);
   await answer(page, { usage: usageOf(2000) });
-  await show('visible');
+  await showTab(page, 'visible');
   await page.clock.runFor(5000);
   await expect(row).toContainText('2,000');
 });

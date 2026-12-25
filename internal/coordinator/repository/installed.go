@@ -10,9 +10,11 @@ import (
 // (UI-Q4). A repository that is not among them keeps its Work Items.
 type InstalledRepositories interface {
 	// Replace makes repositories the installed ones, and gives each the owner
-	// and name that it has there, also in its Work Items. A repository without
-	// an identity, or one that comes twice, is ErrInvalid.
-	Replace(ctx context.Context, repositories []CodeRepository) error
+	// and name that it has there, also in its Work Items. It returns the IDs of the
+	// Work Items in the repositories that were not installed before, are not any
+	// more, or have another name now, also when the outcome is unknown. A repository
+	// without an identity, or one that comes twice, is ErrInvalid.
+	Replace(ctx context.Context, repositories []CodeRepository) (affected []string, err error)
 	// List returns the installed repositories by owner and name.
 	List(ctx context.Context) ([]CodeRepository, error)
 }

@@ -993,7 +993,9 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		return nil, err
 	}
 	key := application.claimed.Key
-	application.coordinator.activity.begin(key, application.claimed.Request.ID, state)
+	if err := application.coordinator.activity.begin(ctx, key, application.claimed.Request.ID, state); err != nil {
+		return nil, err
+	}
 	// An infrastructure retry is given the batch delivered to the Turns of
 	// the requests it retries, along its RetryOf chain (V7 r4 Q1).
 	lineage := []string{application.claimed.Request.ID}

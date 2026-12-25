@@ -19,17 +19,23 @@ type Send = (key: string) => Promise<Answer<ActionResult>>;
 /**
  * Sends the writes of one form, one at a time, so that a double click sends one. `write` sends one with a key that
  * the API gave, and `submit` one with a key of its own.
+ *
+ * Until Omnigrex answered a write, nobody knows whether it was done, so its repetition has the same key, whatever the
+ * page has read since: with the key of what the page shows now, it would be done a second time (UI-Q12).
  */
 export function useWrites() {
   const [sending, setSending] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const busy = useRef(false);
   const submitted = useRef<{ content: string; key: string }>(undefined);
-  // What was sent with a key while no answer came, so that a later answer may be about it.
-  const unanswered = useRef<{ key: string; contents: string[] }>(undefined);
+  // The writes without an answer by what they do, with what was sent, so that a later answer may be about it.
+  const unanswered = useRef(new Map<string, { key: string; contents: string[] }>());
 
-  /** Returns what became of the write of content, or nothing when another one is on its way. */
-  async function write(key: string, send: Send, content?: unknown): Promise<Decision | undefined> {
+  /**
+   * Returns what became of the write of content, or nothing when another one is on its way. `what` names what the write
+   * does, which stays the same when the API gives another key for it.
+   */
+  async function write(what: string, key: string, send: Send, content?: unknown): Promise<Decision | undefined> {
     if (busy.current) {
       return undefined;
     }
@@ -37,9 +43,15 @@ export function useWrites() {
     setSending(true);
     setDecision(undefined);
     const text = JSON.stringify(content) ?? '';
-    const contents = unanswered.current?.key === key ? unanswered.current.contents : [];
-    const decided = decisionOf(await dataOf(send(key)), contents.length > 0 && contents.every((sent) => sent === text));
-    unanswered.current = decided.status === 'failed' ? { key, contents: [...contents, text] } : undefined;
+    const { key: used, contents } = unanswered.current.get(what) ?? { key, contents: [] };
+    // Once the page has another key, the person may mean to do it a second time, so they learn that it was done before.
+    const same = used === key && contents.length > 0 && contents.every((sent) => sent === text);
+    const decided = decisionOf(await dataOf(send(used)), same);
+    if (decided.status === 'failed') {
+      unanswered.current.set(what, { key: used, contents: [...contents, text] });
+    } else {
+      unanswered.current.delete(what);
+    }
     busy.current = false;
     setSending(false);
     setDecision(decided);
@@ -58,7 +70,8 @@ export function useWrites() {
     if (submitted.current?.content !== text) {
       submitted.current = { content: text, key: newKey() };
     }
-    const decided = await write(submitted.current.key, send, content);
+    const { key } = submitted.current;
+    const decided = await write(key, key, send, content);
     if (decided?.status === 'accepted') {
       submitted.current = undefined;
     }
@@ -68,7 +81,7 @@ export function useWrites() {
   return { sending, decision, write, submit };
 }
 
-/** What answer tells. `sentBefore` is whether the same was sent with the key before and no answer came. */
+/** What answer tells. `sentBefore` is whether it can only be about the same, which was sent before without an answer. */
 function decisionOf(answer: { data: ActionResult } | { reason: string }, sentBefore: boolean): Decision {
   if ('reason' in answer) {
     return { status: 'failed', reason: answer.reason };

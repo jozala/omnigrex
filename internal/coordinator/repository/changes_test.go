@@ -75,6 +75,15 @@ func (calls writtenModelCalls) Record(context.Context, repository.ModelCall) err
 	return calls.write()
 }
 
+type writtenInstalled struct {
+	repository.InstalledRepositories
+	*written
+}
+
+func (installed writtenInstalled) Replace(context.Context, []repository.CodeRepository) ([]string, error) {
+	return []string{"changed"}, installed.write()
+}
+
 type writtenCollaboration struct {
 	repository.Collaboration
 	*written
@@ -150,6 +159,10 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 		"ModelCalls.Record": func(ports repository.Repositories) error {
 			return ports.ModelCalls.Record(ctx, repository.ModelCall{WorkItem: item.ID})
 		},
+		"Installed.Replace": func(ports repository.Repositories) error {
+			_, err := ports.Installed.Replace(ctx, nil)
+			return err
+		},
 		"Collaboration.Open": func(ports repository.Repositories) error {
 			return ports.Collaboration.Open(ctx, item.ID, repository.CollaborationChannel{})
 		},
@@ -187,8 +200,9 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 			return err
 		},
 	}
-	// silent change nothing that a person sees of a Work Item. Mirroring.Retire ends the
-	// lanes when Omnigrex starts without GitHub collaboration, before it serves a page.
+	// silent change nothing that a person sees of a Work Item. Mirroring.Retire runs
+	// again and again while GitHub collaboration is off, when a page shows nothing of the
+	// lanes that it ends.
 	silent := []string{
 		"WorkItems.Get", "WorkItems.Linked", "WorkItems.Numbered", "WorkItems.WithChangeProposal", "WorkItems.List", "WorkItems.Needs", "WorkItems.DueEffects", "WorkItems.Answered",
 		"Conversation.List", "Conversation.WithComment", "Conversation.ShowTexts",
@@ -196,7 +210,7 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 		"Collaboration.FindCollaborationWorkItem", "Collaboration.Get", "Collaboration.Record", "Collaboration.GetClarificationRound", "Collaboration.GetRequestRejection",
 		"Collaboration.GetResolutionRejection", "Collaboration.HasHumanInputAssessmentEffect",
 		"StartedWorkItems.Get", "StartedWorkItems.List", "StartedWorkItems.Source",
-		"Snapshots.Put", "Snapshots.Get", "Users.See", "Installed.Replace", "Installed.List",
+		"Snapshots.Put", "Snapshots.Get", "Users.See", "Installed.List",
 	}
 	var methods []string
 	for port := range reflect.TypeFor[repository.Repositories]().Fields() {
@@ -224,7 +238,7 @@ func TestEveryWriteIsAnnounced(t *testing.T) {
 			binding, changes := &written{err: test.err}, &repository.Changes{}
 			ports := repository.Announcing(repository.Repositories{
 				WorkItems: writtenItems{written: binding}, Conversation: writtenConversation{written: binding},
-				Mirroring: writtenMirroring{written: binding}, ModelCalls: writtenModelCalls{written: binding}, Collaboration: writtenCollaboration{written: binding},
+				Mirroring: writtenMirroring{written: binding}, ModelCalls: writtenModelCalls{written: binding}, Installed: writtenInstalled{written: binding}, Collaboration: writtenCollaboration{written: binding},
 			}, changes)
 			var told []string
 			changes.Listen(func(workItem string, saved *repository.WorkItem) {

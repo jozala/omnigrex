@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,20 +18,21 @@ const (
 	eventsQuiet = 14 * time.Second
 	// eventsMerged is how long what happens is gathered into one write.
 	eventsMerged = 100 * time.Millisecond
-	// eventsTaken is how long a reader may take to accept one write.
-	eventsTaken = 10 * time.Second
 )
+
+// eventsTaken is how long a reader may take to accept one write. Tests shorten it.
+var eventsTaken = 10 * time.Second
 
 // events answers streamEvents, in the goroutine of the request alone, until the
 // reader leaves or is too slow, or the listener stops. A failure ends it, too: the
 // application then connects again and reads everything anew.
 func (handler handler) events(response http.ResponseWriter, request *http.Request) {
+	ctx, end := server.UntilStopping(request.Context())
+	defer end()
+	request = request.WithContext(ctx)
 	listener := handler.coordinator.Listen()
 	defer listener.Leave()
 	controller := http.NewResponseController(response)
-	// The listener gives a request a time to be read, after which it would end this
-	// one, although that was read.
-	_ = controller.SetReadDeadline(time.Time{})
 	header := response.Header()
 	header.Set("Content-Type", "text/event-stream")
 	header.Set("X-Accel-Buffering", "no")
@@ -41,16 +43,20 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 	}
 	write := func(content []byte) bool {
 		_ = controller.SetWriteDeadline(time.Now().Add(eventsTaken))
+		if ctx.Err() != nil {
+			return false
+		}
 		_, err := response.Write(content)
 		return err == nil && controller.Flush() == nil
 	}
+	// A write that waits for the reader ends, too.
+	defer context.AfterFunc(ctx, func() { _ = controller.SetWriteDeadline(time.Now()) })()
 
-	left, stopping := request.Context().Done(), server.Stopping(request.Context())
 	quiet := time.NewTimer(eventsQuiet)
 	defer quiet.Stop()
 	var told []byte
 	for {
-		changed, running, err := listener.Take(request.Context())
+		changed, running, err := listener.Take(ctx)
 		if err != nil {
 			handler.logFailed(request, "tell a UI application what changed", err)
 			return
@@ -71,9 +77,7 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 		}
 		for waiting := true; waiting; {
 			select {
-			case <-left:
-				return
-			case <-stopping:
+			case <-ctx.Done():
 				return
 			case <-quiet.C:
 				if !write([]byte(":\n\n")) {
@@ -85,9 +89,7 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 			}
 		}
 		select {
-		case <-left:
-			return
-		case <-stopping:
+		case <-ctx.Done():
 			return
 		case <-time.After(eventsMerged):
 		}

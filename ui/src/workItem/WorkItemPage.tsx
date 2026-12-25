@@ -83,12 +83,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
           {shown.work_item.usage && <WorkItemUsage usage={shown.work_item.usage} stages={shown.stage_usage ?? []} />}
-          <ReviewForm
-            reference={reference}
-            commit={latest(actions)?.review_commit}
-            unknown={latest(actions)?.review_unavailable}
-            readAgain={readAgain}
-          />
+          <ReviewForm reference={reference} actions={actions} readAgain={readAgain} />
           <Timeline
             entries={shown.timeline}
             workItem={reference}
@@ -104,15 +99,18 @@ export function WorkItemPage({ reference }: { reference: string }) {
 /**
  * Counts up when what a person can do may have changed, which asks the Code Host: once page was read after a write, after
  * the tab was hidden, or with another state or Stage. A message, new texts, or a tool of the agent change nothing of it.
+ * In a hidden tab it stays due until the page is read for somebody who sees it.
  */
 function usePossible(page: Loaded<Page>, version: number): number {
   const [possible, changed] = useReducer((before: number) => before + 1, 0);
   const known = useRef<{ version: number; stands?: string }>(undefined);
-  const hidden = useRef(false);
+  const due = useRef(false);
   useEffect(() => {
     const hide = () => {
-      hidden.current ||= document.visibilityState === 'hidden';
+      due.current ||= document.visibilityState === 'hidden';
     };
+    // The tab may have been opened in the background.
+    hide();
     document.addEventListener('visibilitychange', hide);
     return () => document.removeEventListener('visibilitychange', hide);
   }, []);
@@ -125,12 +123,13 @@ function usePossible(page: Loaded<Page>, version: number): number {
     const stands = item && `${item.state} ${item.active_stage}`;
     const before = known.current;
     known.current = { version, stands };
-    const shownAgain = hidden.current && document.visibilityState !== 'hidden';
-    if (shownAgain) {
-      hidden.current = false;
-    }
     // The first read goes beside that of the page.
-    if (before && (shownAgain || before.version !== version || before.stands !== stands)) {
+    if (before === undefined) {
+      return;
+    }
+    due.current ||= before.version !== version || before.stands !== stands;
+    if (due.current && document.visibilityState !== 'hidden') {
+      due.current = false;
       changed();
     }
   }, [page]);

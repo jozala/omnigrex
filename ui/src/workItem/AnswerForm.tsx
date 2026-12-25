@@ -24,6 +24,7 @@ type Given = Omit<Answer, 'question'>;
 export function AnswerForm({ workItem, round, questions, open, onSent }: Props) {
   const [given, setGiven] = useState<Record<string, Given>>({});
   const [taken, setTaken] = useState<typeof given>();
+  const [sent, setSent] = useState<string>();
   const [sentNothing, setSentNothing] = useState(false);
   const confirmation = useRef<HTMLDialogElement>(null);
   const confirmed = useId();
@@ -31,7 +32,9 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
 
   const answers = questions.flatMap(({ id }) => answerOf(id, given[id]));
   const unanswered = questions.filter(({ id }) => !answers.some(({ question }) => question === id));
-  const unsent = answers.length > 0 && given !== taken;
+  const untaken = answers.length > 0 && given !== taken;
+  // While no answer came, or none at all, nobody knows.
+  const undecided = JSON.stringify(answers) === sent && (sending || decision?.status === 'failed');
 
   function begin() {
     setSentNothing(answers.length === 0);
@@ -44,6 +47,7 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
 
   async function send() {
     confirmation.current?.close();
+    setSent(JSON.stringify(answers));
     const decided = await submit(answers, (key) =>
       api.POST('/api/work-items/{reference}/answers', {
         params: { path: { reference: workItem }, header: { 'Idempotency-Key': key } },
@@ -60,9 +64,16 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
 
   return (
     <>
-      {open || unsent ? (
+      {open || untaken ? (
         <form className="writing" onSubmit={(event) => event.preventDefault()}>
-          {!open && <p className="meaning">This round does not wait for an answer any more. You did not send this:</p>}
+          {!open && (
+            <p className="meaning">
+              This round does not wait for an answer any more.{' '}
+              {undecided
+                ? 'Omnigrex did not say whether it took this from you:'
+                : 'Omnigrex did not take this from you:'}
+            </p>
+          )}
           {questions.map((question) => (
             <Answering
               key={question.id}

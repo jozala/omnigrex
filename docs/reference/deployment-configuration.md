@@ -139,10 +139,13 @@ It writes none of them to its logs or telemetry, and the traces of the UI hold n
 The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds, and show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
 What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
 An open page has one event stream, `GET /api/events`, which names the Work Items that changed; the page then reads them again.
+When a page opens, it reads what it shows at once, and once more when its stream is there, so that it does not wait for the stream and misses nothing that changed in between.
 Several changes in a short time are one read, and between two reads of its own accord a page waits 2 seconds, or 3 seconds in the overview.
 Each model call that is stored is such a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
 The page "Usage" adds up every call that there ever was, so it reads again at most every 30 seconds, and when its tab is shown again.
 What a person can do is read again only when the state or the active Stage changed, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
+A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it, and the person decides about the new one.
+When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.
 Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory; whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
 
 Each visible window or tab holds one connection for its stream; a tab that is not visible closes it, and reads once when it is shown again.

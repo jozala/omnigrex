@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -61,6 +62,63 @@ func TestTheOpenPageCorrectsAWrongListOfRepositories(t *testing.T) {
 		open.wantCurrent("finding the repository")
 		if offer := run.mirrorOffer("W-1"); offer.Reason != "" || offer.Key == "" {
 			t.Errorf("the page offers the Issue %+v, want it possible", offer)
+		}
+	})
+}
+
+// Omnigrex is removed from the repository of a Work Item, added again, and the repository
+// gets another name. The open page follows each, and is left alone by a list that is the
+// same as before, which is read every hour, as are the pages of other repositories (UI-Q4,
+// Q36).
+func TestTheOpenPageFollowsTheInstalledRepositories(t *testing.T) {
+	t.Parallel()
+	startScenario(t, "installed-repository-offered/changed while the page is open", conversationFiles(), "", func(t *testing.T, run *startRun) {
+		run.Step()
+		second := run.AddRepository(gadgets, run.files)
+		run.restarts()
+		inGadgets := greeting
+		inGadgets.Repository = gadgetsName
+		run.creates(inGadgets, "W-1")
+		run.creates(greeting, "W-2")
+		open := run.opens()
+		wantOffer := func(what, reason string) {
+			t.Helper()
+			open.wantCurrent(what)
+			if offer := run.mirrorOffer("W-1"); offer.Reason != reason || (offer.Key == "") != (reason != "") {
+				t.Errorf("after %s the page offers the Issue %+v, want the reason %q", what, offer, reason)
+			}
+		}
+		second.SetRepositoryInstalled(false)
+		run.Step()
+		wantOffer("the removal", "Omnigrex is not installed on "+gadgetsName+".")
+		second.SetRepositoryInstalled(true)
+		run.Step()
+		wantOffer("the addition", "")
+		second.RenameRepository("gizmos")
+		// Any change of the installations has the whole list read again.
+		run.GitHub().ChangeInstallation(fakegithub.InstallationUnsuspended)
+		run.Step()
+		wantOffer("the new name", "")
+		run.wantOffered("after the new name", "acme/gizmos", widgetsName)
+
+		told := func(reference string) int {
+			open.mutex.Lock()
+			defer open.mutex.Unlock()
+			return open.changes[reference]
+		}
+		before := told("W-1")
+		if others := told("W-2"); others != 0 {
+			t.Errorf("the stream told %d changes of W-2, whose repository stayed as it was", others)
+		}
+		run.GitHub().ChangeInstallation(fakegithub.InstallationUnsuspended)
+		run.Step()
+		closed := run.acted("W-2", "/close", nil)
+		run.wantAccepted("closing W-2", &closed, byAnn)
+		if !eventually(func() bool { return told("W-2") > 0 }) {
+			t.Fatal("the stream tells nothing of W-2, which was closed")
+		}
+		if after := told("W-1"); after != before {
+			t.Errorf("the stream told %d changes of W-1 for a list that is the same as before", after-before)
 		}
 	})
 }

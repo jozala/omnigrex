@@ -32,6 +32,7 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
   async function start(workflow: string, key: string) {
     const body = { workflow };
     const decided = await write(
+      workflow,
       key,
       (key) =>
         api.POST('/api/work-items/{reference}/start', {
