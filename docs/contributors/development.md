@@ -27,7 +27,7 @@ The UI is a React application in `ui/`, written in TypeScript and built with Vit
 | `mise run ui-generate` | Generates the API client from the contract |
 | `mise run ui-build` | Builds the UI into `internal/ui/application/dist`, which the Go build embeds and Git ignores |
 | `mise run ui-dev` | Serves the UI with live reload at `http://localhost:5173` and takes the API from an orchestrator at `127.0.0.1:8082` |
-| `mise run test-ui-browser` | Builds the UI and runs its [browser suite](testing.md#browser-suite-of-the-ui) |
+| `mise run test-ui-browser` | Builds the UI and runs its two [browser suites](testing.md#browser-suites-of-the-ui) |
 
 `api/openapi.yaml` is the contract of the API.
 Change it first, run `mise run ui-generate`, and commit the client together with it; `ui-check` fails while the two differ.

@@ -553,7 +553,7 @@ An approval that somebody gave on GitHub, also one by hand as the Reviewer App, 
 
 A Review keeps its verdict and its commit.
 When a review is edited on GitHub, the Review shows the new text and is marked edited; when it is dismissed there, nothing changes, so the Reviewer's approval still counts.
-To stop a merge after such an approval, see [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads).
+To stop a merge after such an approval, see [New commits and Reviews](../users/workflow-and-labels.md#new-commits-and-reviews).
 An inline comment stays as it was when Omnigrex recorded the Review, because GitHub sends Omnigrex no event of its later edit or deletion; `list_review_threads` shows the threads as they are on GitHub, with their replies.
 
 ### Mirroring to the Linked Issue

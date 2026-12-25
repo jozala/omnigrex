@@ -7,9 +7,11 @@ It always needs the repository with its pull requests, checks, and merges.
 With GitHub collaboration it also mirrors Work Items on [Linked Issues](../reference/repository-configuration.md#mirroring-to-the-linked-issue), shows states as labels, and takes labels and `/omnigrex` commands; `OMNIGREX_GITHUB_COLLABORATION` turns that off for the whole installation.
 It is `on` by default.
 
-Leave it `on` until the Omnigrex UI is released.
-In the [UI](../reference/repository-configuration.md#acting-in-omnigrex-itself) people create Work Items, start Workflows, answer questions, comment, give instructions, run declared actions, resume, close, reopen, and give Reviews, also with it off, and the UI then offers nothing about Issues.
-Without the UI, only a push or a review still moves work on while it is off.
+Leave it `on` when people want to use Issues, also beside the [Omnigrex UI](omnigrex-ui.md).
+Turn it `off` when everybody works in the UI and Omnigrex should not touch Issues at all.
+Turn the UI on before you turn this off: without both, only a push or a Review still moves work on.
+
+In the [UI](../reference/repository-configuration.md#acting-in-omnigrex-itself) people create Work Items, start Workflows, answer questions, comment, give instructions, run declared actions, resume, close, reopen, and give Reviews with either value; with `off` the UI offers nothing about Issues.
 
 ## Turn it off
 

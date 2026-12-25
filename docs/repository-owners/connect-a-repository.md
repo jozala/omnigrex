@@ -39,7 +39,8 @@ All preflight checks must pass before starting work.
 Doctor validates configuration and prerequisites but does not prove that the project's complete build or tests pass.
 
 Granting App access no longer provisions repository labels.
-A Work Item starts when a person starts a Workflow Definition of the default branch [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself), or one with repository write permission adds its binding label to an Issue, or when a Dispatcher Stage starts it as a [Started Work Item](../reference/repository-configuration.md#started-work-items); see the [current status](../README.md#current-status).
+The repository appears in the UI under **New Work Item** as soon as the Developer App is installed there.
+Work starts when a person starts a Workflow of the default branch [in the UI](../users/first-work-item.md), or one with repository write permission adds its binding label to an Issue, or when a Dispatcher Stage starts it as a [Started Work Item](../reference/repository-configuration.md#started-work-items); see the [current status](../README.md#current-status).
 
 Configure GitHub branch protection if CI checks must be mandatory before merge.
 Omnigrex does not enforce required CI checks.

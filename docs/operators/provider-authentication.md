@@ -103,7 +103,7 @@ Confirmed quota and authentication failures prevent new subscription-backed exec
 Other providers remain usable.
 Temporary provider/network failures use the ordinary bounded retry policy.
 Unsupported models or request capabilities require correcting configuration rather than changing billing automatically.
-After correcting the prerequisite, run repository doctor, then ask the users of affected Work Items to add `omnigrex:run` to resume them.
+After correcting the prerequisite, run repository doctor, then ask the users of affected Work Items to [resume them](../users/human-handoffs.md#resume-the-work).
 Authentication commands never resume work automatically.
 
 ## Sign out

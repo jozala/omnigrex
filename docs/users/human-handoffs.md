@@ -1,62 +1,60 @@
-# Resolve a Human Handoff
+# Human handoffs
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-## Resume in the configurable coordinator
+A Human Handoff means that the work stopped and a person has to remove a cause.
+It is not a [question](clarification.md): an agent that only waits for your answer goes on by itself when it has it.
 
-A Work Item in Human Handoff has the label that its Workflow Definition declares as its `human_handoff` [state indicator](../reference/repository-configuration.md#state-indicators), such as `omnigrex:needs-human` in the development Workflow, if it declares one, and runs no Stage.
-After you resolved the cause, add `omnigrex:run` to the Issue or to the Work Item's pull request; you need at least repository write permission.
-You can also use Resume on the Work Item's page in [Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself), beside why the work stopped, with a note that the agent reads.
-On the pull request it works exactly as on the Issue: Omnigrex removes it from the pull request and posts any explanation on the Issue.
-Only the Work Item's current pull request counts: the one the Workflow recorded, or else the one open pull request that the Developer opened from the Work Item's branch `omnigrex/w-<n>`; `omnigrex:run` on any other pull request does nothing.
-Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
-The new Attempt restarts the Stage that reported it was blocked, or that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
-The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments and reviews that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.
-If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
-A restarted CI gate evaluates the checks of the pull request's current head anew.
-No agent runs in a restarted CI gate, merge Stage, or publish Stage, so the next agent that runs is told why the work stopped and receives those comments and reviews.
-A restarted merge Stage merges the head that the Reviewer approved, even when the approval came in an earlier Attempt, as long as the Reviewer requested no changes since; see [Merge handoffs](#merge-handoffs).
-A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
-If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
-If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/w-<n>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.
-Delete the branch first if the new work should start from the default branch.
-A reactivating review, push, label, or command on a closed pull request starts nothing; Omnigrex says so in one comment per kind per Attempt, however many arrive, removes such a label from the pull request, and you reopen the pull request to work on it again.
-A Stage that only reviews the pull request cannot resume without an open one: reopen the pull request first, or the comment explains that no Change Proposal is open.
-If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
-After you closed and reopened the Issue, `omnigrex:run` resumes a Work Item in Human Handoff in the same way, and restarts one whose Attempt the closure cancelled with the Stage of `workflow.started`; see [Close and reopen an Issue](workflow-and-labels.md#close-and-reopen-an-issue).
-While the Issue is closed, `omnigrex:run` is removed with a comment that says the Issue is closed.
-The new Attempt does not accept answers to the questions of earlier Attempts, and an answer to them that no agent received yet is not delivered to it.
-After the Work Item completed, `omnigrex:run` starts a new Attempt with the Stage of `workflow.started`; see [Start or resume work](workflow-and-labels.md#start-or-resume-work).
-`omnigrex:run` on a Work Item whose Attempt is still running is removed and does nothing.
-Trigger labels, the commands of declared actions, reviews, and pushes start nothing after a handoff, without a comment, unless the Workflow lets them reactivate from `human_handoff`, with `reactivates: true` or `reactivates: [human_handoff]`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
-A push that starts nothing still moves the pull request's head, and `omnigrex:run` resumes the work on that head.
-In the [development Workflow](../repository-owners/development-workflow.md), a push reactivates only a completed Work Item, so a push during a handoff waits for `omnigrex:run`.
+The state of the Work Item is **Human Handoff**, and the inbox lists it.
+With a Linked Issue, the shipped Workflows also show `omnigrex:needs-human` there, and Omnigrex explains the cause in a comment.
 
-## Safety reports
+## Read the cause
 
-Some platform work of an Agent Turn must finish before the Workflow can go on: applying the Turn's result, stopping the runtime of an interrupted Turn, and checking which GitHub changes an interrupted Turn made.
-When that work keeps failing, Omnigrex comments once on the Issue that it repeatedly failed and keeps retrying, at least every 15 minutes.
-A safety report is not a Human Handoff: the Attempt keeps its state and labels, and the Workflow goes on by itself once a retry succeeds.
-Ask the operator to check the Omnigrex logs for the failure; adding `omnigrex:run` does not help while the Attempt is running.
-Closing the Issue while such work is pending reports nothing.
-
-For ordinary agent questions, use [clarification](clarification.md), which keeps the current Workflow Attempt without `omnigrex:run`.
-A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.
-In the [development Workflow](../repository-owners/development-workflow.md) the Issue shows `omnigrex:needs-human` and gets a notice from Omnigrex.
-
-## Read the explanation
-
-The notice says how to resume, the same in every Workflow.
-It then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
-A Workflow can post a comment of its own beside the notice with its `on_handoff` hook.
-When GitHub does not take the notice, the `omnigrex:needs-human` label and the Work Item's record still show the Human Handoff; see [mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
-The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
-The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, a merge Stage that could not merge or timed out, a publish Stage that could not publish or merge its plan or timed out, and a Pull Request that was closed or changed under the Workflow, or merged while the Workflow has [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge).
+Open the Work Item: under **What you can do** you find why it stopped, in one sentence, and the details, such as the agent's own reason.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
-Quoted agent text never mentions anyone or forms an `/omnigrex` command.
-When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the notice still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
-An output that does not fit in the notice is left out, and the notice says so; Omnigrex keeps it, so ask the operator for it when the reason does not tell enough.
-Omnigrex replaces the deployment's credentials in the notice with `[REDACTED]`.
+
+| Cause | What it means |
+| --- | --- |
+| The agent is blocked | It needs a decision or something that it cannot get itself |
+| A Stage used up its budget | Repairs or changes did not lead to the result in the number of tries that the Workflow allows |
+| The agent's Turn failed, or ended without an outcome | A technical problem, or the agent could not say how its Stage ended |
+| An action failed | GitHub refused something for good, or was away for too long |
+| The checks timed out or could not be read | See [CI gate handoffs](#ci-gate-handoffs) |
+| A merge or publish Stage could not finish | See [Merge handoffs](#merge-handoffs) and [Publish handoffs](#publish-handoffs) |
+| The Pull Request was closed or changed | Somebody acted on it while the Workflow worked with it |
+
+The operator also finds the cause in the log; see [application observability](../observability/application.md).
+
+## Resume the work
+
+1. Remove the cause.
+   When you do not know how, [find the responsible person](#find-the-responsible-person).
+   A change of the repository's configuration has to be on the default branch.
+2. Write what the agent should know into **Note for the agent**.
+3. Choose **Resume**.
+
+On GitHub, write the note as a comment on the Issue, and then add the label `omnigrex:run` to the Issue or to the Work Item's Pull Request.
+You need write permission in the repository for that.
+Omnigrex removes the label, and comments when nothing could start.
+
+Resuming starts a new Attempt with fresh budgets, on the Workflow Definition that is on the default branch now.
+It restarts the Stage that stopped, in the same Agent Session.
+The agent learns why the work stopped, and reads your note and what people wrote on the Work Item since then.
+When the restarted Stage runs no agent, such as the one that waits for the checks, the next agent learns it.
+
+Nothing else resumes the work: not a comment, an answer, a push, or checks that pass, unless the Workflow says so with [`reactivates`](../reference/repository-configuration.md#workflow-triggers).
+You can start [another Workflow](workflow-and-labels.md#start-work-again) instead, or close the Work Item.
+
+### When you cannot resume
+
+- **An agent is still stopping.** Try again a little later.
+- **The Pull Request was merged.** Create a new Work Item for further work.
+- **The Work Item is closed.** Reopen it first.
+- **The Stage needs an open Pull Request.** A review cannot go on without one: reopen the Pull Request.
+- **The Stage needs a text** that nobody gave it, for example after the Workflow changed: use the action that takes the text.
+
+When you closed the Pull Request without merging it and a Developer Stage resumes, the Developer opens a new one from the same branch, `omnigrex/w-<n>`.
+Delete the branch first if the work should start from the default branch.
 
 ## Find the responsible person
 
@@ -76,25 +74,10 @@ Omnigrex replaces the deployment's credentials in the notice with `[REDACTED]`.
 | A publish Stage whose Side Pull Request failed its checks, conflicts, is behind the default branch, or was changed or closed by someone else | Project maintainer |
 | A publish Stage whose linking comment GitHub refused, such as on a locked Issue, or whose branch another branch's name blocks | Project maintainer, who unlocks the Issue or renames or deletes the blocking branch |
 
-## Reactivate after resolving the cause
-
-1. Find the cause and correct the reported prerequisite or ambiguity.
-2. If repository configuration changed, publish it to the default branch and ensure required skills are also present in the Change Proposal checkout.
-3. Ask the operator to rerun preflight when installation prerequisites or repository configuration were involved.
-4. Confirm that the Issue is open.
-5. Add `omnigrex:run` to the Issue, as [Resume in the configurable coordinator](#resume-in-the-configurable-coordinator) describes.
-
-This starts a fresh Workflow Attempt with fresh budgets without erasing history.
-Successful CI, comments, and pushes alone do not reactivate a handed-off Workflow unless the Workflow lets a trigger reactivate from `human_handoff`.
-Do not edit state labels to simulate progress.
-
 ## What to include when asking for help
 
-Share the Issue and Pull Request, relevant head SHA, diagnostic category, and what changed since the handoff.
-An operator can correlate safe identifiers with deployment logs.
-Keep provider keys, private keys, raw prompts, and private repository content out of public reports.
-
-Next: [Repository troubleshooting](../repository-owners/troubleshooting.md) or [operator troubleshooting](../operators/troubleshooting.md).
+Name the Work Item, its Pull Request with the current commit, the cause, and what changed since the handoff.
+Keep keys, prompts, and private repository content out of public reports.
 
 ## CI gate handoffs
 
@@ -112,11 +95,11 @@ When GitHub refused the merge itself on a default branch that requires approving
 The Stage compares the base branch with the approved head, and reads the base branch's classic protection and rulesets when the head is behind, to tell whether the base requires up-to-date branches.
 When GitHub denied one of those reads, such as with HTTP 403 for a missing Contents read or Administration read permission of the Developer App, the operator restores the permission that the [GitHub App setup](../operators/github-apps.md) lists.
 When it answered HTTP 404, GitHub found no such base branch or no such comparison, and the detail quotes GitHub's message; the repository owner checks the base branch and restores it if it was deleted.
-After the fix, `omnigrex:run` restarts the merge Stage, which merges the approved head without another review.
+After the fix, resuming restarts the merge Stage, which merges the approved head without another review.
 `CHANGE_PROPOSAL_CHANGED` means the pull request was closed, replaced, or retargeted, or that its head moved since the approval, so a new review must approve the new head before anything merges.
-`omnigrex:run` alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as an action for a new review that the Workflow declares, so the new head is reviewed and then merged.
+Resuming alone restarts the merge Stage, which hands off again; instead use a trigger that reactivates the Reviewer Stage from `human_handoff`, such as an action for a new review that the Workflow declares, so the new head is reviewed and then merged.
 A closed pull request must be reopened before anything merges.
-A pull request that somebody merged at another head closes the Work Item instead; only a Workflow with `close_on_merge: false` hands off then, and further work needs a new Issue.
+A pull request that somebody merged at another head closes the Work Item instead; only a Workflow with `close_on_merge: false` hands off then, and further work needs a new Work Item.
 `MERGE_TIMED_OUT` means GitHub did not report whether the pull request can merge before the Stage's deadline, or a GitHub read or the merge call kept failing; check the pull request on GitHub, then resume.
 Its detail may also name a read that GitHub refused, such as a denied branch policy read, which is fixed as for `MERGE_REFUSED` before you resume.
 A merge that conflicts with the base branch is no handoff: the Workflow decides what follows, such as a Developer Stage that resolves the conflicts.
@@ -136,4 +119,12 @@ That resume ends the Stage with `published` only when what you merged holds the 
 To change the plan itself, replan instead, so the Planner declares a new revision that the Stage then publishes.
 A merge at the head the Stage pushed, yours included, ends the Stage with `published` on its own only while the Stage still waits to merge; after a handoff, it takes the resume.
 `PUBLISH_TIMED_OUT` means the required checks did not pass, GitHub did not report whether the Side Pull Request can merge, GitHub kept reporting the head the Stage wrote onto, the Stage created its commit but did not point the branch at it, or a GitHub read or write kept failing before the Stage's deadline; check the Side Pull Request on GitHub, then resume.
-After the fix, `omnigrex:run` on the Issue restarts the publish Stage, which adds a commit to the Side Pull Request while it is open and holds only what the Stage pushed, opens a new one when it was merged or closed, and publishes nothing again when the default branch already holds the plan.
+After the fix, resuming restarts the publish Stage, which adds a commit to the Side Pull Request while it is open and holds only what the Stage pushed, opens a new one when it was merged or closed, and publishes nothing again when the default branch already holds the plan.
+
+## When Omnigrex says that it keeps retrying
+
+A message of Omnigrex in the timeline, and on the Issue if there is one, can say that some of its work failed repeatedly and that it keeps retrying, such as stopping an interrupted agent.
+That is not a Human Handoff: the work goes on by itself once a retry succeeds, and resuming does not help.
+Ask the operator to look for the failure in the log.
+
+Next: [Repository troubleshooting](../repository-owners/troubleshooting.md) or [operator troubleshooting](../operators/troubleshooting.md).
