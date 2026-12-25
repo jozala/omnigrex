@@ -10,11 +10,15 @@ import {
 import { Decided } from '../Decided';
 import { Markdown, Words } from '../Markdown';
 import { LoadingFailed } from '../Notice';
-import type { Loaded } from '../useLoaded';
+import { notBlank } from '../notBlank';
+import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
 
 /** The states in which a Workflow Attempt is active, which closing ends. */
 const active: WorkItemState[] = ['running', 'waiting_for_input', 'idle'];
+
+/** What a person wrote for an action, which stays until it was sent or they clear it, also when the action goes. */
+type Draft = { action: Action; text: string };
 
 type Props = {
   workItem: WorkItem;
@@ -30,51 +34,56 @@ type Props = {
  */
 export function Actions({ workItem, timeline, actions, readAgain }: Props) {
   const { sending, decision, write } = useWrites();
-  // What the person wrote for each action stays here when the action goes, such as after a refusal.
-  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   if (actions.status === 'loading') {
     return null;
   }
-  if (actions.status === 'failed') {
-    return (
-      <>
-        <LoadingFailed title="What you can do now is not known" reason={actions.reason} again={readAgain} />
-        <Decided sending={sending} decision={decision} />
-      </>
-    );
-  }
+  const list = latest(actions);
+  const offered = list?.actions ?? [];
   const handoff = workItem.state === 'human_handoff' && timeline.findLast(({ kind }) => kind === 'human_handoff');
+  const textFor = (action: Action) => drafts[idOf(action)]?.text ?? '';
+  const change = (action: Action, text: string) =>
+    setDrafts((before) => ({ ...before, [idOf(action)]: { action, text } }));
 
-  async function run(action: Action, id: string) {
-    const decided = await write(action.key, (key) => send(workItem.reference, action, texts[id] ?? '', key));
+  async function run(action: Action) {
+    const text = textFor(action);
+    const decided = await write(action.key, (key) => send(workItem.reference, action, text, key), text);
     if (decided?.status === 'accepted') {
-      setTexts((before) => ({ ...before, [id]: '' }));
+      // What was written since the click was not sent.
+      setDrafts((before) =>
+        before[idOf(action)]?.text === text ? { ...before, [idOf(action)]: { action, text: '' } } : before,
+      );
     }
     if (decided && decided.status !== 'failed') {
       readAgain();
     }
   }
 
-  const shown = (action: Action) => {
-    const id = `${action.kind} ${action.name ?? ''}`;
-    return (
-      <ActionForm
-        key={id}
-        action={action}
-        text={texts[id] ?? ''}
-        onText={(text) => setTexts((before) => ({ ...before, [id]: text }))}
-        onRun={() => run(action, id)}
-      >
-        {action.kind === 'close' && active.includes(workItem.state) && (
-          <p className="meaning">Closing cancels the active Attempt, and an agent that works on it stops.</p>
-        )}
-      </ActionForm>
-    );
-  };
-  const ofKind = (...kinds: Action['kind'][]) => actions.data.actions.filter(({ kind }) => kinds.includes(kind));
+  const shown = (action: Action) => (
+    <ActionForm
+      key={idOf(action)}
+      action={action}
+      // Only after a Human Handoff does the next Turn get the note, whatever its Stage reads.
+      takesText={action.kind === 'resume' ? !!handoff : action.input === 'optional' || action.input === 'required'}
+      text={textFor(action)}
+      onText={(text) => change(action, text)}
+      onRun={() => run(action)}
+    >
+      {action.kind === 'close' && active.includes(workItem.state) && (
+        <p className="meaning">Closing cancels the active Attempt, and an agent that works on it stops.</p>
+      )}
+    </ActionForm>
+  );
+  const ofKind = (...kinds: Action['kind'][]) => offered.filter(({ kind }) => kinds.includes(kind));
+  const gone = Object.values(drafts)
+    .filter(({ action, text }) => text !== '' && !offered.some((other) => idOf(other) === idOf(action)))
+    .map(({ action }) => ({ ...action, admissible: false, reason: 'this action is not offered now.' }));
   return (
     <section aria-labelledby="actions" className="actions">
       <h2 id="actions">What you can do</h2>
+      {actions.status === 'failed' && (
+        <LoadingFailed title="What you can do now is not known" reason={actions.reason} again={readAgain} />
+      )}
       <Decided sending={sending} decision={decision} />
       {handoff && (
         <div className="handoff">
@@ -83,9 +92,15 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
         </div>
       )}
       {ofKind('resume')
-        .filter(({ admissible }) => admissible || handoff)
+        .filter((action) => action.admissible || handoff || textFor(action) !== '')
         .map(shown)}
       {ofKind('declared').map(shown)}
+      {list?.unavailable && (
+        <p className="meaning reason">
+          <Words text={list.unavailable} />
+        </p>
+      )}
+      {gone.map(shown)}
       {ofKind('close', 'reopen')
         .filter(({ admissible }) => admissible)
         .map(shown)}
@@ -93,20 +108,22 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
   );
 }
 
+const idOf = ({ kind, name }: Action) => `${kind} ${name ?? ''}`;
+
 const names: Record<Action['kind'], string> = { declared: '', resume: 'Resume', close: 'Close', reopen: 'Reopen' };
 
 /** The button of an action, with what the action does, its text if it takes one, and why it is not possible now. */
 function ActionForm(props: {
   action: Action;
+  takesText: boolean;
   text: string;
   onText: (text: string) => void;
   onRun: () => void;
   children?: ReactNode;
 }) {
-  const { action, text, onText, onRun, children } = props;
+  const { action, takesText, text, onText, onRun, children } = props;
   const id = useId();
   const name = action.name ?? names[action.kind];
-  const takesText = action.kind === 'resume' || action.input === 'optional' || action.input === 'required';
   const required = action.input === 'required';
   return (
     <form
@@ -125,12 +142,22 @@ function ActionForm(props: {
           </p>
         )}
       </div>
-      {/* A text that was refused stays, though the action may not be possible any more. */}
-      {takesText && (action.admissible || text !== '') && (
+      {/* What somebody wrote stays, though the action may not be possible or take a text any more. */}
+      {((takesText && action.admissible) || text !== '') && (
         <label>
           {action.kind === 'resume' ? 'Note for the agent' : `Text for ${name}`}
           {!required && ' (optional)'}
-          <textarea rows={3} required={required} value={text} onChange={(event) => onText(event.target.value)} />
+          <textarea
+            rows={3}
+            required={required}
+            value={text}
+            onChange={(event) => {
+              if (required) {
+                notBlank(event);
+              }
+              onText(event.target.value);
+            }}
+          />
         </label>
       )}
       <button type="submit" disabled={!action.admissible} aria-describedby={id}>

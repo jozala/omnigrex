@@ -60,7 +60,12 @@ export function WorkItemPage({ reference }: { reference: string }) {
             )}
           </section>
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
-          <ReviewForm reference={reference} commit={latest(actions)?.review_commit} readAgain={readAgain} />
+          <ReviewForm
+            reference={reference}
+            commit={latest(actions)?.review_commit}
+            unknown={latest(actions)?.review_unavailable}
+            readAgain={readAgain}
+          />
           <Timeline entries={shown.timeline} />
         </>
       )}

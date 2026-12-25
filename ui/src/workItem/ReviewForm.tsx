@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { api, type Review, type ReviewSubmission } from '../api/client';
 import { Decided } from '../Decided';
+import { Words } from '../Markdown';
+import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
 
 const verdicts: [Review['verdict'], string][] = [
@@ -21,6 +23,8 @@ type Props = {
   reference: string;
   /** The commit that a Review judges now, if there is a Change Proposal. */
   commit?: string;
+  /** Why nobody can tell which commit that is. */
+  unknown?: string;
   /** Reads the page again. */
   readAgain: () => void;
 };
@@ -29,12 +33,24 @@ type Props = {
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
  * person began stays when the Change Proposal goes.
  */
-export function ReviewForm({ reference, commit, readAgain }: Props) {
+export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
+  if (unknown && draft === empty) {
+    return (
+      <section>
+        <h2>Give a Review</h2>
+        <p className="meaning reason">
+          <Words text={unknown} />
+        </p>
+      </section>
+    );
+  }
   if (commit === undefined && draft === empty) {
     return null;
   }
+  // The person saw no other commit than the one from when they began.
+  const judged = unknown ? draft.began : commit;
   const change = (changed: Partial<Draft>) =>
     setDraft((before) => ({ ...before, began: before === empty ? commit : before.began, ...changed }));
   const changeComment = (id: number, changed: Partial<LineComment>) =>
@@ -48,9 +64,9 @@ export function ReviewForm({ reference, commit, readAgain }: Props) {
     const body: ReviewSubmission = {
       verdict,
       text,
-      ...(commit && { commit }),
+      ...(judged && { commit: judged }),
       comments: comments.map(({ path, line, text }) => {
-        return { path, start_line: Number(line), line: Number(line), side: 'after', text };
+        return { path: path.trim(), start_line: Number(line), line: Number(line), side: 'after', text };
       }),
     };
     const decided = await submit(body, (key) =>
@@ -60,7 +76,8 @@ export function ReviewForm({ reference, commit, readAgain }: Props) {
       }),
     );
     if (decided?.status === 'accepted') {
-      setDraft(empty);
+      // What was written since the click was not sent.
+      setDraft((now) => (now === draft ? empty : now));
     }
     if (decided && decided.status !== 'failed') {
       readAgain();
@@ -78,7 +95,11 @@ export function ReviewForm({ reference, commit, readAgain }: Props) {
         }}
       >
         <h2 id="give-review">Give a Review</h2>
-        {commit ? (
+        {unknown ? (
+          <p className="meaning reason">
+            <Words text={unknown} />
+          </p>
+        ) : commit ? (
           <p className="meaning">
             Of the commit <Commit commit={commit} />
             {draft !== empty && draft.began !== commit && (
@@ -121,7 +142,10 @@ export function ReviewForm({ reference, commit, readAgain }: Props) {
                 spellCheck={false}
                 placeholder="docs/greeting.md"
                 value={comment.path}
-                onChange={(event) => changeComment(comment.id, { path: event.target.value })}
+                onChange={(event) => {
+                  notBlank(event);
+                  changeComment(comment.id, { path: event.target.value });
+                }}
               />
             </label>
             <label>
@@ -140,7 +164,10 @@ export function ReviewForm({ reference, commit, readAgain }: Props) {
                 rows={3}
                 required
                 value={comment.text}
-                onChange={(event) => changeComment(comment.id, { text: event.target.value })}
+                onChange={(event) => {
+                  notBlank(event);
+                  changeComment(comment.id, { text: event.target.value });
+                }}
               />
             </label>
             <button
