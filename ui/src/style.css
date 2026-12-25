@@ -61,10 +61,6 @@ h2 {
   background: var(--surface);
 }
 
-.site-header .person {
-  margin-inline-start: auto;
-}
-
 .brand {
   color: inherit;
   font-weight: 700;
@@ -78,6 +74,10 @@ h2 {
 
 .person {
   overflow-wrap: anywhere;
+}
+
+.site-header .person {
+  margin-inline-start: auto;
 }
 
 main {
