@@ -494,15 +494,17 @@ test('Workflows that cannot be read again stay, and a link leads to its entry al
     await loading;
     await route.fallback();
   });
+  // Not every browser keeps what is on the screen there when something above it grows.
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      document.documentElement.style.overflowAnchor = 'none';
+    });
+  });
   await page.goto('/work-items/W-5#R1');
   const asked = page.getByRole('listitem').getByText('Which tone?');
   await expect(asked).toBeInViewport();
   const start = page.getByRole('region', { name: 'Start a Workflow' });
   await expect(start.getByRole('status')).toHaveText('Loading the Workflows…');
-  // Not every browser keeps what is on the screen there when something above it grows.
-  await page.evaluate(() => {
-    document.documentElement.style.overflowAnchor = 'none';
-  });
   load();
   await expect(start.getByText('Reason 59.')).toBeAttached();
   await expect(asked).toBeInViewport();
