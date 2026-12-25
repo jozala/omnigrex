@@ -155,12 +155,13 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	overview := coordinator.overviewItem(repository.StandingOf(item), listed, used[item.Number])
 	afterMerge := AfterMerge("")
 	if overview.State == StateCompleted && coordinator.changeProposalOpen(listed) {
-		restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
-		if err != nil {
-			return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
-		}
-		if afterMerge = AfterMergeStaysOpen; restored.ClosesOnMerge() {
+		switch restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition); {
+		case err != nil:
+			coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what the merge does", "work_item", item.ID, "error", err)
+		case restored.ClosesOnMerge():
 			afterMerge = AfterMergeCloses
+		default:
+			afterMerge = AfterMergeStaysOpen
 		}
 	}
 	return WorkItemPage{

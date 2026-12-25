@@ -40,13 +40,25 @@ func TestTheInboxListsAWorkItemThatGoesOnOnce(t *testing.T) {
 }
 
 // The page of a Work Item whose Definition cannot be restored shows the work, and
-// the log tells why it says nothing of refusals.
+// the log tells why it says nothing of refusals, or of what the merge does.
 func TestThePageNeedsNoDefinition(t *testing.T) {
 	run := mirroringOf(t, false)
 	run.start()
 	page, err := run.Page(t.Context(), "W-1")
 	if err != nil || page.WorkItem.State == "" || page.SteeringRefusal != "" || !strings.Contains(run.log.String(), "level=WARN") {
 		t.Errorf("Page() = (%+v, %v) with the log %q, want the work without refusals and a warning", page, err, run.log.String())
+	}
+	run.config.Provider = unnamedProposals{run.provider}
+	run.alter(func(item *repository.WorkItem) {
+		item.ChangeProposal = json.RawMessage(`{"number":1}`)
+		item.Attempts[0].State = repository.AttemptCompleted
+		for index := range item.Attempts[0].Activations {
+			item.Attempts[0].Activations[index].State = repository.ActivationEnded
+		}
+	})
+	page, err = run.Page(t.Context(), "W-1")
+	if err != nil || page.WorkItem.State != StateCompleted || page.AfterMerge != "" || !strings.Contains(run.log.String(), "what the merge does") {
+		t.Errorf("Page() of completed work = (%+v, %v) with the log %q, want the work without what the merge does and a warning", page, err, run.log.String())
 	}
 }
 
