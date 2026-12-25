@@ -710,6 +710,9 @@ type Provider interface {
 	Refuse(ctx context.Context, refusal Refusal) (string, error)
 	// Present presents a Work Item's current states.
 	Present(ctx context.Context, presentation Presentation) error
+	// InstalledRepositories lists every repository that Omnigrex is installed
+	// on now (UI-Q4).
+	InstalledRepositories(ctx context.Context) ([]repository.CodeRepository, error)
 	// Reads opens the reads of a Work Item's subject, while the core
 	// applies the trigger of delivery, or for any other work if delivery
 	// is "": a provider may reuse what it resolved for that delivery.
@@ -1132,6 +1135,9 @@ type Core interface {
 	// wraps ErrInvalidTrigger; any other error is retried with the
 	// delivery.
 	Receive(ctx context.Context, trigger Trigger) error
+	// FindRepositories has the core list the installed repositories again
+	// (Provider.InstalledRepositories). A provider calls it when they changed.
+	FindRepositories(ctx context.Context) error
 	// Ingest records a comment in the conversation of its Work Item and
 	// returns the entry as stored, or false for a comment that concerns no
 	// Work Item or that Omnigrex posted for it (Comment.Origin). The Work

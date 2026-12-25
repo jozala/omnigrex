@@ -1,0 +1,53 @@
+package github_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
+)
+
+// findingCore counts how often it finds the installed repositories.
+type findingCore struct {
+	integration.Core
+	found int
+	fails error
+}
+
+func (core *findingCore) FindRepositories(context.Context) error {
+	core.found++
+	return core.fails
+}
+
+// completions counts the deliveries that are completed.
+type completions struct{ completed int }
+
+func (inbox *completions) CompleteDelivery(context.Context, string, string) error {
+	inbox.completed++
+	return nil
+}
+
+// A change of the App's installations has the core list the repositories again
+// (UI-Q4), and a list that failed leaves its delivery to be tried again.
+func TestAChangeOfTheInstallationsListsTheRepositoriesAgain(t *testing.T) {
+	inbox, core := &completions{}, &findingCore{fails: errors.New("GitHub is down")}
+	config := completeConfig(t)
+	config.Deliveries = inbox
+	provider, err := githubprovider.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := func() error {
+		return provider.Intake(core).Complete(t.Context(), webhook.Claim{}, webhook.NormalizedEvent{EventName: "installation", Action: "created", InstallationsChanged: true}, nil)
+	}
+	if err := complete(); err == nil || errors.Is(err, webhook.ErrPermanent) || inbox.completed != 0 {
+		t.Errorf("Complete() with a list that failed = %v with %d completed deliveries, want a failure to try again", err, inbox.completed)
+	}
+	core.fails = nil
+	if err := complete(); err != nil || inbox.completed != 1 || core.found != 2 {
+		t.Errorf("Complete() = %v after %d lists with %d completed deliveries, want one after the second list", err, core.found, inbox.completed)
+	}
+}

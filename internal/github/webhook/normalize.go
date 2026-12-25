@@ -69,6 +69,10 @@ type NormalizedEvent struct {
 	Command *Command `json:"command,omitempty"`
 	// Push is set for a push delivery to a branch.
 	Push *Push `json:"push,omitempty"`
+	// InstallationsChanged tells that an owner changed on which repositories
+	// the App is installed. Such an event concerns no single repository and
+	// has nothing else.
+	InstallationsChanged bool `json:"installations_changed,omitempty"`
 }
 
 // Command is a trigger command; the author of the comment that carries it
@@ -161,6 +165,11 @@ type Review struct {
 func Normalize(delivery Delivery) (Normalization, error) {
 	if workflowEvent(delivery.EventName) && delivery.EventName != "push" && delivery.Action == "" {
 		return Normalization{}, malformed("missing action for %s event", delivery.EventName)
+	}
+	if installationsChanged(delivery.EventName, delivery.Action) {
+		return Normalization{Outcome: NormalizationSupported, Event: &NormalizedEvent{
+			DeliveryID: delivery.DeliveryID, EventName: delivery.EventName, Action: delivery.Action, InstallationsChanged: true,
+		}}, nil
 	}
 	if !supportedEventAction(delivery.EventName, delivery.Action) {
 		return Normalization{Outcome: NormalizationIgnored}, nil
@@ -439,6 +448,19 @@ func workflowMarker(body string) (string, bool) {
 		return "", true
 	}
 	return found, false
+}
+
+// installationsChanged reports whether the event changed on which repositories
+// the App is installed.
+func installationsChanged(eventName, action string) bool {
+	switch eventName {
+	case "installation":
+		return action == "created" || action == "deleted" || action == "suspend" || action == "unsuspend"
+	case "installation_repositories":
+		return action == "added" || action == "removed"
+	default:
+		return false
+	}
 }
 
 func supportedEventAction(eventName, action string) bool {

@@ -157,11 +157,15 @@ func Compose(composition Composition) (Composed, error) {
 	return Composed{Coordinator: built, Webhooks: provider.Intake(receiving)}, nil
 }
 
+// Installed lists the repositories that the Developer App is installed on
+// (githubprovider.Config.Installed).
+type Installed = func(ctx context.Context) ([]githubapi.InstallationRepository, error)
+
 // ProviderConfig is the GitHub provider's configuration of a target: the
 // GitHub API client, the installation credentials that credential mints for
-// the Developer App, the Apps' bot logins, and the deliveries
-// the intake completes.
-func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string, repositoryID int64) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
+// the Developer App, the repositories that installed lists as those of that App,
+// the Apps' bot logins, and the deliveries the intake completes.
+func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string, repositoryID int64) (string, error), installed Installed, deliveries githubprovider.Deliveries) githubprovider.Config {
 	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
 	// from it.
 	remote, err := gitremote.ParseBaseURL("https://github.test")
@@ -173,6 +177,7 @@ func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Co
 		Credential: func(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
 			return credential(ctx, scenario.DeveloperApp, repositoryID)
 		},
+		Installed: installed,
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
 		},
@@ -204,6 +209,7 @@ type Platform struct {
 	// Credential mints an installation token of the App slug for the
 	// repository with repositoryID.
 	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
+	Installed  Installed
 	Now        func() time.Time
 	// Deployment is the Run's deployment configuration, which the
 	// coordinator is configured with as cmd/omnigrex configures it.
@@ -276,7 +282,7 @@ func (adapter *Adapter) start(deployment scenario.Deployment) error {
 	if err != nil {
 		return err
 	}
-	provider := ProviderConfig(platform.GitHub, platform.Credential, adapter.inbox)
+	provider := ProviderConfig(platform.GitHub, platform.Credential, platform.Installed, adapter.inbox)
 	provider.UIAddress = deployment.UIAddress
 	composition := Composition{
 		Provider: provider,
@@ -306,6 +312,11 @@ func (adapter *Adapter) start(deployment scenario.Deployment) error {
 		return err
 	}
 	adapter.running.Store(&process{Composed: composed, processor: processor})
+	// cmd/omnigrex lists them again later, too, which the scenarios that miss an
+	// event do with a restart.
+	if err := composed.Coordinator.FindRepositories(context.Background()); err != nil {
+		adapter.observed.logger().Warn("find the installed repositories", "error", err)
+	}
 	return nil
 }
 
@@ -386,7 +397,7 @@ func newTarget(ports memorytarget.Ports, repositories repository.Repositories, o
 		Repositories: repositories, Inbox: deliveries,
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
 		Turns:    ports.Turns, Results: ports.Results, Exhaustions: ports.Exhaustions, Route: route, Gateway: ports.Gateway,
-		GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
+		GitHub: ports.GitHub, Credential: ports.Credential, Installed: ports.Installed, Now: ports.Now,
 		Deployment: ports.Deployment, ProviderCredential: ports.ProviderCredential,
 	}, observed)
 	if err != nil {

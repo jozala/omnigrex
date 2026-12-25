@@ -156,13 +156,16 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		minted, err := client.CreateInstallationToken(ctx, run.GitHub().AppJWT(slug), app.InstallationID, repositoryID)
 		return minted.Token, err
 	}
+	installed := func(ctx context.Context) ([]githubapi.InstallationRepository, error) {
+		return client.InstalledRepositories(ctx, run.GitHub().AppJWT(scenario.DeveloperApp))
+	}
 	catalog, err := configurabletarget.Policies()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ports := unusedPorts{t: t}
 	config := configurabletarget.Composition{
-		Provider: configurabletarget.ProviderConfig(github, credential, ports),
+		Provider: configurabletarget.ProviderConfig(github, credential, installed, ports),
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,

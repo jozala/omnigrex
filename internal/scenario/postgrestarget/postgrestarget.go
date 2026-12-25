@@ -266,7 +266,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		Repositories: repositories, Inbox: inbox,
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
-		Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
+		Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token, Installed: apps.installed,
 		Now: platformNow, Deployment: environment.Deployment, ProviderCredential: providerCredential,
 	}, observed)
 	if err != nil {
@@ -493,6 +493,10 @@ func (apps appCredentials) token(ctx context.Context, slug string, repositoryID 
 		return "", err
 	}
 	return minted.Token, nil
+}
+
+func (apps appCredentials) installed(ctx context.Context) ([]githubapi.InstallationRepository, error) {
+	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp))
 }
 
 func (apps appCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {

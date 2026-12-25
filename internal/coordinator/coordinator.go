@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
@@ -189,6 +190,8 @@ type Coordinator struct {
 	// resumptions backs off the Work Items whose resumption failed in the
 	// effect worker.
 	resumptions *resumptionBackoff
+	// finding is held while FindRepositories runs.
+	finding sync.Mutex
 }
 
 // New validates config and returns the coordinator.

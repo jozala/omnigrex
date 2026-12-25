@@ -290,6 +290,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Credential: func(context.Context, string, string, int64) (string, error) {
 			return "developer-token", nil
 		},
+		Installed: func(context.Context) ([]githubapi.InstallationRepository, error) { return nil, nil },
 		Apps: func(context.Context) ([]string, error) {
 			return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
 		},

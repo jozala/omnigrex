@@ -203,6 +203,9 @@ func newHarness(t *testing.T) *harness {
 			Credential: func(ctx context.Context, _, _ string, _ int64) (string, error) {
 				return credentials.token(ctx, scenario.DeveloperApp)
 			},
+			Installed: func(ctx context.Context) ([]githubapi.InstallationRepository, error) {
+				return client.InstalledRepositories(ctx, server.AppJWT(scenario.DeveloperApp))
+			},
 			Apps:           apps(developerBot, reviewerBot),
 			DeveloperLogin: login(developerBot),
 			Deliveries:     h.deliveries, RemoteBase: remote,

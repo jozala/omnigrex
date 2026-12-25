@@ -45,13 +45,26 @@ func (provider *Integration) Intake(core integration.Core) *Intake {
 // event pending.
 func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false, nil }
 
+// apply delivers what event tells to the core.
+func (intake *Intake) apply(ctx context.Context, event webhook.NormalizedEvent) error {
+	if event.InstallationsChanged {
+		return intake.core.FindRepositories(ctx)
+	}
+	trigger, found, err := intake.trigger(ctx, event)
+	if err != nil || !found {
+		return err
+	}
+	return intake.core.Receive(ctx, trigger)
+}
+
 // Complete implements webhook.Coordinator: it delivers the trigger of one
 // normalized event to the core and then completes its claimed delivery. A
 // binding label added to an Issue binds it (Q9); the closure and the
 // reopening of an Issue change its Work Item's lifecycle (Q12); a label
 // removed from a Work Item's Issue has its states presented again
 // (presentation); a human's label, trigger command, review, or push may
-// fire a human trigger of the Work Item's Definition or resume it; every
+// fire a human trigger of the Work Item's Definition or resume it; a change of
+// the App's installations has the core find its repositories again; every
 // other event completes its delivery with no trigger. Events of Omnigrex's own
 // Apps never reach the core (Q16), except the closing and the reopening of an
 // Issue (decision 0106), and the core receives the actor's repository role as
@@ -71,10 +84,7 @@ func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event w
 		label, pullRequest = event.Label, event.PullRequest.Number
 	}
 	ctx = withDelivery(ctx, event.DeliveryID, repositoryOf(event), label, pullRequest)
-	trigger, found, err := intake.trigger(ctx, event)
-	if err == nil && found {
-		err = intake.core.Receive(ctx, trigger)
-	}
+	err := intake.apply(ctx, event)
 	if errors.Is(err, integration.ErrInvalidTrigger) {
 		return webhook.Permanent(err)
 	}
