@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
-import { useLoaded } from '../useLoaded';
+import { latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { Facts } from './Facts';
 import { PlanRevisions } from './PlanRevisions';
@@ -10,12 +10,16 @@ import { Timeline } from './Timeline';
 
 /** One Work Item with all that was said and done about it (UI-Q7). */
 export function WorkItemPage({ reference }: { reference: string }) {
-  const page = useLoaded(reference, (signal) =>
-    api.GET('/api/work-items/{reference}', { params: { path: { reference } }, signal }),
+  const [version, setVersion] = useState(0);
+  const page = useLoaded(
+    reference,
+    (signal) => api.GET('/api/work-items/{reference}', { params: { path: { reference } }, signal }),
+    version,
   );
-  const title = page.status === 'loaded' ? page.data.work_item.title : '';
+  const data = latest(page);
+  const title = data?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const loaded = page.status === 'loaded';
+  const loaded = data !== undefined;
   // The browser looks for the entry of the address before the page has it, so it has to go there again.
   useEffect(() => {
     if (loaded && window.location.hash) {
@@ -32,19 +36,19 @@ export function WorkItemPage({ reference }: { reference: string }) {
       </h1>
       {page.status === 'loading' && <p role="status">Loading the Work Item…</p>}
       {page.status === 'failed' && <LoadingFailed title="The Work Item could not be loaded" reason={page.reason} />}
-      {page.status === 'loaded' && (
+      {data && (
         <>
-          <Facts workItem={page.data.work_item} />
+          <Facts workItem={data.work_item} />
           <section aria-labelledby="description">
             <h2 id="description">Description</h2>
-            {page.data.description ? (
-              <Markdown text={page.data.description} />
+            {data.description ? (
+              <Markdown text={data.description} />
             ) : (
               <p className="meaning">There is no description.</p>
             )}
           </section>
-          {page.data.plan_revisions.length > 0 && <PlanRevisions revisions={page.data.plan_revisions} />}
-          <Timeline entries={page.data.timeline} />
+          {data.plan_revisions.length > 0 && <PlanRevisions revisions={data.plan_revisions} />}
+          <Timeline entries={data.timeline} workItem={reference} onSent={() => setVersion((before) => before + 1)} />
         </>
       )}
     </>

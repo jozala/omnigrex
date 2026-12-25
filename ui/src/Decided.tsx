@@ -25,7 +25,7 @@ function Outcome({ role, children }: { role: 'alert' | 'status'; children: React
     shown.current?.scrollIntoView({ block: 'nearest' });
   }, []);
   return (
-    <p ref={shown} role={role} className={`outcome reason ${role}`}>
+    <p ref={shown} role={role} className={`decided reason ${role}`}>
       {children}
     </p>
   );
