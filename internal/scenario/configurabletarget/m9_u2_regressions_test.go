@@ -1,10 +1,12 @@
 package configurabletarget_test
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
@@ -116,4 +118,84 @@ func TestTheTimelineTellsAnActionBeforeWhatItCaused(t *testing.T) {
 			run.wantCauses("closed", append(slices.Clone(started), "human_action", "attempt_cancelled")...)
 		})
 	}
+}
+
+// Whoever wrote a credential of the deployment, and wherever, the API answers
+// without it, as the comments of the mirroring do (UI-Q43). Each text of the
+// scenario names its place before the credential.
+func TestTheAPIAnswersNoCredential(t *testing.T) {
+	t.Parallel()
+	var places []string
+	leaks := func(place string) string {
+		places = append(places, place)
+		return place + " " + scenario.ProviderAPIKey
+	}
+	workflow := strings.Replace(actedWorkflow, "    outcomes:\n      published:\n", "    outcomes:\n      waiting:\n        kind: needs_human_input\n      published:\n", 1)
+	pageScenario(t, "no-credential-in-the-api", map[string]string{".omnigrex/workflows/delivery.yaml": workflow}, func(t *testing.T, run *pageRun) {
+		places = nil
+		run.create()
+		run.must(run.core.EditTexts(t.Context(), ann, "W-1", leaks("title"), leaks("description")))
+		question := leaks("question-id")
+		run.Script(baseline.Developer, scriptedagent.Invoke(postMessage, map[string]any{"body": leaks("message")}),
+			scriptedagent.Invoke("request_clarification", map[string]any{"introduction": leaks("introduction"), "questions": []any{map[string]any{
+				"id": question, "body": leaks("question"), "options": []any{map[string]any{"id": "a", "label": leaks("option")}}, "recommended": "a",
+			}}}), scriptedagent.Finish("waiting", leaks("summary")))
+		run.acts(configurabletarget.ActionStart, "delivery", "")
+		run.Script(baseline.Developer, scriptedagent.AssessInputUnresolved("Read the answer."),
+			scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.FinishWithOutput("published", "Added.", leaks("output")))
+		answered, err := configurabletarget.AnswerRound(t.Context(), run.observed, "W-1", configurabletarget.RoundAnswer{
+			Round: "R1", By: ann, Key: "answer-1", Questions: []configurabletarget.QuestionAnswer{{Question: question, Option: "a", Text: leaks("answer")}},
+		})
+		if run.must(err); !answered.Accepted {
+			t.Fatalf("the answer = %+v, want it accepted", answered)
+		}
+		run.Step()
+		run.acts(configurabletarget.ActionComment, "", leaks("comment"))
+		run.Script(baseline.Developer, scriptedagent.Finish("responded", "Shortened."))
+		_, err = run.observed.SubmitReview(t.Context(), "W-1", configurabletarget.ReviewSubmission{
+			Person: ann, Key: "review-1", Verdict: configurabletarget.VerdictChangesRequested, Text: leaks("review"),
+			Comments: []configurabletarget.InlineComment{{Path: leaks("path"), StartLine: 1, Line: 1, Side: "RIGHT", Text: leaks("inline")}},
+		})
+		run.must(err)
+		run.Step()
+		run.Script(planner, planned(leaks("plan")))
+		run.acts(configurabletarget.ActionDeclared, "again", leaks("action"))
+		run.Script(planner, scriptedagent.Finish("stuck", leaks("handoff")))
+		run.acts(configurabletarget.ActionDeclared, "again", "")
+		run.Script(planner, planned("The plan."))
+		run.acts(configurabletarget.ActionResume, "", leaks("note"))
+
+		answers := ""
+		for _, path := range []string{workItemsPath, workItemsPath + "/W-1", planPath("P1")} {
+			run.wantNoSecret(path)
+			body := run.request(proxied, nil, http.MethodGet, path, annSigned).Body.String()
+			answers += body
+			if path != planPath("P1") && !strings.Contains(body, "title "+redacted) {
+				t.Errorf("GET %s lacks the title without its credential: %s", path, body)
+			}
+		}
+		for _, place := range places {
+			if !strings.Contains(answers, place+" "+redacted) {
+				t.Errorf("the API does not answer the %s without its credential", place)
+			}
+		}
+		page, _ := run.page("idle")
+		at := func(kind string) timelineEntry {
+			index := slices.IndexFunc(page.Timeline, func(entry timelineEntry) bool { return entry.Kind == kind })
+			if index < 0 {
+				t.Fatalf("the timeline has no %s:\n%s", kind, describedTimeline(page.Timeline))
+			}
+			return page.Timeline[index]
+		}
+		round, answer, handoff := at("question_round"), at("answer"), at("human_handoff")
+		if round.Text != "introduction "+redacted || round.Questions[0].Recommended != "a" || answer.Answers[0].Question != round.Questions[0].ID {
+			t.Errorf("the round is %+v with the answer %+v, want its introduction, the recommended option, and the answer to its question", round, answer)
+		}
+		if handoff.Cause != "The agent is blocked and needs a person." {
+			t.Errorf("the cause of the Human Handoff is %q, want a sentence for a person", handoff.Cause)
+		}
+		if stored := run.item(1).Texts; !strings.Contains(stored[len(stored)-1].Description, scenario.ProviderAPIKey) {
+			t.Errorf("the stored description is %q, want it as it was written", stored[len(stored)-1].Description)
+		}
+	})
 }

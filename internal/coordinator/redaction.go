@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -36,6 +37,27 @@ func (coordinator *Coordinator) redactedReview(review repository.Review, secrets
 		comment.Path, comment.Text = coordinator.redact(comment.Path, secrets...), coordinator.redact(comment.Text, secrets...)
 	}
 	return review
+}
+
+// redactedQuestions are questions, and answers to single ones, without the
+// deployment's secrets. An agent chose the IDs, so they lose them, too, and an
+// answer still names its question and its option.
+func (coordinator *Coordinator) redactedQuestions(questions []collaboration.Question, answers []collaboration.QuestionAnswer) ([]collaboration.Question, []collaboration.QuestionAnswer) {
+	questions, answers = slices.Clone(questions), slices.Clone(answers)
+	for index := range questions {
+		question := &questions[index]
+		question.ID, question.Body, question.Recommended = coordinator.redact(question.ID), coordinator.redact(question.Body), coordinator.redact(question.Recommended)
+		question.Options = slices.Clone(question.Options)
+		for index := range question.Options {
+			option := &question.Options[index]
+			option.ID, option.Label = coordinator.redact(option.ID), coordinator.redact(option.Label)
+		}
+	}
+	for index := range answers {
+		answer := &answers[index]
+		answer.QuestionID, answer.Option, answer.Text = coordinator.redact(answer.QuestionID), coordinator.redact(answer.Option), coordinator.redact(answer.Text)
+	}
+	return questions, answers
 }
 
 // redactedCopy returns the copy of text that an activation records beside

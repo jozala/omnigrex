@@ -96,7 +96,7 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 // overviewItem is item, which stands as standing, as the overview shows it.
 func (coordinator *Coordinator) overviewItem(standing repository.Standing, item repository.ListedWorkItem) OverviewItem {
 	row := OverviewItem{
-		Reference: repository.WorkItemName(item.Number), Title: item.Title, Repository: item.Repository.Owner + "/" + item.Repository.Name,
+		Reference: repository.WorkItemName(item.Number), Title: coordinator.redact(item.Title), Repository: item.Repository.Owner + "/" + item.Repository.Name,
 		Workflow: item.Workflow, State: stateOf(standing, item), ActiveStage: item.ActiveStage, Started: item.Started,
 	}
 	if len(item.ChangeProposal) != 0 {

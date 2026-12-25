@@ -226,16 +226,7 @@ func (coordinator *Coordinator) redactedRound(ctx context.Context, workItem stri
 	}
 	round := state.Rounds[index]
 	round.Introduction = coordinator.redact(round.Introduction)
-	for index := range round.Questions {
-		question := &round.Questions[index]
-		question.Body = coordinator.redact(question.Body)
-		for option := range question.Options {
-			question.Options[option].Label = coordinator.redact(question.Options[option].Label)
-		}
-	}
-	for index := range answers {
-		answers[index].Text = coordinator.redact(answers[index].Text)
-	}
+	round.Questions, answers = coordinator.redactedQuestions(round.Questions, answers)
 	return round, answers, nil
 }
 

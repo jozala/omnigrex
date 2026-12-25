@@ -69,8 +69,8 @@ var timelineKinds = map[repository.EntryKind]TimelineKind{
 }
 
 // TimelineEntry is an entry of the conversation, which has an Author, or a state
-// change, which has the zero one. Its texts hold no credential of the
-// deployment, as those that agents read. What the entry does not have is zero.
+// change, which has the zero one. None of its texts holds a credential of the
+// deployment, whoever wrote it. What the entry does not have is zero.
 type TimelineEntry struct {
 	Kind   TimelineKind
 	At     time.Time
@@ -109,7 +109,7 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	}
 	return WorkItemPage{
 		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
-		Description:   item.Texts[len(item.Texts)-1].Description,
+		Description:   coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:      coordinator.timeline(item, conversation),
 		PlanRevisions: writtenPlans(item, conversation),
 	}, nil
@@ -230,7 +230,8 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 	return timeline
 }
 
-// timelineEntry is spoken, which stage said if any did, as the timeline shows it.
+// timelineEntry is spoken, which stage said if any did, as the timeline shows
+// it. All that people and agents wrote loses the deployment's secrets here.
 func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken said, stage string) TimelineEntry {
 	entry := TimelineEntry{
 		Kind: timelineKinds[spoken.Kind], At: spoken.At, Author: spoken.Author, Text: spoken.text, URL: spoken.URL,
@@ -252,6 +253,12 @@ func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken s
 	case repository.EntryHandoff:
 		attempt := item.Attempts[spoken.Attempt-1]
 		entry.Attempt, entry.Cause, entry.Text = spoken.Attempt, attempt.Handoff.Cause.Explained(), coordinator.redactedHandoffDetail(attempt)
+	}
+	entry.Text = coordinator.redact(entry.Text)
+	entry.Questions, entry.Answers = coordinator.redactedQuestions(entry.Questions, entry.Answers)
+	if entry.Review != nil {
+		review := coordinator.redactedReview(*entry.Review)
+		entry.Review = &review
 	}
 	return entry
 }
