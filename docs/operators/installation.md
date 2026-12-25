@@ -190,6 +190,6 @@ Omnigrex does not consume forwarded-client headers or require the proxy to suppl
 ### A proxy for the UI
 
 The UI needs a proxy that signs people in, unless only you use it.
-[The Omnigrex UI](omnigrex-ui.md#turn-it-on-behind-a-proxy) has a complete example that serves the webhook as well, and [lists what another proxy has to do](omnigrex-ui.md#another-proxy).
+[The Omnigrex UI](omnigrex-ui.md#turn-it-on-behind-a-proxy) has a complete example that takes the place of the proxy above and serves the webhook as well, and [lists what another proxy has to do](omnigrex-ui.md#another-proxy).
 
 Next: [Health and diagnostics](health-and-diagnostics.md), then [backup](backup.md).
