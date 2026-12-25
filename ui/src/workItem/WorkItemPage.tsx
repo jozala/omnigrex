@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { api } from '../api/client';
 import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
@@ -36,12 +36,19 @@ export function WorkItemPage({ reference }: { reference: string }) {
   useTitle(`${reference} ${title}`.trim());
   const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
   // The browser looks for the entry of the address before the page has it, so it has to go there again: once the entry is
-  // there, and once the actions and the Workflows above it are, which can wait for the Code Host. Somebody who writes
-  // already is there.
+  // there, and once the actions and the Workflows above it are, which can wait for the Code Host.
+  const arrived = useRef<{ scrolled: number; focused: Element | null }>(undefined);
   useEffect(() => {
-    if (parts > 0 && window.location.hash && !document.activeElement?.matches('input, textarea')) {
-      window.location.replace(window.location.hash);
+    if (parts === 0 || !window.location.hash) {
+      return;
     }
+    // Somebody who scrolled or used something since is where they want to be.
+    const { scrolled, focused } = arrived.current ?? { scrolled: window.scrollY, focused: document.activeElement };
+    if (window.scrollY !== scrolled || document.activeElement !== focused) {
+      return;
+    }
+    window.location.replace(window.location.hash);
+    arrived.current = { scrolled: window.scrollY, focused: document.activeElement };
   }, [parts]);
   return (
     <>

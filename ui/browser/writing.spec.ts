@@ -376,6 +376,33 @@ test('a link to a round leads there at once, and nobody is disturbed who answers
   await expect(tone).toHaveValue('Be warm.');
 });
 
+test('nobody is disturbed who chose an option or scrolled while the actions load', async ({ page }) => {
+  await answer(page, pageWith(...Array.from({ length: 30 }, () => ({ ...steered, reference: undefined })), round));
+  let load = () => {};
+  await page.route('**/api/work-items/W-3/actions', async (route) => {
+    await new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    await route.fallback();
+  });
+  const loading = page.getByText('Loading what you can do…');
+  const warm = page.getByRole('group', { name: 'Which tone?' }).getByRole('button', { name: 'Warm' });
+  await page.goto('/work-items/W-3#R1');
+  await warm.click();
+  await expect(warm).toBeFocused();
+  load();
+  await expect(loading).toHaveCount(0);
+  await expect(warm).toBeFocused();
+  await expect(warm).toHaveAttribute('aria-pressed', 'true');
+
+  await page.reload();
+  await expect(warm).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  load();
+  await expect(loading).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+});
+
 test('what a person wrote to agents stays when they move the Work Item, and the other way around', async ({ page }) => {
   const polish: Schemas['Action'] = {
     kind: 'declared',
