@@ -75,6 +75,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the agents used, by repository and Work Item
+         * @description It holds only what reported usage, so a repository or a Work Item without any is not in it.
+         */
+        get: operations["getUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -117,6 +137,8 @@ export interface components {
              * @description When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time.
              */
             started_at?: string;
+            /** @description What all Turns of the Work Item used so far, absent when none reported any. */
+            usage?: components["schemas"]["Usage"];
         };
         /**
          * @description running has a Stage active or queued, waiting_for_input waits for a person's answer, and idle is an Idle Attempt; these three are active. human_handoff, completed, and cancelled are the state of the latest Workflow Attempt. closed is a Closed Work Item, dormant a Dormant one, and not_started one on which no Workflow was started.
@@ -145,6 +167,8 @@ export interface components {
             timeline: components["schemas"]["TimelineEntry"][];
             /** @description The plan revisions, from P1 on, without their texts. */
             plan_revisions: components["schemas"]["PlanRevision"][];
+            /** @description What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item. */
+            stage_usage?: components["schemas"]["StageUsage"][];
         };
         PlanRevision: {
             /** @description The reference of the plan revision, such as P1. */
@@ -259,6 +283,48 @@ export interface components {
          * @enum {string}
          */
         DiffSide: "before" | "after";
+        /** @description The sum of the finished model calls that agents reported, those of Turns that failed or were cancelled included. No token is in two of the counts. */
+        Usage: {
+            /** @description The tokens that the models read, without those that a cache served or took in. */
+            input_tokens: number;
+            output_tokens: number;
+            cache_read_tokens: number;
+            cache_write_tokens: number;
+            cost?: components["schemas"]["Cost"];
+            /** @description The parts of the sum by model. When one of them has no cost, the cost of the sum leaves its tokens out. */
+            models: components["schemas"]["ModelUsage"][];
+        };
+        ModelUsage: {
+            /** @description The model with its provider, as an Agent Profile selects it. */
+            model: string;
+            input_tokens: number;
+            output_tokens: number;
+            cache_read_tokens: number;
+            cache_write_tokens: number;
+            cost?: components["schemas"]["Cost"];
+        };
+        /** @description An estimate in US dollars, from the list prices that the agent runtime has, as an exact decimal number. Absent when no model that was used has a price, which does not mean that it was free. */
+        Cost: string;
+        StageUsage: {
+            stage: string;
+            usage: components["schemas"]["Usage"];
+        };
+        UsageByRepository: {
+            repositories: components["schemas"]["RepositoryUsage"][];
+        };
+        RepositoryUsage: {
+            /** @description The repository, as owner/name. */
+            repository: string;
+            usage: components["schemas"]["Usage"];
+            /** @description The Work Items of the repository that used something, in every state. Their usage adds up to that of the repository. */
+            work_items: components["schemas"]["WorkItemUsage"][];
+        };
+        WorkItemUsage: {
+            /** @description The reference of the Work Item, such as W-12. */
+            reference: string;
+            title: string;
+            usage: components["schemas"]["Usage"];
+        };
     };
     responses: {
         /** @description The request names no person. */
@@ -410,6 +476,28 @@ export interface operations {
             };
             401: components["responses"]["Refused"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["Failed"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The usage of the repositories, or an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageByRepository"];
+                };
+            };
+            401: components["responses"]["Refused"];
             500: components["responses"]["Failed"];
         };
     };

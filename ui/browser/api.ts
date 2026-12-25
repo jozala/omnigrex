@@ -10,6 +10,7 @@ type Answers = {
   pages: Schemas['WorkItemPage'][];
   /** The texts of the plan revisions of each of the pages, by their references. */
   plans: Record<string, string>;
+  usage: Schemas['RepositoryUsage'][];
 };
 
 const ann: Schemas['Person'] = {
@@ -24,9 +25,12 @@ const active: Schemas['WorkItemState'][] = ['running', 'waiting_for_input', 'idl
 /** Answers the API of page with answers, and filters the Work Items by their state as Omnigrex does. What there is not is not found. */
 export async function answer(
   page: Page,
-  { me = ann, workItems = [], pages = [], plans = {} }: Partial<Answers>,
+  { me = ann, workItems = [], pages = [], plans = {}, usage = [] }: Partial<Answers>,
 ): Promise<void> {
   await page.route('**/api/me', (route) => route.fulfill({ json: me satisfies Schemas['Person'] }));
+  await page.route('**/api/usage', (route) =>
+    route.fulfill({ json: { repositories: usage } satisfies Schemas['UsageByRepository'] }),
+  );
   await page.route('**/api/work-items*', (route) => {
     const state = new URL(route.request().url()).searchParams.get('state');
     const listed = workItems.filter((item) => (state === null ? active.includes(item.state) : item.state === state));

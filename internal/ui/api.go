@@ -71,6 +71,11 @@ func (handler handler) workItems(response http.ResponseWriter, request *http.Req
 	answer(response, http.StatusOK, list)
 }
 
+// usage answers getUsage. It is the stub of M9 slice U7, which has no usage yet.
+func (handler handler) usage(response http.ResponseWriter, _ *http.Request) {
+	refuse(response, http.StatusNotImplemented, "Omnigrex does not tell the usage yet.")
+}
+
 func workItemOf(item coordinator.OverviewItem) workItem {
 	row := workItem{
 		Reference: item.Reference, Title: item.Title, Repository: item.Repository, Workflow: item.Workflow, State: item.State,
