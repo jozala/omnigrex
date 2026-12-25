@@ -74,7 +74,7 @@ test('closing says what it does to active work', async ({ page }) => {
 
 test('a Review keeps its key until it is accepted, and other content has another', async ({ page }) => {
   const list = { actions: [reopen], review_commit: 'a'.repeat(40) };
-  await answer(page, { pages: [page1('closed')], actions: { 'W-1': list } });
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': list } });
   const writes = await answerWrites(page, 'Away.', 'Away.', accepted, accepted);
   await page.goto('/work-items/W-1');
   const form = page.getByRole('form', { name: 'Give a Review' });
@@ -379,6 +379,53 @@ test('a Review that a person began is of the commit that they saw, also while no
   await expect(page.getByText(unknown.review_unavailable)).toBeVisible();
   await page.getByRole('button', { name: 'Submit the Review' }).click();
   await expect.poll(() => writes[1]?.body).toMatchObject({ verdict: 'approved', commit: began });
+});
+
+test('a Review says before it is sent what each verdict starts', async ({ page }) => {
+  const nothing = 'no Stage of the Workflow `delivery` starts for a Review that approves.';
+  const list: Schemas['ActionList'] = {
+    actions: [close],
+    review_commit: 'a'.repeat(40),
+    review_starts: [
+      { verdict: 'approved', reason: nothing },
+      { verdict: 'changes_requested', stage: 'respond' },
+      { verdict: 'commented', reason: 'no Stage of the Workflow `delivery` starts for a Review that only comments.' },
+    ],
+  };
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': list } });
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  const verdict = (name: string) => form.getByRole('radio', { name, exact: true });
+  await expect(verdict('Approve')).toHaveAccessibleDescription('Starts nothing now.');
+  await expect(verdict('Request changes')).toHaveAccessibleDescription('Starts the Stage respond.');
+  await expect(verdict('Only comment')).toHaveAccessibleDescription('Starts nothing now.');
+  const why = form.getByText('Agents read the Review when they next run.');
+  await expect(why).toHaveCount(0);
+  await verdict('Approve').check();
+  await expect(why).toContainText('no Stage of the Workflow delivery starts for a Review that approves.');
+  await verdict('Request changes').check();
+  await expect(why).toHaveCount(0);
+});
+
+test('a closed Work Item offers no Review, and one that a person began says that it is closed', async ({ page }) => {
+  const list = { actions: [close], review_commit: 'a'.repeat(40) };
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': list } });
+  await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const [form, text] = [page.getByRole('form', { name: 'Give a Review' }), page.getByRole('textbox', { name: 'Text' })];
+  await text.fill('Greet them by name.');
+  await expect(form).not.toContainText('closed');
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...list, actions: [reopen] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(form).toContainText('The Work Item is closed, so no agent works on this Review until it is reopened.');
+  await expect(text).toHaveValue('Greet them by name.');
+
+  for (const possible of [list, { actions: [], review_unavailable: 'the Code Host cannot be reached now.' }]) {
+    await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...possible, actions: [reopen] } } });
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Reopen' })).toBeEnabled();
+    await expect(page.getByRole('heading', { name: 'Give a Review' })).toHaveCount(0);
+  }
 });
 
 test('a Review needs a verdict, and Remove takes one comment away', async ({ page }) => {

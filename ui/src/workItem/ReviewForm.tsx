@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { type ActionList, api, type Review, type ReviewSubmission } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
@@ -31,6 +31,8 @@ const empty: Draft = { text: '', comments: [] };
 
 type Props = {
   reference: string;
+  /** Whether the Work Item is closed, so that nobody works on what a Review says. */
+  closed: boolean;
   /** What is possible now, with the commit that a Review judges, if there is a Change Proposal. */
   actions: Loaded<ActionList>;
   /** Reads the page again. */
@@ -40,13 +42,17 @@ type Props = {
 /**
  * The form for a Review of the Change Proposal (UI-Q26). There is none without a Change Proposal, but a Review that a
  * person began stays when the Change Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex
- * refuses it, the form says why and names the new one, and the person decides.
+ * refuses it, the form says why and names the new one, and the person decides. There is none on a closed Work Item
+ * either, but the one that they began. Each verdict tells what it starts before the person sends it.
  */
-export function ReviewForm({ reference, actions, readAgain }: Props) {
-  const { review_commit: commit, review_unavailable: unknown } = latest(actions) ?? {};
+export function ReviewForm({ reference, closed, actions, readAgain }: Props) {
+  const { review_commit: commit, review_unavailable: unavailable, review_starts: starts } = latest(actions) ?? {};
+  const id = useId();
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
-  if (draft === empty && (unknown || commit === undefined)) {
+  // Without a form, nobody needs to know why there is none of a commit.
+  const unknown = closed && draft === empty ? undefined : unavailable;
+  if (draft === empty && (closed || unknown || commit === undefined)) {
     // The outcome of the Review that was sent last stays, though there may be nothing to review any more.
     return unknown || decision ? (
       <section>
@@ -64,6 +70,8 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
     // The person read why, and sees the commit of now.
     setDraft({ ...draft, commit, refused: undefined });
   }
+  const startOf = (verdict?: Review['verdict']) => starts?.find((start) => start.verdict === verdict);
+  const chosen = startOf(draft.verdict);
   const change = (changed: Partial<Draft>) =>
     setDraft((before) => ({ ...before, commit: before === empty ? commit : before.commit, ...changed }));
   const changeComment = (id: number, changed: Partial<LineComment>) =>
@@ -117,21 +125,42 @@ export function ReviewForm({ reference, actions, readAgain }: Props) {
         ) : (
           <Judged judged={draft === empty ? commit : draft.commit} commit={commit} />
         )}
+        {closed && (
+          <p className="meaning reason">
+            The Work Item is closed, so no agent works on this Review until it is reopened.
+          </p>
+        )}
         <fieldset className="verdicts">
           <legend>Verdict</legend>
-          {verdicts.map(([verdict, label]) => (
-            <label key={verdict}>
-              <input
-                type="radio"
-                name="verdict"
-                required
-                checked={draft.verdict === verdict}
-                onChange={() => change({ verdict })}
-              />
-              {label}
-            </label>
-          ))}
+          {verdicts.map(([verdict, label]) => {
+            const starting = startOf(verdict);
+            return (
+              <div key={verdict}>
+                <label>
+                  <input
+                    type="radio"
+                    name="verdict"
+                    required
+                    checked={draft.verdict === verdict}
+                    onChange={() => change({ verdict })}
+                    aria-describedby={starting && `${id}${verdict}`}
+                  />
+                  {label}
+                </label>
+                {starting && (
+                  <span id={`${id}${verdict}`} className="meaning">
+                    {starting.stage ? `Starts the Stage ${starting.stage}.` : 'Starts nothing now.'}
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </fieldset>
+        {chosen && !chosen.stage && (
+          <p className="meaning reason">
+            {chosen.reason && <Words text={chosen.reason} />} Agents read the Review when they next run.
+          </p>
+        )}
         <label>
           Text
           <textarea rows={4} value={draft.text} onChange={(event) => change({ text: event.target.value })} />

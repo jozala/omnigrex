@@ -15,14 +15,49 @@ import (
 // actionReview is the action of a Review in Omnigrex.
 const actionReview = "review"
 
-// reviewCommit is the commit that a Review of item given now judges, or why nobody
-// can tell (Available).
-func (coordinator *Coordinator) reviewCommit(ctx context.Context, reads integration.Reads, item repository.WorkItem) (commit, unknown string, err error) {
-	_, proposal, err := judged(ctx, reads, item)
+// reviewNames names a Review by its verdict, for a person to read.
+var reviewNames = map[string]string{
+	definition.ReviewApproved: "a Review that approves", definition.ReviewChangesRequested: "a Review that requests changes",
+	definition.ReviewCommented: "a Review that only comments",
+}
+
+// ReviewStart is what a Review with Verdict starts now: Stage, at once or once the
+// Stage that runs has ended, or nothing, for Reason.
+type ReviewStart struct{ Verdict, Stage, Reason string }
+
+// reviewing completes available with the commit that a Review of item given now
+// judges and with what each verdict starts, or with why nobody can tell.
+func (coordinator *Coordinator) reviewing(ctx context.Context, reads integration.Reads, item repository.WorkItem, available *Available) error {
+	reference, proposal, err := judged(ctx, reads, item)
 	if unknown, failed := coordinator.missing(ctx, item, err, "so nobody can tell which commit a Review judges"); failed && ctx.Err() == nil {
-		return "", unknown, nil
+		available.ReviewUnknown = unknown
+		return nil
 	}
-	return proposal.Head, "", err
+	if err != nil || proposal.Head == "" {
+		return err
+	}
+	available.ReviewCommit = proposal.Head
+	for _, verdict := range []string{definition.ReviewApproved, definition.ReviewChangesRequested, definition.ReviewCommented} {
+		start := ReviewStart{Verdict: verdict}
+		admitted, err := coordinator.admitJudged(ctx, reads, humanEvent{
+			kind: definition.TriggerReview, value: verdict, delivery: actionReview + "-asked:" + verdict, revision: proposal.Head, asked: true,
+		}, item, reference)
+		reason, failed := unread(err, "so nobody can tell what a Review starts")
+		switch {
+		case failed && ctx.Err() == nil:
+			start.Reason = reason
+		case err != nil:
+			return err
+		case admitted.outcome == changed:
+			start.Stage = admitted.stage
+		case admitted.outcome == refused:
+			start.Reason = fmt.Sprintf("the Stage `%s` ran as often as the Workflow allows, so %s moves the work to Human Handoff.", admitted.stage, reviewNames[verdict])
+		default:
+			start.Reason = admitted.reason
+		}
+		available.ReviewStarts = append(available.ReviewStarts, start)
+	}
+	return nil
 }
 
 // judged is the Change Proposal that a Review of item judges, with its
@@ -144,9 +179,14 @@ func (coordinator *Coordinator) admitReview(ctx context.Context, event humanEven
 		return admission{}, nil
 	}
 	event.review.ChangeProposal, event.revision = proposal.Number, proposal.Head
+	return coordinator.admitJudged(ctx, reads, event, item, reference)
+}
+
+// admitJudged decides what the Review of event on the Change Proposal reference
+// starts.
+func (coordinator *Coordinator) admitJudged(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, reference json.RawMessage) (admission, error) {
 	if len(item.Attempts) == 0 {
-		// Nobody started the Work Item, so no Workflow answers the Review.
-		return admission{}, nil
+		return admission{reason: "nobody started the Work Item yet, so no Workflow answers a Review."}, nil
 	}
 	associate(&item, reference)
 	return coordinator.admit(ctx, reads, event, item, nil)

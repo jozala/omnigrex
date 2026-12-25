@@ -815,10 +815,24 @@ export interface components {
             actions: components["schemas"]["Action"][];
             /** @description The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none, or when it cannot be read now. */
             review_commit?: string;
+            /** @description What a Review of review_commit with each verdict starts now, absent without a review_commit. */
+            review_starts?: components["schemas"]["ReviewStart"][];
             /** @description Why the declared actions are missing from the list now, for a person to read, absent when none is missing. */
             unavailable?: string;
             /** @description Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right. */
             review_unavailable?: string;
+        };
+        /** @description What a Review with verdict starts now. Omnigrex takes a Review that starts nothing all the same, and agents read it when they next run. */
+        ReviewStart: {
+            /**
+             * @description commented is a Review without a verdict.
+             * @enum {string}
+             */
+            verdict: "approved" | "changes_requested" | "commented";
+            /** @description The Stage that starts, once the one that runs has ended, absent when none does. */
+            stage?: string;
+            /** @description Why no Stage starts, for a person to read, absent when one does. */
+            reason?: string;
         };
         Action: {
             /**

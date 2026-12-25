@@ -407,9 +407,11 @@ func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repo
 // commit that a Review given now judges, the head of the Change Proposal, or "" when
 // there is none to judge; while the Code Host cannot be read, ReviewUnknown is why
 // nobody can tell (UI-Q41).
+// ReviewStarts tells what each verdict on ReviewCommit starts, if there is one.
 type Available struct {
 	Actions                     []AvailableAction
 	ReviewCommit, ReviewUnknown string
+	ReviewStarts                []ReviewStart
 }
 
 // AvailableActions returns what people can do with the Work Item. Everything shares
@@ -425,8 +427,9 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 	if err != nil {
 		return Available{}, err
 	}
-	commit, unknown, err := coordinator.reviewCommit(ctx, reads, item)
-	return Available{Actions: actions, ReviewCommit: commit, ReviewUnknown: unknown}, err
+	available := Available{Actions: actions}
+	err = coordinator.reviewing(ctx, reads, item, &available)
+	return available, err
 }
 
 // availableActions returns the Human Actions of the Work Item as it is now, by

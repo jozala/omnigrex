@@ -231,7 +231,7 @@ func (coordinator *Coordinator) match(ctx context.Context, reads integration.Rea
 	}
 	subscription, found, err := coordinator.subscription(ctx, reads, item, on, event.kind, event.value, event.onChangeProposal)
 	if err != nil || !found {
-		return nil, subscribed{}, unmatched(item, event.value, subscription.trigger.Kind != ""), err
+		return nil, subscribed{}, unmatched(item, event, subscription.trigger.Kind != ""), err
 	}
 	if !event.onChangeProposal {
 		return item.ChangeProposal, subscription, "", nil
@@ -243,21 +243,27 @@ func (coordinator *Coordinator) match(ctx context.Context, reads integration.Rea
 	return associated, subscription, "", nil
 }
 
-// unmatched is why the action name starts nothing on item: its Workflow
-// declares no such action, or the latest Attempt ended and the action does not
-// start another one after it.
-func unmatched(item repository.WorkItem, name string, declared bool) string {
+// unmatched is why event, an action or a Review, starts nothing on item: its
+// Workflow declares no trigger for it, or the latest Attempt ended and the trigger
+// does not start another one after it.
+func unmatched(item repository.WorkItem, event humanEvent, declared bool) string {
+	name := fmt.Sprintf("the action `%s`", event.value)
+	if event.kind == definition.TriggerReview {
+		name = reviewNames[event.value]
+	}
 	switch latest := item.Attempts[len(item.Attempts)-1]; {
+	case !declared && event.kind == definition.TriggerReview:
+		return fmt.Sprintf("no Stage of the Workflow `%s` starts for %s.", item.Workflow, name)
 	case !declared:
-		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, name)
+		return fmt.Sprintf("the Workflow `%s` declares no action `%s`.", item.Workflow, event.value)
 	case item.Closed:
 		return refusalReason(closedRefusal(humanEvent{}, item))
 	case latest.State == repository.AttemptHumanHandoff:
-		return fmt.Sprintf("the work is in Human Handoff, and the action `%s` does not start it again. Resume it first.", name)
+		return fmt.Sprintf("the work is in Human Handoff, and %s does not start it again. Resume it first.", name)
 	case latest.State == repository.AttemptCompleted:
-		return fmt.Sprintf("the work is completed, and the action `%s` does not start it again.", name)
+		return fmt.Sprintf("the work is completed, and %s does not start it again.", name)
 	default:
-		return fmt.Sprintf("the work ended when the Work Item was closed, and the action `%s` does not start it again.", name)
+		return fmt.Sprintf("the work ended when the Work Item was closed, and %s does not start it again.", name)
 	}
 }
 

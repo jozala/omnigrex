@@ -1019,8 +1019,21 @@ components:
           description: The declared actions first, by their Stages, and then resume, close, and reopen.
           items: {$ref: "#/components/schemas/Action"}
         review_commit: {type: string, description: "The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none, or when it cannot be read now."}
+        review_starts:
+          type: array
+          description: What a Review of review_commit with each verdict starts now, absent without a review_commit.
+          items: {$ref: "#/components/schemas/ReviewStart"}
         unavailable: {type: string, description: "Why the declared actions are missing from the list now, for a person to read, absent when none is missing."}
         review_unavailable: {type: string, description: "Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right."}
+    ReviewStart:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      description: What a Review with verdict starts now. Omnigrex takes a Review that starts nothing all the same, and agents read it when they next run.
+      properties:
+        verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
+        stage: {type: string, description: "The Stage that starts, once the one that runs has ended, absent when none does."}
+        reason: {type: string, description: "Why no Stage starts, for a person to read, absent when one does."}
     Action:
       type: object
       additionalProperties: false
