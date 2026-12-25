@@ -307,10 +307,14 @@ func (comment InlineComment) validLines() bool {
 // EntriesOf are the entries that storing next adds to the conversation of
 // its Work Item: the ones that next.Entries carries, and, by the change from
 // stored, nil for a new Work Item, each outcome summary and Stage output
-// declared and each Human Handoff entered since. now is the time of an entry
-// whose record tells none, such as a declaration.
+// declared, at next.DeclaredAt, and each Human Handoff entered since. now is
+// the time of an entry for which next tells none.
 func EntriesOf(stored *WorkItem, next WorkItem, now time.Time) []Entry {
 	entries := slices.Clone(next.Entries)
+	declaredAt := next.DeclaredAt
+	if declaredAt.IsZero() {
+		declaredAt = now
+	}
 	known := map[string]bool{}
 	handoffs := map[int]bool{}
 	if stored != nil {
@@ -326,7 +330,7 @@ func EntriesOf(stored *WorkItem, next WorkItem, now time.Time) []Entry {
 			continue
 		}
 		known[declared.Operation] = true
-		entry := Entry{Author: next.declarer(declared.Activation), At: now, Operation: declared.Operation, Activation: declared.Activation}
+		entry := Entry{Author: next.declarer(declared.Activation), At: declaredAt, Operation: declared.Operation, Activation: declared.Activation}
 		if declared.Summary != "" {
 			entry.Kind = EntryOutcome
 			entries = append(entries, entry)

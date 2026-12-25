@@ -309,7 +309,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 		case failure == nil:
 			effect.State, effect.FinishedAt = repository.EffectDone, now
 			if effect.Kind == effectCompleteAttempt && attempt.State == repository.AttemptActive {
-				attempt.State = repository.AttemptCompleted
+				(&engine{item: &item, attempt: effect.Attempt - 1, now: now}).endAttempt(repository.AttemptCompleted)
 				requestProjection(&item)
 			}
 			if stored.Effects[index].Kind == effectCloseWorkItem && !stored.Closed && ended(stored) {

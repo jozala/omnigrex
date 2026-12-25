@@ -1696,6 +1696,7 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		}
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
+		state.item.DeclaredAt = ports.coordinator.config.Now()
 		state.activation.RedactedOutcomeSummary = ports.coordinator.redactedCopy(request.Summary, ports.turnSecrets()...)
 		state.activation.OutcomeOutput = request.Output
 		state.activation.RedactedOutcomeOutput = ports.coordinator.redactedCopy(request.Output, ports.turnSecrets()...)

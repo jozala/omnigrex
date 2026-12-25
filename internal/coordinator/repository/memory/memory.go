@@ -144,7 +144,7 @@ func (items workItems) create(item repository.WorkItem) (repository.WorkItem, er
 	items.store.converse(item.ID, repository.EntriesOf(nil, item, time.Now()))
 	items.store.startMirroring(item)
 	created := item.Clone()
-	created.Entries = nil
+	created.Entries, created.DeclaredAt = nil, time.Time{}
 	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
 	for id, stored := range items.store.workItems {
@@ -259,7 +259,7 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 	items.store.converse(item.ID, repository.EntriesOf(&stored, item, time.Now()))
 	items.store.startMirroring(item)
 	saved := item.Clone()
-	saved.Entries = nil
+	saved.Entries, saved.DeclaredAt = nil, time.Time{}
 	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	items.store.workItems[saved.ID] = saved
 	items.store.record(saved)
