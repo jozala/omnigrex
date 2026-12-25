@@ -77,7 +77,7 @@ export function AnswerForm({ workItem, round, questions, open, onSent }: Props) 
             </button>
           </div>
           {sentNothing && answers.length === 0 && (
-            <p role="alert" className="decided reason alert">
+            <p role="alert" className="decision reason alert">
               Answer at least one question.
             </p>
           )}

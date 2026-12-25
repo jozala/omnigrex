@@ -31,37 +31,53 @@ type actionResult struct {
 }
 
 // write runs act for the person of request, with the ID of the Work Item that its
-// path names and the submission that its Idempotency-Key makes, after reading its
-// JSON body into body, or nil for a write that has none. It answers with what act
-// decided. What is no valid input of the contract runs nothing.
+// path names and the submission that request makes, after reading its JSON body into
+// body, or nil for a write that has none. It answers with what act decided. What is
+// no valid input of the contract runs nothing.
 func (handler handler) write(response http.ResponseWriter, request *http.Request, body any, act func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error)) {
-	key := request.Header.Get("Idempotency-Key")
-	if strings.TrimSpace(key) == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
-		refuse(response, http.StatusBadRequest, fmt.Sprintf("A write needs an Idempotency-Key of at most %d bytes.", coordinator.MaxSubmissionKey))
+	submission, valid := submissionOf(response, request, body)
+	if !valid {
 		return
-	}
-	if body != nil {
-		if reason := readBody(response, request, body); reason != "" {
-			refuse(response, http.StatusBadRequest, reason)
-			return
-		}
 	}
 	workItem, err := handler.coordinator.WorkItemID(request.Context(), request.PathValue("reference"))
 	if err != nil {
 		handler.refuseWrite(response, request, err)
 		return
 	}
-	user := personOf(request)
-	result, err := act(workItem, coordinator.Submission{By: repository.Person{Kind: repository.PersonOmnigrexUser, Name: user.Name, ExternalID: user.ID}, Key: key})
+	result, err := act(workItem, submission)
 	if err != nil {
 		handler.refuseWrite(response, request, err)
 		return
 	}
+	answer(response, http.StatusOK, handler.decided(result))
+}
+
+// submissionOf is the submission that the Idempotency-Key and the person of request
+// make. It reads the JSON body into body, or nil for a write that has none. It
+// refuses what is no valid input of the contract, and reports false.
+func submissionOf(response http.ResponseWriter, request *http.Request, body any) (coordinator.Submission, bool) {
+	key := request.Header.Get("Idempotency-Key")
+	if strings.TrimSpace(key) == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
+		refuse(response, http.StatusBadRequest, fmt.Sprintf("A write needs an Idempotency-Key of at most %d bytes.", coordinator.MaxSubmissionKey))
+		return coordinator.Submission{}, false
+	}
+	if body != nil {
+		if reason := readBody(response, request, body); reason != "" {
+			refuse(response, http.StatusBadRequest, reason)
+			return coordinator.Submission{}, false
+		}
+	}
+	user := personOf(request)
+	return coordinator.Submission{By: repository.Person{Kind: repository.PersonOmnigrexUser, Name: user.Name, ExternalID: user.ID}, Key: key}, true
+}
+
+// decided shows what the core decided.
+func (handler handler) decided(result coordinator.ActionResult) actionResult {
 	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated), DeliveredLater: result.DeliveredLater}
 	if result.By.Name != "" {
 		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
 	}
-	answer(response, http.StatusOK, decided)
+	return decided
 }
 
 // readBody reads the JSON of request into body, and returns why it is not one value
@@ -101,6 +117,20 @@ func readBody(response http.ResponseWriter, request *http.Request, body any) str
 	if asking, asks := body.(interface{ lacks(sent []byte) string }); asks {
 		if name := asking.lacks(sent); name != "" {
 			return invalid + ": it has no " + name + "."
+		}
+	}
+	return ""
+}
+
+// absentInList is the first of names that an element of list, a member of object,
+// does not have, or "".
+func absentInList(object []byte, list string, names ...string) string {
+	members, elements := map[string]json.RawMessage{}, []json.RawMessage{}
+	_ = json.Unmarshal(object, &members)
+	_ = json.Unmarshal(members[list], &elements)
+	for _, element := range elements {
+		if name := absent(element, names...); name != "" {
+			return name
 		}
 	}
 	return ""

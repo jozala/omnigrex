@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"encoding/json"
+	"cmp"
 	"net/http"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -33,19 +33,7 @@ type roundAnswer struct {
 }
 
 func (roundAnswer) lacks(sent []byte) string {
-	if name := absent(sent, "target", "answers"); name != "" {
-		return name
-	}
-	var body struct {
-		Answers []json.RawMessage `json:"answers"`
-	}
-	_ = json.Unmarshal(sent, &body)
-	for _, answer := range body.Answers {
-		if name := absent(answer, "question"); name != "" {
-			return name
-		}
-	}
-	return ""
+	return cmp.Or(absent(sent, "target", "answers"), absentInList(sent, "answers", "question"))
 }
 
 // comment answers writeComment.

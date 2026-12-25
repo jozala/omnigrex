@@ -1,0 +1,425 @@
+import { answer, answerWrites, expect, type Schemas, test } from './api';
+
+// What the acceptance scenarios of actions.spec.ts leave open: what a person wrote and the key of a submission outlive
+// what goes wrong, and one click is one write.
+
+const page1 = (
+  state: Schemas['WorkItemState'],
+  timeline: Schemas['TimelineEntry'][] = [],
+): Schemas['WorkItemPage'] => ({
+  work_item: { reference: 'W-1', title: 'Greet them', repository: 'acme/widgets', state },
+  timeline,
+  plan_revisions: [],
+});
+const accepted: Schemas['ActionResult'] = { accepted: true, by: { kind: 'user', name: 'Ann Nowak' } };
+const polish: Schemas['Action'] = {
+  kind: 'declared',
+  name: 'polish',
+  input: 'optional',
+  admissible: true,
+  key: 'polish-1',
+};
+const resume: Schemas['Action'] = { kind: 'resume', admissible: true, key: 'resume-1' };
+const handoff: Schemas['TimelineEntry'] = {
+  kind: 'human_handoff',
+  at: '2026-12-20T09:00:00Z',
+  author: { kind: 'omnigrex', name: 'Omnigrex' },
+  attempt: 1,
+};
+const close: Schemas['Action'] = { kind: 'close', admissible: true, key: 'close:0' };
+const reopen: Schemas['Action'] = { kind: 'reopen', admissible: true, key: 'reopen:1' };
+
+test('a double click sends one write', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish] } } });
+  let sent = 0;
+  await page.route('**/actions/polish', async (route) => {
+    sent++;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.fulfill({ json: accepted });
+  });
+  await page.goto('/work-items/W-1');
+  // Both clicks come before the page can show the first one.
+  await page.getByRole('button', { name: 'polish' }).evaluate((button: HTMLElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(page.getByText('Sending…')).toBeVisible();
+  await expect(page.getByText('Sending…')).toHaveCount(0);
+  expect(sent).toBe(1);
+});
+
+test('a refused action keeps what the person wrote, also when it is not possible any more', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish] } } });
+  await answerWrites(page, { accepted: false, reason: 'the work is completed.' });
+  await page.goto('/work-items/W-1');
+  await page.getByRole('textbox', { name: /polish/ }).fill('Mention the licence.');
+  const over = { ...polish, admissible: false, reason: 'no more.', key: 'polish-2' };
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': { actions: [over] } } });
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByText('no more.')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('the work is completed.');
+  await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');
+});
+
+test('closing says what it does to active work', async ({ page }) => {
+  const cancels = page.getByText('Closing cancels the active Attempt');
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [close] } } });
+  await page.goto('/work-items/W-1');
+  await expect(cancels).toBeVisible();
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': { actions: [close] } } });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Close' })).toBeEnabled();
+  await expect(cancels).toHaveCount(0);
+});
+
+test('a Review keeps its key until it is accepted, and other content has another', async ({ page }) => {
+  const list = { actions: [reopen], review_commit: 'a'.repeat(40) };
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': list } });
+  const writes = await answerWrites(page, 'Away.', 'Away.', accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  const give = async (text: string, count: number) => {
+    await form.getByRole('radio', { name: 'Only comment' }).check();
+    await form.getByRole('textbox', { name: 'Text' }).fill(text);
+    await form.getByRole('button', { name: 'Submit the Review' }).click();
+    await expect.poll(() => writes.length).toBe(count);
+  };
+  await give('First.', 1);
+  await expect(page.getByRole('alert')).toContainText('Away.');
+  await give('Second.', 2);
+  await expect(page.getByRole('alert')).toContainText('Away.');
+  await give('Second.', 3);
+  await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
+  await give('Second.', 4);
+  const [first, second, repeated, next] = writes.map(({ key }) => key);
+  expect(repeated).toBe(second);
+  expect(new Set([first, second, next]).size).toBe(3);
+});
+
+test('a Review that a person writes outlives another write', async ({ page }) => {
+  const [before, after] = ['a'.repeat(40), 'b'.repeat(40)];
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish], review_commit: before } } });
+  await answerWrites(page, accepted, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  const text = form.getByRole('textbox', { name: 'Text' });
+  await text.fill('Greet them by name.');
+
+  // The Change Proposal moved meanwhile, which the form says.
+  await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [polish], review_commit: after } } });
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(form).toContainText('bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
+  await expect(text).toHaveValue('Greet them by name.');
+
+  // Then Omnigrex cannot list what is possible.
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { unreachable: 'Away.' } } });
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByRole('alert')).toContainText('Away.');
+  await expect(text).toHaveValue('Greet them by name.');
+
+  // Then it is back, without the Change Proposal.
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish] } } });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(form).toContainText('There is no Change Proposal now');
+  await expect(text).toHaveValue('Greet them by name.');
+});
+
+test('what is written while a write is on its way was not sent and stays', async ({ page }) => {
+  await answer(page, {
+    pages: [page1('idle')],
+    actions: { 'W-1': { actions: [polish], review_commit: 'a'.repeat(40) } },
+  });
+  let go = () => {};
+  await page.route(/\/(polish|reviews)$/, async (route) => {
+    await new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await route.fulfill({ json: accepted });
+  });
+  await page.goto('/work-items/W-1');
+  await page.getByRole('radio', { name: 'Approve' }).check();
+  for (const [button, name] of [
+    ['polish', /polish/],
+    ['Submit the Review', 'Text'],
+  ] as const) {
+    const text = page.getByRole('textbox', { name, exact: true });
+    await text.fill('First.');
+    await page.getByRole('button', { name: button }).click();
+    await expect(page.getByText('Sending…')).toBeVisible();
+    await text.fill('First. And another thought.');
+    go();
+    await expect(page.getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' }).last()).toBeVisible();
+    await expect(page.getByText('Sending…')).toHaveCount(0);
+    await expect(text).toHaveValue('First. And another thought.');
+  }
+});
+
+test('an answer to an earlier try is not taken for one to a changed text', async ({ page }) => {
+  const list = { 'W-1': { actions: [polish] } };
+  await answer(page, { pages: [page1('idle')], actions: list });
+  const before: Schemas['ActionResult'] = { ...accepted, repeated: 'by_you' };
+  const writes = await answerWrites(page, 'Away.', before, 'Away.', before);
+  await page.goto('/work-items/W-1');
+  const text = page.getByRole('textbox', { name: /polish/ });
+  const run = async (written: string) => {
+    await text.fill(written);
+    await page.getByRole('button', { name: 'polish' }).click();
+  };
+  await run('Say hello.');
+  await expect(page.getByRole('alert')).toContainText('Away.');
+  await run('Say goodbye.');
+  await expect(page.getByRole('status')).toContainText('Omnigrex took what you sent then');
+  await expect(text).toHaveValue('Say goodbye.');
+
+  // The same text once more is what was accepted.
+  await run('Say hello.');
+  await expect(page.getByRole('alert')).toContainText('Away.');
+  await run('Say hello.');
+  await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  await expect(text).toHaveValue('');
+  expect(new Set(writes.map(({ key }) => key))).toEqual(new Set(['polish-1']));
+});
+
+test('a note stays when somebody else resumed first, until the person clears it', async ({ page }) => {
+  await answer(page, { pages: [page1('human_handoff', [handoff])], actions: { 'W-1': { actions: [resume] } } });
+  // Somebody else has the same name.
+  await answerWrites(page, { ...accepted, repeated: 'by_somebody_else' });
+  await page.goto('/work-items/W-1');
+  const note = page.getByRole('textbox', { name: /note/i });
+  await note.fill('Call it welcome.txt.');
+  const active = { ...resume, admissible: false, reason: 'the work is active.', key: 'resume-2' };
+  await answer(page, { pages: [page1('running', [handoff])], actions: { 'W-1': { actions: [active] } } });
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(page.getByRole('status')).toContainText('Ann Nowak did this before you, so nothing changed now.');
+  await expect(page.getByText('the work is active.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeDisabled();
+  await expect(note).toHaveValue('Call it welcome.txt.');
+  await note.fill('');
+  await expect(note).toHaveCount(0);
+});
+
+test('a text stays when its action is not offered any more', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish, close] } } });
+  await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  await page.getByRole('textbox', { name: /polish/ }).fill('Mention the licence.');
+  const unavailable = 'the Code Host cannot be read, so the actions of the Workflow are missing here.';
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': { actions: [reopen], unavailable } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText(unavailable)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'polish' })).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');
+});
+
+test('only what takes a text has a field for it', async ({ page }) => {
+  const field = page.getByRole('region', { name: 'What you can do' }).getByRole('textbox');
+  const revisit = { ...polish, name: 'revisit', input: 'none' as const, key: 'revisit-1' };
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': { actions: [revisit, resume] } } });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByRole('button', { name: 'revisit' })).toBeEnabled();
+  // The agent gets a note only after a Human Handoff.
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
+  await expect(field).toHaveCount(0);
+
+  const reason = 'a Turn of the ended Attempt 1 is still finishing. Try again once it has finished.';
+  const list = { actions: [{ ...resume, admissible: false, reason }] };
+  await answer(page, { pages: [page1('human_handoff', [handoff])], actions: { 'W-1': list } });
+  await page.reload();
+  await expect(page.getByText(reason)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeDisabled();
+  await expect(field).toHaveCount(0);
+});
+
+test('an outcome takes the focus when the button goes, and nobody is disturbed who writes', async ({ page }) => {
+  const list = { actions: [close], review_commit: 'a'.repeat(40) };
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': list } });
+  await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const text = page.getByRole('textbox', { name: 'Text' });
+  await text.focus();
+  await page.getByRole('button', { name: 'Close' }).evaluate((button: HTMLElement) => button.click());
+  const done = page.getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' });
+  await expect(done).toBeVisible();
+  await expect(text).toBeFocused();
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': { actions: [reopen] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('button', { name: 'Close' })).toHaveCount(0);
+  await expect(done).toBeFocused();
+});
+
+test('a comment needs more than spaces, and its file has none around it', async ({ page }) => {
+  await answer(page, {
+    pages: [page1('idle')],
+    actions: { 'W-1': { actions: [close], review_commit: 'a'.repeat(40) } },
+  });
+  const writes = await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const form = page.getByRole('form', { name: 'Give a Review' });
+  await form.getByRole('radio', { name: 'Only comment' }).check();
+  await form.getByRole('button', { name: 'Add a comment on a line' }).click();
+  await form.getByLabel('Line').fill('3');
+  const [file, comment] = [form.getByRole('textbox', { name: 'File' }), form.getByRole('textbox', { name: 'Comment' })];
+  const submit = form.getByRole('button', { name: 'Submit the Review' });
+  await file.fill('  ');
+  await comment.fill('Say it once.');
+  await submit.click();
+  await expect(file).toBeFocused();
+  await file.fill(' a.md ');
+  await comment.fill('\n ');
+  await submit.click();
+  await expect(comment).toBeFocused();
+  expect(writes).toEqual([]);
+  await comment.fill('Say it once.');
+  await submit.click();
+  await expect.poll(() => writes.map(({ body }) => body)).toMatchObject([{ comments: [{ path: 'a.md' }] }]);
+});
+
+test('a page that cannot be read again keeps what it shows and what the person writes', async ({ page }) => {
+  const said: Schemas['TimelineEntry'] = { ...handoff, kind: 'message', text: 'Which file?' };
+  const list = { actions: [polish, close], review_commit: 'a'.repeat(40) };
+  await answer(page, { pages: [page1('idle', [said])], actions: { 'W-1': list } });
+  await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Greet them by name.');
+  await page.getByRole('textbox', { name: /polish/ }).fill('Mention the licence.');
+  await page.route(/\/api\/work-items\/W-1(\/actions)?$/, (route) =>
+    route.fulfill({ status: 500, json: { error: 'Omnigrex could not read this.' } satisfies Schemas['Error'] }),
+  );
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What you can do now is not known' })).toBeVisible();
+  await expect(page.getByText('Which file?')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('Greet them by name.');
+  await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');
+});
+
+test('what an agent declared does not look like the answer to a write', async ({ page }) => {
+  const by = { ...handoff, author: { kind: 'agent', name: 'Developer' } } as const;
+  const declared = (['outcome', 'stage_output'] as const).map((kind) => ({
+    ...by,
+    kind,
+    stage: 'look',
+    outcome: 'done',
+  }));
+  await answer(page, { pages: [page1('idle', declared)] });
+  await page.goto('/work-items/W-1');
+  const entries = page.getByRole('article');
+  await expect(entries).toHaveCount(2);
+  const edges = await entries.evaluateAll((all) =>
+    all.map((entry) => {
+      const { borderInlineStart, padding } = getComputedStyle(entry);
+      return { borderInlineStart, padding };
+    }),
+  );
+  expect(edges[0]).toEqual(edges[1]);
+});
+
+test('the page says that it loads what a person can do', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish] } } });
+  let go = () => {};
+  const waits = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route('**/api/work-items/W-1/actions', async (route) => {
+    await waits;
+    await route.fallback();
+  });
+  await page.goto('/work-items/W-1');
+  const actions = page.getByRole('region', { name: 'What you can do' });
+  await expect(actions.getByRole('status')).toHaveText('Loading what you can do…');
+  go();
+  await expect(actions.getByRole('button', { name: 'polish' })).toBeEnabled();
+  await expect(actions.getByRole('status')).toHaveCount(0);
+});
+
+test('a note that no agent would get stays and is not sent', async ({ page }) => {
+  await answer(page, { pages: [page1('human_handoff', [handoff])], actions: { 'W-1': { actions: [resume, close] } } });
+  const writes = await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const note = page.getByRole('textbox', { name: /note/i });
+  await note.fill('Call it welcome.txt.');
+  const later = { ...resume, key: 'resume-2' };
+  await answer(page, { pages: [page1('dormant', [handoff])], actions: { 'W-1': { actions: [later] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText('Resume takes no text now, so this one is not sent.')).toBeVisible();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect.poll(() => writes.map(({ body }) => body)).toEqual([null, {}]);
+  await expect(page.getByRole('status')).toContainText('Done');
+  await expect(note).toHaveValue('Call it welcome.txt.');
+});
+
+test('the outcome of a Review stays when there is nothing to review any more', async ({ page }) => {
+  const why = 'the Code Host cannot be reached now, so nobody can tell which commit a Review judges. Try again later.';
+  for (const after of [{ actions: [close] }, { actions: [close], review_unavailable: why }]) {
+    await answer(page, {
+      pages: [page1('idle')],
+      actions: { 'W-1': { actions: [close], review_commit: 'a'.repeat(40) } },
+    });
+    await answerWrites(page, accepted);
+    await page.goto('/work-items/W-1');
+    await page.getByRole('radio', { name: 'Approve' }).check();
+    await answer(page, { pages: [page1('running')], actions: { 'W-1': after } });
+    await page.getByRole('button', { name: 'Submit the Review' }).click();
+    await expect(page.getByRole('button', { name: 'Submit the Review' })).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveText('Done, by Ann Nowak.');
+  }
+});
+
+test('a Review that a person began is of the commit that they saw, also while nobody can tell the commit', async ({
+  page,
+}) => {
+  const began = 'a'.repeat(40);
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [close], review_commit: began } } });
+  const writes = await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  await page.getByRole('radio', { name: 'Approve' }).check();
+  const unknown = { actions: [reopen], review_unavailable: 'the Code Host cannot be reached now. Try again later.' };
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': unknown } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText(unknown.review_unavailable)).toBeVisible();
+  await page.getByRole('button', { name: 'Submit the Review' }).click();
+  await expect.poll(() => writes[1]?.body).toMatchObject({ verdict: 'approved', commit: began });
+});
+
+test('a Review needs a verdict, and Remove takes one comment away', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [], review_commit: 'a'.repeat(40) } } });
+  const writes = await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const comments = page.getByRole('group', { name: 'On a line of the new file' });
+  for (const [index, file] of ['a.md', 'b.md', 'c.md'].entries()) {
+    await page.getByRole('button', { name: 'Add a comment on a line' }).click();
+    await comments.nth(index).getByRole('textbox', { name: 'File' }).fill(file);
+    await comments.nth(index).getByLabel('Line').fill('3');
+    await comments.nth(index).getByRole('textbox', { name: 'Comment' }).fill(`About ${file}`);
+  }
+  await comments.nth(1).getByRole('button', { name: 'Remove' }).click();
+  await expect(comments).toHaveCount(2);
+
+  // The browser goes to what is missing and says so.
+  const [submit, verdict] = [page.getByRole('button', { name: 'Submit the Review' }), page.getByRole('radio').first()];
+  await submit.click();
+  await expect(verdict).toBeFocused();
+  expect(await verdict.evaluate((radio: HTMLInputElement) => radio.validationMessage)).not.toBe('');
+  expect(writes).toEqual([]);
+  await page.getByRole('radio', { name: 'Only comment' }).check();
+  await submit.click();
+  await expect
+    .poll(() => writes[0]?.body)
+    .toMatchObject({
+      comments: [
+        { path: 'a.md', text: 'About a.md' },
+        { path: 'c.md', text: 'About c.md' },
+      ],
+    });
+});
+
+test('on a phone the outcome comes into view', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const actions = Array.from({ length: 12 }, (_, index) => ({ ...polish, name: `polish-${index}`, key: `${index}` }));
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions } } });
+  await answerWrites(page, { accepted: false, reason: 'the work is active.' });
+  await page.goto('/work-items/W-1');
+  await page.getByRole('button', { name: 'polish-11' }).click();
+  await expect(page.getByRole('alert')).toContainText('the work is active.');
+  await expect(page.getByRole('alert')).toBeInViewport();
+});

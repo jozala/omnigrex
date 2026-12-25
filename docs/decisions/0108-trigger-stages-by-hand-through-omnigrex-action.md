@@ -43,6 +43,16 @@ An event on a pull request finds its Work Item by the recorded Change Proposal, 
 When Omnigrex stops after it accepted an answer, an amendment, or a steering and before it recorded the entry, the agent still gets the input, and the conversation shows it only once the same submission is repeated (accepted, UI-Q42).
 Omnigrex refuses an amendment that no agent would read, because its Attempt ended or its agent never runs again, while on GitHub the same amendment is accepted and recorded, and for an ended Attempt as retired (2026-12-25).
 
+## Amendment (2026-12-25)
+The query also gives close and reopen, for a Work Item that nobody started, too.
+Their key counts how often people closed and reopened the Work Item in Omnigrex, so everyone who sees the same state has the same key, and each closing after a reopening has a new one.
+After the Linked Issue was closed and reopened on GitHub, a page from before still closes the Work Item, because it shows it open, as it is.
+In Omnigrex a refusal names no command and no label, since a button does the same there; the replies on GitHub still do.
+A submission in the UI that has a key of its own keeps it while its content is the same and Omnigrex did not accept it, so a repetition acts once also when an answer was lost, and changed content is another submission.
+The answer to a repeated key says whether the same person or somebody else acted before, which the core tells by who they are at the authentication proxy, since two people may have one name.
+The key of an action comes from the query, so a text that was changed after a lost answer has the same key; when the earlier try was accepted, the page says so and keeps the changed text.
+The page takes a note of a resume only in Human Handoff, since after a resume from another state only a Stage that takes the `work_item` input would get it.
+
 ## Rationale
 Letting people emit any `omnigrex_event` was rejected: it could skip a gate, for example by emitting the event of passed checks, and an event has no description to show.
 A button that starts any Stage was rejected for now, because it also skips gates and nobody has needed it yet.

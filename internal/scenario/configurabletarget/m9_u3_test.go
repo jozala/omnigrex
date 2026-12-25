@@ -209,8 +209,8 @@ func (run *uiRun) accepts(write writing, person configurabletarget.Person) {
 	}
 }
 
-// codeHostWords are those of a reason that only somebody on GitHub understands.
-var codeHostWords = regexp.MustCompile(`(?i)/omnigrex|github|\bissue`)
+// gitHubWords are those of a reason that only somebody on GitHub understands.
+var gitHubWords = regexp.MustCompile(`(?i)/omnigrex|github|\bissue`)
 
 // refuses checks that Omnigrex refuses write with a reason that a person
 // understands who reads it in Omnigrex.
@@ -220,7 +220,7 @@ func (run *uiRun) refuses(write writing) {
 	if got.Accepted || got.Reason == "" || got.By != nil {
 		run.t.Errorf("POST %s %s = %+v, want it refused with a reason (UI-Q10, Q12)", write.to, write.body, got)
 	}
-	if words := codeHostWords.FindAllString(got.Reason, -1); len(words) != 0 {
+	if words := gitHubWords.FindAllString(got.Reason, -1); len(words) != 0 {
 		run.t.Errorf("POST %s %s is refused with %q, want no %q in it, since the person reads it in Omnigrex", write.to, write.body, got.Reason, words)
 	}
 }

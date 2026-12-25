@@ -10,12 +10,12 @@ export function Notice(props: { title: string; text?: string; role?: 'alert'; ch
   );
 }
 
-/** Says why something could not be loaded. */
-export function LoadingFailed({ title, reason }: { title: string; reason: string }) {
+/** Says why something could not be loaded. `again` loads it again and leaves what the person wrote on the page. */
+export function LoadingFailed({ title, reason, again }: { title: string; reason: string; again?: () => void }) {
   return (
     <Notice role="alert" title={title} text={reason}>
       {/* Loading the whole page again also leads through the sign-in when that is what is missing. */}
-      <button type="button" onClick={() => window.location.reload()}>
+      <button type="button" onClick={again ?? (() => window.location.reload())}>
         Try again
       </button>
     </Notice>

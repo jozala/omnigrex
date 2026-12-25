@@ -98,7 +98,7 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-So far, the UI shows the overview of the Work Items of all repositories, the inbox, and a page for each Work Item, on which people [write to its agents](repository-configuration.md#acting-in-omnigrex-itself); they cannot start, resume, or close one there yet.
+So far, the UI shows the overview of the Work Items of all repositories, the inbox, and a page for each Work Item, on which people [move the Work Item forward and write to its agents](repository-configuration.md#acting-in-omnigrex-itself); they cannot start one there yet.
 The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
 Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
 It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.
@@ -107,9 +107,9 @@ A completed Work Item is missing in the inbox when the event of the reopening of
 It is missing, too, when Omnigrex recorded no open pull request for it: when the pull request was reopened while an agent worked whose outcome did not verify it, or when an agent opened one and ended with an outcome of the kind `done`.
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
 Every text there, in the inbox, and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
-The database keeps what people wrote, and the summary and the output that an agent declared, with such a credential in them, but the messages and Reviews of agents without it.
+The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
-The page is as of the time when it was opened, or when the person last sent something on it; open it again to see what is new.
+The page is as of the time when it was opened, or when the person last did something on it; open it again to see what is new.
 It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
 A request without the user header is refused with status 401.

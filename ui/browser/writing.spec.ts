@@ -338,7 +338,7 @@ test('a page that cannot be read again keeps what the person writes', async ({ p
   await tone.fill('Be warm.');
   await page.getByRole('textbox', { name: 'Comment' }).fill('Hello.');
   await page.getByRole('button', { name: 'Send comment' }).click();
-  await expect(page.getByText('The Work Item could not be loaded')).toBeVisible();
+  await expect(page.getByText('The page may be out of date')).toBeVisible();
   await expect(tone).toHaveValue('Be warm.');
 });
 

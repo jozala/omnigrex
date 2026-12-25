@@ -168,7 +168,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		// as for an agent outcome, since the change that made the save stale
 		// may be a push that queued a request at the new head.
 		if outcome, defined := stageOutcome(stage, evaluation.Outcome); defined && evaluation.Handoff == nil && !outcome.EndsAttempt && !stage.OutcomesVerifyHead() {
-			read, err := coordinator.queueHead(ctx, item, false)
+			read, err := coordinator.queueHead(ctx, coordinator.readsWhenNeeded(ctx, item), item, false)
 			if err != nil {
 				coordinator.config.Logger.WarnContext(ctx, "the coordinator could not read the Change Proposal head for the queue after an evaluated outcome",
 					"work_item", workItem, "activation", claimed.ID, "stage", activation.Stage, "error", err)

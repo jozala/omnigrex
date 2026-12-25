@@ -2,14 +2,12 @@ package ui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 )
 
@@ -64,6 +62,10 @@ func TestAWriteRequiresItsMembers(t *testing.T) {
 		"/answers":    {`{"answers": []}`: "target", `{"target": "R1"}`: "answers", `{"target": "R1", "answers": [{"question": "q1"}, {"text": "Yes."}]}`: "question", `{"target": "R1", "answers": []}`: ""},
 		"/amendments": {`{"text": "Yes."}`: "target", `{"target": "A1"}`: "text", `{"target": "A1", "text": "Yes."}`: ""},
 		"/steering":   {`{}`: "text", `{"text": "Yes."}`: ""},
+		"/reviews": {`{"text": "Yes."}`: "verdict", `{"verdict": "approved"}`: "",
+			`{"verdict": "approved", "comments": [{"path": "a.txt", "side": "after", "text": "Yes."}, {"path": "a.txt", "text": "Yes."}]}`: "side"},
+		"/actions/polish": {`{}`: ""},
+		"/resume":         {`{}`: ""},
 	} {
 		for body, missing := range bodies {
 			status, want := http.StatusBadRequest, "it has no "+missing+"."
@@ -75,13 +77,6 @@ func TestAWriteRequiresItsMembers(t *testing.T) {
 			}
 		}
 	}
-}
-
-// failingWorkItems fail every reading of a Work Item.
-type failingWorkItems struct{ repository.WorkItems }
-
-func (failingWorkItems) Numbered(context.Context, int64) (string, error) {
-	return "", errors.New("the store is away")
 }
 
 // A person who leaves the page while it waits for Omnigrex makes no error.

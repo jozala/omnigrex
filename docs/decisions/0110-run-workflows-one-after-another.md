@@ -22,7 +22,7 @@ In `started_by`, `human` replaces `github_label` without an alias, and admits a 
 One set of rules admits a start for the operation in Omnigrex, for the query of the possible actions, and for the binding label.
 A binding label of another Workflow is always taken off again when it starts nothing, with one comment that says why; the reason for an active Attempt names it.
 The label of the Work Item's own Workflow stays, as before: on an open Work Item it does nothing, and the start in Omnigrex refuses that Workflow with the advice to resume the work.
-Starting needs the Definitions of the default branch, so while GitHub cannot be read it shows an error, changes nothing, and can be repeated under its key; the query of the possible actions shows an error then too, or, while an Attempt is active, leaves the starts out.
+Starting needs the Definitions of the default branch, so while GitHub cannot be read it shows an error, changes nothing, and can be repeated under its key; the query of the possible actions then tells why the starts are missing.
 A start in Omnigrex removes the binding label of the earlier Workflow and adds none.
 The `merged` outcome ends its Attempt at once, so that an action that fails for good neither hands the work off nor keeps it open; from then on the Work Item counts as closed for everything that would start work, and it is closed once the actions ran or were given up.
 GitHub usually closes the Issue with the merge itself; that closure ends nothing while the actions run, whether its event or a poll tells of it, and a closure by a person is only recorded in the conversation.
@@ -55,6 +55,13 @@ When the event of the end is lost, or the pull request ended before Omnigrex rec
 The other way around, a completed Work Item whose pull request is open is missing in the Inbox when the event of a reopening is lost, or when an older closing is processed after it, because GitHub's events carry no order that Omnigrex records (accepted, UI-Q42).
 Work that goes on with the pull request heals that: Omnigrex takes the record back whenever it reads as open the pull request with which an Attempt starts, an action runs, or an outcome is declared.
 The Inbox knows only a Change Proposal that an outcome or the start of an Attempt recorded, so a completed Work Item is missing there, too, when its pull request was reopened while an agent worked whose outcome verifies none, or when an agent opened one and ended with an outcome of the kind `done` (accepted, UI-Q42).
+
+## Amendment (2026-12-25)
+While GitHub cannot be read, only what needs it is not possible (UI-Q41).
+The query of the possible actions still answers: an action that needs GitHub is not admissible and says why, and every other one is as always, such as closing, reopening, and an action of an active Attempt whose Stage takes no pull request.
+The query leaves nothing out in silence, also when the Definitions of the default branch are invalid: in place of the actions that nobody can tell it has one without a name, with the reason why they are missing.
+Without an active Attempt, that concerns the declared actions, too.
+During an outage or within a rate limit the reason tells the person to try again; a failure that lasts, such as a missing permission, is one that whoever runs Omnigrex has to look at.
 
 ## Rationale
 Running Workflows in parallel on one Work Item was rejected, because they would share one Change Proposal and one queue; parallel work uses separate Work Items.

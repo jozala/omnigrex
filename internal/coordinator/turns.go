@@ -143,10 +143,10 @@ func (turn Turn) sources() []string {
 }
 
 // TurnHandoff is the Human Handoff record of an earlier Attempt: its
-// number, its cause, its detail (Q12), and when the Work Item moved to it
-// (LL5), with whether the resumed Turn runs on a new Agent Session. When the
-// Work Item was resumed from an earlier Human Handoff too and no agent ran
-// since, Since is the number of the first such Attempt. Later marks a Turn of a Stage after the resumed one, which ran no
+// number, its cause, and its detail (Q12), with whether the resumed Turn runs
+// on a new Agent Session. When the Work Item was resumed from an earlier Human
+// Handoff too and no agent ran since, Since is the number of the first such
+// Attempt. Later marks a Turn of a Stage after the resumed one, which ran no
 // agent.
 type TurnHandoff struct {
 	Attempt    int    `json:"attempt"`
@@ -1027,7 +1027,9 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		}
 	}
 	if turn.Handoff != nil {
-		rendered.resumeContext = resumeContext(item, conversation, *turn.Handoff)
+		if rendered.resumeContext, err = resumeContext(item, conversation, *turn.Handoff); err != nil {
+			return nil, fmt.Errorf("render what caused the Human Handoff before Turn %s: %w", key.AgentTurnID, err)
+		}
 	}
 	// An infrastructure retry of a request is shown what the request was.
 	before, err := application.coordinator.config.Repositories.Conversation.ShowTexts(ctx, turn.WorkItem, repository.RetriedRequest(application.claimed.Request.ID), len(item.Texts))

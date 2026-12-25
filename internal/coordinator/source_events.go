@@ -84,7 +84,7 @@ func (coordinator *Coordinator) receive(ctx context.Context, source string, even
 		if err != nil {
 			return err
 		}
-		head, err := coordinator.queueHead(ctx, item, false)
+		head, err := coordinator.queueHead(ctx, coordinator.readsWhenNeeded(ctx, item), item, false)
 		if err != nil {
 			return err
 		}

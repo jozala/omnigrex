@@ -41,6 +41,11 @@ A repeated key returns who gave the first Review, as for every other operation i
 A verdict of either origin is admitted by the same rules, but only one on GitHub needs a repository role, and only its refusal is reported on the Linked Issue.
 A Work Item takes over the comments that its Issue had, and no reviews: its Change Proposal is opened after it, so a review of a pull request from before that is not recorded.
 
+## Amendment (2026-12-25)
+A Review that a person gives in Omnigrex names the commit that they saw, which a query gives them, instead of judging whatever head there is at that moment.
+It is refused, and nothing of it is recorded, when the Change Proposal is at another commit, when it names none although there is a Change Proposal, and when it names one although there is none.
+A submission that was accepted stays accepted when it is repeated after a push.
+
 ## Rationale
 Keeping reviews only on GitHub would leave the UI unable to answer a Workflow that waits for one.
 Posting a UI Review through an App as a native approval was rejected, because it would claim an approval that no GitHub user gave.

@@ -172,7 +172,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		// a request, so only it reads the head.
 		var head string
 		if declaration != nil && !declaration.Waits() && !declaration.EndsAttempt {
-			if head, err = coordinator.queueHead(ctx, state.item, declaration.Head != ""); err != nil {
+			if head, err = coordinator.queueHead(ctx, coordinator.readsWhenNeeded(ctx, state.item), state.item, declaration.Head != ""); err != nil {
 				return "", err
 			}
 		}
