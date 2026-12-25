@@ -62,7 +62,8 @@ Verify actual repository build/tests in controlled work and real ingress through
 
 Ingress rejects bodies over 25 MiB with HTTP 413 before authentication or recording; GitHub also omits deliveries beyond its own cap.
 The orchestrator persists each verified delivery before it answers with HTTP 202 and handles it afterwards.
-Installation events have no effect.
+GitHub sends the Developer App an event when it is installed, removed, suspended, or given other repositories, without a subscription.
+Omnigrex then reads again [which repositories it offers for new Work Items](github-apps.md#developer-app).
 
 ## Source-checkout diagnostics
 

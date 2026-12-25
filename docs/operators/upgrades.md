@@ -26,6 +26,13 @@ From this release on, Omnigrex owns the Work Items with their conversations, and
 So it needs an empty database, and it changes the names that Workflow Definitions, Agent Profiles, and skills use.
 Deploy the new version and merge the changed files in one step: each version rejects the Definitions of the other one, and a single invalid Definition makes every Workflow of its repository unusable.
 
+**What you lose.**
+The new version starts without any of your Work Items: it knows nothing of their state, questions and answers, plans, and Agent Sessions, and shows none of them in the UI.
+There is no import.
+What is on GitHub stays: the Issues with their comments, the pull requests, and the plans that were published into the repository.
+So finish what you can before the upgrade, and publish or copy a plan that you still need.
+The backup of step 4 can bring the earlier version back, but not its Work Items into the new one.
+
 1. **Prepare the host and the repositories.**
    The Compose files of this release need Docker Engine 28 and Docker Compose 2.33.1 or newer, as [the requirements](requirements.md#host-prerequisites) say.
    Compare yours with `docker version` and `docker compose version`, and update them before step 2: an update of Docker Engine can restart the running installation.
@@ -41,7 +48,8 @@ Deploy the new version and merge the changed files in one step: each version rej
      The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), and the new directory exists already, so copy its content with `sudo cp -Rp /path/to/earlier/secrets/. secrets/`.
      Compare the files with `sudo ls -ln secrets/`, because `docker compose config` does not notice a missing one.
      The GitHub Apps stay as they are, with their permissions, subscriptions, and keys.
-   - Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so people can go on working through GitHub.
+   - Leave [`OMNIGREX_GITHUB_COLLABORATION`](github-collaboration.md) at `on`, so that people can go on working through GitHub and unfinished Issues can start again in step 10.
+     [Turn the UI on](omnigrex-ui.md) as well, which is off without its settings, and prepare the proxy before it; the proxy starts in step 9, because it joins a network that the new version creates.
    - Search the copied agent guidance, `common.md` and the files in `roles/`, for the renamed tools and the other points of [the list that nothing reports](#what-nothing-reports), and change it there.
      Every agent gets this text from the first start on, and preflight passes whatever it says.
    - Pull with `docker pull --platform=linux/amd64` also every image that the `.omnigrex/environment.yaml` of a managed repository names, as it will be after step 8.
@@ -70,6 +78,7 @@ Deploy the new version and merge the changed files in one step: each version rej
 8. **Merge the prepared pull requests** right after it, and run [repository preflight](health-and-diagnostics.md#repository-preflight) for every managed repository: every line must be `PASS`.
    Check [liveness and readiness](health-and-diagnostics.md#liveness-and-readiness) too.
 9. **Reopen ingress and verify it.**
+   Start the proxy of the UI, too, and [check that nobody gets around it](omnigrex-ui.md#check-it).
    Write a comment on any Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
    Do not redeliver a webhook from before the upgrade, because an old one of a binding label starts work.
    GitHub does not repeat what it could not deliver while ingress was closed, so a label that somebody added meanwhile started nothing: remove it and add it again.
@@ -77,6 +86,7 @@ Deploy the new version and merge the changed files in one step: each version rej
     An Issue still has its binding label, which starts nothing by itself.
     Reopen the Issue if you closed it in step 3, close its pull request without merging it, then remove the label and add it again.
     The new Work Item takes over the title, the description, and the comments of the Issue, and works on a new branch.
+   In the UI you can instead describe what is left in a new Work Item, which needs no Issue.
 
 To roll back, close ingress and take the new version down with `docker compose down`.
 Close the pull requests from its branches `omnigrex/w-<n>` and `omnigrex/publish/w-<n>/<stage>`, and delete those branches, because the restored version does not know them.
@@ -156,7 +166,7 @@ Search the Definitions, the Agent Profiles, the [repository skills](../repositor
 The operator's alerts and dashboards may need a change too: the metrics keep their names, but the `tool` attribute of `omnigrex.tool.calls` and `omnigrex.tool.duration` has the new tool names, and log messages about Started Work Items and about the end of a Work Item were removed or reworded, as were tables and columns of the coordinator, so compare what you match with [Observability](../observability/application.md).
 
 The evidence of a review changes too: a review outcome needs a review that the Reviewer submitted with `submit_review` in the same activation of its Stage, so one that somebody submits by hand as the Reviewer App no longer counts.
-An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [Changed Pull Request heads](../users/workflow-and-labels.md#changed-pull-request-heads) says how to stop a merge instead.
+An approval that somebody dismissed on GitHub before the Reviewer declared its outcome still counts; [New commits and Reviews](../users/workflow-and-labels.md#new-commits-and-reviews) says how to stop a merge instead.
 
 ### From `github_command` to `omnigrex_action`
 
@@ -235,7 +245,7 @@ An activation freezes its Role's MCP tool grant at its first Turn submission, an
 An upgrade that changes a Role Policy, as the release that adds `get_plan` to every Role does, therefore fails such a Turn of an activation started before the upgrade as a prerequisite conflict, which is never retried, and moves its Work Item to a `TURN_FAILED` [Human Handoff](../users/human-handoffs.md).
 Only a Work Item without an active Stage, such as one idle between Stages, one in a Human Handoff, or one that ended, is safe across such an upgrade.
 A Work Item waiting for input is not: the answer continues its activation with the grant frozen before the upgrade, so it hands off when answered.
-Before such an upgrade, let running Work Items reach one of the safe states, or expect every Work Item with an activation in flight, including one waiting for input, to hand off, and have a user resume each with `omnigrex:run`, which starts a new Attempt with the new Role Policy.
+Before such an upgrade, let running Work Items reach one of the safe states, or expect every Work Item with an activation in flight, including one waiting for input, to hand off, and have a user resume each, which starts a new Attempt with the new Role Policy.
 Check the Release notes for a Role Policy change.
 
 ## Runtime Profile image change
@@ -301,5 +311,6 @@ See [decision 0029](../decisions/0029-preserve-historical-pid-budgets-and-size-n
 ## Verify the upgrade
 
 Require [readiness and repository preflight](health-and-diagnostics.md), verify ingress if changed, and run controlled work appropriate to the upgrade.
+After an upgrade from a version without the UI, the usage and cost figures [stay empty](omnigrex-ui.md#usage-and-cost) until the Agent Image reports them.
 Check retained image/state availability rather than assuming a healthy new Participant proves old Sessions can continue.
 Record the deployed revision, digests, configured contract, qualification artifact if used, and observed outcome privately.

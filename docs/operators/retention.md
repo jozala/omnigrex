@@ -8,7 +8,7 @@ Closing a Work Item, which people do by closing its Issue and Omnigrex [after a 
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
 Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
-Binding the reopened Issue again, `omnigrex:run`, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
+Resuming the reopened Work Item, starting a Workflow on it, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
 Closing the Issue again before that cancellation was tried schedules no second retention: the first one stays scheduled.
 Once the cancellation was tried, it may have taken effect, so it runs to its end, and the closure's retention is scheduled after it.
 A retention is scheduled only while the Work Item has a live Participant and no retention is live: after a cancellation that failed for good, the first retention stays in place, and after collection removed every Participant, nothing is left to retain.
@@ -23,7 +23,7 @@ You can see the case in the orchestrator log as `an effect of a Work Item failed
 
 Physical collection is irrevocable once started.
 Once collection has been authorized, the cancellation is retried with backoff until the collection finished, and the next Attempt then runs each collected Participant's Agent Profile as a new Participant with a fresh Agent Session.
-A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and `omnigrex:run` resumes it once the collection finished.
+A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and a person resumes it once the collection finished.
 Prior operational history remains in PostgreSQL.
 Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/repository-configuration.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
 The [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) of a Work Item is kept forever.
