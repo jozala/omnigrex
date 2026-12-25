@@ -58,7 +58,9 @@ type activity struct {
 type activeTurn struct {
 	RunningTurn
 	workItem, activation, request string
-	epoch                         int64
+	// revision is that of the Work Item in which the turn was found running.
+	revision int64
+	epoch    int64
 	// call is the ID of the call of the Tool, or "".
 	call string
 }
@@ -73,27 +75,40 @@ func newActivity(repositories repository.Repositories) *activity {
 }
 
 // begin adds the Turn of key, which runs request for state, as one whose agent did
-// nothing yet.
-func (activity *activity) begin(key execution.Key, request string, state activationState) {
+// nothing yet. Writes from after state was read may be told already, so the Work Item is
+// read again once the Turn is there.
+func (activity *activity) begin(ctx context.Context, key execution.Key, request string, state activationState) error {
 	turn := &activeTurn{
 		RunningTurn: RunningTurn{WorkItem: repository.WorkItemName(state.item.Number), Stage: state.stage.Name()},
-		workItem:    state.item.ID, activation: state.activation.ID, request: request, epoch: key.ExecutionEpoch,
+		workItem:    state.item.ID, activation: state.activation.ID, request: request,
+		revision: state.item.Revision, epoch: key.ExecutionEpoch,
 	}
 	if !turn.runsFor(state.item) {
-		return
+		return nil
 	}
 	activity.mutex.Lock()
-	defer activity.mutex.Unlock()
 	activity.turns[key.AgentTurnID] = turn
 	activity.wake()
+	activity.mutex.Unlock()
+	now, err := activity.workItems.Get(ctx, state.item.ID)
+	if err != nil {
+		return fmt.Errorf("read whether the Turn %s still runs: %w", key.AgentTurnID, err)
+	}
+	activity.settle(now)
+	return nil
 }
 
-// settle removes the Turns that item, as it is stored, does not run any more.
+// settle removes the Turns that item, as it is stored, does not run any more. Two
+// writes can be told in another order than they were stored, so an item from before a
+// Turn began tells nothing of that Turn. One that ended never runs again, so any later
+// item counts.
 func (activity *activity) settle(item repository.WorkItem) {
 	activity.mutex.Lock()
 	defer activity.mutex.Unlock()
 	before := len(activity.turns)
-	maps.DeleteFunc(activity.turns, func(_ string, turn *activeTurn) bool { return turn.workItem == item.ID && !turn.runsFor(item) })
+	maps.DeleteFunc(activity.turns, func(_ string, turn *activeTurn) bool {
+		return turn.workItem == item.ID && turn.revision < item.Revision && !turn.runsFor(item)
+	})
 	if len(activity.turns) != before {
 		activity.wake()
 	}

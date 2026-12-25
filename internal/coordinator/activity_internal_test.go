@@ -11,10 +11,12 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
-// readWorkItems counts the reads of the Work Items, whose numbers are 7.
+// readWorkItems counts the reads of the Work Items, whose numbers are 7. The one of ID
+// "item" is stored as item.
 type readWorkItems struct {
 	repository.WorkItems
 	reads int
+	item  repository.WorkItem
 }
 
 func (items *readWorkItems) Get(_ context.Context, id string) (repository.WorkItem, error) {
@@ -22,13 +24,16 @@ func (items *readWorkItems) Get(_ context.Context, id string) (repository.WorkIt
 	if id == "gone" {
 		return repository.WorkItem{}, repository.ErrNotFound
 	}
+	if id == "item" {
+		return items.item, nil
+	}
 	return repository.WorkItem{ID: id, Number: 7}, nil
 }
 
-// runningItem is a Work Item whose activation a1 is active with the Turn request
-// request.
-func runningItem(request string) repository.WorkItem {
-	return repository.WorkItem{ID: "item", Number: 7, Attempts: []repository.Attempt{{
+// runningItem is a Work Item at revision whose activation a1 is active with the Turn
+// request request.
+func runningItem(revision int64, request string) repository.WorkItem {
+	return repository.WorkItem{ID: "item", Number: 7, Revision: revision, Attempts: []repository.Attempt{{
 		State: repository.AttemptActive, Activations: []repository.Activation{{ID: "a1", State: repository.ActivationActive, TurnRequestID: request}},
 	}}}
 }
@@ -74,22 +79,30 @@ func TestOnlyWhatRunsIsShown(t *testing.T) {
 			_ = activity.Emit(t.Context(), agentevent.AgentEvent{TurnID: "turn", ExecutionEpoch: 1, Kind: agentevent.TurnEnded})
 		}, "[] [W-7:bash:running]"},
 		"after its activation went on with another Turn": {"r1", func(activity *activity) {
-			next := runningItem("r2")
+			next := runningItem(3, "r2")
 			activity.changed(next.ID, &next)
 		}, "[W-7] []"},
 		"after its activation ended": {"r1", func(activity *activity) {
-			ended := runningItem("r1")
+			ended := runningItem(3, "r1")
 			ended.Attempts[0].Activations[0].State = repository.ActivationEnded
 			activity.changed(ended.ID, &ended)
 		}, "[W-7] []"},
 		"after its Work Item changed": {"r1", func(activity *activity) {
-			same := runningItem("r1")
+			same := runningItem(3, "r1")
 			activity.changed(same.ID, &same)
 		}, "[W-7] [W-7:bash:running]"},
+		// Another writer stored it before the Turn began.
+		"after an older write is told late": {"r1", func(activity *activity) {
+			older := runningItem(1, "r0")
+			activity.changed(older.ID, &older)
+		}, "[W-7] [W-7:bash:running]"},
 	} {
-		activity := newActivity(repository.Repositories{WorkItems: &readWorkItems{}})
+		began := runningItem(2, "r1")
+		activity := newActivity(repository.Repositories{WorkItems: &readWorkItems{item: began}})
 		listener := (&Coordinator{activity: activity}).Listen()
-		activity.begin(key, test.request, activationOf(runningItem("r1")))
+		if err := activity.begin(t.Context(), key, test.request, activationOf(began)); err != nil {
+			t.Fatal(err)
+		}
 		event := agentevent.AgentEvent{TurnID: "turn", ExecutionEpoch: 2, Kind: "activity", Metadata: started("bash", "1")}
 		_ = activity.Emit(t.Context(), event)
 		test.after(activity)
@@ -100,12 +113,31 @@ func TestOnlyWhatRunsIsShown(t *testing.T) {
 	}
 }
 
+// A Turn whose activation ended while it began is not shown, although that write was told
+// before the Turn was there.
+func TestATurnThatEndedWhileItBeganIsNotShown(t *testing.T) {
+	began, ended := runningItem(2, "r1"), runningItem(3, "r1")
+	ended.Attempts[0].Activations[0].State = repository.ActivationEnded
+	activity := newActivity(repository.Repositories{WorkItems: &readWorkItems{item: ended}})
+	listener := (&Coordinator{activity: activity}).Listen()
+	activity.changed(ended.ID, &ended)
+	if err := activity.begin(t.Context(), execution.Key{AgentTurnID: "turn"}, "r1", activationOf(began)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tells(t, listener); got != "[W-7] []" {
+		t.Errorf("the stream tells %s, want no Turn", got)
+	}
+}
+
 // The tool that is shown is the one that the agent called last, also when an earlier
 // one ends after it.
 func TestTheLastToolIsShown(t *testing.T) {
-	activity := newActivity(repository.Repositories{WorkItems: &readWorkItems{}})
+	began := runningItem(2, "r1")
+	activity := newActivity(repository.Repositories{WorkItems: &readWorkItems{item: began}})
 	listener := (&Coordinator{activity: activity}).Listen()
-	activity.begin(execution.Key{AgentTurnID: "turn", ExecutionEpoch: 1}, "r1", activationOf(runningItem("r1")))
+	if err := activity.begin(t.Context(), execution.Key{AgentTurnID: "turn", ExecutionEpoch: 1}, "r1", activationOf(began)); err != nil {
+		t.Fatal(err)
+	}
 	starts := func(tool, call string) agentevent.OperationalMetadata {
 		return agentevent.OperationalMetadata{ToolName: tool, ToolCallID: call}
 	}
@@ -137,7 +169,7 @@ func TestTheLastToolIsShown(t *testing.T) {
 // Without a listener nothing is read or remembered. A listener reads the reference of
 // a Work Item once, however often that changes, and hears nothing after it left.
 func TestNobodyWhoListensCausesNoReads(t *testing.T) {
-	items := &readWorkItems{}
+	items := &readWorkItems{item: repository.WorkItem{ID: "item", Number: 7}}
 	activity := newActivity(repository.Repositories{WorkItems: items})
 	activity.changed("item", nil)
 	listener := (&Coordinator{activity: activity}).Listen()
