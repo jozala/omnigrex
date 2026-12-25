@@ -237,9 +237,15 @@ test('an outcome takes the focus when the button goes, and nobody is disturbed w
   await page.goto('/work-items/W-1');
   const text = page.getByRole('textbox', { name: 'Text' });
   await text.focus();
+  // The page reads again after the first click, and must not get the answers for the second one yet.
+  const readAgain = Promise.all([
+    page.waitForResponse('**/api/work-items/W-1'),
+    page.waitForResponse('**/api/work-items/W-1/actions'),
+  ]);
   await page.getByRole('button', { name: 'Close' }).evaluate((button: HTMLElement) => button.click());
   const done = page.getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' });
   await expect(done).toBeVisible();
+  await readAgain;
   await expect(text).toBeFocused();
   await answer(page, { pages: [page1('closed')], actions: { 'W-1': { actions: [reopen] } } });
   await page.getByRole('button', { name: 'Close' }).click();
