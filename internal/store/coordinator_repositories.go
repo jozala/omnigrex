@@ -462,7 +462,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 			return fmt.Errorf("store the title and description of Work Item %s: %w", next.ID, err)
 		}
 	}
-	for _, entry := range repository.EntriesOf(stored, next, time.Now()) {
+	entries, err := repository.EntriesOf(stored, next, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
 		if _, err := recordEntryTx(ctx, tx, next.ID, entry); err != nil {
 			return err
 		}

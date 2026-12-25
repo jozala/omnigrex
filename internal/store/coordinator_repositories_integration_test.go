@@ -332,6 +332,7 @@ func cloneDeclaring(item repository.WorkItem) repository.WorkItem {
 	activation := &declaring.Attempts[0].Activations[0]
 	activation.Outcome, activation.OutcomeHead = "published", "cccccccccccccccccccccccccccccccccccccccc"
 	activation.OutcomeSummary, activation.OutcomeOperation = "Added the greeting.", "operation-1"
+	declaring.DeclaredAt = time.Now()
 	return declaring
 }
 

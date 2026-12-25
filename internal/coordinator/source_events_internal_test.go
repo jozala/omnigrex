@@ -149,6 +149,7 @@ func wantValid(t *testing.T, item repository.WorkItem) {
 	for index := range item.Attempts {
 		item.Attempts[index].Definition = snapshot.Hash
 	}
+	item.DeclaredAt = time.Now()
 	if _, err := repositories.WorkItems.Create(context.Background(), item); err != nil {
 		t.Fatalf("the repository refuses the changed Work Item: %v", err)
 	}

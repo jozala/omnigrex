@@ -26,6 +26,7 @@ func storeWaiting(t *testing.T, repositories repository.Repositories, item repos
 	declared := item.Clone()
 	activation := &declared.Attempts[0].Activations[0]
 	activation.Outcome, activation.OutcomeSummary, activation.OutcomeOperation = "needs_input", "Which greeting?", "operation-ask"
+	declared.DeclaredAt = time.Now()
 	declared, err := repositories.WorkItems.Save(ctx, declared)
 	if err != nil {
 		t.Fatalf("record the declaration: %v", err)

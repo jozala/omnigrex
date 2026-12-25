@@ -384,7 +384,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 
 		// The active activation records its declaration.
 		declare(&got.Attempts[0].Activations[0])
-		recorded, err := repositories.WorkItems.Save(t.Context(), got)
+		recorded, err := repositories.WorkItems.Save(t.Context(), timed(got))
 		if err != nil {
 			t.Fatalf("Save() of the declaration error = %v", err)
 		}
@@ -755,9 +755,15 @@ func withAttempt(_ repository.Repositories, _ *testing.T, item repository.WorkIt
 	return item
 }
 
+// timed is item with the time of the declarations that saving it records.
+func timed(item repository.WorkItem) repository.WorkItem {
+	item.DeclaredAt = stateTimesEpoch
+	return item
+}
+
 func saved(t *testing.T, repositories repository.Repositories, item repository.WorkItem) repository.WorkItem {
 	t.Helper()
-	stored, err := repositories.WorkItems.Save(t.Context(), item)
+	stored, err := repositories.WorkItems.Save(t.Context(), timed(item))
 	if err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
@@ -888,7 +894,7 @@ func runFencedSaves(t *testing.T, binding Binding) {
 		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
 		declare(&item.Attempts[0].Activations[0])
 		live, _ := binding.Execution(t, repositories)
-		stored, err := repositories.WorkItems.SaveFenced(t.Context(), item, live)
+		stored, err := repositories.WorkItems.SaveFenced(t.Context(), timed(item), live)
 		if err != nil {
 			t.Fatalf("SaveFenced() error = %v", err)
 		}
@@ -908,7 +914,7 @@ func runFencedSaves(t *testing.T, binding Binding) {
 		declare(&item.Attempts[0].Activations[0])
 		lost, lose := binding.Execution(t, repositories)
 		lose()
-		if _, err := repositories.WorkItems.SaveFenced(t.Context(), item, lost); !errors.Is(err, execution.ErrAuthorityLost) {
+		if _, err := repositories.WorkItems.SaveFenced(t.Context(), timed(item), lost); !errors.Is(err, execution.ErrAuthorityLost) {
 			t.Fatalf("SaveFenced() error = %v, want the fence's ErrAuthorityLost", err)
 		}
 		got, err := repositories.WorkItems.Get(t.Context(), item.ID)

@@ -70,7 +70,9 @@ func runStateTimes(t *testing.T, binding Binding) {
 		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
 		declare(&item.Attempts[0].Activations[0])
 		item.Attempts[0].Activations[0].OutcomeOutput = "The plan."
-		item.DeclaredAt = stateTimesEpoch
+		if _, err := repositories.WorkItems.Save(t.Context(), item); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("Save() of a declaration without its time = %v, want ErrInvalid", err)
+		}
 		if stored := saved(t, repositories, item); !stored.DeclaredAt.IsZero() {
 			t.Errorf("Save() returned the time %s of the declaration, want none", stored.DeclaredAt)
 		}

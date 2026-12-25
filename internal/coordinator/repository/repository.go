@@ -155,8 +155,8 @@ type WorkItem struct {
 	// gives (EntriesOf). A stored Work Item never carries any.
 	Entries []Entry
 	// DeclaredAt is the coordinator's time of the declarations that the next
-	// Save records, which their entries get (EntriesOf). A stored Work Item
-	// never carries any.
+	// Save records, which their entries get (EntriesOf) and which is required
+	// for them. A stored Work Item never carries any.
 	DeclaredAt time.Time
 }
 
