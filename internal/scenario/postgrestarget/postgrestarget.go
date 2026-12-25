@@ -201,7 +201,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, err
 	}
-	api, err := githubapi.NewAPIClient(faultyGitHub{doer: http.DefaultClient, probe: probe}, environment.GitHub.URL())
+	api, err := githubapi.NewAPIClient(faultyGitHub{doer: environment.GitHub.Client(), probe: probe}, environment.GitHub.URL())
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: GitHub API client: %w", err)
 	}
