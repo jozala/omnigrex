@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -25,6 +26,9 @@ const (
 // reader leaves or is too slow, or the listener stops. A failure ends it, too: the
 // application then connects again and reads everything anew.
 func (handler handler) events(response http.ResponseWriter, request *http.Request) {
+	ctx, end := server.UntilStopping(request.Context())
+	defer end()
+	request = request.WithContext(ctx)
 	listener := handler.coordinator.Listen()
 	defer listener.Leave()
 	controller := http.NewResponseController(response)
@@ -41,16 +45,20 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 	}
 	write := func(content []byte) bool {
 		_ = controller.SetWriteDeadline(time.Now().Add(eventsTaken))
+		if ctx.Err() != nil {
+			return false
+		}
 		_, err := response.Write(content)
 		return err == nil && controller.Flush() == nil
 	}
+	// A write that waits for the reader ends, too.
+	defer context.AfterFunc(ctx, func() { _ = controller.SetWriteDeadline(time.Now()) })()
 
-	left, stopping := request.Context().Done(), server.Stopping(request.Context())
 	quiet := time.NewTimer(eventsQuiet)
 	defer quiet.Stop()
 	var told []byte
 	for {
-		changed, running, err := listener.Take(request.Context())
+		changed, running, err := listener.Take(ctx)
 		if err != nil {
 			handler.logFailed(request, "tell a UI application what changed", err)
 			return
@@ -71,9 +79,7 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 		}
 		for waiting := true; waiting; {
 			select {
-			case <-left:
-				return
-			case <-stopping:
+			case <-ctx.Done():
 				return
 			case <-quiet.C:
 				if !write([]byte(":\n\n")) {
@@ -85,9 +91,7 @@ func (handler handler) events(response http.ResponseWriter, request *http.Reques
 			}
 		}
 		select {
-		case <-left:
-			return
-		case <-stopping:
+		case <-ctx.Done():
 			return
 		case <-time.After(eventsMerged):
 		}

@@ -91,18 +91,27 @@ func instrumentAnonymously(name string, handler http.Handler) http.Handler {
 
 type stoppingKey struct{}
 
-// Stopping returns the channel that is closed once the server of the request of ctx
-// stops. The server waits for its requests to end, so one without an end of its own,
-// such as an event stream, has to end then. The channel is nil for a request of
-// another server.
-func Stopping(ctx context.Context) <-chan struct{} {
-	stopping, _ := ctx.Value(stoppingKey{}).(chan struct{})
-	return stopping
+// UntilStopping returns a copy of ctx, the context of a request, that also ends once
+// the server of the request stops. The server waits for its requests to end, so one
+// without an end of its own, such as an event stream, has to do its work under it. The
+// caller calls the function when that work is done.
+func UntilStopping(ctx context.Context) (context.Context, context.CancelFunc) {
+	stopping, served := ctx.Value(stoppingKey{}).(context.Context)
+	ctx, cancel := context.WithCancel(ctx)
+	if !served {
+		return ctx, cancel
+	}
+	forget := context.AfterFunc(stopping, cancel)
+	return ctx, func() {
+		forget()
+		cancel()
+	}
 }
 
 // serve serves handler at addr until ctx ends.
 func serve(ctx context.Context, addr string, shutdownTimeout time.Duration, logger *slog.Logger, name string, handler http.Handler) error {
-	stopping := make(chan struct{})
+	stopping, stop := context.WithCancel(context.Background())
+	defer stop()
 	httpServer := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
@@ -113,7 +122,7 @@ func serve(ctx context.Context, addr string, shutdownTimeout time.Duration, logg
 			return context.WithValue(context.Background(), stoppingKey{}, stopping)
 		},
 	}
-	httpServer.RegisterOnShutdown(func() { close(stopping) })
+	httpServer.RegisterOnShutdown(stop)
 
 	serveErr := make(chan error, 1)
 	go func() {
