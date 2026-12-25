@@ -19,6 +19,8 @@ type listingProvider struct {
 	*mirroringProvider
 	found integration.InstalledRepositories
 	err   error
+	// lists counts the listings.
+	lists int
 }
 
 func (provider *listingProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
@@ -47,6 +49,7 @@ var (
 )
 
 func (provider *listingProvider) InstalledRepositories(ctx context.Context, _ []repository.CodeRepository) (integration.InstalledRepositories, error) {
+	provider.lists++
 	return provider.found, cmp.Or(provider.err, ctx.Err())
 }
 
@@ -352,5 +355,21 @@ func TestAnOldListIsNotJudgedByWhatANewerReadingKnows(t *testing.T) {
 		if told, err := test.tells(run); err != nil || told {
 			t.Errorf("%s = %t, %v, want that the old list tells nothing", name, told, err)
 		}
+	}
+}
+
+// Of several requests that find the same repository missing in the list, one reads it
+// again, and those that waited meanwhile take what it found (UI-Q4).
+func TestAWrongListIsReadAgainOnce(t *testing.T) {
+	run := mirroringOf(t, false)
+	provider := run.listing()
+	provider.found.Repositories = []repository.CodeRepository{other}
+	run.must(run.FindRepositories(t.Context()))
+	provider.found.Repositories = []repository.CodeRepository{home, other}
+	run.config.Repositories.Installed = &overtakenList{InstalledRepositories: run.config.Repositories.Installed, overtake: func() { run.reached(t.Context(), run.reference) }}
+	provider.lists = 0
+	run.reached(t.Context(), run.reference)
+	if provider.lists != 1 {
+		t.Errorf("two requests at once read the list %d times, want once", provider.lists)
 	}
 }
