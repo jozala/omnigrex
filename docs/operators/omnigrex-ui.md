@@ -194,7 +194,7 @@ If your first proxy serves other sites, too, keep it instead, and extend it as [
    ```
 
    Ann scans the picture `authelia/ann.png` with an authenticator app.
-   Then delete it, because whoever has it can make her codes:
+   Then delete it, because whoever has it can make their codes:
 
    ```sh
    docker compose exec authelia rm /config/ann.png
