@@ -1,5 +1,6 @@
 import { api } from './api/client';
 import { Overview } from './overview/Overview';
+import { NewWorkItem } from './starting/NewWorkItem';
 import { useLoaded } from './useLoaded';
 import { Plan } from './workItem/Plan';
 import { WorkItemPage } from './workItem/WorkItemPage';
@@ -21,7 +22,7 @@ export function App() {
 }
 
 /**
- * What the address names: a plan revision, a Work Item, or else the overview. The links between them load the
+ * What the address names: a plan revision, a Work Item, the form for a new one, or else the overview. The links between them load the
  * application again, so the browser itself takes care of the history and the focus.
  */
 function View() {
@@ -29,6 +30,9 @@ function View() {
   const revision = new URLSearchParams(window.location.search).get('plan');
   if (reference === undefined) {
     return <Overview />;
+  }
+  if (reference === 'new') {
+    return <NewWorkItem />;
   }
   return revision ? <Plan reference={reference} revision={revision} /> : <WorkItemPage reference={reference} />;
 }

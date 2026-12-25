@@ -1,0 +1,103 @@
+import { useState } from 'react';
+import { api, type WorkflowStartList } from '../api/client';
+import { Decided } from '../Decided';
+import { LoadingFailed } from '../Notice';
+import type { Loaded } from '../useLoaded';
+import { useWrites } from '../writes';
+import { Unreadable } from './NewWorkItem';
+import './starting.css';
+
+type Props = {
+  reference: string;
+  starts: Loaded<WorkflowStartList>;
+  /** Reads the page again. */
+  readAgain: () => void;
+};
+
+/** Starts a Workflow on the Work Item (UI-Q28), or says why that is not possible now (UI-Q12). */
+export function StartWorkflow({ reference, starts, readAgain }: Props) {
+  const { sending, decision, write } = useWrites();
+  const [chosen, setChosen] = useState('');
+  if (starts.status === 'loading') {
+    return null;
+  }
+
+  async function start(workflow: string, key: string) {
+    const decided = await write(key, (key) =>
+      api.POST('/api/work-items/{reference}/start', {
+        params: { path: { reference }, header: { 'Idempotency-Key': key } },
+        body: { workflow },
+      }),
+    );
+    if (decided?.status === 'accepted') {
+      setChosen('');
+    }
+    if (decided && decided.status !== 'failed') {
+      readAgain();
+    }
+  }
+
+  return (
+    <section aria-labelledby="start">
+      <h2 id="start">Start a Workflow</h2>
+      {starts.status === 'failed' ? (
+        <LoadingFailed title="The Workflows could not be loaded" reason={starts.reason} again={readAgain} />
+      ) : (
+        <Starts list={starts.data} chosen={chosen} sending={sending} onChoose={setChosen} onStart={start} />
+      )}
+      <Decided sending={sending} decision={decision} />
+    </section>
+  );
+}
+
+function Starts(props: {
+  list: WorkflowStartList;
+  chosen: string;
+  sending: boolean;
+  onChoose: (workflow: string) => void;
+  onStart: (workflow: string, key: string) => void;
+}) {
+  const { workflows, unreadable } = props.list;
+  if (unreadable) {
+    return <Unreadable reason={unreadable} />;
+  }
+  if (workflows.length === 0) {
+    return <p className="meaning">The repository has no Workflow that a person may start.</p>;
+  }
+  const start = workflows.find(({ name }) => name === props.chosen);
+  // Without a choice, the page says why there is nothing to choose.
+  const hindered = start ? [start] : workflows.some(({ admissible }) => admissible) ? [] : workflows;
+  const reasons = new Set(hindered.map(({ reason }) => reason));
+  return (
+    <form
+      className="starting row"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (start?.admissible) {
+          props.onStart(start.name, start.key);
+        }
+      }}
+    >
+      <label>
+        Workflow
+        <select value={start?.name ?? ''} onChange={(event) => props.onChoose(event.target.value)}>
+          <option value="">Choose a Workflow</option>
+          {workflows.map(({ name }) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </label>
+      <button type="submit" disabled={props.sending || !start?.admissible}>
+        Start
+      </button>
+      {[...reasons].map(
+        (reason) =>
+          reason && (
+            <p key={reason} className="reason meaning">
+              {reason}
+            </p>
+          ),
+      )}
+    </form>
+  );
+}
