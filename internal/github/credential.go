@@ -124,6 +124,7 @@ func (err secretSafeError) Error() string { return err.message }
 func (err secretSafeError) SafeErrorMetadata() SafeErrorMetadata {
 	return err.metadata
 }
+func (err secretSafeError) Transient() bool { return err.metadata.Transient }
 
 // Unwrap returns the diagnostics of the failure alone, whose fields are
 // allowlisted (SafeFailureDiagnostics).
