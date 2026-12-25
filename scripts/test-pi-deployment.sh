@@ -216,6 +216,8 @@ cat doctor.txt
 for check in runtime-profile-contract runtime-profile-image pi-runtime postgres-connectivity postgres-schema protected-runtime-profiles pending-runtime-profile-compatibility mcp-endpoint; do
   grep -q "^PASS $check$" doctor.txt
 done
+# The fixture sets no address of the UI, which doctor says.
+grep -q '^PASS ui: OMNIGREX_UI_URL' doctor.txt
 if [ "$backend" = docker ]; then
   grep -q '^PASS docker-resources$' doctor.txt
 else

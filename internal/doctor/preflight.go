@@ -78,7 +78,17 @@ func (production Production) Run(ctx context.Context, settings config.Config, re
 	}
 	state := &productionState{settings: settings, repo: repository, openDatabase: production.OpenDatabase}
 	defer state.close()
-	checks := []Check{
+	runner, err := NewRunner(settings.ReadinessTimeout, state.checks())
+	if err != nil {
+		return nil, err
+	}
+	return runner.Run(ctx), nil
+}
+
+// checks are the checks of doctor in the order in which they run.
+func (state *productionState) checks() []Check {
+	settings := state.settings
+	return []Check{
 		{Name: "operator-agent-instructions", Run: state.checkOperatorInstructions},
 		{Name: "runtime-profile-contract", Run: state.checkRuntimeProfile},
 		{Name: "runtime-profile-compatibility-artifact", Run: state.checkCompatibilityArtifact},
@@ -103,11 +113,6 @@ func (production Production) Run(ctx context.Context, settings config.Config, re
 		{Name: "mcp-endpoint", Run: state.checkMCPEndpoint},
 		{Name: "ui", Run: state.checkUI},
 	}
-	runner, err := NewRunner(settings.ReadinessTimeout, checks)
-	if err != nil {
-		return nil, err
-	}
-	return runner.Run(ctx), nil
 }
 
 func (state *productionState) checkProviderCredentials(ctx context.Context) error {

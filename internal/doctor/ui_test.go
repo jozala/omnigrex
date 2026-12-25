@@ -17,3 +17,17 @@ func TestDoctorReportsAnAddressOfAUIThatIsOff(t *testing.T) {
 		t.Errorf("the ui check = %v, want a notice of both settings", err)
 	}
 }
+
+// doctor runs the check of the UI among its others.
+func TestDoctorRunsTheCheckOfTheUI(t *testing.T) {
+	state := &productionState{settings: config.Config{UIURL: "https://omnigrex.example"}}
+	var notice Notice
+	for _, check := range state.checks() {
+		if check.Name == "ui" {
+			errors.As(check.Run(t.Context()), &notice)
+		}
+	}
+	if notice == "" {
+		t.Error("doctor runs no check named ui that tells what the UI lacks")
+	}
+}

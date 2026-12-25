@@ -8,7 +8,8 @@ import (
 )
 
 // run lists the repositories of the Developer App's installations when it starts
-// and again and again, whatever webhooks it got (UI-Q4). run needs a database, a
+// and again and again, whatever webhooks it got (UI-Q4), and soon after a failure: the
+// worker looks each minute whether the list is an hour old or failed. run needs a database, a
 // GitHub, and a runtime, so the test reads it instead, as
 // TestRunMirrorsAndKnowsTheAddressOfTheUI does.
 func TestRunFindsTheInstalledRepositories(t *testing.T) {
@@ -22,8 +23,16 @@ func TestRunFindsTheInstalledRepositories(t *testing.T) {
 		case *ast.CallExpr:
 			if function, ok := node.Fun.(*ast.Ident); ok && function.Name == "consumeResults" && len(node.Args) != 0 {
 				ast.Inspect(node.Args[0], func(called ast.Node) bool {
-					if call, ok := called.(*ast.CallExpr); ok && isSelector(call.Fun, "configurable", "FindRepositoriesAgain") {
-						workers++
+					call, ok := called.(*ast.CallExpr)
+					if !ok || !isSelector(call.Fun, "configurable", "FindRepositoriesAgain") {
+						return true
+					}
+					workers++
+					if len(call.Args) != 2 || !isIdent(call.Args[1], "repositoryListInterval") {
+						t.Error("the list of repositories is not read again after repositoryListInterval")
+					}
+					if len(node.Args) != 4 || !isIdent(node.Args[1], "repositoryListRetry") || !isIdent(node.Args[2], "repositoryListRetry") {
+						t.Error("the worker does not look each repositoryListRetry whether the list is to be read again")
 					}
 					return true
 				})
@@ -38,4 +47,9 @@ func TestRunFindsTheInstalledRepositories(t *testing.T) {
 	if workers != 1 || lists != 1 {
 		t.Errorf("run starts %d workers of configurable.FindRepositoriesAgain and gives the provider the Developer App's repositories %d times, want one of each", workers, lists)
 	}
+}
+
+func isIdent(node ast.Expr, name string) bool {
+	identifier, ok := node.(*ast.Ident)
+	return ok && identifier.Name == name
 }
