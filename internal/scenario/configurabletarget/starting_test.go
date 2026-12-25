@@ -598,7 +598,8 @@ func TestACreationTellsWhetherTryingAgainHelps(t *testing.T) {
 
 // The page of a Work Item reads each thing on GitHub once for each of its lists,
 // however many actions and Workflows it offers, before there is a Change Proposal and
-// with one.
+// with one. What a commit holds is read once for all lists, pages, and openings
+// (M9 slice U6), and what can change each time.
 func TestThePageReadsEachThingOnGitHubOnce(t *testing.T) {
 	t.Parallel()
 	startScenario(t, "work-item-created-not-started/reads", lifecycleFiles(t, mergedActions), "", func(t *testing.T, run *startRun) {
@@ -608,11 +609,20 @@ func TestThePageReadsEachThingOnGitHubOnce(t *testing.T) {
 		developed.Workflow = developmentFlow
 		run.creates(developed, "W-2")
 		run.Step()
-		for _, reference := range []string{"W-1", "W-2"} {
-			page := workItemsPath + "/" + reference
-			// The repository, its default branch, two directories with 8 Definitions
-			// and 3 Agent Profiles, and what belongs to the branch of the Work Item.
-			for path, want := range map[string]int{page: 0, page + "/workflows": 16, page + "/actions": 16} {
+		// Of a new commit: the repository, its default branch, two directories with 8
+		// Definitions and 3 Agent Profiles, and what belongs to the branch of the Work
+		// Item. Of the same commit: all but the directories and what they hold.
+		const all, changing = 16, 3
+		first := all
+		run.CommitDefaultBranch(run.bob, map[string]string{"README.md": "Another commit."})
+		for _, page := range []string{workItemsPath + "/W-1", workItemsPath + "/W-2", workItemsPath + "/W-1"} {
+			for _, path := range []string{page, page + "/workflows", page + "/actions"} {
+				want := changing
+				if path == page {
+					want = 0
+				} else {
+					want, first = first, changing
+				}
 				before := len(run.GitHub().Requests())
 				var answered any
 				run.read(proxied, path, annSigned, &answered)

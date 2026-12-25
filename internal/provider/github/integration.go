@@ -148,7 +148,8 @@ type Config struct {
 // integration.Provider, whose Intake delivers the webhook events to the
 // core.
 type Integration struct {
-	config Config
+	config   Config
+	contents contentCache
 }
 
 var _ integration.Provider = (*Integration)(nil)
