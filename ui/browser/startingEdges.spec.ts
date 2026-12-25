@@ -400,3 +400,119 @@ test('what was read of a Work Item stays when it cannot be read again', async ({
   await expect(page.getByText('Greet them in Polish.')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('what a person began anywhere on the page stays when something else moves the Work Item', async ({ page }) => {
+  const at = '2026-12-02T08:00:00Z';
+  const handoff: Schemas['TimelineEntry'] = { kind: 'human_handoff', at, cause: 'The agent is blocked.' };
+  const inHandoff: Schemas['WorkItemPage'] = {
+    ...greeting,
+    work_item: { ...greeting.work_item, state: 'human_handoff', workflow: 'delivery' },
+    timeline: [handoff],
+    mirror: { kind: 'Ticket', key: 'mirror:0' },
+  };
+  const pages = [inHandoff];
+  const actions = {
+    'W-5': { actions: [{ kind: 'resume', admissible: true, key: 'resume-1' }] } as Schemas['ActionList'],
+  };
+  const starts = {
+    'W-5': [
+      { name: 'delivery', admissible: true, key: 'start:delivery' },
+      { name: 'release', admissible: true, key: 'start:release' },
+    ] as Schemas['WorkflowStart'][],
+  };
+  const writes = await answer(page, {
+    pages,
+    actions,
+    starts,
+    writes: {
+      '/api/work-items/W-5/comments': () => ({ accepted: true, by: ann }),
+      '/api/work-items/W-5/start': () => {
+        const active = 'Attempt 2 of the Workflow `delivery` is active.';
+        pages[0] = { ...inHandoff, work_item: { ...inHandoff.work_item, state: 'running' }, timeline: [] };
+        actions['W-5'] = { actions: [{ kind: 'resume', admissible: false, reason: active, key: 'resume-2' }] };
+        starts['W-5'] = starts['W-5'].map((start) => ({ ...start, admissible: false, reason: active }));
+        return { accepted: true, by: ann };
+      },
+    },
+  });
+  await page.goto('/work-items/W-5');
+  const workflow = page.getByRole('combobox', { name: 'Workflow' });
+  const note = page.getByRole('textbox', { name: /Note for the agent/ });
+  const number = page.getByRole('spinbutton', { name: 'Ticket number' });
+  const title = page.getByRole('textbox', { name: 'Title' });
+  const comment = page.getByRole('textbox', { name: 'Comment or instruction' });
+  await workflow.selectOption('delivery');
+  await note.fill('Call it greeting.md.');
+  await number.fill('7');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await title.fill('Greet everybody');
+  await comment.fill('We decided.');
+  const others = async () => {
+    await expect(note).toHaveValue('Call it greeting.md.');
+    await expect(number).toHaveValue('7');
+    await expect(title).toHaveValue('Greet everybody');
+  };
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(comment).toHaveValue('');
+  await expect(workflow).toHaveValue('delivery');
+  await others();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  // The page has read again what the start changed.
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeDisabled();
+  await others();
+  expect(writes.map(({ path }) => path.split('/').at(-1))).toEqual(['comments', 'start']);
+});
+
+test('Workflows that cannot be read again stay, and a link leads to its entry also when they load late', async ({
+  page,
+}) => {
+  const at = '2026-12-02T08:00:00Z';
+  const comments = Array.from({ length: 30 }, (_, index) => ({
+    kind: 'message' as const,
+    at,
+    author: ann,
+    text: `${index}`,
+  }));
+  const round: Schemas['TimelineEntry'] = {
+    kind: 'question_round',
+    at,
+    author: { kind: 'agent', name: 'Developer' },
+    reference: 'R1',
+    questions: [{ id: 'tone', text: 'Which tone?' }],
+  };
+  const starts: Record<string, Schemas['WorkflowStart'][] | Schemas['Error']> = {
+    'W-5': Array.from({ length: 60 }, (_, index) => {
+      return { name: `flow ${index}`, admissible: false, reason: `Reason ${index}.`, key: `start:${index}` };
+    }),
+  };
+  await answer(page, { pages: [{ ...greeting, timeline: [...comments, round, ...comments] }], starts });
+  let load = () => {};
+  const loading = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  await page.route('**/api/work-items/W-5/workflows', async (route) => {
+    await loading;
+    await route.fallback();
+  });
+  await page.goto('/work-items/W-5#R1');
+  const asked = page.getByRole('listitem').getByText('Which tone?');
+  await expect(asked).toBeInViewport();
+  const start = page.getByRole('region', { name: 'Start a Workflow' });
+  await expect(start.getByRole('status')).toHaveText('Loading the Workflows…');
+  // Not every browser keeps what is on the screen there when something above it grows.
+  await page.evaluate(() => {
+    document.documentElement.style.overflowAnchor = 'none';
+  });
+  load();
+  await expect(start.getByText('Reason 59.')).toBeAttached();
+  await expect(asked).toBeInViewport();
+
+  await page.route('**/api/work-items/W-5/comments', (route) => {
+    starts['W-5'] = { error: 'The Code Host cannot be reached now. Try again later.' };
+    return route.fulfill({ json: { accepted: true, by: ann } satisfies Schemas['ActionResult'] });
+  });
+  await page.getByRole('textbox', { name: 'Comment or instruction' }).fill('Yes.');
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(start.getByRole('alert')).toContainText('The Code Host cannot be reached now. Try again later.');
+  await expect(start.getByText('Reason 59.')).toBeVisible();
+});

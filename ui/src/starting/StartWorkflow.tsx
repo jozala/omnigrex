@@ -3,7 +3,7 @@ import { api, type WorkflowStartList } from '../api/client';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { LoadingFailed } from '../Notice';
-import type { Loaded } from '../useLoaded';
+import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
 import { Unreadable } from './NewWorkItem';
 import './starting.css';
@@ -20,8 +20,14 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
   const { sending, decision, write } = useWrites();
   const [chosen, setChosen] = useState('');
   if (starts.status === 'loading') {
-    return null;
+    return (
+      <section aria-labelledby="start">
+        <h2 id="start">Start a Workflow</h2>
+        <p role="status">Loading the Workflows…</p>
+      </section>
+    );
   }
+  const list = latest(starts);
 
   async function start(workflow: string, key: string) {
     const body = { workflow };
@@ -46,11 +52,10 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
   return (
     <section aria-labelledby="start">
       <h2 id="start">Start a Workflow</h2>
-      {starts.status === 'failed' ? (
+      {starts.status === 'failed' && (
         <LoadingFailed title="The Workflows could not be loaded" reason={starts.reason} again={readAgain} />
-      ) : (
-        <Starts list={starts.data} chosen={chosen} sending={sending} onChoose={setChosen} onStart={start} />
       )}
+      {list && <Starts list={list} chosen={chosen} sending={sending} onChoose={setChosen} onStart={start} />}
       <Decided sending={sending} decision={decision} />
     </section>
   );
