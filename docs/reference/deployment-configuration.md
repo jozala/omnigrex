@@ -124,6 +124,8 @@ Let only the proxy reach it, and have the proxy replace these headers on every r
 With the supplied Compose files, set `OMNIGREX_UI_ADDR=omnigrex-ui:8082`: the name is the orchestrator's on the network `ui`, which is there for the UI alone.
 Do not listen on every interface, as `:8082` does: with the Docker backend, agent containers share the `agent` network with the orchestrator and would reach the listener, too.
 Everyone who passes the proxy may do everything that the UI offers, whatever their role in a repository is.
+[Doctor](../operators/health-and-diagnostics.md#repository-preflight) passes its check `ui` with a notice when the UI is on without `OMNIGREX_UI_URL`, when `OMNIGREX_UI_URL` is set while the UI is off, so that links on GitHub lead nowhere, and when the UI and GitHub collaboration are both off, so that nobody can use Omnigrex.
+It cannot see whether a proxy sets the headers.
 
 The supplied Compose files publish no port for the listener.
 Attach a proxy that runs in a container to the `ui` network, `omnigrex-ui` by default, and let it forward to `omnigrex-ui:8082`.

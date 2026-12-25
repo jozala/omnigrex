@@ -179,8 +179,23 @@ func (state *productionState) checkRuntimeProfile(context.Context) error {
 }
 
 // checkUI gives a notice of what the settings lack for people to use Omnigrex
-// (UI-Q20, Q43). M9 slice U8 implements it.
-func (state *productionState) checkUI(context.Context) error { return nil }
+// (UI-Q20, Q43). It cannot see whether a proxy sets the headers.
+func (state *productionState) checkUI(context.Context) error {
+	settings := state.settings
+	switch {
+	case settings.UIAddr == "" && settings.GitHubCollaborationOff:
+		return Notice("nobody can use Omnigrex: OMNIGREX_UI_ADDR is empty, so there is no UI, and OMNIGREX_GITHUB_COLLABORATION is off; set one of them")
+	case settings.UIAddr == "" && settings.UIURL != "":
+		return Notice("OMNIGREX_UI_URL is set while OMNIGREX_UI_ADDR is empty, so there is no UI, and the links to it on GitHub lead nowhere")
+	case settings.UIAddr == "" || settings.UIURL != "":
+		return nil
+	}
+	notice := "OMNIGREX_UI_URL, the address at which people open the UI, is not set, so nothing that Omnigrex writes on GitHub links to it"
+	if settings.UISingleUser == "" {
+		notice += fmt.Sprintf("; Omnigrex knows a person by the header %s, which an authentication proxy has to set, or by OMNIGREX_UI_SINGLE_USER", settings.UIUserHeader)
+	}
+	return Notice(notice)
+}
 
 func (state *productionState) checkOperatorInstructions(context.Context) error {
 	operator, err := agentinstructions.Load(state.settings.AgentInstructionsDir, role.BuiltinPolicyCatalog())
