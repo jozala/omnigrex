@@ -75,7 +75,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
       {shown && (
         <>
-          <Facts workItem={shown.work_item} timeline={shown.timeline} />
+          <Facts workItem={shown.work_item} timeline={shown.timeline} afterMerge={shown.after_merge} />
           <MirrorFailures failures={shown.mirror_failures} />
           <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />

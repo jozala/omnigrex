@@ -38,7 +38,19 @@ type WorkItemPage struct {
 	// SteeringRefusal is why no agent of the Work Item takes an instruction now,
 	// or "" while one does.
 	SteeringRefusal string
+	// AfterMerge is what becomes of a completed Work Item once a person merges its
+	// open Change Proposal, which is what it waits for, or "" for any other one.
+	AfterMerge AfterMerge
 }
+
+// AfterMerge is what Omnigrex does with a Work Item after its Change Proposal was
+// merged, as its Definition says.
+type AfterMerge string
+
+const (
+	AfterMergeCloses    AfterMerge = "closes"
+	AfterMergeStaysOpen AfterMerge = "stays_open"
+)
 
 // PlanRevision is a plan revision without its text, such as P1, with whether a
 // Stage published it.
@@ -140,9 +152,20 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 		// still judged by itself.
 		coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what human input is refused", "work_item", item.ID, "error", err)
 	}
+	overview := coordinator.overviewItem(repository.StandingOf(item), listed, used[item.Number])
+	afterMerge := AfterMerge("")
+	if overview.State == StateCompleted && coordinator.changeProposalOpen(listed) {
+		restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
+		if err != nil {
+			return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
+		}
+		if afterMerge = AfterMergeStaysOpen; restored.ClosesOnMerge() {
+			afterMerge = AfterMergeCloses
+		}
+	}
 	return WorkItemPage{
-		Mirror: mirror, MirrorFailures: failures,
-		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), listed, used[item.Number]),
+		Mirror: mirror, MirrorFailures: failures, AfterMerge: afterMerge,
+		WorkItem:        overview,
 		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
 		Timeline:        timeline,
 		PlanRevisions:   writtenPlans(item, conversation),
@@ -301,6 +324,11 @@ func (coordinator *Coordinator) timelineEntry(spoken said, stage string, handedO
 		Edited: spoken.Edited, Deleted: spoken.Deleted, Review: spoken.Review,
 	}
 	switch spoken.Kind {
+	case repository.EntryHumanAction:
+		if spoken.text == mergedAction {
+			// Nothing else in the timeline tells why the Work Item is closed.
+			entry.Text = "Merged the Change Proposal, which closes the Work Item."
+		}
 	case repository.EntryAnswer, repository.EntryAmendment, repository.EntrySteering:
 		entry.Reference, entry.Target = spoken.input.Reference, spoken.target
 		if len(spoken.input.Answers) != 0 {

@@ -552,7 +552,7 @@ func (coordinator *Coordinator) applyChangeProposal(ctx context.Context, trigger
 		if closed = !deferred; closed {
 			coordinator.requestStateWrite(item)
 		}
-		item.Entries = append(item.Entries, humanAction(trigger.Actor, now, trigger.Delivery, "Merged the Change Proposal.")...)
+		item.Entries = append(item.Entries, humanAction(trigger.Actor, now, trigger.Delivery, mergedAction)...)
 		return nil
 	})
 	if err != nil {

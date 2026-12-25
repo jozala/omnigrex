@@ -71,6 +71,10 @@ function Waiting({ entry: { work_item: item, needed } }: { entry: InboxEntry }) 
           </span>
         )}
       </p>
+      {/* A completed one is here only while its Change Proposal is open. */}
+      {item.state === 'completed' && (
+        <p className="meaning">A person now merges the Change Proposal on the Code Host.</p>
+      )}
       {needed.map((entry, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an entry has no ID, and none moves.
         <Needed key={index} entry={entry} />

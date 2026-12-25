@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
-import type { TimelineEntry, WorkItem } from '../api/client';
+import type { TimelineEntry, WorkItem, WorkItemPage } from '../api/client';
 import { ChangeProposal, LastCI, Started, State, useNow } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
 import { states } from '../overview/filters';
 
+type Props = { workItem: WorkItem; timeline: TimelineEntry[]; afterMerge?: WorkItemPage['after_merge'] };
+
 /** Where the Work Item stands. A fact that it does not have is left out. */
-export function Facts({ workItem, timeline }: { workItem: WorkItem; timeline: TimelineEntry[] }) {
+export function Facts({ workItem, timeline, afterMerge }: Props) {
   const now = useNow();
   const turns = useRunningTurns()(workItem.reference);
   const round = workItem.state === 'waiting_for_input' && timeline.find(({ open }) => open)?.reference;
@@ -38,6 +40,13 @@ export function Facts({ workItem, timeline }: { workItem: WorkItem; timeline: Ti
           <>
             {' '}
             <a href={`#${round}`}>Answer {round}</a>
+          </>
+        )}
+        {afterMerge && workItem.change_proposal && (
+          <>
+            {' '}
+            A person now merges <ChangeProposal proposal={workItem.change_proposal} /> on the Code Host.{' '}
+            {afterMerge === 'closes' ? 'Omnigrex then closes the Work Item.' : 'The Work Item then stays open.'}
           </>
         )}
       </p>

@@ -172,3 +172,46 @@ func TestAResumeTellsItsStage(t *testing.T) {
 		})
 	}
 }
+
+// The page of a completed Work Item tells what becomes of it once a person merges
+// its open Change Proposal, as its Definition says, and the timeline tells of the
+// merge that it closed the Work Item, if it did.
+func TestACompletedWorkItemTellsWhatTheMergeDoes(t *testing.T) {
+	t.Parallel()
+	const merged = "Merged the Change Proposal, which closes the Work Item."
+	open := strings.Replace(actionsWorkflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
+	for _, tc := range []struct{ workflow, after, state, told string }{
+		{actionsWorkflow, "closes", "closed", merged},
+		{open, "stays_open", "completed", ""},
+	} {
+		movingScenario(t, "a-completed-work-item-tells-what-the-merge-does "+tc.after, map[string]string{
+			".omnigrex/workflows/delivery.yaml": strings.Replace(tc.workflow, "stages:\n", startedByHuman+"stages:\n", 1),
+		}, func(t *testing.T, run *movingRun) {
+			wantAfterMerge := func(when, want string) {
+				t.Helper()
+				var page struct {
+					AfterMerge string `json:"after_merge"`
+				}
+				if run.read(proxied, workItemsPath+"/W-1", annSigned, &page); page.AfterMerge != want {
+					t.Errorf("%s the page tells that a merge %q, want %q", when, page.AfterMerge, want)
+				}
+			}
+			wantAfterMerge("before the start", "")
+			run.proposes()
+			run.inState("completed")
+			wantAfterMerge("once it is completed", tc.after)
+
+			run.must(run.GitHub().MergePullRequest(run.bob, run.proposal().Number))
+			run.Step()
+			run.inState(tc.state)
+			wantAfterMerge("after the merge", "")
+			var told string
+			for _, entry := range run.entriesBy("human_action", *onTheCodeHost("bob")) {
+				told += entry.Text
+			}
+			if told != tc.told {
+				t.Errorf("the timeline tells of the merge %q, want %q", told, tc.told)
+			}
+		})
+	}
+}

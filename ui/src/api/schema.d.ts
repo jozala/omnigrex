@@ -692,6 +692,11 @@ export interface components {
             plan_revisions: components["schemas"]["PlanRevision"][];
             /** @description What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item. */
             stage_usage?: components["schemas"]["StageUsage"][];
+            /**
+             * @description What becomes of a completed Work Item once a person merges its open Change Proposal, which is what it waits for: Omnigrex closes it, or it stays open, as the Workflow says. Absent for any other Work Item.
+             * @enum {string}
+             */
+            after_merge?: "closes" | "stays_open";
             /** @description Why an instruction would be refused now, for a person to read, absent while one is accepted. */
             steering_refusal?: string;
         };

@@ -182,6 +182,10 @@ func humanAction(actor repository.Person, at time.Time, delivery, text string) [
 	return []repository.Entry{{Kind: repository.EntryHumanAction, Author: actor, At: at, Text: text, Operation: delivery}}
 }
 
+// mergedAction is the text of the action of who merged a Change Proposal. It is
+// recorded only for a merge that closes the Work Item.
+const mergedAction = "Merged the Change Proposal."
+
 // withText stands between the action and the text that a person gave it, in the
 // entry of an action that ran in Omnigrex.
 const withText = " with the text:\n"
