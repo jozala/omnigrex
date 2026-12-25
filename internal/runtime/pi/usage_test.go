@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,6 +144,57 @@ func TestTheCallWhoseDeliveryWasInterruptedIsDeliveredAgain(t *testing.T) {
 	if got := sink.names(); !slices.Equal(got, []string{"interrupted", "waiting"}) {
 		t.Errorf("the usage of the calls %v is delivered, want interrupted and waiting", got)
 	}
+}
+
+// A sink may take a moment to return after its context ended, and no other call
+// comes meanwhile.
+func TestTheRemainingUsageWaitsForTheInterruptedDelivery(t *testing.T) {
+	c, ctx := fixture(t, pi.Options{PromptTimeout: 50 * time.Millisecond}, func(runtime net.Conn, id string) {
+		admit(runtime, id)
+		finishedCall(runtime, reportedUsage("interrupted", nil))
+		finishedCall(runtime, reportedUsage("waiting", nil))
+	})
+	sink := &lingeringSink{overlapped: make(chan struct{})}
+	if outcome, _ := c.Prompt(ctx, "work", sink); outcome.Status != agent.Unknown {
+		t.Fatalf("Prompt() = %+v, want it interrupted", outcome)
+	}
+	select {
+	case <-sink.overlapped:
+		t.Error("a call is delivered while the delivery of another one still goes on")
+	default:
+	}
+	if got := sink.names(); !slices.Equal(got, []string{"interrupted", "waiting"}) {
+		t.Errorf("the usage of the calls %v is delivered, want interrupted and waiting", got)
+	}
+}
+
+// lingeringSink returns from its first call only some time after its context
+// ended, or once another call overlaps it.
+type lingeringSink struct {
+	usageSink
+	active     atomic.Int32
+	seen       atomic.Bool
+	overlap    sync.Once
+	overlapped chan struct{}
+}
+
+func (sink *lingeringSink) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	if event.Metadata.ModelUsage == nil {
+		return nil
+	}
+	if sink.active.Add(1) > 1 {
+		sink.overlap.Do(func() { close(sink.overlapped) })
+	}
+	defer sink.active.Add(-1)
+	if sink.seen.CompareAndSwap(false, true) {
+		<-ctx.Done()
+		select {
+		case <-sink.overlapped:
+		case <-time.After(300 * time.Millisecond):
+		}
+		return ctx.Err()
+	}
+	return sink.usageSink.Emit(ctx, event)
 }
 
 func TestASinkThatBlocksOnUsageCannotHoldThePrompt(t *testing.T) {
