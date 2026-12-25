@@ -118,3 +118,36 @@ func TestAReopenedOrReplacedChangeProposalIsOpen(t *testing.T) {
 		wantInbox("after another one replaced it", "W-1")
 	})
 }
+
+// A repeated key tells whether the person who repeats it acted first, or somebody
+// else, who may have the same name.
+func TestARepeatedWriteTellsThePersonFromANamesake(t *testing.T) {
+	t.Parallel()
+	uiScenario(t, "a-repeated-write-tells-the-person-from-a-namesake", inboxFiles(), func(t *testing.T, run *uiRun) {
+		run.starts(ann, run.creates(ann, unlinkedTitle), "survey", askRound(t, greetingRound), scriptedagent.Finish("waiting", "Asked about the greeting."))
+		namesake := ann
+		namesake.ExternalID = "ann.other"
+		for _, given := range []struct {
+			to   string
+			body any
+		}{
+			{toComment, map[string]string{"text": "Thank you."}},
+			{toAnswer, map[string]any{"target": "R1", "answers": []questionAnswer{{Question: "q-file", Text: "a.txt"}}}},
+		} {
+			for _, by := range []struct {
+				person   configurabletarget.Person
+				repeated string
+			}{{ann, ""}, {ann, "by_you"}, {namesake, "by_somebody_else"}} {
+				response := run.writes(written(by.person, given.to, "key-"+given.to, given.body))
+				var result struct {
+					Accepted bool   `json:"accepted"`
+					Repeated string `json:"repeated"`
+				}
+				run.must(json.Unmarshal(response.Body.Bytes(), &result))
+				if !result.Accepted || result.Repeated != by.repeated {
+					t.Errorf("%s by %s = %s, want it accepted and repeated %q", given.to, by.person.ExternalID, response.Body, by.repeated)
+				}
+			}
+		}
+	})
+}
