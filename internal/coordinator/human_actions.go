@@ -21,6 +21,8 @@ import (
 const (
 	ActionStart   = "start"
 	ActionResume  = "resume"
+	ActionClose   = "close"
+	ActionReopen  = "reopen"
 	ActionComment = "comment"
 	ActionAnswer  = "answer"
 	ActionAmend   = "amend"
@@ -344,7 +346,9 @@ func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repo
 // ones of the Definition that they are matched on, in Stage name order, and
 // then the built-in ones, with a start of each Workflow that the default branch
 // defines. An action that requires a text is admissible when only the text is
-// missing.
+// missing. The list is whole or an error, also while an Attempt runs, which does
+// not need the default branch itself: nobody could tell what a shorter list
+// leaves out (UI-Q41).
 func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem string) ([]AvailableAction, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
@@ -369,8 +373,13 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 		actions = append(actions, action)
 		return nil
 	}
+	// Read after the Work Item: a key made from later entries is one that nobody
+	// used yet.
+	changes, err := coordinator.stateChanges(ctx, workItem)
+	if err != nil {
+		return nil, err
+	}
 	set, err := coordinator.definitions.Load(ctx, reads)
-	_, active := item.ActiveAttempt()
 	switch {
 	case err == nil:
 		for _, name := range set.Names() {
@@ -380,14 +389,15 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 				return nil, err
 			}
 		}
-	case active || errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
-		// Nothing starts now, and the actions of a running Attempt do not
-		// need the default branch.
+	case errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
+		// The default branch defines no Workflow that could start.
 	default:
 		return nil, fmt.Errorf("load the Workflow Definitions: %w", err)
 	}
 	if len(item.Attempts) == 0 {
-		actions = append(actions, AvailableAction{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)}, AvailableAction{Name: ActionComment, Admissible: true})
+		actions = append(actions, AvailableAction{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)})
+		actions = append(actions, stateActions(item, changes)...)
+		actions = append(actions, AvailableAction{Name: ActionComment, Admissible: true})
 		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
 	}
 	on, err := coordinator.governing(ctx, reads, item)
@@ -413,6 +423,7 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 	if err != nil {
 		return nil, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
 	}
+	actions = append(actions, stateActions(item, changes)...)
 	actions = append(actions, AvailableAction{Name: ActionComment, Admissible: true})
 	return append(actions, availableInputs(item, on.definition, state, coordinator.config.Now())...), nil
 }
@@ -426,6 +437,34 @@ func actionKey(item repository.WorkItem, name string) string {
 	}
 	latest := item.Attempts[len(item.Attempts)-1]
 	return fmt.Sprintf("%s:%s:%s", name, latest.State, latest.Activations[len(latest.Activations)-1].ID)
+}
+
+// stateChanges counts how often people closed and reopened the Work Item in
+// Omnigrex.
+func (coordinator *Coordinator) stateChanges(ctx context.Context, workItem string) (int, error) {
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
+	if err != nil {
+		return 0, fmt.Errorf("read the conversation of Work Item %s: %w", workItem, err)
+	}
+	changes := 0
+	for _, entry := range entries {
+		if entry.Kind == repository.EntryHumanAction && (strings.HasPrefix(entry.Operation, ActionClose+":") || strings.HasPrefix(entry.Operation, ActionReopen+":")) {
+			changes++
+		}
+	}
+	return changes, nil
+}
+
+// stateActions are the actions that close and reopen item, whose state people
+// changed changes times: each change gives both a new key, so that the item can be
+// closed and reopened again and again, whether anybody started it or not.
+func stateActions(item repository.WorkItem, changes int) []AvailableAction {
+	var actions []AvailableAction
+	for _, action := range []AvailableAction{{Name: ActionClose, Reason: closeRefusal(item)}, {Name: ActionReopen, Reason: reopenRefusal(item)}} {
+		action.Admissible, action.Key = action.Reason == "", fmt.Sprintf("%s:%d", action.Name, changes)
+		actions = append(actions, action)
+	}
+	return actions
 }
 
 // availableInputs are the actions that give human input to an agent of item,

@@ -277,6 +277,8 @@ func refusalReason(refusal integration.Refusal) string {
 			proposal = fmt.Sprintf("the Change Proposal #%d", refusal.ChangeProposal)
 		}
 		return proposal + " of the Work Item was merged, so no Stage works on it again. Further work needs a new Work Item."
+	case integration.RefusedAbandoned:
+		return fmt.Sprintf("the Change Proposal #%d of the Work Item was closed without being merged, so no Stage works on it. Reopen it to work on it again.", refusal.ChangeProposal)
 	}
 	return refusal.Reason
 }

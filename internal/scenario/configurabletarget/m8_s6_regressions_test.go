@@ -1157,11 +1157,10 @@ func TestTheWorkflowThatRanStartsAgainOnlyByAResume(t *testing.T) {
 	})
 }
 
-// While GitHub does not answer, the query of the actions of a Work Item whose
-// Attempt runs has what that Attempt offers, and no start, which nothing could
-// admit. Without an ACTIVE Attempt it fails, since the Definitions of the
-// default branch decide what may start (UI-Q41).
-func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
+// While GitHub does not answer, the query of the actions of a Work Item fails, also
+// of one whose Attempt runs, which does not need the default branch: a list without
+// the starts would look like a whole one (UI-Q41).
+func TestTheActionsNeedTheDefaultBranch(t *testing.T) {
 	t.Parallel()
 	for outcome, state := range map[string]repository.AttemptState{"drafted": repository.AttemptActive, "planned": repository.AttemptCompleted} {
 		lifecycleScenario(t, "actions-while-github-is-down/"+outcome, true, func(t *testing.T, run *lifecycleRun) {
@@ -1178,21 +1177,8 @@ func TestTheActionsOfARunningAttemptNeedNoDefaultBranch(t *testing.T) {
 			}
 			end := run.GitHub().InjectOutage(down...)
 			defer end()
-			actions, err := run.core.Available(t.Context(), "W-1")
-			if state != repository.AttemptActive {
-				if err == nil {
-					t.Errorf("the actions of W-1 are %+v, want an error", actions)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("the actions of W-1: %v, want those of the running Attempt", err)
-			}
-			replan := slices.IndexFunc(actions, func(action configurabletarget.AvailableAction) bool { return action.Name == "replan" })
-			if replan < 0 || !actions[replan].Admissible || slices.ContainsFunc(actions, func(action configurabletarget.AvailableAction) bool {
-				return action.Kind == configurabletarget.ActionStart
-			}) {
-				t.Errorf("the actions of W-1 are %+v, want an admissible replan and no start", actions)
+			if actions, err := run.core.Available(t.Context(), "W-1"); err == nil {
+				t.Errorf("the actions of W-1 are %+v, want an error", actions)
 			}
 		})
 	}
