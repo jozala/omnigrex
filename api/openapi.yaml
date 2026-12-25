@@ -504,6 +504,7 @@ components:
         accepted: {type: boolean}
         reason: {type: string, description: "Why it was not accepted, for a person to read, absent when it was."}
         by: {$ref: "#/components/schemas/Author"}
+        repeated: {type: string, description: "Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.", enum: [by_you, by_somebody_else]}
     ActionInput:
       type: object
       additionalProperties: false

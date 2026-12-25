@@ -261,8 +261,35 @@ func TestARepeatedReviewIsAcceptedThoughItsChangeProposalMovedMeanwhile(t *testi
 	}}
 	second, err := submit("dan")
 	entries, listErr := conversation.List(t.Context(), reference.ID)
-	if failure != nil || err != nil || !first.Accepted || second != first || listErr != nil || len(entries) != 1 {
+	repeated := first
+	repeated.Repeated = RepeatedBySomebodyElse
+	if failure != nil || err != nil || !first.Accepted || first.Repeated != "" || second != repeated || listErr != nil || len(entries) != 1 {
 		t.Errorf("the submissions are %+v, %v and %+v, %v with %d entries (%v), want the first one accepted twice and recorded once", first, failure, second, err, len(entries), listErr)
+	}
+}
+
+// unansweredSaves stores each Work Item and says that nobody knows whether it did.
+type unansweredSaves struct{ repository.WorkItems }
+
+func (items unansweredSaves) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	if _, err := items.WorkItems.Save(ctx, item); err != nil {
+		return repository.WorkItem{}, err
+	}
+	return repository.WorkItem{}, repository.ErrOutcomeUnknown
+}
+
+// A Review that finds itself after its save was not answered is no repetition.
+func TestAReviewWhoseSaveWasNotAnsweredIsNoRepetition(t *testing.T) {
+	run := mirroringOf(t, true)
+	run.config.Repositories.WorkItems = unansweredSaves{run.config.Repositories.WorkItems}
+	run.config.Provider = &reviewedProvider{}
+	give := func() ActionResult {
+		result, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: "k1"}, repository.Review{Verdict: definition.ReviewApproved})
+		run.must(err)
+		return result
+	}
+	if first, again := give(), give(); first != (ActionResult{Accepted: true, By: ann}) || again.Repeated != RepeatedByYou {
+		t.Errorf("the Review = %+v, and once more %+v, want only the second one repeated", first, again)
 	}
 }
 

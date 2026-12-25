@@ -404,6 +404,11 @@ export interface components {
             /** @description Why it was not accepted, for a person to read, absent when it was. */
             reason?: string;
             by?: components["schemas"]["Author"];
+            /**
+             * @description Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.
+             * @enum {string}
+             */
+            repeated?: "by_you" | "by_somebody_else";
         };
         ActionInput: {
             /** @description What the person gives the action. */

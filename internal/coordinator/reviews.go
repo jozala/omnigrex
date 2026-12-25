@@ -74,6 +74,8 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 	if err != nil {
 		return ActionResult{}, err
 	}
+	// stored is whether an earlier round of the loop may have stored the Review.
+	stored := false
 	for range staleRetries {
 		// The Work Item is read before its conversation: a Review with the same
 		// key that is stored in between makes the save stale.
@@ -81,8 +83,8 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		if err != nil {
 			return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
-		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation); err != nil || repeated {
-			return first, err
+		if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation, submission.By); err != nil || repeated {
+			return first.unlessOwn(stored), err
 		}
 		entry := repository.Entry{
 			Kind: repository.EntryReview, Author: submission.By, At: coordinator.config.Now(), Text: submission.Text, Operation: operation, Review: &review,
@@ -98,7 +100,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		if reason := notAdmitted(""); errors.As(err, &reason) {
 			// Looked up again: an equal submission may have been accepted since, and
 			// what it started have moved the Change Proposal.
-			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation); err != nil || repeated {
+			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryReview, operation, submission.By); err != nil || repeated {
 				return first, err
 			}
 			return ActionResult{Reason: string(reason)}, nil
@@ -111,6 +113,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		}
 		err = coordinator.commit(ctx, event, item, admitted)
 		if errors.Is(err, repository.ErrStale) || errors.Is(err, repository.ErrOutcomeUnknown) {
+			stored = stored || errors.Is(err, repository.ErrOutcomeUnknown)
 			continue
 		}
 		if err != nil {
