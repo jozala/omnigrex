@@ -313,3 +313,113 @@ test('what an agent declared does not look like the answer to a write', async ({
   );
   expect(edges[0]).toEqual(edges[1]);
 });
+
+test('the page says that it loads what a person can do', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [polish] } } });
+  let go = () => {};
+  const waits = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route('**/api/work-items/W-1/actions', async (route) => {
+    await waits;
+    await route.fallback();
+  });
+  await page.goto('/work-items/W-1');
+  const actions = page.getByRole('region', { name: 'What you can do' });
+  await expect(actions.getByRole('status')).toHaveText('Loading what you can do…');
+  go();
+  await expect(actions.getByRole('button', { name: 'polish' })).toBeEnabled();
+  await expect(actions.getByRole('status')).toHaveCount(0);
+});
+
+test('a note that no agent would get stays and is not sent', async ({ page }) => {
+  await answer(page, { pages: [page1('human_handoff', [handoff])], actions: { 'W-1': { actions: [resume, close] } } });
+  const writes = await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  const note = page.getByRole('textbox', { name: /note/i });
+  await note.fill('Call it welcome.txt.');
+  const later = { ...resume, key: 'resume-2' };
+  await answer(page, { pages: [page1('dormant', [handoff])], actions: { 'W-1': { actions: [later] } } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText('Resume takes no text now, so this one is not sent.')).toBeVisible();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect.poll(() => writes.map(({ body }) => body)).toEqual([null, {}]);
+  await expect(page.getByRole('status')).toContainText('Done');
+  await expect(note).toHaveValue('Call it welcome.txt.');
+});
+
+test('the outcome of a Review stays when there is nothing to review any more', async ({ page }) => {
+  const why = 'the Code Host cannot be reached now, so nobody can tell which commit a Review judges. Try again later.';
+  for (const after of [{ actions: [close] }, { actions: [close], review_unavailable: why }]) {
+    await answer(page, {
+      pages: [page1('idle')],
+      actions: { 'W-1': { actions: [close], review_commit: 'a'.repeat(40) } },
+    });
+    await answerWrites(page, accepted);
+    await page.goto('/work-items/W-1');
+    await page.getByRole('radio', { name: 'Approve' }).check();
+    await answer(page, { pages: [page1('running')], actions: { 'W-1': after } });
+    await page.getByRole('button', { name: 'Submit the Review' }).click();
+    await expect(page.getByRole('button', { name: 'Submit the Review' })).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveText('Done, by Ann Nowak.');
+  }
+});
+
+test('a Review that a person began is of the commit that they saw, also while nobody can tell the commit', async ({
+  page,
+}) => {
+  const began = 'a'.repeat(40);
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [close], review_commit: began } } });
+  const writes = await answerWrites(page, accepted, accepted);
+  await page.goto('/work-items/W-1');
+  await page.getByRole('radio', { name: 'Approve' }).check();
+  const unknown = { actions: [reopen], review_unavailable: 'the Code Host cannot be reached now. Try again later.' };
+  await answer(page, { pages: [page1('closed')], actions: { 'W-1': unknown } });
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText(unknown.review_unavailable)).toBeVisible();
+  await page.getByRole('button', { name: 'Submit the Review' }).click();
+  await expect.poll(() => writes[1]?.body).toMatchObject({ verdict: 'approved', commit: began });
+});
+
+test('a Review needs a verdict, and Remove takes one comment away', async ({ page }) => {
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [], review_commit: 'a'.repeat(40) } } });
+  const writes = await answerWrites(page, accepted);
+  await page.goto('/work-items/W-1');
+  const comments = page.getByRole('group', { name: 'On a line of the new file' });
+  for (const [index, file] of ['a.md', 'b.md', 'c.md'].entries()) {
+    await page.getByRole('button', { name: 'Add a comment on a line' }).click();
+    await comments.nth(index).getByRole('textbox', { name: 'File' }).fill(file);
+    await comments.nth(index).getByLabel('Line').fill('3');
+    await comments.nth(index).getByRole('textbox', { name: 'Comment' }).fill(`About ${file}`);
+  }
+  await comments.nth(1).getByRole('button', { name: 'Remove' }).click();
+  await expect(comments).toHaveCount(2);
+
+  // The browser goes to what is missing and says so.
+  const [submit, verdict] = [page.getByRole('button', { name: 'Submit the Review' }), page.getByRole('radio').first()];
+  await submit.click();
+  await expect(verdict).toBeFocused();
+  expect(await verdict.evaluate((radio: HTMLInputElement) => radio.validationMessage)).not.toBe('');
+  expect(writes).toEqual([]);
+  await page.getByRole('radio', { name: 'Only comment' }).check();
+  await submit.click();
+  await expect
+    .poll(() => writes[0]?.body)
+    .toMatchObject({
+      comments: [
+        { path: 'a.md', text: 'About a.md' },
+        { path: 'c.md', text: 'About c.md' },
+      ],
+    });
+});
+
+test('on a phone the outcome comes into view', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const actions = Array.from({ length: 12 }, (_, index) => ({ ...polish, name: `polish-${index}`, key: `${index}` }));
+  await answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions } } });
+  await answerWrites(page, { accepted: false, reason: 'the work is active.' });
+  await page.goto('/work-items/W-1');
+  await page.getByRole('button', { name: 'polish-11' }).click();
+  await expect(page.getByRole('alert')).toContainText('the work is active.');
+  await expect(page.getByRole('alert')).toBeInViewport();
+});

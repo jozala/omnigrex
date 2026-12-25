@@ -36,18 +36,19 @@ type Props = {
 export function ReviewForm({ reference, commit, unknown, readAgain }: Props) {
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState(empty);
-  if (unknown && draft === empty) {
-    return (
+  if (draft === empty && (unknown || commit === undefined)) {
+    // The outcome of the Review that was sent last stays, though there may be nothing to review any more.
+    return unknown || decision ? (
       <section>
         <h2>Give a Review</h2>
-        <p className="meaning reason">
-          <Words text={unknown} />
-        </p>
+        {unknown && (
+          <p className="meaning reason">
+            <Words text={unknown} />
+          </p>
+        )}
+        <Decided sending={sending} decision={decision} />
       </section>
-    );
-  }
-  if (commit === undefined && draft === empty) {
-    return null;
+    ) : null;
   }
   // The person saw no other commit than the one from when they began.
   const judged = unknown ? draft.began : commit;

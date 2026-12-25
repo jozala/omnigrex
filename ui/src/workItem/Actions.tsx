@@ -36,17 +36,25 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
   const { sending, decision, write } = useWrites();
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   if (actions.status === 'loading') {
-    return null;
+    return (
+      <section aria-labelledby="actions" className="actions">
+        <h2 id="actions">What you can do</h2>
+        <p role="status">Loading what you can do…</p>
+      </section>
+    );
   }
   const list = latest(actions);
   const offered = list?.actions ?? [];
   const handoff = workItem.state === 'human_handoff' && timeline.findLast(({ kind }) => kind === 'human_handoff');
+  // Only after a Human Handoff does the next Turn get the note of a resume, whatever its Stage reads.
+  const takesText = ({ kind, input }: Action) =>
+    kind === 'resume' ? !!handoff : input === 'optional' || input === 'required';
   const textFor = (action: Action) => drafts[idOf(action)]?.text ?? '';
   const change = (action: Action, text: string) =>
     setDrafts((before) => ({ ...before, [idOf(action)]: { action, text } }));
 
   async function run(action: Action) {
-    const text = textFor(action);
+    const text = takesText(action) ? textFor(action) : '';
     const decided = await write(action.key, (key) => send(workItem.reference, action, text, key), text);
     if (decided?.status === 'accepted') {
       // What was written since the click was not sent.
@@ -63,8 +71,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
     <ActionForm
       key={idOf(action)}
       action={action}
-      // Only after a Human Handoff does the next Turn get the note, whatever its Stage reads.
-      takesText={action.kind === 'resume' ? !!handoff : action.input === 'optional' || action.input === 'required'}
+      takesText={takesText(action)}
       text={textFor(action)}
       onText={(text) => change(action, text)}
       onRun={() => run(action)}
@@ -159,6 +166,9 @@ function ActionForm(props: {
             }}
           />
         </label>
+      )}
+      {!takesText && action.admissible && text !== '' && (
+        <p className="meaning reason">{name} takes no text now, so this one is not sent.</p>
       )}
       <button type="submit" disabled={!action.admissible} aria-describedby={id}>
         {name}
