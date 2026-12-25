@@ -352,3 +352,72 @@ test('an inbox that cannot be read does not look empty, and an entry leads to it
   await page.goto('/inbox');
   await expect(page.getByRole('link', { name: 'Add a farewell' })).toHaveAttribute('href', '/work-items/W-3#R1');
 });
+
+test('a link to a round leads there at once, and nobody is disturbed who answers while the actions load', async ({
+  page,
+}) => {
+  await answer(page, pageWith(...Array.from({ length: 30 }, () => ({ ...steered, reference: undefined })), round));
+  let load = () => {};
+  const loading = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  await page.route('**/api/work-items/W-3/actions', async (route) => {
+    await loading;
+    await route.fallback();
+  });
+  await page.goto('/work-items/W-3#R1');
+  const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
+  await expect(tone).toBeInViewport();
+  await tone.pressSequentially('Be ');
+  load();
+  await expect(page.getByText('Loading what you can do…')).toHaveCount(0);
+  await expect(tone).toBeFocused();
+  await page.keyboard.type('warm.');
+  await expect(tone).toHaveValue('Be warm.');
+});
+
+test('what a person wrote to agents stays when they move the Work Item, and the other way around', async ({ page }) => {
+  const polish: Schemas['Action'] = {
+    kind: 'declared',
+    name: 'polish',
+    input: 'optional',
+    admissible: true,
+    key: 'polish-1',
+  };
+  const close: Schemas['Action'] = { kind: 'close', admissible: true, key: 'close:0' };
+  const actions = { 'W-3': { actions: [polish, close] } };
+  await answer(page, { ...pageWith(steered, round), actions });
+  await decides(page, 'W-3/comments', () => ({ accepted: true, by: ann }));
+  await decides(page, 'W-3/close', async () => {
+    const refusal = 'the work has ended.';
+    const timeline = [
+      { ...steered, amendment_refusal: refusal },
+      { ...round, open: undefined },
+    ];
+    await answer(page, {
+      pages: [{ work_item: { ...farewell, state: 'closed' }, timeline, plan_revisions: [], steering_refusal: refusal }],
+      actions: { 'W-3': { actions: [{ ...polish, admissible: false, reason: 'W-3 is closed.', key: 'polish-2' }] } },
+    });
+    return { accepted: true, by: ann };
+  });
+  await page.goto('/work-items/W-3');
+  const wish = page.getByRole('textbox', { name: 'Text for polish' });
+  const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
+  const comment = page.getByRole('textbox', { name: 'Comment' });
+  await wish.fill('Mention the licence.');
+  await tone.fill('Be warm.');
+  await comment.fill('Hello.');
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(comment).toHaveValue('');
+  await expect(wish).toHaveValue('Mention the licence.');
+
+  await comment.fill('Is it over?');
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('button', { name: 'polish' })).toBeDisabled();
+  await expect(page.getByText('This round does not wait for an answer any more.')).toBeVisible();
+  await expect(tone).toHaveValue('Be warm.');
+  await expect(comment).toHaveValue('Is it over?');
+  await expect(wish).toHaveValue('Mention the licence.');
+  await expect(page.getByRole('button', { name: 'Send instruction' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Send comment' })).toBeEnabled();
+});

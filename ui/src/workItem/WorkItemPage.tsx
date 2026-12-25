@@ -24,13 +24,14 @@ export function WorkItemPage({ reference }: { reference: string }) {
   const shown = latest(page);
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const loaded = shown !== undefined && actions.status !== 'loading';
-  // The browser looks for the entry of the address before the page has it and what is above it, so it has to go there again.
+  const parts = shown === undefined ? 'nothing' : actions.status === 'loading' ? 'the work' : 'everything';
+  // The browser looks for the entry of the address before the page has it, so it has to go there again: once the entry is
+  // there, and once the actions above it are, which can wait for the Code Host. Somebody who writes already is there.
   useEffect(() => {
-    if (loaded && window.location.hash) {
+    if (parts !== 'nothing' && window.location.hash && !document.activeElement?.matches('input, textarea')) {
       window.location.replace(window.location.hash);
     }
-  }, [loaded]);
+  }, [parts]);
   return (
     <>
       <nav>
