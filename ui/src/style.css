@@ -242,7 +242,8 @@ time {
   display: flex;
   flex-wrap: wrap;
   gap: 0 0.5rem;
-  min-width: 0;
+  /* A short one stays on its lines in the table, whose other columns are wide. */
+  min-width: 7rem;
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 400;

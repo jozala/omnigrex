@@ -207,3 +207,30 @@ test('on a phone the activity and the cost are both in the card of the Work Item
   expect(await column('publish_changes')).toBe(await column('$0.50'));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('the activity stays on its lines beside the cost, and the table within the page', async ({ page, events }) => {
+  events.runs({
+    work_item: 'W-3',
+    stage: 'develop',
+    tool: { name: 'bash', status: 'running' },
+    steps_used: 17,
+    step_limit: 40,
+  });
+  const unpriced = { input_tokens: 7, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 };
+  const partly = { ...used(100), models: [...used(100).models, { model: 'local/small', ...unpriced }] };
+  const title = 'Say goodbye to first-time contributors when their change is merged';
+  const proposal = { name: 'Pull Request #11', url: 'https://code.example/11' };
+  await answer(page, {
+    workItems: [{ ...greeting, title, change_proposal: proposal, ci_outcome: 'failed', usage: partly }],
+  });
+  for (const width of [1152, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    for (const text of ['bash running', '17 of 40 steps']) {
+      const part = page.getByRole('row').getByText(text);
+      await expect(part).toBeVisible();
+      expect((await part.boundingBox())?.height).toBeLessThan(30);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
