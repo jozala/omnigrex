@@ -26,6 +26,8 @@ type actionResult struct {
 	Reason   string  `json:"reason,omitempty"`
 	By       *author `json:"by,omitempty"`
 	Repeated string  `json:"repeated,omitempty"`
+	// DeliveredLater is coordinator.ActionResult.DeliveredLater.
+	DeliveredLater bool `json:"delivered_later,omitempty"`
 }
 
 // write runs act for the person of request, with the ID of the Work Item that its
@@ -55,7 +57,7 @@ func (handler handler) write(response http.ResponseWriter, request *http.Request
 // refuses what is no valid input of the contract, and reports false.
 func submissionOf(response http.ResponseWriter, request *http.Request, body any) (coordinator.Submission, bool) {
 	key := request.Header.Get("Idempotency-Key")
-	if key == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
+	if strings.TrimSpace(key) == "" || len(key) > coordinator.MaxSubmissionKey || !storable(key) {
 		refuse(response, http.StatusBadRequest, fmt.Sprintf("A write needs an Idempotency-Key of at most %d bytes.", coordinator.MaxSubmissionKey))
 		return coordinator.Submission{}, false
 	}
@@ -71,7 +73,7 @@ func submissionOf(response http.ResponseWriter, request *http.Request, body any)
 
 // decided shows what the core decided.
 func (handler handler) decided(result coordinator.ActionResult) actionResult {
-	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated)}
+	decided := actionResult{Accepted: result.Accepted, Reason: handler.coordinator.Redacted(result.Reason), Repeated: string(result.Repeated), DeliveredLater: result.DeliveredLater}
 	if result.By.Name != "" {
 		decided.By = &author{Kind: authorKinds[result.By.Kind], Name: result.By.Name}
 	}
@@ -80,7 +82,7 @@ func (handler handler) decided(result coordinator.ActionResult) actionResult {
 
 // readBody reads the JSON of request into body, and returns why it is not one value
 // with only what body has, or "". The API has no null, which Go would take for a
-// field that is absent.
+// field that is absent. A body with a method lacks has what the contract requires.
 func readBody(response http.ResponseWriter, request *http.Request, body any) string {
 	sent, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maxBody))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
@@ -111,6 +113,37 @@ func readBody(response http.ResponseWriter, request *http.Request, body any) str
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return invalid + ": something follows it."
+	}
+	if asking, asks := body.(interface{ lacks(sent []byte) string }); asks {
+		if name := asking.lacks(sent); name != "" {
+			return invalid + ": it has no " + name + "."
+		}
+	}
+	return ""
+}
+
+// absentInList is the first of names that an element of list, a member of object,
+// does not have, or "".
+func absentInList(object []byte, list string, names ...string) string {
+	members, elements := map[string]json.RawMessage{}, []json.RawMessage{}
+	_ = json.Unmarshal(object, &members)
+	_ = json.Unmarshal(members[list], &elements)
+	for _, element := range elements {
+		if name := absent(element, names...); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+// absent is the first of names that object, a JSON object, does not have, or "".
+func absent(object []byte, names ...string) string {
+	members := map[string]json.RawMessage{}
+	_ = json.Unmarshal(object, &members)
+	for _, name := range names {
+		if members[name] == nil {
+			return name
+		}
 	}
 	return ""
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +72,22 @@ func TestTheUIHasItsOwnListenerOnlyWithAnAddress(t *testing.T) {
 			t.Errorf("without OMNIGREX_UI_ADDR serveUI logged %q, want no listener", log)
 		}
 	})
+}
+
+// The UI knows the address at OMNIGREX_UI_URL, whose host the single-user mode
+// serves.
+func TestTheUIGetsItsAddress(t *testing.T) {
+	handler := uiHandler(config.Config{UISingleUser: "sam", UIURL: "https://omnigrex.corp.example"}, nil, slog.New(slog.DiscardHandler))
+	for host, served := range map[string]bool{"omnigrex.corp.example": true, "elsewhere.example": false} {
+		// The host is looked at first, and the origin before anything needs the core.
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+host+"/api/work-items/W-1/comments", nil)
+		request.Header.Set("Sec-Fetch-Site", "cross-site")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if passed := strings.Contains(response.Body.String(), "another origin"); passed != served {
+			t.Errorf("a write from another origin at the host %s = %d %q, want the host served: %t", host, response.Code, response.Body, served)
+		}
+	}
 }
 
 // go-build-works-without-ui-build (UI-Q35; M9 plan section 2.4): the

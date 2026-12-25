@@ -120,8 +120,8 @@ func (actions HumanActions) Available(ctx context.Context, workItem string) ([]A
 	if err != nil {
 		return nil, err
 	}
-	shown := make([]AvailableAction, 0, len(available))
-	for _, action := range available {
+	shown := make([]AvailableAction, 0, len(available.Actions))
+	for _, action := range available.Actions {
 		kind, name := ActionKind(action.Name), ""
 		switch {
 		case action.Declared:

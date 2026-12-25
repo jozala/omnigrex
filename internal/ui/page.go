@@ -20,6 +20,8 @@ type workItemPage struct {
 	// What starts work (starting.go).
 	Mirror         *mirror         `json:"mirror,omitempty"`
 	MirrorFailures []mirrorFailure `json:"mirror_failures,omitempty"`
+	// SteeringRefusal is coordinator.WorkItemPage.SteeringRefusal.
+	SteeringRefusal string `json:"steering_refusal,omitempty"`
 }
 
 type planRevision struct {
@@ -49,8 +51,11 @@ type timelineEntry struct {
 	Reference    string                   `json:"reference,omitempty"`
 	Target       string                   `json:"target,omitempty"`
 	Questions    []question               `json:"questions,omitempty"`
+	Open         bool                     `json:"open,omitempty"`
 	Answers      []questionAnswer         `json:"answers,omitempty"`
 	Review       *review                  `json:"review,omitempty"`
+	// AmendmentRefusal is coordinator.TimelineEntry.AmendmentRefusal.
+	AmendmentRefusal string `json:"amendment_refusal,omitempty"`
 }
 
 type author struct {
@@ -111,6 +116,7 @@ func (handler handler) workItemPage(response http.ResponseWriter, request *http.
 	shown := workItemPage{
 		WorkItem: workItemOf(page.WorkItem), Description: page.Description,
 		Timeline: make([]timelineEntry, 0, len(page.Timeline)), PlanRevisions: make([]planRevision, 0, len(page.PlanRevisions)),
+		SteeringRefusal: page.SteeringRefusal,
 	}
 	for _, entry := range page.Timeline {
 		shown.Timeline = append(shown.Timeline, timelineEntryOf(entry))
@@ -151,7 +157,7 @@ func timelineEntryOf(entry coordinator.TimelineEntry) timelineEntry {
 	shown := timelineEntry{
 		Kind: entry.Kind, At: entry.At.UTC(), Text: entry.Text, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
 		Attempt: entry.Attempt, Stage: entry.Stage, Outcome: entry.Outcome, PlanRevision: entry.PlanRevision, Cause: entry.Cause,
-		Reference: entry.Reference, Target: entry.Target,
+		Reference: entry.Reference, Target: entry.Target, Open: entry.Open, AmendmentRefusal: entry.AmendmentRefusal,
 	}
 	if entry.Author.Name != "" {
 		shown.Author = &author{Kind: authorKinds[entry.Author.Kind], Name: entry.Author.Name}

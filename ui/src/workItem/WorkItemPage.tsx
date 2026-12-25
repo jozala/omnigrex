@@ -6,16 +6,26 @@ import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
 import { StartWorkflow } from '../starting/StartWorkflow';
 import { latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
+import { Actions } from './Actions';
 import { Facts } from './Facts';
 import { PlanRevisions } from './PlanRevisions';
+import { ReviewForm } from './ReviewForm';
 import { Timeline } from './Timeline';
 
-/** One Work Item with all that was said and done about it (UI-Q7), and how a person starts work on it (UI-Q28). */
+/**
+ * One Work Item with all that was said and done about it (UI-Q7), and what a person can do with it (UI-Q10), such as start
+ * a Workflow on it (UI-Q28).
+ */
 export function WorkItemPage({ reference }: { reference: string }) {
-  // Every write reads both again.
+  // Every write reads all of it again.
   const [version, readAgain] = useReducer((before: number) => before + 1, 0);
   const params = { path: { reference } };
   const page = useLoaded(reference, (signal) => api.GET('/api/work-items/{reference}', { params, signal }), version);
+  const actions = useLoaded(
+    reference,
+    (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
+    version,
+  );
   const starts = useLoaded(
     reference,
     (signal) => api.GET('/api/work-items/{reference}/workflows', { params, signal }),
@@ -24,13 +34,15 @@ export function WorkItemPage({ reference }: { reference: string }) {
   const shown = latest(page);
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const loaded = shown !== undefined && starts.status !== 'loading';
-  // The browser looks for the entry of the address before the page has it and what is above it, so it has to go there again.
+  const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
+  // The browser looks for the entry of the address before the page has it, so it has to go there again: once the entry is
+  // there, and once the actions and the Workflows above it are, which can wait for the Code Host. Somebody who writes
+  // already is there.
   useEffect(() => {
-    if (loaded && window.location.hash) {
+    if (parts > 0 && window.location.hash && !document.activeElement?.matches('input, textarea')) {
       window.location.replace(window.location.hash);
     }
-  }, [loaded]);
+  }, [parts]);
   return (
     <>
       <nav>
@@ -49,13 +61,25 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
       {shown && (
         <>
-          <MirrorFailures failures={shown.mirror_failures} />
           <Facts workItem={shown.work_item} />
+          <MirrorFailures failures={shown.mirror_failures} />
+          <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
           <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
           <Description page={shown} readAgain={readAgain} />
           {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
           {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
-          <Timeline entries={shown.timeline} />
+          <ReviewForm
+            reference={reference}
+            commit={latest(actions)?.review_commit}
+            unknown={latest(actions)?.review_unavailable}
+            readAgain={readAgain}
+          />
+          <Timeline
+            entries={shown.timeline}
+            workItem={reference}
+            steeringRefusal={shown.steering_refusal}
+            onSent={readAgain}
+          />
         </>
       )}
     </>

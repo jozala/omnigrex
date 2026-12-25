@@ -1,0 +1,103 @@
+import { useState } from 'react';
+import { api, type InboxEntry, type TimelineEntry } from '../api/client';
+import { ChangeProposal, State } from '../facts';
+import { Markdown } from '../Markdown';
+import { LoadingFailed, Notice } from '../Notice';
+import { useLoaded } from '../useLoaded';
+import { useTitle } from '../useTitle';
+import { At } from '../workItem/At';
+import { Questions } from '../workItem/Questions';
+
+/** The Work Items that wait for a person, the one that waits longest first (UI-Q22). */
+export function Inbox() {
+  const [mine, setMine] = useMine();
+  useTitle('Inbox');
+  const inbox = useLoaded(mine ? 'mine' : 'all', (signal) =>
+    api.GET('/api/inbox', { params: { query: mine ? { involving_me: true } : {} }, signal }),
+  );
+  const entries = inbox.status === 'loaded' ? inbox.data.entries : [];
+  return (
+    <>
+      <h1>Inbox</h1>
+      <label className="check">
+        <input type="checkbox" checked={mine} onChange={(event) => setMine(event.target.checked)} />
+        Only Work Items involving me
+      </label>
+      <p role="status">
+        {inbox.status === 'loading' && 'Loading the inbox…'}
+        {entries.length > 0 && (
+          <strong>
+            {entries.length} {entries.length === 1 ? 'Work Item waits' : 'Work Items wait'} for a person
+          </strong>
+        )}
+      </p>
+      {inbox.status === 'failed' && <LoadingFailed title="The inbox could not be loaded" reason={inbox.reason} />}
+      {inbox.status === 'loaded' && entries.length === 0 && (
+        <Notice
+          title="Nothing waits for a person"
+          text={mine ? 'No Work Item that involves you needs a person now.' : 'No Work Item needs a person now.'}
+        />
+      )}
+      {entries.length > 0 && (
+        <ul className="inbox">
+          {entries.map((entry) => (
+            <Waiting key={entry.work_item.reference} entry={entry} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Waiting({ entry: { work_item: item, needed } }: { entry: InboxEntry }) {
+  const [first] = needed;
+  // An entry of the timeline with a reference has an address, such as the round to answer.
+  const place = first?.reference ? `#${first.reference}` : '';
+  return (
+    <li className="entry">
+      <h2>
+        <span className="reference">{item.reference}</span>{' '}
+        <a href={`/work-items/${item.reference}${place}`}>{item.title}</a>
+      </h2>
+      <p className="origin">
+        <State state={item.state} />
+        <span>{item.repository}</span>
+        {item.change_proposal && <ChangeProposal proposal={item.change_proposal} />}
+        {first && (
+          <span>
+            since <At time={first.at} />
+          </span>
+        )}
+      </p>
+      {needed.map((entry, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: an entry has no ID, and none moves.
+        <Needed key={index} entry={entry} />
+      ))}
+    </li>
+  );
+}
+
+/** What the entry of the timeline asks of a person, or tells them. */
+function Needed({ entry }: { entry: TimelineEntry }) {
+  return (
+    <>
+      {entry.cause && <p>{entry.cause}</p>}
+      {entry.text && <Markdown text={entry.text} />}
+      {entry.questions && <Questions questions={entry.questions} />}
+    </>
+  );
+}
+
+const involvingMe = 'involving_me';
+
+/** Whether to show only what involves the person. It is in the address, so the way back from a Work Item keeps it. */
+function useMine(): [boolean, (mine: boolean) => void] {
+  const [mine, setMine] = useState(() => new URLSearchParams(window.location.search).get(involvingMe) === 'true');
+  return [
+    mine,
+    (next) => {
+      window.history.replaceState(null, '', next ? `?${involvingMe}=true` : window.location.pathname);
+      setMine(next);
+    },
+  ];
+}

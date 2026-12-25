@@ -6,6 +6,7 @@
 
 A Work Item in Human Handoff has the label that its Workflow Definition declares as its `human_handoff` [state indicator](../reference/repository-configuration.md#state-indicators), such as `omnigrex:needs-human` in the development Workflow, if it declares one, and runs no Stage.
 After you resolved the cause, add `omnigrex:run` to the Issue or to the Work Item's pull request; you need at least repository write permission.
+You can also use Resume on the Work Item's page in [Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself), beside why the work stopped, with a note that the agent reads.
 On the pull request it works exactly as on the Issue: Omnigrex removes it from the pull request and posts any explanation on the Issue.
 Only the Work Item's current pull request counts: the one the Workflow recorded, or else the one open pull request that the Developer opened from the Work Item's branch `omnigrex/w-<n>`; `omnigrex:run` on any other pull request does nothing.
 Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.

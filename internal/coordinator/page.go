@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -31,6 +33,9 @@ type WorkItemPage struct {
 	// mirroring that do not work.
 	Mirror         *PageMirror
 	MirrorFailures []MirrorFailure
+	// SteeringRefusal is why no agent of the Work Item takes an instruction now,
+	// or "" while one does.
+	SteeringRefusal string
 }
 
 // PlanRevision is a plan revision without its text, such as P1, with whether a
@@ -97,9 +102,14 @@ type TimelineEntry struct {
 	// the round or the input which it answers or amends.
 	Reference, Target string
 	Questions         []collaboration.Question
+	// Open tells that the question round waits for its answer.
+	Open bool
 	// Answers are answers to single questions, in place of a Text.
 	Answers []collaboration.QuestionAnswer
 	Review  *repository.Review
+	// AmendmentRefusal is why the human input Reference takes no amendment now, or
+	// "" while it does. Only the page of the Work Item has it.
+	AmendmentRefusal string
 }
 
 // Page returns the page of the Work Item that reference names, or ErrNoWorkItem.
@@ -116,13 +126,49 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the mirroring of %s: %w", reference, err)
 	}
+	timeline := coordinator.timeline(item, conversation)
+	steering, err := coordinator.tellRefusals(ctx, item, timeline)
+	if err != nil {
+		// What was said and done is worth reading without them, and a write is
+		// still judged by itself.
+		coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what human input is refused", "work_item", item.ID, "error", err)
+	}
 	return WorkItemPage{
 		Mirror: mirror, MirrorFailures: failures,
-		WorkItem:      coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
-		Description:   coordinator.redact(item.Texts[len(item.Texts)-1].Description),
-		Timeline:      coordinator.timeline(item, conversation),
-		PlanRevisions: writtenPlans(item, conversation),
+		WorkItem:        coordinator.overviewItem(repository.StandingOf(item), repository.Listed(item)),
+		Description:     coordinator.redact(item.Texts[len(item.Texts)-1].Description),
+		Timeline:        timeline,
+		PlanRevisions:   writtenPlans(item, conversation),
+		SteeringRefusal: steering,
 	}, nil
+}
+
+// tellRefusals sets the AmendmentRefusal of each human input in timeline, that of
+// item, and returns why item takes no steering, by the rules of GiveInput and
+// without the Code Host.
+func (coordinator *Coordinator) tellRefusals(ctx context.Context, item repository.WorkItem, timeline []TimelineEntry) (string, error) {
+	var restored definition.Definition
+	var state collaboration.State
+	if attempt, active := item.ActiveAttempt(); active {
+		var err error
+		if restored, err = coordinator.restore(ctx, attempt.Definition); err != nil {
+			return "", err
+		}
+		if state, err = coordinator.config.Repositories.Collaboration.Get(ctx, item.ID); err != nil {
+			return "", fmt.Errorf("read the collaboration of Work Item %s: %w", item.ID, err)
+		}
+	}
+	refusal := inputRefusals(item, restored, state, coordinator.config.Now())
+	// Nobody sent anything yet that was not queued.
+	tell := func(command, target string) string {
+		return coordinator.redact(strings.TrimPrefix(refusal(command, target), "Not queued: "))
+	}
+	for index := range timeline {
+		if entry := &timeline[index]; entry.Kind == TimelineAnswer || entry.Kind == TimelineAmendment || entry.Kind == TimelineSteering {
+			entry.AmendmentRefusal = tell(ActionAmend, entry.Reference)
+		}
+	}
+	return tell(ActionSteer, ""), nil
 }
 
 // writtenPlans are the plan revisions of item, from P1 on, with the times of
@@ -196,7 +242,11 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 	var timeline []TimelineEntry
 	saidBy, handoffs := map[string][]TimelineEntry{}, map[int]TimelineEntry{}
 	for _, spoken := range conversation {
-		entry := coordinator.timelineEntry(item, spoken, stages[spoken.Activation])
+		var handedOff repository.Attempt
+		if spoken.Kind == repository.EntryHandoff {
+			handedOff = item.Attempts[spoken.Attempt-1]
+		}
+		entry := coordinator.timelineEntry(spoken, stages[spoken.Activation], handedOff)
 		switch {
 		case spoken.Kind == repository.EntryHandoff:
 			handoffs[spoken.Attempt] = entry
@@ -236,8 +286,8 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 }
 
 // timelineEntry is spoken, which stage said if any did, as the timeline shows
-// it. All that people and agents wrote loses the deployment's secrets here.
-func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken said, stage string) TimelineEntry {
+// it, with the Attempt whose Human Handoff it tells, if it does. All that people and agents wrote loses the deployment's secrets here.
+func (coordinator *Coordinator) timelineEntry(spoken said, stage string, handedOff repository.Attempt) TimelineEntry {
 	entry := TimelineEntry{
 		Kind: timelineKinds[spoken.Kind], At: spoken.At, Author: spoken.Author, Text: spoken.text, URL: spoken.URL,
 		Edited: spoken.Edited, Deleted: spoken.Deleted, Review: spoken.Review,
@@ -250,14 +300,14 @@ func (coordinator *Coordinator) timelineEntry(item repository.WorkItem, spoken s
 		}
 	case repository.EntryQuestions:
 		entry.Text, entry.Reference, entry.Questions = spoken.round.Introduction, spoken.round.Reference, spoken.round.Questions
+		entry.Open = spoken.open
 	case repository.EntryOutcome, repository.EntryStageOutput:
 		entry.Stage, entry.Outcome = stage, spoken.declared.Outcome
 		if spoken.Kind == repository.EntryStageOutput && spoken.declared.PlanRevision != 0 {
 			entry.Text, entry.PlanRevision = "", planName(spoken.declared.PlanRevision)
 		}
 	case repository.EntryHandoff:
-		attempt := item.Attempts[spoken.Attempt-1]
-		entry.Attempt, entry.Cause, entry.Text = spoken.Attempt, attempt.Handoff.Cause.Explained(), coordinator.redactedHandoffDetail(attempt)
+		entry.Attempt, entry.Cause, entry.Text = spoken.Attempt, handedOff.Handoff.Cause.Explained(), coordinator.redactedHandoffDetail(handedOff)
 	}
 	entry.Text = coordinator.redact(entry.Text)
 	entry.Questions, entry.Answers = coordinator.redactedQuestions(entry.Questions, entry.Answers)

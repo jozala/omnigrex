@@ -1,5 +1,4 @@
-section > button,
-.starting > button {
+section > button {
   justify-self: start;
 }
 
@@ -11,68 +10,35 @@ section > button,
   gap: 0.5rem var(--space);
 }
 
-.starting {
-  display: grid;
-  gap: 0.75rem;
+main > .writing {
   width: 100%;
   max-width: 60rem;
 }
 
-.starting label {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 0.875rem;
+.writing > button {
+  justify-self: start;
 }
 
-.starting :is(input:not([type="checkbox"]), textarea) {
-  width: 100%;
-  min-height: 2.5rem;
-  padding: 0.4375rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 1rem;
-}
-
-.starting textarea {
-  resize: vertical;
-}
-
-.starting .check {
+.writing .check {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 2.5rem;
+  min-height: 2.75rem;
   color: var(--text);
   font-size: 1rem;
 }
 
-section > button:disabled,
-.starting button:disabled {
-  color: var(--muted);
-  cursor: not-allowed;
-}
-
-.starting .buttons {
-  display: flex;
-  gap: 0.75rem;
-}
-
 /* One field with its button beside it. */
-.starting.row {
+.writing.row {
   grid-template-columns: minmax(0, 1fr) max-content;
   align-items: end;
   max-width: 30rem;
 }
 
-.starting.row > p {
+.writing.row > p {
   grid-column: 1 / -1;
 }
 
-.outcome .reason {
+.decision .reason {
   overflow-wrap: anywhere;
 }

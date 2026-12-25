@@ -80,11 +80,11 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 | `OMNIGREX_AGENT_PATH_ENV_ALLOWLIST` | Approved comma-separated repository path-variable names |
 | `OMNIGREX_HTTP_PORT` | Compose published HTTP port/address, default 8080 |
 | `OMNIGREX_HTTP_ADDR` | Binary HTTP listener, default `:8080` |
-| `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, fragment, spaces, or brackets; what a person wrote or did in Omnigrex, mirrored to a Linked Issue, and an Issue that a person asks Omnigrex to create link to the Work Item there, and carry no link while it is unset |
+| `OMNIGREX_UI_URL` | Optional HTTP or HTTPS address at which people open the Omnigrex UI, without credentials, query, fragment, spaces, or brackets; what a person wrote or did in Omnigrex, mirrored to a Linked Issue, and an Issue that a person asks Omnigrex to create link to the Work Item there, and carry no link while it is unset; the single-user mode also serves the UI at its host, see [the UI listener](#the-ui-listener); write a host with other than ASCII letters in its `xn--` form, as browsers send it |
 | `OMNIGREX_UI_ADDR` | Listener of the UI and its API, `omnigrex-ui:8082` with the supplied Compose files; empty, the default, serves neither; see [the UI listener](#the-ui-listener) |
 | `OMNIGREX_UI_USER_HEADER`, `OMNIGREX_UI_NAME_HEADER`, `OMNIGREX_UI_EMAIL_HEADER` | The headers in which the authentication proxy names the person, by default `Remote-User`, `Remote-Name`, and `Remote-Email`; the name and the email address are optional; something that cannot be the name of a header refuses the start |
 | `OMNIGREX_UI_SINGLE_USER` | A fixed name for everybody who opens the UI, instead of the headers; empty by default |
-| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until a later release lets people resume Work Items and answer questions in the UI; see [GitHub collaboration](../operators/github-collaboration.md) |
+| `OMNIGREX_GITHUB_COLLABORATION` | `on` by default, or `off`; any other value refuses the start; `off` turns Linked Issues, labels, and `/omnigrex` commands off for the whole installation, while pull requests, reviews, checks, and merges go on; leave it `on` until the UI is released; see [GitHub collaboration](../operators/github-collaboration.md) |
 | `OMNIGREX_MCP_ADDR`, `OMNIGREX_MCP_ENDPOINT_URL` | Private MCP listener/address contract; never expose publicly |
 | `OMNIGREX_WORKSPACE_VOLUME`, `OMNIGREX_RUNTIME_STATE_VOLUME`, `OMNIGREX_MISE_VOLUME` | Logical Docker storage names, must match actual overridden volumes |
 | `OMNIGREX_DOCKER_AGENT_NETWORK` | Private agent network, must match the selected Compose network |
@@ -98,10 +98,17 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-So far, the UI shows the overview of the Work Items of all repositories and a page for each of them, and people [create Work Items and start Workflows](repository-configuration.md#acting-in-omnigrex-itself) in it; they cannot do the rest there yet.
+The UI shows the overview of the Work Items of all repositories, the inbox, and a page for each Work Item.
+People [create Work Items, start Workflows on them, move them forward, and write to their agents](repository-configuration.md#acting-in-omnigrex-itself) in it.
+The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
+Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
+It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.
+Close such a Work Item to take it out.
+A completed Work Item is missing in the inbox when the event of the reopening of its pull request is lost, or when an older closing arrives after it, until work on the Work Item goes on with that pull request.
+It is missing, too, when Omnigrex recorded no open pull request for it: when the pull request was reopened while an agent worked whose outcome did not verify it, or when an agent opened one and ended with an outcome of the kind `done`.
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
-Every text there and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
-The database keeps what people wrote, and the summary and the output that an agent declared, with such a credential in them, but the messages and Reviews of agents without it.
+Every text there, in the inbox, and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
+The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
 The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
 The page is as of the time when it was opened, or when the person last did something on it; open it again to see what is new.
 It shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
@@ -123,6 +130,7 @@ Omnigrex stores the user, the name, and the email address of everyone who opened
 It writes none of them to its logs or telemetry, and the traces of the UI hold neither the address nor any header of a request.
 
 `OMNIGREX_UI_SINGLE_USER` is for one person who runs Omnigrex for themselves, without a proxy.
+It answers only at `localhost`, at an IP address, or at the host in `OMNIGREX_UI_URL`, at any port, and refuses every other name with status 403, so that no site whose name leads to the listener can act for that person; to open it at a name of your own, set `OMNIGREX_UI_URL`.
 Everyone who reaches the listener is then that person, so publish it where nobody else reaches it, with `OMNIGREX_UI_ADDR=omnigrex-ui:8082` and this Compose override:
 
 ```yaml

@@ -60,7 +60,7 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
       <h2 id="description">Description</h2>
       {draft ? (
         <form
-          className="starting"
+          className="writing"
           onSubmit={(event) => {
             event.preventDefault();
             save(draft);

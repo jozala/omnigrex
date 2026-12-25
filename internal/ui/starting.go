@@ -49,6 +49,32 @@ type newWorkItem struct {
 	Mirror      bool   `json:"mirror"`
 }
 
+func (newWorkItem) lacks(sent []byte) string { return absent(sent, "repository", "title") }
+
+type textEdit struct {
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+}
+
+func (edit textEdit) lacks([]byte) string {
+	if edit.Title == nil && edit.Description == nil {
+		return "title and no description"
+	}
+	return ""
+}
+
+type workflowToStart struct {
+	Workflow string `json:"workflow"`
+}
+
+func (workflowToStart) lacks(sent []byte) string { return absent(sent, "workflow") }
+
+type existingMirror struct {
+	Number int64 `json:"number"`
+}
+
+func (existingMirror) lacks(sent []byte) string { return absent(sent, "number") }
+
 type creationResult struct {
 	actionResult
 	Reference string        `json:"reference,omitempty"`
@@ -137,10 +163,7 @@ func (handler handler) createWorkItem(response http.ResponseWriter, request *htt
 
 // editTexts answers editTexts.
 func (handler handler) editTexts(response http.ResponseWriter, request *http.Request) {
-	var texts struct {
-		Title       *string `json:"title"`
-		Description *string `json:"description"`
-	}
+	var texts textEdit
 	handler.write(response, request, &texts, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
 		return handler.coordinator.ReplaceTexts(request.Context(), workItem, texts.Title, texts.Description, submission)
 	})
@@ -168,9 +191,7 @@ func (handler handler) workflowStarts(response http.ResponseWriter, request *htt
 
 // startWorkflow answers startWorkflow.
 func (handler handler) startWorkflow(response http.ResponseWriter, request *http.Request) {
-	var start struct {
-		Workflow string `json:"workflow"`
-	}
+	var start workflowToStart
 	handler.write(response, request, &start, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
 		return handler.coordinator.StartWorkflow(request.Context(), workItem, start.Workflow, submission)
 	})
@@ -185,9 +206,7 @@ func (handler handler) createMirror(response http.ResponseWriter, request *http.
 
 // linkMirror answers linkMirror.
 func (handler handler) linkMirror(response http.ResponseWriter, request *http.Request) {
-	var existing struct {
-		Number int64 `json:"number"`
-	}
+	var existing existingMirror
 	handler.write(response, request, &existing, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
 		if existing.Number <= 0 {
 			return coordinator.ActionResult{}, fmt.Errorf("a number is positive: %w", repository.ErrInvalid)

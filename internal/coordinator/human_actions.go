@@ -12,6 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -21,15 +22,13 @@ import (
 const (
 	ActionStart   = "start"
 	ActionResume  = "resume"
+	ActionClose   = "close"
+	ActionReopen  = "reopen"
 	ActionComment = "comment"
 	ActionAnswer  = "answer"
 	ActionAmend   = "amend"
 	ActionSteer   = "steer"
 )
-
-// omnigrexChannel is the channel of the human input that a person gives in
-// Omnigrex (collaboration.Source).
-const omnigrexChannel = "omnigrex"
 
 // MaxSubmissionKey bounds the key of a Submission, in bytes: a store indexes
 // it, and the keys that the core makes are shorter.
@@ -55,12 +54,14 @@ type Submission struct {
 // the Reason why not, for the person to read. By is who acted: for a repeated
 // key the person whose submission was accepted first, and Repeated tells that this
 // one did nothing. A refused action changes nothing, and its key may be submitted
-// again.
+// again. DeliveredLater tells of accepted human input that the agent which it
+// addresses does not run now, so it reads the input when it next runs.
 type ActionResult struct {
-	Accepted bool
-	Reason   string
-	By       repository.Person
-	Repeated Repeated
+	Accepted       bool
+	Reason         string
+	By             repository.Person
+	Repeated       Repeated
+	DeliveredLater bool
 }
 
 // Repeated is whose submission with the same key acted before, or "" when none did.
@@ -92,7 +93,9 @@ func repeatOf(first, by repository.Person) ActionResult {
 
 // AvailableAction is one Human Action of a Work Item (UI-Q12): a Declared one,
 // of an omnigrex_action trigger with its Description and Input, or a built-in
-// one, of which ActionStart exists once for each Workflow. Reason is why it is
+// one, of which ActionStart exists once for each Workflow. A Declared one without a
+// Name, or an ActionStart without a Workflow, stands for all of them while nobody
+// can tell which there are, and has the Reason. Reason is why it is
 // not Admissible now, as acting would be refused. Key is the idempotency key
 // that everyone who sees the Work Item as it is now has for an action that moves
 // the Workflow, and "" for a message.
@@ -207,11 +210,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if len(item.Attempts) == 0 && event.kind != triggerBinding {
 			return ActionResult{Reason: notStarted}, nil
 		}
-		reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-		if err != nil {
-			return ActionResult{}, err
-		}
-		admitted, err := coordinator.admit(ctx, reads, event, item, nil)
+		admitted, err := coordinator.admit(ctx, coordinator.readsWhenNeeded(ctx, item), event, item, nil)
 		if err != nil {
 			return ActionResult{}, err
 		}
@@ -219,7 +218,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 			// Looked up again: an equal submission may have been accepted since,
 			// and what it did be the reason of this refusal.
 			if first, repeated, err := coordinator.acted(ctx, workItem, repository.EntryHumanAction, operation, submission.By); err != nil || repeated {
-				return first, err
+				return first.unlessOwn(stored), err
 			}
 			return ActionResult{Reason: admitted.reason}, nil
 		}
@@ -256,13 +255,30 @@ func (coordinator *Coordinator) Comment(ctx context.Context, workItem string, su
 	if submission.Text == "" {
 		return ActionResult{Reason: "a comment needs a text."}, nil
 	}
+	at := coordinator.submittedAt()
 	entry, err := coordinator.config.Repositories.Conversation.Record(ctx, workItem, repository.Entry{
-		Kind: repository.EntryMessage, Author: submission.By, At: coordinator.config.Now(), Text: submission.Text, Operation: operation,
+		Kind: repository.EntryMessage, Author: submission.By, At: at, Text: submission.Text, Operation: operation,
 	})
 	if err != nil {
 		return ActionResult{}, fmt.Errorf("record a comment on Work Item %s: %w", workItem, err)
 	}
-	return ActionResult{Accepted: true, By: entry.Author}, nil
+	return submission.became(entry.Author, entry.At, at), nil
+}
+
+// submittedAt is the time of a submission now, as every store keeps it.
+func (coordinator *Coordinator) submittedAt() time.Time {
+	return coordinator.config.Now().UTC().Truncate(time.Microsecond)
+}
+
+// became is the result of the submission, made at the time at, for what is stored
+// under its key, of the person by and the time stored. Another submission with the
+// key may have been stored since this one looked for it, and then this one is its
+// repetition.
+func (submission Submission) became(by repository.Person, stored, at time.Time) ActionResult {
+	if by.Kind == submission.By.Kind && by.ExternalID == submission.By.ExternalID && stored.Equal(at) {
+		return ActionResult{Accepted: true, By: by}
+	}
+	return repeatOf(by, submission.By)
 }
 
 // GiveInput gives human input to an agent of the Work Item (UI-Q10, decision
@@ -286,15 +302,16 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	if err != nil {
 		return ActionResult{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	source := collaboration.Source{Channel: omnigrexChannel, ID: operation}
-	input, repeated, err := coordinator.acceptedInput(ctx, workItem, source)
+	source := collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: operation}
+	input, later, repeated, err := coordinator.acceptedInput(ctx, workItem, source)
 	if err != nil {
 		return ActionResult{}, err
 	}
+	at := coordinator.submittedAt()
 	if !repeated {
 		refusal, err := coordinator.admitInput(ctx, item, collaboration.HumanInput{
 			WorkItemID: workItem, Command: collaboration.Command{Kind: command, Target: target, Body: submission.Text, Answers: submission.Answers},
-			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: coordinator.config.Now(), Repeatable: true,
+			Actor: collaboration.Actor{ID: submission.By.ExternalID, Name: submission.By.Name}, Source: source, At: at, Repeatable: true,
 		})
 		if err != nil {
 			return ActionResult{}, err
@@ -302,7 +319,7 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 		// Read again also after a refusal: an equal submission may have been
 		// accepted since, and its Turn have ended the Attempt.
 		var accepted bool
-		if input, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil {
+		if input, later, accepted, err = coordinator.acceptedInput(ctx, workItem, source); err != nil {
 			return ActionResult{}, err
 		}
 		if !accepted && refusal == "" {
@@ -316,10 +333,12 @@ func (coordinator *Coordinator) GiveInput(ctx context.Context, workItem, command
 	if err := coordinator.Record(ctx, workItem, repository.Entry{Kind: kind, Author: by, At: input.AcceptedAt, Operation: operation, Input: input.ID}); err != nil {
 		return ActionResult{}, err
 	}
+	result := submission.became(by, input.AcceptedAt, at)
 	if repeated {
-		return repeatOf(by, submission.By), nil
+		result = repeatOf(by, submission.By)
 	}
-	return ActionResult{Accepted: true, By: by}, nil
+	result.DeliveredLater = later
+	return result, nil
 }
 
 // admitInput admits input to item, and returns why it was refused, or "".
@@ -357,17 +376,21 @@ func inputRefusal(receipt collaboration.Receipt) string {
 	return receipt.Feedback
 }
 
-// acceptedInput is the human input that the Work Item accepted from source.
-func (coordinator *Coordinator) acceptedInput(ctx context.Context, workItem string, source collaboration.Source) (collaboration.Input, bool, error) {
+// acceptedInput is the human input that the Work Item accepted from source, if it
+// did, and later whether its agent has yet to run to read it
+// (ActionResult.DeliveredLater).
+func (coordinator *Coordinator) acceptedInput(ctx context.Context, workItem string, source collaboration.Source) (input collaboration.Input, later, found bool, err error) {
 	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)
 	if err != nil {
-		return collaboration.Input{}, false, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
+		return collaboration.Input{}, false, false, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
 	}
 	index := slices.IndexFunc(state.Inputs, func(input collaboration.Input) bool { return input.Source == source })
 	if index < 0 {
-		return collaboration.Input{}, false, nil
+		return collaboration.Input{}, false, false, nil
 	}
-	return state.Inputs[index], true, nil
+	input = state.Inputs[index]
+	later = input.Undelivered() && slices.ContainsFunc(state.Receipts, func(receipt collaboration.Receipt) bool { return receipt.Source == source && receipt.Later })
+	return input, later, true, nil
 }
 
 // openCollaboration opens the Work Item's collaboration on the channel that
@@ -383,59 +406,101 @@ func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repo
 	return nil
 }
 
-// AvailableActions returns the Human Actions of the Work Item as it is now, by
+// Available is what people can do with a Work Item as it is now. ReviewCommit is the
+// commit that a Review given now judges, the head of the Change Proposal, or "" when
+// there is none to judge; while the Code Host cannot be read, ReviewUnknown is why
+// nobody can tell (UI-Q41).
+type Available struct {
+	Actions                     []AvailableAction
+	ReviewCommit, ReviewUnknown string
+}
+
+// AvailableActions returns what people can do with the Work Item. Everything shares
+// its reads, so while the Code Host does not answer, only one of them waits for it.
+func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem string) (Available, error) {
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+	if err != nil {
+		return Available{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
+	}
+	reads := coordinator.readsWhenNeeded(ctx, item)
+	actions, err := coordinator.availableActions(ctx, reads, item)
+	if err != nil {
+		return Available{}, err
+	}
+	commit, unknown, err := coordinator.reviewCommit(ctx, reads, item)
+	return Available{Actions: actions, ReviewCommit: commit, ReviewUnknown: unknown}, err
+}
+
+// availableActions returns the Human Actions of the Work Item as it is now, by
 // the rules that admit them (admit, collaboration.State.Accept): the declared
 // ones of the Definition that they are matched on, in Stage name order, and
 // then the built-in ones, with a start of each Workflow that the default branch
 // defines. An action that requires a text is admissible when only the text is
-// missing.
-func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem string) ([]AvailableAction, error) {
-	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
-	if err != nil {
-		return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
-	}
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return nil, err
-	}
+// missing. While the Code Host cannot be read, an action that needs it is not
+// admissible and says so, and every other one is as always (UI-Q41). Nothing is
+// left out in silence, also when the Definitions of the default branch are invalid:
+// one action without a name tells why the others of its kind are missing.
+func (coordinator *Coordinator) availableActions(ctx context.Context, reads integration.Reads, item repository.WorkItem) ([]AvailableAction, error) {
 	var actions []AvailableAction
-	add := func(action AvailableAction, name string, event humanEvent, on governing) error {
+	add := func(action AvailableAction, name string, event humanEvent, on *governing) error {
 		action.Key = actionKey(item, name)
 		event.delivery, event.asked = action.Key, true
-		admitted, err := coordinator.admit(ctx, reads, event, item, &on)
-		if err != nil {
+		admitted, err := coordinator.admit(ctx, reads, event, item, on)
+		reason, failed := unread(err, "which this action needs")
+		switch {
+		case failed:
+			action.Reason = reason
+		case err != nil:
 			return err
-		}
-		action.Admissible = admitted.admits()
-		if !action.Admissible {
+		case admitted.admits():
+			action.Admissible = true
+		default:
 			action.Reason = admitted.reason
 		}
 		actions = append(actions, action)
 		return nil
 	}
+	// Read after the Work Item: a key made from later entries is one that nobody
+	// used yet.
+	changes, err := coordinator.stateChanges(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
 	set, err := coordinator.definitions.Load(ctx, reads)
-	_, active := item.ActiveAttempt()
+	unknown, failed := unread(err, "so nobody can tell which Workflows could start")
 	switch {
+	case failed && ctx.Err() != nil:
+		// The person gave the request up, so the Code Host did not fail.
+		return nil, err
 	case err == nil:
 		for _, name := range set.Names() {
 			loaded, _ := set.Definition(name)
 			start := AvailableAction{Name: ActionStart, Workflow: name}
-			if err := add(start, startOf(name), humanEvent{kind: triggerBinding, value: name}, governing{definition: loaded, set: set}); err != nil {
+			if err := add(start, startOf(name), humanEvent{kind: triggerBinding, value: name}, &governing{definition: loaded, set: set}); err != nil {
 				return nil, err
 			}
 		}
-	case active || errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
-		// Nothing starts now, and the actions of a running Attempt do not
-		// need the default branch.
+	case errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
+		actions = append(actions, AvailableAction{Name: ActionStart, Reason: definition.LoadFailure(err)})
+	case failed:
+		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so not everything that people can do with a Work Item is known", "work_item", item.ID, "error", err)
+		actions = append(actions, AvailableAction{Name: ActionStart, Reason: unknown})
 	default:
 		return nil, fmt.Errorf("load the Workflow Definitions: %w", err)
 	}
 	if len(item.Attempts) == 0 {
-		actions = append(actions, AvailableAction{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)}, AvailableAction{Name: ActionComment, Admissible: true})
+		actions = append(actions, AvailableAction{Name: ActionResume, Reason: notStarted, Key: actionKey(item, ActionResume)})
+		actions = append(actions, stateActions(item, changes)...)
+		actions = append(actions, AvailableAction{Name: ActionComment, Admissible: true})
 		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
 	}
 	on, err := coordinator.governing(ctx, reads, item)
-	if err != nil {
+	// Without it, a resume of a closed Work Item is still refused for being closed.
+	resumed := &on
+	if missing, failed := unread(err, "so the actions of the Workflow are missing here"); failed {
+		actions = append(actions, AvailableAction{Declared: true, Reason: missing})
+		resumed = nil
+	} else if err != nil {
 		return nil, err
 	}
 	for _, name := range on.definition.StageNames() {
@@ -445,18 +510,19 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 				continue
 			}
 			action := AvailableAction{Name: trigger.Value, Declared: true, Description: trigger.Description, Input: trigger.Input}
-			if err := add(action, action.Name, humanEvent{kind: trigger.Kind, value: trigger.Value}, on); err != nil {
+			if err := add(action, action.Name, humanEvent{kind: trigger.Kind, value: trigger.Value}, &on); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if err := add(AvailableAction{Name: ActionResume}, ActionResume, humanEvent{kind: triggerResume}, on); err != nil {
+	if err := add(AvailableAction{Name: ActionResume}, ActionResume, humanEvent{kind: triggerResume}, resumed); err != nil {
 		return nil, err
 	}
-	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)
+	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, item.ID)
 	if err != nil {
-		return nil, fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
+		return nil, fmt.Errorf("read the collaboration of Work Item %s: %w", item.ID, err)
 	}
+	actions = append(actions, stateActions(item, changes)...)
 	actions = append(actions, AvailableAction{Name: ActionComment, Admissible: true})
 	return append(actions, availableInputs(item, on.definition, state, coordinator.config.Now())...), nil
 }
@@ -472,6 +538,34 @@ func actionKey(item repository.WorkItem, name string) string {
 	return fmt.Sprintf("%s:%s:%s", name, latest.State, latest.Activations[len(latest.Activations)-1].ID)
 }
 
+// stateChanges counts how often people closed and reopened the Work Item in
+// Omnigrex.
+func (coordinator *Coordinator) stateChanges(ctx context.Context, workItem string) (int, error) {
+	entries, err := coordinator.config.Repositories.Conversation.List(ctx, workItem)
+	if err != nil {
+		return 0, fmt.Errorf("read the conversation of Work Item %s: %w", workItem, err)
+	}
+	changes := 0
+	for _, entry := range entries {
+		if entry.Kind == repository.EntryHumanAction && (strings.HasPrefix(entry.Operation, ActionClose+":") || strings.HasPrefix(entry.Operation, ActionReopen+":")) {
+			changes++
+		}
+	}
+	return changes, nil
+}
+
+// stateActions are the actions that close and reopen item, whose state people
+// changed changes times: each change gives both a new key, so that the item can be
+// closed and reopened again and again, whether anybody started it or not.
+func stateActions(item repository.WorkItem, changes int) []AvailableAction {
+	var actions []AvailableAction
+	for _, action := range []AvailableAction{{Name: ActionClose, Reason: closeRefusal(item)}, {Name: ActionReopen, Reason: reopenRefusal(item)}} {
+		action.Admissible, action.Key = action.Reason == "", fmt.Sprintf("%s:%d", action.Name, changes)
+		actions = append(actions, action)
+	}
+	return actions
+}
+
 // availableInputs are the actions that give human input to an agent of item,
 // whose ACTIVE Attempt runs restored: an answer is admissible while some
 // question round takes one, and an amendment while some input does.
@@ -483,25 +577,18 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 	for _, input := range state.Inputs {
 		inputs = append(inputs, input.Reference)
 	}
-	route := item.HumanInputRoute(restored)
-	_, active := item.ActiveAttempt()
+	refusal := inputRefusals(item, restored, state, now)
 	try := func(command, none string, targets []string) AvailableAction {
 		action := AvailableAction{Name: command, Reason: none}
-		if !active {
+		if _, active := item.ActiveAttempt(); !active {
 			action.Reason = inactiveInput
 			return action
 		}
 		for _, target := range targets {
-			tried := state
-			receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
-				Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true,
-				Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: omnigrexChannel, ID: command}, At: now,
-			})
-			if receipt.ResponseID != "" {
-				action.Admissible, action.Reason = true, ""
+			if action.Reason = refusal(command, target); action.Reason == "" {
+				action.Admissible = true
 				return action
 			}
-			action.Reason = inputRefusal(receipt)
 		}
 		return action
 	}
@@ -509,5 +596,25 @@ func availableInputs(item repository.WorkItem, restored definition.Definition, s
 		try(ActionAnswer, "no agent asked a question.", rounds),
 		try(ActionAmend, "no human input was accepted that could be amended.", inputs),
 		try(ActionSteer, "", []string{""}),
+	}
+}
+
+// inputRefusals tells why item, whose ACTIVE Attempt runs restored, refuses the
+// human input command to target now, or "" when only the text is missing.
+func inputRefusals(item repository.WorkItem, restored definition.Definition, state collaboration.State, now time.Time) func(command, target string) string {
+	if _, active := item.ActiveAttempt(); !active {
+		return func(string, string) string { return inactiveInput }
+	}
+	route := item.HumanInputRoute(restored)
+	return func(command, target string) string {
+		tried := state
+		receipt := tried.Accept("A-"+command, collaboration.Command{Kind: command, Target: target, Body: command}, collaboration.Admission{
+			Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true,
+			Actor: collaboration.Actor{ID: command}, Source: collaboration.Source{Channel: collaboration.ChannelOmnigrex, ID: command}, At: now,
+		})
+		if receipt.ResponseID != "" {
+			return ""
+		}
+		return inputRefusal(receipt)
 	}
 }

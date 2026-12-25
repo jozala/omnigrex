@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,17 +18,11 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 )
 
-type unreadableWorkItems struct{ repository.WorkItems }
-
-func (unreadableWorkItems) Get(context.Context, string) (repository.WorkItem, error) {
-	return repository.WorkItem{}, errors.New("the store is away")
-}
-
 // A creation is checked as the writes to a Work Item are, though it names none, and
 // a failed one is logged without its key and what the person wrote.
 func TestACreationIsCheckedAndLoggedWithoutItsTexts(t *testing.T) {
 	repositories := memory.New()
-	repositories.WorkItems = unreadableWorkItems{repositories.WorkItems}
+	repositories.WorkItems = failingWorkItems{repositories.WorkItems}
 	handler, log := handlerOf(t, repositories, nil)
 	const title = `"title": "Greet Olga"`
 	for body, want := range map[string]struct {
@@ -37,7 +30,8 @@ func TestACreationIsCheckedAndLoggedWithoutItsTexts(t *testing.T) {
 		reason string
 	}{
 		`{"repository": "acme/widgets", ` + title + `}`: {http.StatusInternalServerError, "Omnigrex could not do this. Try again."},
-		`{` + title + `}`: {http.StatusBadRequest, "The request names no repository."},
+		`{` + title + `}`:                   {http.StatusBadRequest, "The request is not the JSON that the API describes: it has no repository."},
+		`{"repository": "", ` + title + `}`: {http.StatusBadRequest, "The request names no repository."},
 		`{"repository": "acme/widgets", ` + title + `, "workflow": null}`:                                      {http.StatusBadRequest, "The request is not the JSON that the API describes: it has a null."},
 		`{"repository": "acme/widgets", ` + title + `, "mirror": 1}`:                                           {http.StatusBadRequest, "The request is not the JSON that the API describes: mirror cannot be a number."},
 		`{"repository": "acme/widgets", ` + title + `, "description": "` + strings.Repeat("a", maxBody) + `"}`: {http.StatusBadRequest, "The request is larger than 256 KiB."},

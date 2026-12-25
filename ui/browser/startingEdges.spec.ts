@@ -391,11 +391,12 @@ test('what was read of a Work Item stays when it cannot be read again', async ({
   await page.goto('/work-items/W-5');
   await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('The page may be out of date');
+  const outOfDate = page.getByRole('alert').filter({ hasText: 'The page may be out of date' });
+  await expect(outOfDate).toBeVisible();
   await expect(page.getByText('Greet new contributors.')).toBeVisible();
   await expect(page.getByText('Done, by Ann Nowak.')).toBeVisible();
   pages.push({ ...greeting, description: 'Greet them in Polish.' });
-  await page.getByRole('button', { name: 'Try again' }).click();
+  await outOfDate.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText('Greet them in Polish.')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });

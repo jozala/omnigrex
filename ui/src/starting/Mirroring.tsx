@@ -58,7 +58,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
             Create a new {mirror.kind}
           </button>
           <form
-            className="starting row"
+            className="writing row"
             onSubmit={(event) => {
               event.preventDefault();
               link();

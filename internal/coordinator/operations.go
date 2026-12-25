@@ -152,9 +152,9 @@ func (coordinator *Coordinator) operate(ctx context.Context, workItem, action st
 // Close closes the Work Item, which ends its Attempt as closing its Linked
 // Issue does (close).
 func (coordinator *Coordinator) Close(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "close", submission, func(item *repository.WorkItem, now time.Time) (string, error) {
-		if item.Closed {
-			return "", refusal("%s is closed already.", repository.WorkItemName(item.Number))
+	return coordinator.operate(ctx, workItem, ActionClose, submission, func(item *repository.WorkItem, now time.Time) (string, error) {
+		if reason := closeRefusal(*item); reason != "" {
+			return "", notAdmitted(reason)
 		}
 		if _, err := coordinator.close(ctx, item, now, false, reasonCancelled); err != nil {
 			return "", err
@@ -164,12 +164,28 @@ func (coordinator *Coordinator) Close(ctx context.Context, workItem string, subm
 	})
 }
 
+// closeRefusal and reopenRefusal are why item cannot be closed and reopened, or
+// "".
+func closeRefusal(item repository.WorkItem) string {
+	if item.Closed {
+		return repository.WorkItemName(item.Number) + " is closed already."
+	}
+	return ""
+}
+
+func reopenRefusal(item repository.WorkItem) string {
+	if !item.Closed {
+		return repository.WorkItemName(item.Number) + " is not closed."
+	}
+	return ""
+}
+
 // Reopen reopens the closed Work Item, as reopening its Linked Issue does:
 // nothing runs until somebody starts it again.
 func (coordinator *Coordinator) Reopen(ctx context.Context, workItem string, submission Submission) (ActionResult, error) {
-	return coordinator.operate(ctx, workItem, "reopen", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
-		if !item.Closed {
-			return "", refusal("%s is not closed.", repository.WorkItemName(item.Number))
+	return coordinator.operate(ctx, workItem, ActionReopen, submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
+		if reason := reopenRefusal(*item); reason != "" {
+			return "", notAdmitted(reason)
 		}
 		reopen(item)
 		coordinator.requestStateWrite(item)

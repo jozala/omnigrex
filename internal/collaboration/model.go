@@ -162,6 +162,9 @@ type Receipt struct {
 	Source              Source               `json:"source"`
 	ResponseID          string               `json:"response_id,omitempty"`
 	Feedback            string               `json:"feedback"`
+	// Later tells that the accepted input addresses a Participant that does not
+	// run now, so it is delivered when that one next runs.
+	Later bool `json:"later,omitempty"`
 }
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
@@ -251,7 +254,10 @@ type Admission struct {
 	// RoundsRetired treats every existing round as retired (Round.Retired)
 	// while the Work Item's new Attempt has not retired its earlier
 	// Attempts' rounds yet: an answer to any of them is refused.
-	RoundsRetired   bool
+	RoundsRetired bool
+	// Gone are the Participants that never run again. Input for one of them is
+	// refused in Omnigrex, which tells whether an agent reads it.
+	Gone            []string
 	Actor           Actor
 	Source          Source
 	At              time.Time
@@ -347,13 +353,29 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	return r, nil
 }
 
+// Current reports whether r is the current round of its Participant: it was
+// published, no later round superseded it, and its work has not ended.
+func (r Round) Current() bool { return r.Published && r.SupersededBy == "" && !r.Retired }
+
+// OpenRound returns the round id if it is current and has no answer that its
+// agent has yet to read.
+func (s *State) OpenRound(id string) (Round, bool) {
+	index := slices.IndexFunc(s.Rounds, func(round Round) bool { return round.ID == id && round.Current() })
+	if index < 0 || slices.ContainsFunc(s.Inputs, func(input Input) bool {
+		return input.Kind == "answer" && input.RoundID == id && input.Undelivered()
+	}) {
+		return Round{}, false
+	}
+	return s.Rounds[index], true
+}
+
 // current returns the ID of the Participant's current round: its latest
 // published round, which no later round of the Participant superseded. Each
 // Participant has its own current round, so one Participant's round never
 // supersedes another's.
 func (s *State) current(participant string) string {
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" && !r.Retired {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Current() {
 			return r.ID
 		}
 	}
@@ -392,6 +414,11 @@ func (s *State) Publish(id string, source Source) error {
 	return ErrInvalid
 }
 
+// ChannelOmnigrex is the channel of the input that a person gives in Omnigrex
+// itself, where a button does what a command does elsewhere, so its feedback
+// names no command (UI-Q9).
+const ChannelOmnigrex = "omnigrex"
+
 // Accept validates lifecycle and explicit target only: the intake admits
 // only input from an actor allowed to decide the Work Item (Q16). Free-form
 // content is not interpreted as agreement or as an answer to every question.
@@ -408,6 +435,14 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			s.Receipts = append(s.Receipts, receipt)
 		}
 		return receipt
+	}
+	// inWords is what the feedback says to who wrote a command, or to who used a
+	// button.
+	inWords := func(command, button string) string {
+		if a.Source.Channel == ChannelOmnigrex {
+			return button
+		}
+		return command
 	}
 	if !a.Active {
 		return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
@@ -441,13 +476,15 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.")
+			return reject(inWords("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.",
+				"There are no such questions on this Work Item. Answer the ones that its agent asked last."))
 		}
 		if found.PublicationFailed {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
 		}
 		if found.SupersededBy != "" {
-			return reject("That round has been replaced. Please use the short reference in the latest questions.")
+			return reject(inWords("That round has been replaced. Please use the short reference in the latest questions.",
+				"Newer questions replaced these. Answer those instead."))
 		}
 		if found.Retired || a.RoundsRetired {
 			// The round's Attempt ended with its Issue's closure, and an
@@ -466,16 +503,21 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
+			return reject(inWords("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.",
+				"There is no such earlier input on this Work Item. Amend another one, or steer the agent to explain the change."))
 		}
 		roundID, participant = found.RoundID, found.ParticipantID
 		// An amendment of an input whose round retired with an earlier
 		// Attempt is admitted retired with it, so it never reaches a Turn
-		// of a later Attempt (V7 r4 Q4).
+		// of a later Attempt (V7 r4 Q4). In Omnigrex it is refused, as an
+		// answer to that round is, so nobody takes it for one that an agent reads.
 		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
+		if retired && a.Source.Channel == ChannelOmnigrex {
+			return Receipt{}
+		}
 	case "steer":
 		if c.Target != "" {
-			return reject("Rejected: /omnigrex steer does not take a target.")
+			return reject(inWords("Rejected: /omnigrex steer does not take a target.", "Rejected: steering goes to the agent that works now, and names no questions and no earlier input."))
 		}
 		if participant == "" && a.Refusal == "" {
 			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
@@ -483,14 +525,18 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	default:
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`." + triggerCommandList(a.TriggerCommands))
 	}
+	if a.Source.Channel == ChannelOmnigrex && slices.Contains(a.Gone, participant) {
+		return reject("the agent that this is for does not work on this Work Item any more, so no agent would read it.")
+	}
 	if a.Refusal != "" && participant == a.ParticipantID {
-		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
+		// Omnigrex shows no form for a question whose agent does not wait now.
+		if a.Routed && !a.RoundsRetired && a.Source.Channel != ChannelOmnigrex && s.answerableElsewhere(a.ParticipantID) {
 			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
 		}
 		return reject(a.Refusal)
 	}
 	if strings.TrimSpace(c.Body) == "" && len(c.Answers) == 0 {
-		return reject("Please add nonempty content after the command.")
+		return reject(inWords("Please add nonempty content after the command.", "Please write a text, which the agent reads."))
 	}
 	if reason := answered.refuses(c); reason != "" {
 		return reject("Rejected: " + reason)
@@ -503,6 +549,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	receipt.ResponseID = id
 	receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent to consider.", input.Reference)
 	if a.Routed && participant != a.ParticipantID {
+		receipt.Later = true
 		receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent it addresses, which is not running now; it is delivered when that agent next runs on this Work Item.", input.Reference)
 	}
 	s.Receipts = append(s.Receipts, receipt)

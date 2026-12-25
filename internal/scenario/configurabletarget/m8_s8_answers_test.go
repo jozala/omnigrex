@@ -310,7 +310,7 @@ func TestOnlyAnAnswerTakesAnswersToQuestions(t *testing.T) {
 		"resume":  func() (coordinator.ActionResult, error) { return core.ResumeWork(t.Context(), id, submission) },
 		"action":  func() (coordinator.ActionResult, error) { return core.RunAction(t.Context(), id, "polish", submission) },
 		"review": func() (coordinator.ActionResult, error) {
-			return core.SubmitReview(t.Context(), id, submission, definition.ReviewApproved, nil)
+			return core.SubmitReview(t.Context(), id, submission, repository.Review{Verdict: definition.ReviewApproved})
 		},
 	} {
 		if result, err := act(); !errors.Is(err, repository.ErrInvalid) || result != (coordinator.ActionResult{}) {

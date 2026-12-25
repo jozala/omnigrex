@@ -101,6 +101,58 @@ func TestAFailureIsLoggedWithoutThePerson(t *testing.T) {
 	}
 }
 
+// failingWorkItems fail every reading of a Work Item.
+type failingWorkItems struct{ repository.WorkItems }
+
+func (failingWorkItems) Get(context.Context, string) (repository.WorkItem, error) {
+	return repository.WorkItem{}, errors.New("the store is away")
+}
+
+func (failingWorkItems) Numbered(context.Context, int64) (string, error) {
+	return "", errors.New("the store is away")
+}
+
+// A write that fails is logged with why, but without who made it and what they
+// wrote (M9 plan section 2.2).
+func TestAFailedWriteIsLoggedWithoutWhatThePersonWrote(t *testing.T) {
+	for path, body := range map[string]string{
+		"/actions/polish": `{"text": "Mention the licence."}`,
+		"/resume":         `{"note": "Mention the licence."}`,
+		"/close":          "",
+		"/reopen":         "",
+		"/texts":          `{"title": "Mention the licence"}`,
+		"/start":          `{"workflow": "licence"}`,
+		"/mirror":         "",
+		"/mirror/link":    `{"number": 7}`,
+		"/reviews":        `{"verdict": "commented", "text": "Mention the licence.", "comments": [{"path": "licence.md", "side": "after", "start_line": 1, "line": 1, "text": "Mention it."}]}`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			repositories := memory.New()
+			repositories.WorkItems = failingWorkItems{repositories.WorkItems}
+			handler, log := handlerOf(t, repositories, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://omnigrex.example/api/work-items/W-1"+path, strings.NewReader(body))
+			for name, value := range map[string]string{
+				"Remote-User": "anowak7", "Remote-Name": "Ann Nowak", "Remote-Email": "a.nowak@corp.example", "Idempotency-Key": "key-1", "Content-Type": "application/json",
+			} {
+				request.Header.Set(name, value)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusInternalServerError || !strings.HasPrefix(response.Body.String(), `{"error":`) {
+				t.Errorf("POST %s without the store = %d %q, want 500 with an error", path, response.Code, response.Body)
+			}
+			if !strings.Contains(log.String(), "the store is away") {
+				t.Errorf("the log is %q, want why the write failed", log)
+			}
+			for _, private := range []string{"anowak7", "Ann", "Nowak", "corp.example", "ention", "licence"} {
+				if strings.Contains(log.String(), private) {
+					t.Errorf("the log %q holds %q of the person", log, private)
+				}
+			}
+		})
+	}
+}
+
 func TestAnswersCarryTheirHeaders(t *testing.T) {
 	handler, _ := handlerOf(t, memory.New(), fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}, "assets/index-1a2b.js": {Data: []byte("1")}})
 	ann := map[string]string{"Remote-User": "ann"}
@@ -120,6 +172,8 @@ func TestAnswersCarryTheirHeaders(t *testing.T) {
 		{"/work-items/W-12/", ann, http.StatusNotFound, ""},
 		{"/work-items/W-12/plan", ann, http.StatusNotFound, ""},
 		{"/work-items", ann, http.StatusNotFound, ""},
+		{"/inbox", ann, http.StatusOK, "no-cache"},
+		{"/inbox/W-12", ann, http.StatusNotFound, ""},
 		{"/elsewhere", ann, http.StatusNotFound, ""},
 		{"/api/me", ann, http.StatusOK, "no-store"},
 		{"/api/me", nil, http.StatusUnauthorized, "no-store"},

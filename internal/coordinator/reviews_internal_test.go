@@ -203,9 +203,68 @@ func TestACoreReviewJudgesNoReplacedChangeProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "carol", ExternalID: "7"}
-	result, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewApproved, nil)
+	result, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, repository.Review{Verdict: definition.ReviewApproved})
 	if entries, listErr := conversation.List(t.Context(), reference.ID); err != nil || !result.Accepted || listErr != nil || len(entries) != 1 || entries[0].ChangeProposal != 0 || entries[0].Review.Commit != "" {
 		t.Errorf("SubmitReview() = %+v, %v with the entries %+v (%v), want one Review without a Change Proposal and a commit", result, err, entries, listErr)
+	}
+}
+
+// racedReads tells the head of the Change Proposal after what happens meanwhile,
+// which happens once and moves that head.
+type racedReads struct {
+	reviewedReads
+	meanwhile *func()
+}
+
+func (reads racedReads) ChangeProposal(context.Context, json.RawMessage) (integration.ChangeProposal, error) {
+	proposal := reads.proposal
+	if meanwhile := *reads.meanwhile; meanwhile != nil {
+		*reads.meanwhile = nil
+		meanwhile()
+		proposal.Head = "c2"
+	}
+	return proposal, nil
+}
+
+type racedProvider struct {
+	*reviewedProvider
+	reads racedReads
+}
+
+func (provider racedProvider) Reads(context.Context, string, integration.WorkItemReference) (integration.Reads, error) {
+	return provider.reads, nil
+}
+
+// Of a Review that is submitted twice at once, one is recorded, and the Change
+// Proposal moves then. The other submission is that Review, and not a refused one
+// of a commit from before.
+func TestARepeatedReviewIsAcceptedThoughItsChangeProposalMovedMeanwhile(t *testing.T) {
+	coordinator, conversation, reference := conversing(t)
+	items := coordinator.config.Repositories.WorkItems
+	item, err := items.Get(t.Context(), reference.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.ChangeProposal = proposalReference
+	if _, err := items.Save(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	submit := func(name string) (ActionResult, error) {
+		return coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: repository.Person{Kind: repository.PersonOmnigrexUser, Name: name, ExternalID: name}, Key: "k1"},
+			repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"})
+	}
+	var first ActionResult
+	var failure error
+	meanwhile := func() { first, failure = submit("carol") }
+	coordinator.config.Provider = racedProvider{&reviewedProvider{}, racedReads{
+		reviewedReads{proposal: integration.ChangeProposal{State: integration.ChangeProposalOpen, Number: 8, Head: "c1"}}, &meanwhile,
+	}}
+	second, err := submit("dan")
+	entries, listErr := conversation.List(t.Context(), reference.ID)
+	repeated := first
+	repeated.Repeated = RepeatedBySomebodyElse
+	if failure != nil || err != nil || !first.Accepted || first.Repeated != "" || second != repeated || listErr != nil || len(entries) != 1 {
+		t.Errorf("the submissions are %+v, %v and %+v, %v with %d entries (%v), want the first one accepted twice and recorded once", first, failure, second, err, len(entries), listErr)
 	}
 }
 
@@ -225,12 +284,21 @@ func TestAReviewWhoseSaveWasNotAnsweredIsNoRepetition(t *testing.T) {
 	run.config.Repositories.WorkItems = unansweredSaves{run.config.Repositories.WorkItems}
 	run.config.Provider = &reviewedProvider{}
 	give := func() ActionResult {
-		result, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: "k1"}, definition.ReviewApproved, nil)
+		result, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: "k1"}, repository.Review{Verdict: definition.ReviewApproved})
 		run.must(err)
 		return result
 	}
 	if first, again := give(), give(); first != (ActionResult{Accepted: true, By: ann}) || again.Repeated != RepeatedByYou {
 		t.Errorf("the Review = %+v, and once more %+v, want only the second one repeated", first, again)
+	}
+}
+
+// A Work Item whose Change Proposal was closed without a merge says so to who acts
+// in Omnigrex.
+func TestARefusalOfAnAbandonedChangeProposalHasAReason(t *testing.T) {
+	reason := refusalReason(integration.Refusal{Cause: integration.RefusedAbandoned, ChangeProposal: 8})
+	if want := "the Change Proposal #8 of the Work Item was closed without being merged, so no Stage works on it. Reopen it to work on it again."; reason != want {
+		t.Errorf("the reason is %q, want %q", reason, want)
 	}
 }
 
@@ -241,7 +309,7 @@ func TestACoreReviewNeedsToKnowItsChangeProposal(t *testing.T) {
 	coordinator, conversation, reference := conversing(t)
 	coordinator.config.Provider = &reviewedProvider{reviewed: reviewedReads{fail: errStore}}
 	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "carol", ExternalID: "7"}
-	_, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewApproved, nil)
+	_, err := coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, repository.Review{Verdict: definition.ReviewApproved})
 	if entries, listErr := conversation.List(t.Context(), reference.ID); !errors.Is(err, errStore) || listErr != nil || len(entries) != 0 {
 		t.Errorf("SubmitReview() = %v with the entries %+v (%v), want the failure of the read and none", err, entries, listErr)
 	}
@@ -262,9 +330,9 @@ func TestACoreReviewOfImpossibleLinesIsInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	by := repository.Person{Kind: repository.PersonOmnigrexUser, Name: "carol", ExternalID: "7"}
-	_, err = coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, definition.ReviewCommented, []repository.InlineComment{
+	_, err = coordinator.SubmitReview(t.Context(), reference.ID, Submission{By: by, Key: "k1"}, repository.Review{Verdict: definition.ReviewCommented, Comments: []repository.InlineComment{
 		{Path: "a.go", StartLine: 5, Line: 3, Side: repository.ReviewSideRight, Text: "Here."},
-	})
+	}})
 	if entries, listErr := conversation.List(t.Context(), reference.ID); !errors.Is(err, repository.ErrInvalid) || listErr != nil || len(entries) != 0 {
 		t.Errorf("SubmitReview() = %v with the entries %+v (%v), want ErrInvalid and none", err, entries, listErr)
 	}
@@ -364,7 +432,7 @@ func TestTheResumeContextHasTheReviewsOfPeople(t *testing.T) {
 		}}
 	}
 	item := repository.WorkItem{Attempts: []repository.Attempt{{Number: 1, Handoff: &repository.Handoff{}}}}
-	got := resumeContext(item, []said{
+	got, err := resumeContext(item, []said{
 		review(conversationAuthor, "Too early."),
 		{Entry: repository.Entry{Kind: repository.EntryHandoff, Author: repository.OmnigrexPerson, At: conversationStart, Attempt: 1}},
 		review(repository.Person{Kind: repository.PersonAgent, Name: "reviewer"}, "An agent's."),
@@ -374,8 +442,8 @@ func TestTheResumeContextHasTheReviewsOfPeople(t *testing.T) {
 	want := "Since the Human Handoff, humans wrote in the Work Item's conversation, oldest first:\n" +
 		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"Go on.\"\n" +
 		"  - alice (human) gave a Review with the verdict approved at commit c1 on Change Proposal #8: \"\"\n"
-	if got != want {
-		t.Errorf("resumeContext() = %s\nwant %s", got, want)
+	if err != nil || got != want {
+		t.Errorf("resumeContext() = %s, %v\nwant %s", got, err, want)
 	}
 }
 
@@ -517,7 +585,7 @@ func TestAReviewOfAClosedWorkItemNeverOpensIt(t *testing.T) {
 			run.config.Repositories.WorkItems = items
 			run.config.Provider = &reviewedProvider{reviewed: reviewedReads{proposal: integration.ChangeProposal{State: integration.ChangeProposalMerged, Number: 8, Head: "c1"}}}
 			review := func(key string) error {
-				_, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: key}, definition.ReviewApproved, nil)
+				_, err := run.SubmitReview(t.Context(), run.reference.ID, Submission{By: ann, Key: key}, repository.Review{Verdict: definition.ReviewApproved})
 				return err
 			}
 			if test.before != nil {

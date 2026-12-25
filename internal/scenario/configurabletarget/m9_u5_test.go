@@ -74,8 +74,8 @@ type newWorkItem struct {
 // greeting is the Work Item that most scenarios create.
 var greeting = newWorkItem{Repository: widgetsName, Title: unlinkedTitle, Description: unlinkedDescription}
 
-// decided is what Omnigrex decided about an action.
-type decided struct {
+// startDecision is what Omnigrex decided about an action.
+type startDecision struct {
 	Accepted bool            `json:"accepted"`
 	Reason   string          `json:"reason"`
 	By       *timelineAuthor `json:"by"`
@@ -83,10 +83,10 @@ type decided struct {
 
 // creation is what became of a newWorkItem.
 type creation struct {
-	decided
-	Reference string   `json:"reference"`
-	Start     *decided `json:"start"`
-	Mirror    *decided `json:"mirror"`
+	startDecision
+	Reference string         `json:"reference"`
+	Start     *startDecision `json:"start"`
+	Mirror    *startDecision `json:"mirror"`
 }
 
 // mirroredPage is what the page of a Work Item tells of its mirroring.
@@ -198,15 +198,15 @@ func (run *startRun) creates(item newWorkItem, reference string) creation {
 
 // acted posts body to the path below the Work Item reference as Ann under a key
 // of its own, and returns what Omnigrex decided.
-func (run *startRun) acted(reference, path string, body any) decided {
+func (run *startRun) acted(reference, path string, body any) startDecision {
 	run.t.Helper()
-	var result decided
+	var result startDecision
 	run.submits(workItemsPath+"/"+reference+path, uuid.NewString(), annSigned, body, &result)
 	return result
 }
 
 // wantAccepted stops the test unless got is accepted as done by person.
-func (run *startRun) wantAccepted(what string, got *decided, person *timelineAuthor) {
+func (run *startRun) wantAccepted(what string, got *startDecision, person *timelineAuthor) {
 	run.t.Helper()
 	if got == nil || !got.Accepted || got.Reason != "" || got.By == nil || *got.By != *person {
 		run.t.Fatalf("%s = %s, want it accepted as done by %s", what, asJSON(got), person.Name)
@@ -215,7 +215,7 @@ func (run *startRun) wantAccepted(what string, got *decided, person *timelineAut
 
 // wantRefusal checks that got is refused with a reason that names every one of
 // words.
-func (run *startRun) wantRefusal(what string, got *decided, words ...string) {
+func (run *startRun) wantRefusal(what string, got *startDecision, words ...string) {
 	run.t.Helper()
 	if got == nil || got.Accepted || got.Reason == "" || got.By != nil {
 		run.t.Errorf("%s = %s, want it refused with a reason", what, asJSON(got))
@@ -353,7 +353,7 @@ func TestInstalledRepositoryOffered(t *testing.T) {
 		}
 		var refused creation
 		run.submits(workItemsPath, uuid.NewString(), annSigned, inGadgets, &refused)
-		run.wantRefusal("creating a Work Item in a repository that is not installed", &refused.decided, gadgetsName)
+		run.wantRefusal("creating a Work Item in a repository that is not installed", &refused.startDecision, gadgetsName)
 		if items := run.storedWorkItems(); len(items) != 1 || refused.Reference != "" {
 			t.Errorf("the refused creation is %+v with %d Work Items stored, want W-1 alone", refused, len(items))
 		}
@@ -423,7 +423,7 @@ func TestWorkItemStartedWithoutIssue(t *testing.T) {
 		started.Workflow = developmentFlow
 		var result creation
 		run.submits(workItemsPath, key, annSigned, started, &result)
-		if run.wantAccepted("creating the Work Item", &result.decided, byAnn); result.Reference != "W-1" || result.Mirror != nil {
+		if run.wantAccepted("creating the Work Item", &result.startDecision, byAnn); result.Reference != "W-1" || result.Mirror != nil {
 			t.Fatalf("the creation is %s, want W-1 and nothing about an Issue that nobody asked for", asJSON(result))
 		}
 		run.wantAccepted("starting its Workflow", result.Start, byAnn)
@@ -454,7 +454,7 @@ func TestWorkItemStartedWithoutIssue(t *testing.T) {
 		var repeated creation
 		run.submits(workItemsPath, key, carlSigned, started, &repeated)
 		run.Step()
-		if run.wantAccepted("the repeated creation", &repeated.decided, byAnn); repeated.Reference != "W-1" {
+		if run.wantAccepted("the repeated creation", &repeated.startDecision, byAnn); repeated.Reference != "W-1" {
 			t.Errorf("the repeated creation is %s, want W-1 again (UI-Q12)", asJSON(repeated))
 		}
 		if items, stages := run.storedWorkItems(), admittedStages(run.Run); len(items) != 1 || !slices.Equal(stages, []string{"develop"}) {
@@ -548,7 +548,7 @@ func TestWorkItemCreatedNotStarted(t *testing.T) {
 		run.Script(planner, scriptedagent.FinishWithOutput("drafted", "Drafted the plan.", "Write greeting.txt."))
 		planning := map[string]string{"workflow": planningFlow}
 		for _, person := range []map[string]string{annSigned, carlSigned} {
-			var result decided
+			var result startDecision
 			run.submits(workItemsPath+"/W-1/start", seen[planningFlow].Key, person, planning, &result)
 			run.wantAccepted("starting planning by "+person["Remote-Name"], &result, byAnn)
 			run.Step()
@@ -575,7 +575,7 @@ func TestWorkItemCreatedNotStarted(t *testing.T) {
 			t.Errorf("after planning, development is offered as %+v, want it admissible under a new key", again)
 		}
 		run.develops()
-		var result decided
+		var result startDecision
 		run.submits(workItemsPath+"/W-1/start", again.Key, carlSigned, map[string]string{"workflow": developmentFlow}, &result)
 		run.wantAccepted("starting development by Carl", &result, &timelineAuthor{Kind: "user", Name: carl.Name})
 		run.Step()
@@ -607,7 +607,7 @@ func TestStartingInOmnigrexNeedsTheCodeHost(t *testing.T) {
 		end()
 
 		run.develops()
-		var result decided
+		var result startDecision
 		run.submits(of+"/start", start.Key, annSigned, body, &result)
 		run.wantAccepted("the repeated start", &result, byAnn)
 		run.Step()
@@ -653,7 +653,7 @@ func TestUIBornWorkItemGetsIssue(t *testing.T) {
 			for range 2 {
 				var result creation
 				run.submits(workItemsPath, key, annSigned, item, &result)
-				if run.wantAccepted("the creation", &result.decided, byAnn); result.Reference != "W-1" {
+				if run.wantAccepted("the creation", &result.startDecision, byAnn); result.Reference != "W-1" {
 					t.Fatalf("the creation is %s, want W-1", asJSON(result))
 				}
 				run.wantAccepted("asking for an Issue", result.Mirror, byAnn)
@@ -731,7 +731,7 @@ func TestUIBornWorkItemLinksAnExistingIssue(t *testing.T) {
 		run.wantStatus("while GitHub is down", http.MethodPost, link, run.post(link, key, annSigned, body), http.StatusServiceUnavailable)
 		run.wantMirror("W-1", 0)
 		end()
-		var linked decided
+		var linked startDecision
 		run.submits(link, key, annSigned, body, &linked)
 		run.wantAccepted("linking the Issue", &linked, byAnn)
 		run.Step()
@@ -847,7 +847,7 @@ func TestTitleAndDescriptionEditedOnThePage(t *testing.T) {
 			{key, carlSigned, byAnn, &timelineAuthor{Kind: "user", Name: ann.Name}},
 		} {
 			run.AdvanceClock(time.Minute)
-			var result decided
+			var result startDecision
 			run.submits(path, edit.key, edit.headers, edit.texts, &result)
 			run.wantAccepted("the edit "+edit.texts.Title, &result, edit.by)
 		}

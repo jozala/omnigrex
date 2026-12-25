@@ -23,7 +23,7 @@ export function Decided({ sending, decision }: { sending: boolean; decision?: De
   // A screen reader tells what changes in a status that is there already.
   const role = sending || done ? 'status' : 'alert';
   return (
-    <p key={role} ref={said} role={role} tabIndex={-1} className={decision && `outcome reason ${role}`}>
+    <p key={role} ref={said} role={role} tabIndex={-1} className={decision && `decision reason ${role}`}>
       {decision ? textOf(decision) : 'Sending…'}
     </p>
   );
@@ -32,7 +32,9 @@ export function Decided({ sending, decision }: { sending: boolean; decision?: De
 function textOf(decision: Decision): ReactNode {
   switch (decision.status) {
     case 'accepted':
-      return decision.by ? `Done, by ${decision.by}.` : 'Done.';
+      return `${decision.by ? `Done, by ${decision.by}.` : 'Done.'}${
+        decision.later ? ' The agent that this is for does not run now. It reads this when it next runs.' : ''
+      }`;
     case 'done_before':
       return decision.you
         ? 'You did this before, and Omnigrex took what you sent then, so nothing changed now.'

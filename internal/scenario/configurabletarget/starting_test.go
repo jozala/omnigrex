@@ -45,7 +45,7 @@ func TestARepeatedCreationFinishesWhatTheFirstCouldNot(t *testing.T) {
 				Repeated string `json:"repeated"`
 			}
 			run.submits(workItemsPath, key, annSigned, both, &repeated)
-			run.wantAccepted("the repeated creation", &repeated.decided, byAnn)
+			run.wantAccepted("the repeated creation", &repeated.startDecision, byAnn)
 			run.wantAccepted("the start of the repeated creation", repeated.Start, byAnn)
 			run.wantAccepted("the Issue of the repeated creation", repeated.Mirror, byAnn)
 			if repeated.Reference != first.Reference || repeated.Repeated != "by_you" {
@@ -106,7 +106,7 @@ func TestACreationWithBadTextsIsRefused(t *testing.T) {
 		} {
 			var refused creation
 			run.submits(workItemsPath, uuid.NewString(), annSigned, newWorkItem{Repository: widgetsName, Title: bad.title, Description: bad.description}, &refused)
-			if run.wantRefusal(name, &refused.decided, bad.reason); refused.Reference != "" {
+			if run.wantRefusal(name, &refused.startDecision, bad.reason); refused.Reference != "" {
 				t.Errorf("%s created %s", name, refused.Reference)
 			}
 		}
@@ -135,7 +135,7 @@ func TestEqualCreationsAtTheSameTimeCreateOne(t *testing.T) {
 			run.wantStatus("an equal creation", http.MethodPost, workItemsPath, response, http.StatusOK)
 			var result creation
 			run.must(json.Unmarshal(response.Body.Bytes(), &result))
-			run.wantAccepted("the creation", &result.decided, byAnn)
+			run.wantAccepted("the creation", &result.startDecision, byAnn)
 			run.wantAccepted("its start", result.Start, byAnn)
 			run.wantAccepted("its Issue", result.Mirror, byAnn)
 			if result.Reference != "W-1" {
@@ -172,7 +172,7 @@ func TestACreationIsRepeatedAfterAStartOnThePage(t *testing.T) {
 			} else {
 				run.Script(planner, scriptedagent.FinishWithOutput("drafted", "Drafted the plan.", "Write greeting.txt."))
 			}
-			var started decided
+			var started startDecision
 			run.submits(workItemsPath+"/"+reference+"/start", run.startable(reference)[workflow].Key, carlSigned, map[string]string{"workflow": workflow}, &started)
 			byCarl := &timelineAuthor{Kind: "user", Name: carl.Name}
 			run.wantAccepted("the start of "+workflow, &started, byCarl)
@@ -181,7 +181,7 @@ func TestACreationIsRepeatedAfterAStartOnThePage(t *testing.T) {
 			var repeated creation
 			run.submits(workItemsPath, key, annSigned, item, &repeated)
 			run.Step()
-			if run.wantAccepted("the repeated creation", &repeated.decided, byAnn); repeated.Reference != reference {
+			if run.wantAccepted("the repeated creation", &repeated.startDecision, byAnn); repeated.Reference != reference {
 				t.Errorf("the repeated creation is %s, want %s", asJSON(repeated), reference)
 			}
 			if workflow == developmentFlow {
@@ -210,7 +210,7 @@ func TestAnIssueThatFailedIsAskedForAgain(t *testing.T) {
 			fakegithub.Fault{Method: http.MethodPost, Path: issuesPath, Status: http.StatusForbidden},
 			fakegithub.Fault{Method: http.MethodPatch, Path: issuePathOf(existing), Status: http.StatusForbidden})
 		asked := run.mirrorOffer("W-1").Key
-		var created decided
+		var created startDecision
 		run.submits(workItemsPath+"/W-1/mirror", asked, annSigned, nil, &created)
 		run.wantAccepted("asking for an Issue", &created, byAnn)
 		linked := run.acted("W-2", "/mirror/link", map[string]int{"number": existing})
@@ -304,7 +304,7 @@ func TestAStartedWorkItemOffersItsWorkflow(t *testing.T) {
 			t.Fatalf("W-2 offers slice as %+v, want it admissible", again)
 		}
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", "Implemented it again."))
-		var result decided
+		var result startDecision
 		run.submits(workItemsPath+"/W-2/start", again.Key, annSigned, map[string]string{"workflow": "slice"}, &result)
 		run.wantAccepted("starting slice over", &result, byAnn)
 		run.Step()
@@ -331,7 +331,7 @@ func (run *startRun) mirrorOffer(reference string) mirrorOffer {
 
 // repeatable is a decision with what the contract says of a repeated one.
 type repeatable struct {
-	decided
+	startDecision
 	Repeated string `json:"repeated"`
 }
 
@@ -359,7 +359,7 @@ func TestTwoPeopleWhoWantAnIssueGetOne(t *testing.T) {
 			}{{annSigned, ""}, {carlSigned, "by_somebody_else"}, {annSigned, "by_you"}} {
 				var result repeatable
 				run.submits(workItemsPath+"/"+reference+wish.path, seen.Key, person.headers, wish.body, &result)
-				run.wantAccepted(wish.path+" by "+person.headers["Remote-Name"], &result.decided, byAnn)
+				run.wantAccepted(wish.path+" by "+person.headers["Remote-Name"], &result.startDecision, byAnn)
 				if result.Repeated != person.repeated {
 					t.Errorf("%s by %s is repeated %q, want %q", wish.path, person.headers["Remote-Name"], result.Repeated, person.repeated)
 				}
@@ -404,12 +404,12 @@ func TestAnotherIssueIsLinkedAfterARefusedOne(t *testing.T) {
 		}
 		var refused, accepted repeatable
 		run.submits(workItemsPath+"/W-2"+link, seen.Key, annSigned, map[string]int{"number": taken}, &refused)
-		run.wantRefusal("linking the Issue of W-1", &refused.decided, fmt.Sprintf("#%d", taken), "another Work Item")
+		run.wantRefusal("linking the Issue of W-1", &refused.startDecision, fmt.Sprintf("#%d", taken), "another Work Item")
 		if after := run.mirrorOffer("W-2"); after.Key != seen.Key {
 			t.Errorf("W-2 offers an Issue as %+v after the refusal, want still the key %q", after, seen.Key)
 		}
 		run.submits(workItemsPath+"/W-2"+link, seen.Key, annSigned, map[string]int{"number": free}, &accepted)
-		run.wantAccepted("linking another Issue with the same key", &accepted.decided, byAnn)
+		run.wantAccepted("linking another Issue with the same key", &accepted.startDecision, byAnn)
 		if accepted.Repeated != "" {
 			t.Errorf("linking another Issue is repeated %q, want it done now", accepted.Repeated)
 		}

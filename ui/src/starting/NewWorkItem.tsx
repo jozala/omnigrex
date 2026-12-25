@@ -67,7 +67,7 @@ export function NewWorkItem() {
         ))}
       {offered.status === 'loaded' && !created && offered.data.repositories.length > 0 && (
         <form
-          className="starting"
+          className="writing"
           onSubmit={(event) => {
             event.preventDefault();
             create();
@@ -192,7 +192,7 @@ function WorkflowToStart(props: {
 /** Says why the default branch has no Workflow that can run, if that is so. */
 export function Unreadable({ reason }: { reason?: string }) {
   return reason ? (
-    <div className="outcome alert">
+    <div className="decision alert">
       <p>Omnigrex cannot run the Workflows of the default branch, so none can be started:</p>
       <p className="reason">
         <Words text={reason} />

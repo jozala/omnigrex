@@ -76,7 +76,7 @@ function Starts(props: {
   const reasons = new Set(hindered.map(({ reason }) => reason));
   return (
     <form
-      className="starting row"
+      className="writing row"
       onSubmit={(event) => {
         event.preventDefault();
         if (start?.admissible) {
