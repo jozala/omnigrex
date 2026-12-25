@@ -1,31 +1,139 @@
 package ui
 
-import "net/http"
+import (
+	"net/http"
 
-// The operations that move a Work Item forward (M9 slice U4) are not built yet.
+	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// The operations that move a Work Item forward (M9 slice U4). The types below are
+// the schemas of api/openapi.yaml.
+
+type actionList struct {
+	Actions      []action `json:"actions"`
+	ReviewCommit string   `json:"review_commit,omitempty"`
+}
+
+type action struct {
+	Kind        string `json:"kind"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Input       string `json:"input,omitempty"`
+	Admissible  bool   `json:"admissible"`
+	Reason      string `json:"reason,omitempty"`
+	Key         string `json:"key"`
+}
+
+type actionInput struct {
+	Text string `json:"text"`
+}
+
+type resumption struct {
+	Note string `json:"note"`
+}
+
+type reviewSubmission struct {
+	Verdict  string          `json:"verdict"`
+	Text     string          `json:"text"`
+	Commit   string          `json:"commit"`
+	Comments []inlineComment `json:"comments"`
+}
 
 // actions answers listActions.
-func (handler handler) actions(response http.ResponseWriter, _ *http.Request) { notBuilt(response) }
+func (handler handler) actions(response http.ResponseWriter, request *http.Request) {
+	list, err := handler.actionList(request)
+	if err != nil {
+		handler.refuseFailed(response, request, "read what can be done now", err)
+		return
+	}
+	answer(response, http.StatusOK, list)
+}
+
+// actionList is what a person can do with the Work Item of request, of what the
+// core lists the actions that this page of the API has.
+func (handler handler) actionList(request *http.Request) (actionList, error) {
+	ctx := request.Context()
+	workItem, err := handler.coordinator.WorkItemID(ctx, request.PathValue("reference"))
+	if err != nil {
+		return actionList{}, err
+	}
+	available, err := handler.coordinator.AvailableActions(ctx, workItem)
+	if err != nil {
+		return actionList{}, err
+	}
+	list := actionList{Actions: []action{}}
+	for _, offered := range available {
+		shown := action{Kind: offered.Name, Admissible: offered.Admissible, Reason: handler.coordinator.Redacted(offered.Reason), Key: offered.Key}
+		switch {
+		case offered.Declared:
+			shown.Kind, shown.Name, shown.Description, shown.Input = "declared", offered.Name, handler.coordinator.Redacted(offered.Description), offered.Input
+		case offered.Name != coordinator.ActionResume && offered.Name != coordinator.ActionClose && offered.Name != coordinator.ActionReopen:
+			continue
+		}
+		list.Actions = append(list.Actions, shown)
+	}
+	list.ReviewCommit, err = handler.coordinator.ReviewCommit(ctx, workItem)
+	return list, err
+}
 
 // runAction answers runAction.
-func (handler handler) runAction(response http.ResponseWriter, _ *http.Request) { notBuilt(response) }
+func (handler handler) runAction(response http.ResponseWriter, request *http.Request) {
+	var body actionInput
+	handler.write(response, request, &body, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
+		submission.Text = body.Text
+		return handler.coordinator.RunAction(request.Context(), workItem, request.PathValue("action"), submission)
+	})
+}
 
 // resume answers resumeWork.
-func (handler handler) resume(response http.ResponseWriter, _ *http.Request) { notBuilt(response) }
+func (handler handler) resume(response http.ResponseWriter, request *http.Request) {
+	var body resumption
+	handler.write(response, request, &body, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
+		submission.Text = body.Note
+		return handler.coordinator.ResumeWork(request.Context(), workItem, submission)
+	})
+}
 
 // closeWorkItem answers closeWorkItem.
-func (handler handler) closeWorkItem(response http.ResponseWriter, _ *http.Request) {
-	notBuilt(response)
+func (handler handler) closeWorkItem(response http.ResponseWriter, request *http.Request) {
+	handler.write(response, request, nil, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
+		return handler.coordinator.Close(request.Context(), workItem, submission)
+	})
 }
 
 // reopen answers reopenWorkItem.
-func (handler handler) reopen(response http.ResponseWriter, _ *http.Request) { notBuilt(response) }
-
-// submitReview answers submitReview.
-func (handler handler) submitReview(response http.ResponseWriter, _ *http.Request) {
-	notBuilt(response)
+func (handler handler) reopen(response http.ResponseWriter, request *http.Request) {
+	handler.write(response, request, nil, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
+		return handler.coordinator.Reopen(request.Context(), workItem, submission)
+	})
 }
 
-func notBuilt(response http.ResponseWriter) {
-	refuse(response, http.StatusNotImplemented, "Omnigrex cannot do this yet.")
+// submitReview answers submitReview.
+func (handler handler) submitReview(response http.ResponseWriter, request *http.Request) {
+	var body reviewSubmission
+	handler.write(response, request, &body, func(workItem string, submission coordinator.Submission) (coordinator.ActionResult, error) {
+		submission.Text = body.Text
+		review := repository.Review{Verdict: body.Verdict, Commit: body.Commit}
+		for _, comment := range body.Comments {
+			review.Comments = append(review.Comments, repository.InlineComment{
+				Path: comment.Path, StartLine: comment.StartLine, Line: comment.Line, Side: storedSide(comment.Side), StartSide: storedSide(comment.StartSide), Text: comment.Text,
+			})
+		}
+		return handler.coordinator.SubmitReview(request.Context(), workItem, submission, review)
+	})
+}
+
+// storedSide is the side of a diff that the contract calls shown, "" for none, or
+// shown itself for one that there is not, which the core refuses.
+func storedSide(shown string) string {
+	for stored, side := range diffSides {
+		if side == shown {
+			return stored
+		}
+	}
+	if shown == "" {
+		return ""
+	}
+	return "unknown side " + shown
 }
