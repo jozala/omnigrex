@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -18,7 +19,8 @@ func (failingModelCalls) Sum(context.Context, []int64) ([]repository.ModelUsage,
 	return nil, errors.New("the store is away")
 }
 
-// No answer without usage hides that the usage could not be read.
+// No answer without usage hides that the usage could not be read. A person who
+// leaves the page meanwhile makes no error.
 func TestUsageThatCannotBeReadIsAFailure(t *testing.T) {
 	repositories := memory.New()
 	repositories.ModelCalls = failingModelCalls{}
@@ -35,6 +37,15 @@ func TestUsageThatCannotBeReadIsAFailure(t *testing.T) {
 		}
 		if !strings.Contains(log.String(), "the store is away") {
 			t.Errorf("the log of GET %s is %q, want why it failed", path, log)
+		}
+		log.Reset()
+		left, leave := context.WithCancel(t.Context())
+		leave()
+		request := httptest.NewRequestWithContext(left, http.MethodGet, path, nil)
+		request.Header.Set("Remote-User", "ann")
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+		if log.Len() != 0 {
+			t.Errorf("the log of GET %s that the person gave up is %q, want nothing", path, log)
 		}
 	}
 }

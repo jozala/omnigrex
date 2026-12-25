@@ -92,9 +92,60 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
     expect(await told(page, 'In all', inCards)).toEqual(figures(500, without));
 
     await page.goto('/');
-    expect((await told(page, 'W-1', inCards))['Estimated cost']).toBe(without);
+    const row = await told(page, 'W-1', inCards);
+    expect(row['Estimated cost']).toBe(without);
+    expect(Object.keys(row)).toEqual([
+      'Repository',
+      'Workflow',
+      'State',
+      'Stage',
+      'Change Proposal',
+      'Last CI',
+      'Started',
+      'Estimated cost',
+    ]);
   });
 }
+
+test('the usage stands between the plans and the Review, and has its place in the header', async ({ page }) => {
+  await page.setViewportSize(phone);
+  const at = '2026-12-25T10:00:00Z';
+  await answer(page, {
+    pages: [
+      {
+        work_item: { ...workItem, state: 'waiting_for_input' },
+        timeline: [
+          {
+            kind: 'question_round',
+            at,
+            reference: 'R1',
+            open: true,
+            author: { kind: 'agent', name: 'developer' },
+            questions: [{ id: 'Q1', text: 'In which language?' }],
+          },
+        ],
+        plan_revisions: [{ reference: 'P1', written_at: at, published: false }],
+        stage_usage: [{ stage: 'develop', usage: only(priced) }],
+      },
+    ],
+    actions: { 'W-1': { actions: [], review_commit: 'a'.repeat(40) } },
+  });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByRole('heading', { name: 'Give a Review' })).toBeVisible();
+  const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
+  const usage = headings.indexOf('Usage');
+  expect(headings.slice(usage - 1, usage + 3)).toEqual(['Plan revisions', 'Usage', 'Give a Review', 'Timeline']);
+  await expect(page.getByRole('button', { name: 'Send answers' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(
+    0,
+  );
+
+  const links = page.getByRole('banner').getByRole('navigation').getByRole('link');
+  await expect(links).toHaveText(['Inbox', 'Usage']);
+  await links.last().click();
+  await expect(links.last()).toHaveAttribute('aria-current', 'page');
+  await expect(links.first()).not.toHaveAttribute('aria-current');
+});
 
 test('the cost is said to be an estimate at list prices and not what is paid', async ({ page }) => {
   const meaning = 'The cost is an estimate at list prices, and not what is paid with a subscription.';

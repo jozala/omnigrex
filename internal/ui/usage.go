@@ -52,7 +52,7 @@ type workItemUsage struct {
 func (handler handler) usage(response http.ResponseWriter, request *http.Request) {
 	repositories, err := handler.coordinator.Usage(request.Context())
 	if err != nil {
-		handler.logger.ErrorContext(request.Context(), "read the usage for the UI", "error", err)
+		handler.logFailed(request, "read the usage for the UI", err)
 		refuse(response, http.StatusInternalServerError, "Omnigrex could not read the usage. Try again.")
 		return
 	}
