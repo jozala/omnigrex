@@ -53,9 +53,10 @@ h2 {
 
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space);
+  gap: 0.25rem var(--space);
   padding: 0.75rem var(--space);
   border-bottom: 1px solid var(--line);
   background: var(--surface);

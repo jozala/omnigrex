@@ -602,7 +602,7 @@ test('the activity stays on its lines beside the cost, and the table within the 
 });
 
 // Another system has wider fonts, and a person may have larger ones, so nothing may just fit.
-test('no page scrolls sideways with a larger font and long names, on either side of where the tables become cards', async ({
+test('no page scrolls sideways with a wide font and long names, on either side of where the tables become cards', async ({
   page,
   events,
 }) => {
@@ -647,8 +647,10 @@ test('no page scrolls sideways with a larger font and long names, on either side
     outcome: 'noted',
     text: 'Read.',
   };
-  const larger = (size: string) =>
+  // Verdana is as wide as the font of many Linux systems, which have it in place of Verdana.
+  const wide = (size: string) =>
     page.evaluate((size) => {
+      document.body.style.fontFamily = 'Verdana, sans-serif';
       document.documentElement.style.fontSize = size;
     }, size);
   runs(usual, 'bash');
@@ -657,7 +659,7 @@ test('no page scrolls sideways with a larger font and long names, on either side
   await page.goto('/');
   await expect(page.getByText('117 of 400 steps')).toBeVisible();
   // Usual names need no scrolling in the table either.
-  await larger('110%');
+  await wide('100%');
   const table = page.locator('.table');
   expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
 
@@ -673,11 +675,11 @@ test('no page scrolls sideways with a larger font and long names, on either side
   for (const path of ['/', '/usage', '/work-items/W-3', '/inbox']) {
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
-    await larger('120%');
+    await wide('120%');
     for (const width of [320, 390, 1151, 1152, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-      expect(wide, `${path} at ${width}`).toBeLessThanOrEqual(width);
+      const needed = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
     }
   }
 });
