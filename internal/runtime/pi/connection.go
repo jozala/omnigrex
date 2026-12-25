@@ -103,6 +103,7 @@ type turn struct {
 	retryCancelled        bool
 	compactionFailed      bool
 	compactionAborted     bool
+	usageDropped          bool
 }
 
 // Connect starts reading immediately, including events emitted before a waiter.
@@ -948,7 +949,7 @@ func (c *connection) record(content []byte) error {
 			failure = "compaction_failed"
 		}
 		event := c.runtimeEvent("activity", status, failure, record.Type, "", false)
-		event.Metadata.ModelUsage = c.usageLocked(record.Usage)
+		event.Metadata.ModelUsage = c.usageLocked(t, record.Usage)
 		select {
 		case t.events <- event:
 		default:
@@ -1015,7 +1016,7 @@ func (c *connection) record(content []byte) error {
 		event.Metadata.ToolObservation, event.Metadata.ToolCallID = terminalTool(content)
 	}
 	if record.Type == "message_end" {
-		event.Metadata.ModelUsage = c.usageLocked(record.Usage)
+		event.Metadata.ModelUsage = c.usageLocked(t, record.Usage)
 	}
 	select {
 	case t.events <- event:
@@ -1026,11 +1027,13 @@ func (c *connection) record(content []byte) error {
 }
 
 // usageLocked reads the usage of a finished model call, which never fails the
-// Turn: what cannot be is dropped.
-func (c *connection) usageLocked(content json.RawMessage) *agentevent.ModelUsage {
+// Turn: what cannot be is dropped, and the log tells it once for each prompt,
+// because the runtime decides how often it happens.
+func (c *connection) usageLocked(t *turn, content json.RawMessage) *agentevent.ModelUsage {
 	usage, valid := modelUsage(content)
-	if !valid {
-		c.options.Logger.Warn("dropped a malformed model usage of the agent runtime", "agent_turn_id", c.options.EventContext.TurnID, "agent_session_id", c.options.EventContext.AgentSessionID)
+	if !valid && !t.usageDropped {
+		t.usageDropped = true
+		c.options.Logger.Warn("dropped a malformed model usage of the agent runtime, and drops further ones of this prompt without a word", "agent_turn_id", c.options.EventContext.TurnID, "agent_session_id", c.options.EventContext.AgentSessionID)
 	}
 	return usage
 }

@@ -86,8 +86,8 @@ func TestUsageOfModelCallsIsReadAndTheMalformedIsDropped(t *testing.T) {
 	if want := []agentevent.ModelUsage{call, unpriced}; !reflect.DeepEqual(sink.calls, want) {
 		t.Errorf("usage = %+v, want %+v", sink.calls, want)
 	}
-	if got := strings.Count(logs.String(), `usage of the agent runtime" agent_turn_id=turn-7`); got != len(malformed) {
-		t.Errorf("%d log lines name the Turn, want one for each of %d malformed usages:\n%s", got, len(malformed), &logs)
+	if got := strings.Count(logs.String(), `without a word" agent_turn_id=turn-7`); got != 1 {
+		t.Errorf("%d log lines name the Turn, want one for all the malformed usages:\n%s", got, &logs)
 	}
 	if strings.Contains(logs.String(), "SENTINEL") {
 		t.Errorf("the log quotes what the runtime said:\n%s", &logs)

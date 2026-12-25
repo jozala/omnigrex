@@ -15,6 +15,9 @@ const (
 	// usageCallLimit is how many calls of one Turn are recorded. The container
 	// that reports them runs an agent, and no Turn makes so many.
 	usageCallLimit = 10_000
+	// usageModelLimit is how many different models one Turn may name. The pages
+	// of the UI list every model, and the container chooses the names.
+	usageModelLimit = 20
 	// usageTimeout is how long recording one call may take, and how long an ended
 	// prompt waits for the calls that are not recorded yet.
 	usageTimeout = 5 * time.Second
@@ -35,7 +38,10 @@ type usageRecorder struct {
 	mutex    sync.Mutex
 	calls    chan agentevent.ModelUsage
 	accepted int
-	finished bool
+	// models are the models of the accepted calls.
+	models        map[string]bool
+	modelsDropped bool
+	finished      bool
 }
 
 // startUsageRecorder starts recording the calls of the Turn turnID with record,
@@ -45,6 +51,7 @@ func startUsageRecorder(ctx context.Context, next agentevent.Sink, record func(c
 	recorder := &usageRecorder{
 		next: next, record: record, logger: slog.With("agent_turn_id", turnID),
 		done: make(chan struct{}), calls: make(chan agentevent.ModelUsage, usageBacklog),
+		models: map[string]bool{},
 	}
 	recorder.ctx, recorder.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	go func() {
@@ -86,6 +93,16 @@ func (recorder *usageRecorder) accept(usage agentevent.ModelUsage) {
 	if recorder.accepted++; recorder.accepted > usageCallLimit {
 		recorder.logger.Warn("the Turn reports too many model calls, and no further one is recorded", "limit", usageCallLimit)
 		return
+	}
+	if !recorder.models[usage.Model] {
+		if len(recorder.models) == usageModelLimit {
+			if !recorder.modelsDropped {
+				recorder.modelsDropped = true
+				recorder.logger.Warn("the Turn reports too many different models, and the calls of no further one are recorded", "limit", usageModelLimit)
+			}
+			return
+		}
+		recorder.models[usage.Model] = true
 	}
 	select {
 	case recorder.calls <- usage:

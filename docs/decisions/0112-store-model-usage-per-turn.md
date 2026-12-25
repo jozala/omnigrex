@@ -20,7 +20,8 @@ An agent event can be read again, and only the identity of each call, which the 
 A call belongs to the Turn that Omnigrex claimed, whatever the Runtime Process says, and is stored when it is reported, also after the Turn was cancelled or lost its lease.
 A failure to store it is logged and neither fails nor holds up the Turn.
 The calls refer to no Agent Session and no Turn, so retention removes none of them.
-A number that cannot be, such as a negative one, is dropped with a log line.
+A number that cannot be, such as a negative one, is dropped, and the log tells it once for each Turn.
+At most 10,000 calls and 20 different models of one Turn are stored, because the Runtime Process chooses how many it reports.
 A model without a price has tokens and no cost, and the UI names it beside an amount that leaves it out.
 Pi reports no usage of a summary that failed or was aborted, so the amount leaves that out.
 

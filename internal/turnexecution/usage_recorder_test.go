@@ -1,9 +1,12 @@
 package turnexecution_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,10 +15,10 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 )
 
-// usagePrompt runs one Turn whose agent reports count calls, the last of them
-// after the prompt ended as end says, which may be a cancellation, and returns the calls that record was asked to keep, and the time
+// usagePrompt runs one Turn whose agent reports count calls of so many models in
+// turn, the last of them after the prompt ended as end says, which may be a cancellation, and returns the calls that record was asked to keep, and the time
 // that the Turn took.
-func usagePrompt(t *testing.T, count int, record func(ctx context.Context, call int) error, end func(ctx context.Context) error) (kept []string, fixture *workerFixture, took time.Duration) {
+func usagePrompt(t *testing.T, count, models int, record func(ctx context.Context, call int) error, end func(ctx context.Context) error) (kept []string, fixture *workerFixture, took time.Duration) {
 	t.Helper()
 	fixture = newWorkerFixture()
 	fixture.application.description.RecordUsage = func(ctx context.Context, usage agentevent.ModelUsage) error {
@@ -29,7 +32,7 @@ func usagePrompt(t *testing.T, count int, record func(ctx context.Context, call 
 		report := func(ctx context.Context, call int) {
 			// The runtime names another Turn, which counts for nothing.
 			event := agentevent.AgentEvent{Kind: "activity", TurnID: "another", Metadata: agentevent.OperationalMetadata{
-				ModelUsage: &agentevent.ModelUsage{Call: fmt.Sprint(call), Model: "openai/gpt", InputTokens: 1},
+				ModelUsage: &agentevent.ModelUsage{Call: fmt.Sprint(call), Model: fmt.Sprintf("openai/gpt-%d", call%models), InputTokens: 1},
 			}}
 			if err := fixture.connection.sink.Emit(ctx, event); err != nil {
 				t.Errorf("Emit() error = %v, want recording to fail no event", err)
@@ -63,7 +66,7 @@ func TestUsageIsRecordedWhateverBecomesOfTheTurn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				kept, _, _ := usagePrompt(t, 2, func(ctx context.Context, _ int) error { return ctx.Err() }, end)
+				kept, _, _ := usagePrompt(t, 2, 1, func(ctx context.Context, _ int) error { return ctx.Err() }, end)
 				if len(kept) != 2 {
 					t.Errorf("the calls %v are recorded, want both", kept)
 				}
@@ -76,7 +79,7 @@ func TestAStoreThatFailsOrStallsNeitherFailsNorHoldsTheTurn(t *testing.T) {
 	t.Run("fails", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			failures := 0
-			kept, fixture, took := usagePrompt(t, 3, func(context.Context, int) error {
+			kept, fixture, took := usagePrompt(t, 3, 1, func(context.Context, int) error {
 				if failures++; failures == 1 {
 					return errors.New("the store is away")
 				}
@@ -92,7 +95,7 @@ func TestAStoreThatFailsOrStallsNeitherFailsNorHoldsTheTurn(t *testing.T) {
 	})
 	t.Run("stalls", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			_, fixture, took := usagePrompt(t, 1000, func(ctx context.Context, _ int) error {
+			_, fixture, took := usagePrompt(t, 1000, 1, func(ctx context.Context, _ int) error {
 				<-ctx.Done()
 				return ctx.Err()
 			}, completes)
@@ -105,9 +108,27 @@ func TestAStoreThatFailsOrStallsNeitherFailsNorHoldsTheTurn(t *testing.T) {
 
 func TestATurnRecordsABoundedNumberOfCalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		kept, _, _ := usagePrompt(t, 10_005, func(context.Context, int) error { return nil }, completes)
+		kept, _, _ := usagePrompt(t, 10_005, 1, func(context.Context, int) error { return nil }, completes)
 		if len(kept) != 10_000 {
 			t.Errorf("%d calls are recorded, want 10000", len(kept))
 		}
 	})
+}
+
+// The pages list every model, and the container chooses the names.
+func TestATurnRecordsABoundedNumberOfModels(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	synctest.Test(t, func(t *testing.T) {
+		// Two rounds of 23 models: the calls of the first 20 count in both.
+		kept, _, _ := usagePrompt(t, 46, 23, func(context.Context, int) error { return nil }, completes)
+		if len(kept) != 40 {
+			t.Errorf("%d calls are recorded, want the 40 of the first 20 models: %v", len(kept), kept)
+		}
+	})
+	if lines := strings.Count(logs.String(), "too many different models"); lines != 1 {
+		t.Errorf("%d log lines tell of too many models, want 1:\n%s", lines, &logs)
+	}
 }
