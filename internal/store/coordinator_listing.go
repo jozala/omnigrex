@@ -15,8 +15,9 @@ import (
 // repository.ListedWorkItem.
 func (items coordinatorWorkItems) List(ctx context.Context, filter repository.ListFilter) ([]repository.ListedWorkItem, error) {
 	rows, err := items.store.pool.Query(ctx, `
-SELECT item.number, repository.id, repository.owner, repository.name, text.title, COALESCE(item.workflow, ''), item.change_proposal,
-       COALESCE(item.checks_outcome, ''), item.checks_change_proposal, attempt.started_at, COALESCE(activation.stage, ''), COALESCE(activation.waits, false),
+SELECT item.id, item.number, repository.id, repository.owner, repository.name, text.title, COALESCE(item.workflow, ''), item.change_proposal,
+       COALESCE(item.checks_outcome, ''), item.checks_change_proposal,
+       COALESCE(item.change_proposal_end, ''), item.ended_change_proposal, attempt.started_at, COALESCE(activation.stage, ''), COALESCE(activation.waits, false),
        attempt.state IS NOT DISTINCT FROM 'ACTIVE' AND EXISTS (
            SELECT 1 FROM coordinator_effects
            WHERE work_item_id = item.id AND attempt_number = attempt.number AND kind = $4 AND state = 'PENDING')
@@ -40,18 +41,23 @@ LEFT JOIN LATERAL (
 WHERE CASE WHEN item.closed THEN 'CLOSED' WHEN item.dormant THEN 'DORMANT' ELSE COALESCE(attempt.state, 'NOT_STARTED') END = $1
   AND ($2 = '' OR repository.owner || '/' || repository.name = $2)
   AND ($3 = '' OR item.workflow = $3)
+  AND ($5 = ''
+       OR EXISTS (SELECT 1 FROM work_item_revisions WHERE work_item_id = item.id AND author_kind = $6 AND author_external_id = $5)
+       OR EXISTS (SELECT 1 FROM work_item_conversation WHERE work_item_id = item.id AND author_kind = $6 AND author_external_id = $5))
 ORDER BY item.number DESC`,
-		string(filter.Standing), filter.Repository, filter.Workflow, repository.EffectKindCompleteAttempt)
+		string(filter.Standing), filter.Repository, filter.Workflow, repository.EffectKindCompleteAttempt,
+		filter.Involving, string(repository.PersonOmnigrexUser))
 	if err != nil {
 		return nil, fmt.Errorf("list the Work Items: %w", err)
 	}
 	listed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.ListedWorkItem, error) {
 		var item repository.ListedWorkItem
-		var changeProposal, checked []byte
+		var changeProposal, checked, endedProposal []byte
 		var started *time.Time
-		err := row.Scan(&item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Title, &item.Workflow, &changeProposal,
-			&item.LastChecks.Outcome, &checked, &started, &item.ActiveStage, &item.WaitsForInput, &item.Completing)
-		item.ChangeProposal, item.LastChecks.ChangeProposal, item.Started = changeProposal, checked, timeOrZero(started)
+		err := row.Scan(&item.ID, &item.Number, &item.Repository.ID, &item.Repository.Owner, &item.Repository.Name, &item.Title, &item.Workflow, &changeProposal,
+			&item.LastChecks.Outcome, &checked, &item.ChangeProposalEnd.State, &endedProposal, &started, &item.ActiveStage, &item.WaitsForInput, &item.Completing)
+		item.ChangeProposal, item.LastChecks.ChangeProposal, item.ChangeProposalEnd.ChangeProposal = changeProposal, checked, endedProposal
+		item.Started = timeOrZero(started)
 		return item, err
 	})
 	if err != nil {

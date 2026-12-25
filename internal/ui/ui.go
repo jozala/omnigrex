@@ -29,6 +29,9 @@ type Identity struct {
 type Config struct {
 	Coordinator *coordinator.Coordinator
 	Identity    Identity
+	// URL is the address at which people open the UI (OMNIGREX_UI_URL), or "".
+	// The single-user mode, which has no proxy in front of it, accepts its host.
+	URL string
 	// Application is the built application, with its index.html at the root,
 	// or nil when the binary was built without it.
 	Application fs.FS
@@ -43,9 +46,10 @@ type handler struct {
 	logger      *slog.Logger
 }
 
-// NewHandler returns the handler of the UI's listener. It refuses a write from
-// another origin first, then a request that names no person, and serves every
-// other one with the record of its person (UI-Q19).
+// NewHandler returns the handler of the UI's listener. In the single-user mode it
+// refuses a request to another host first. It then refuses a write from another
+// origin, then a request that names no person, and serves every other one with
+// the record of its person (UI-Q19).
 func NewHandler(config Config) http.Handler {
 	handler := handler{coordinator: config.Coordinator, identity: config.Identity, logger: config.Logger}
 	if handler.logger == nil {
@@ -56,6 +60,11 @@ func NewHandler(config Config) http.Handler {
 	mux.HandleFunc("GET /api/work-items", handler.workItems)
 	mux.HandleFunc("GET /api/work-items/{reference}", handler.workItemPage)
 	mux.HandleFunc("GET /api/work-items/{reference}/plan-revisions/{revision}", handler.planRevision)
+	mux.HandleFunc("GET /api/inbox", handler.inbox)
+	mux.HandleFunc("POST /api/work-items/{reference}/comments", handler.comment)
+	mux.HandleFunc("POST /api/work-items/{reference}/answers", handler.answerRound)
+	mux.HandleFunc("POST /api/work-items/{reference}/amendments", handler.amend)
+	mux.HandleFunc("POST /api/work-items/{reference}/steering", handler.steer)
 	mux.HandleFunc("GET /api/work-items/{reference}/actions", handler.actions)
 	mux.HandleFunc("POST /api/work-items/{reference}/actions/{action}", handler.runAction)
 	mux.HandleFunc("POST /api/work-items/{reference}/resume", handler.resume)
@@ -70,7 +79,11 @@ func NewHandler(config Config) http.Handler {
 	origins.SetDenyHandler(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusForbidden, "Omnigrex accepts no write from another origin.")
 	}))
-	return withHeaders(origins.Handler(handler.withPerson(mux)))
+	served := origins.Handler(handler.withPerson(mux))
+	if config.Identity.SingleUser != "" {
+		served = ownHostOnly(config.URL, served)
+	}
+	return withHeaders(served)
 }
 
 // contentSecurityPolicy is a file so that the browser suite of the application
@@ -98,25 +111,30 @@ func withHeaders(next http.Handler) http.Handler {
 
 func isAPI(request *http.Request) bool { return strings.HasPrefix(request.URL.Path, "/api/") }
 
+// deny refuses request with reason, in the form of what it asks for.
+func deny(response http.ResponseWriter, request *http.Request, status int, reason string) {
+	if isAPI(request) {
+		refuse(response, status, reason)
+		return
+	}
+	http.Error(response, reason, status)
+}
+
 type personKey struct{}
 
 // withPerson serves a request with the record of the person who makes it, and
 // refuses one that names nobody.
 func (handler handler) withPerson(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		deny := refuse
-		if !isAPI(request) {
-			deny = func(response http.ResponseWriter, status int, reason string) { http.Error(response, reason, status) }
-		}
 		id, name, email := handler.identity.of(request)
 		if id == "" {
-			deny(response, http.StatusUnauthorized, "This request names no person. Open Omnigrex through its authentication proxy.")
+			deny(response, request, http.StatusUnauthorized, "This request names no person. Open Omnigrex through its authentication proxy.")
 			return
 		}
 		user, err := handler.coordinator.SeeUser(request.Context(), id, name, email)
 		if err != nil {
 			handler.logFailed(request, "record the person of a UI request", err)
-			deny(response, http.StatusInternalServerError, "Omnigrex could not read who you are. Try again.")
+			deny(response, request, http.StatusInternalServerError, "Omnigrex could not read who you are. Try again.")
 			return
 		}
 		next.ServeHTTP(response, request.WithContext(context.WithValue(request.Context(), personKey{}, user)))

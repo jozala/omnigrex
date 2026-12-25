@@ -485,8 +485,8 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-On the page of a Work Item in the [Omnigrex UI](deployment-configuration.md#the-ui-listener), people run the [actions that its Workflow declares](#declared-actions), resume, close, reopen, and give [Reviews](#reviews).
-In a later release they also start Work Items, write, and answer there; until then they do that through GitHub.
+On the page of a Work Item in the [Omnigrex UI](deployment-configuration.md#the-ui-listener), people run the [actions that its Workflow declares](#declared-actions), resume, close, reopen, and give [Reviews](#reviews), and they answer question rounds, comment, give instructions, and amend what they said.
+In a later release they also start Work Items there; until then they do that through GitHub.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
 Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on GitHub.
 
@@ -494,13 +494,28 @@ Each declared action has a button with its name and its description, and a field
 One that is not possible now is disabled and says why.
 After a Human Handoff the page shows why the work stopped, and beside that Resume, which takes an optional note for the agent.
 Closing asks nothing further: it cancels an active Attempt, as closing the Linked Issue does.
-
-When two people see the same Work Item and do the same, it happens once, and the second one learns who did it.
-What Omnigrex refuses changes nothing, and the page says why and keeps what the person wrote.
+When two people see the same Work Item and use the same one of these buttons, it happens once, and the second one learns who did it.
 While GitHub cannot be read, only what needs it is not possible, and the page says so and why: resuming, reviewing, and an action whose Stage works on the pull request.
 Closing, reopening, and the other actions of an active Attempt still work.
 What an action starts waits for GitHub for about two hours, and then the Work Item moves to Human Handoff.
 Without an active Attempt, the default branch tells which actions there are, so the page then says that they are missing.
+
+An open question round has its form where it stands in the timeline, with a button for each option and a field for words of your own.
+One submission answers the round: before it leaves a question out, the page names the unanswered ones and asks, and the agent then learns that they are open.
+It needs an answer to at least one question.
+A comment is accepted in every state, and an agent reads it when its next work starts.
+An instruction and an amendment do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do.
+While no agent would read them, the page disables their buttons and says why.
+An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
+When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
+Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
+Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
+
+Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
+With a [Linked Issue](#mirroring-to-the-linked-issue), all that people do and write in Omnigrex appears there under their names.
+
+What Omnigrex refuses changes nothing, and the page says why and shows the Work Item as it is then.
+The page keeps what the person wrote until Omnigrex accepted it, also answers to a round that waits for none any more, but loses it when the person leaves the page.
 
 ### Reviews
 

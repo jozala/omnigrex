@@ -212,7 +212,7 @@ test('a text stays when its action is not offered any more', async ({ page }) =>
 });
 
 test('only what takes a text has a field for it', async ({ page }) => {
-  const field = page.getByRole('textbox');
+  const field = page.getByRole('region', { name: 'What you can do' }).getByRole('textbox');
   const revisit = { ...polish, name: 'revisit', input: 'none' as const, key: 'revisit-1' };
   await answer(page, { pages: [page1('completed')], actions: { 'W-1': { actions: [revisit, resume] } } });
   await page.goto('/work-items/W-1');

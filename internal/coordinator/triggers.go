@@ -507,7 +507,7 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// A trigger on the Change Proposal a resume would adopt records it as
 	// the association in the save of its request, so a later dequeue checks
 	// the request's revision against its head (V5 r2, D12 extension).
-	item.ChangeProposal = associated
+	associate(&item, associated)
 	stage, trigger := subscription.stage, subscription.trigger
 	if permitted, err := event.permits(ctx, trigger.Actor); err != nil || !permitted {
 		return admission{}, err
@@ -555,10 +555,11 @@ func (coordinator *Coordinator) admit(ctx context.Context, reads integration.Rea
 	// No occurrence of an action carries the Change Proposal that its Stage
 	// takes or evaluates, so the Work Item's current one does.
 	if takes := stage.RequiresInput(definition.InputChangeProposal); trigger.Kind == definition.TriggerAction && (takes || live) {
-		merged := int64(0)
-		if item.ChangeProposal, merged, err = coordinator.openChangeProposal(ctx, reads, item); err != nil {
+		open, merged, err := coordinator.openChangeProposal(ctx, reads, item)
+		if err != nil {
 			return admission{}, err
 		}
+		item.ChangeProposal, item.ChangeProposalEnd = open, repository.ChangeProposalEnd{}
 		if merged != 0 {
 			return refusing(integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: merged}), nil
 		}
@@ -1186,6 +1187,8 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 			return integration.Refusal{}, false, err
 		}
 		switch carried.State {
+		case integration.ChangeProposalOpen:
+			next.ChangeProposalEnd = repository.ChangeProposalEnd{}
 		case integration.ChangeProposalMerged:
 			return integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: carried.Number}, true, nil
 		case integration.ChangeProposalClosed:
@@ -1207,7 +1210,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 		}
 		switch {
 		case len(branch.Adoptable) != 0:
-			next.ChangeProposal = branch.Adoptable
+			associate(next, branch.Adoptable)
 		case len(branch.Merged) != 0:
 			return integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: branch.Merged[len(branch.Merged)-1]}, true, nil
 		}

@@ -197,6 +197,9 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			activation.Outcome, activation.OutcomeHead, item.DeclaredAt = outcome.Name, verified, engine.now
 			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
+			if stage.Closes(outcome.Name) {
+				recordChangeProposalEnd(&item, integration.ChangeProposalMerged)
+			}
 			// The own plan revision that a Stage published becomes the Work
 			// Item's current plan (M7-Q68).
 			if stage.Publishes() == definition.DocumentPlan {

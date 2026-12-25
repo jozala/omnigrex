@@ -15,9 +15,17 @@ const authorKinds: Record<Author['kind'], string> = {
   bot: 'bot',
 };
 
-/** What a person, an agent, or Omnigrex said. `asked` are the questions that an answer is about. */
-export function ConversationEntry(props: { entry: TimelineEntry; author: Author; asked: Question[] }) {
-  const { entry, author, asked } = props;
+type Props = {
+  entry: TimelineEntry;
+  author: Author;
+  /** The questions that an answer is about. */
+  asked: Question[];
+  /** What a person can write to the entry. For a round it shows the questions, too. */
+  writing?: ReactNode;
+};
+
+/** What a person, an agent, or Omnigrex said. */
+export function ConversationEntry({ entry, author, asked, writing }: Props) {
   return (
     <article id={entry.reference} className={`entry ${author.kind} ${entry.kind}`}>
       <header>
@@ -38,9 +46,10 @@ export function ConversationEntry(props: { entry: TimelineEntry; author: Author;
       {entry.deleted && <p className="meaning">This was deleted on the Code Host.</p>}
       {entry.cause && <p>{entry.cause}</p>}
       {entry.text && <Markdown text={entry.text} />}
-      {entry.questions && <Questions questions={entry.questions} />}
+      {entry.questions && !writing && <Questions questions={entry.questions} />}
       {entry.answers && <Answers answers={entry.answers} asked={asked} />}
       {entry.review && <ReviewDetails review={entry.review} />}
+      {writing}
     </article>
   );
 }

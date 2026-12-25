@@ -1,4 +1,4 @@
-import { test as base, type Page } from '@playwright/test';
+import { test as base, type Page, type Request } from '@playwright/test';
 import type { components, paths } from '../src/api/schema';
 
 export type Schemas = components['schemas'];
@@ -10,6 +10,9 @@ type Answers = {
   pages: Schemas['WorkItemPage'][];
   /** The texts of the plan revisions of each of the pages, by their references. */
   plans: Record<string, string>;
+  inbox: Schemas['InboxEntry'][];
+  /** The references of the Work Items that involve the person. */
+  involved: string[];
   /** The actions of each of the pages, by the references of the Work Items, or the reason why Omnigrex failed to list them. */
   actions: Record<string, Schemas['ActionList'] | { unreachable: string }>;
 };
@@ -26,13 +29,18 @@ const active: Schemas['WorkItemState'][] = ['running', 'waiting_for_input', 'idl
 /** Answers the API of page with answers, and filters the Work Items by their state as Omnigrex does. What there is not is not found. */
 export async function answer(
   page: Page,
-  { me = ann, workItems = [], pages = [], plans = {}, actions = {} }: Partial<Answers>,
+  { me = ann, workItems = [], pages = [], plans = {}, inbox = [], involved = [], actions = {} }: Partial<Answers>,
 ): Promise<void> {
   await page.route('**/api/me', (route) => route.fulfill({ json: me satisfies Schemas['Person'] }));
   await page.route('**/api/work-items*', (route) => {
     const state = new URL(route.request().url()).searchParams.get('state');
     const listed = workItems.filter((item) => (state === null ? active.includes(item.state) : item.state === state));
     return route.fulfill({ json: { work_items: listed } satisfies Schemas['WorkItemList'] });
+  });
+  await page.route('**/api/inbox*', (route) => {
+    const mine = new URL(route.request().url()).searchParams.get('involving_me') === 'true';
+    const entries = inbox.filter(({ work_item }) => !mine || involved.includes(work_item.reference));
+    return route.fulfill({ json: { entries } satisfies Schemas['Inbox'] });
   });
   await page.route(/\/api\/work-items\/[^/]+(\/plan-revisions\/[^/]+)?$/, (route) => {
     const [reference = '', , revision] = new URL(route.request().url()).pathname.split('/').slice(3);
@@ -60,8 +68,16 @@ export async function answer(
   });
 }
 
+/** What a write sent: its idempotency key and its body. */
+type Sent = { key: string | undefined; body: unknown };
+
 /** A write as the API got it. */
-export type Write = { path: string; key: string | undefined; body: unknown };
+export type Write = Sent & { path: string };
+
+const sentBy = (request: Request): Sent => ({
+  key: request.headers()['idempotency-key'],
+  body: request.postDataJSON(),
+});
 
 /** Answers the writes of page one after another with results, a string for a Code Host that cannot be reached. Returns the writes, to which it adds each one that comes. One without a result left fails the test. */
 export async function answerWrites(page: Page, ...results: (Schemas['ActionResult'] | string)[]): Promise<Write[]> {
@@ -73,10 +89,30 @@ export async function answerWrites(page: Page, ...results: (Schemas['ActionResul
       return route.fallback();
     }
     const path = decodeURIComponent(new URL(request.url()).pathname);
-    writes.push({ path, key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+    writes.push({ path, ...sentBy(request) });
     return typeof result === 'string'
       ? route.fulfill({ status: 503, json: { error: result } satisfies Schemas['Error'] })
       : route.fulfill({ json: result });
+  });
+  return writes;
+}
+
+/**
+ * Decides the writes that page sends to `/api/work-items/${path}`, and returns them in their order. `decide` gets the
+ * number of the write, from 1 on. The answer to a write that it decides as 'lost' never comes.
+ */
+export async function decides(
+  page: Page,
+  path: string,
+  decide: (write: number) => Schemas['ActionResult'] | 'lost' | Promise<Schemas['ActionResult'] | 'lost'>,
+): Promise<Sent[]> {
+  const writes: Sent[] = [];
+  await page.route(`**/api/work-items/${path}`, async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('POST');
+    writes.push(sentBy(request));
+    const result = await decide(writes.length);
+    return result === 'lost' ? route.abort() : route.fulfill({ json: result satisfies Schemas['ActionResult'] });
   });
   return writes;
 }

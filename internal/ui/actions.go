@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
@@ -42,6 +43,10 @@ type reviewSubmission struct {
 	Text     string          `json:"text"`
 	Commit   string          `json:"commit"`
 	Comments []inlineComment `json:"comments"`
+}
+
+func (reviewSubmission) lacks(sent []byte) string {
+	return cmp.Or(absent(sent, "verdict"), absentInList(sent, "comments", "path", "side", "text"))
 }
 
 // actions answers listActions.

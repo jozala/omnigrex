@@ -74,7 +74,12 @@ func uiScenario(t *testing.T, name string, files map[string]string, play func(t 
 // request sends one request to a new handler of the UI's listener.
 func (run *uiRun) request(identity ui.Identity, application fs.FS, method, target string, headers map[string]string) *httptest.ResponseRecorder {
 	run.t.Helper()
-	request := httptest.NewRequestWithContext(run.t.Context(), method, "https://omnigrex.example"+target, nil)
+	host := "omnigrex.example"
+	if identity.SingleUser != "" {
+		// The single-user mode refuses the host of another site (slice U3).
+		host = "localhost:8082"
+	}
+	request := httptest.NewRequestWithContext(run.t.Context(), method, "https://"+host+target, nil)
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}

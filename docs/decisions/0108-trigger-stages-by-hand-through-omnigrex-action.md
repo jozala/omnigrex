@@ -41,6 +41,7 @@ A Turn that the runtime accepted and that failed before its agent read the promp
 When the runtime accepted a Turn but its answer to Omnigrex was lost, and the work was handed off before the agent declared an outcome, the next Turn gets the note again and may hear that its Agent Session is new (accepted, UI-Q42).
 An event on a pull request finds its Work Item by the recorded Change Proposal, and by the marker in the pull request's description only while none is recorded, so replacing the description does not stop commands and labels.
 When Omnigrex stops after it accepted an answer, an amendment, or a steering and before it recorded the entry, the agent still gets the input, and the conversation shows it only once the same submission is repeated (accepted, UI-Q42).
+Omnigrex refuses an amendment that no agent would read, because its Attempt ended or its agent never runs again, while on GitHub the same amendment is accepted and recorded, and for an ended Attempt as retired (2026-12-25).
 
 ## Amendment (2026-12-25)
 The query also gives close and reopen, for a Work Item that nobody started, too.
