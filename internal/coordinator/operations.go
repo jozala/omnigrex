@@ -210,7 +210,8 @@ func (coordinator *Coordinator) admitsLink(ctx context.Context, item repository.
 // comments that the Issue has become entries, and the mirroring then gives it
 // the title and description of the Work Item. A comment made between reading
 // the Issue and linking it is left out, and a closing then may be missed
-// (UI-Q42).
+// (UI-Q42). While the Code Host cannot be reached, it fails
+// (integration.Unreachable).
 func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, number int64, submission Submission) (ActionResult, error) {
 	var issue repository.LinkedIssue
 	result, err := coordinator.operate(ctx, workItem, "link_issue", submission, func(item *repository.WorkItem, _ time.Time) (string, error) {
@@ -218,6 +219,9 @@ func (coordinator *Coordinator) LinkIssue(ctx context.Context, workItem string, 
 			return "", err
 		}
 		existing, err := coordinator.config.Provider.ReadIssue(ctx, item.Repository, number)
+		if integration.Unreachable(err) {
+			return "", err
+		}
 		if err != nil {
 			return "", refusal("%v.", err)
 		}
