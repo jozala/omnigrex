@@ -84,7 +84,7 @@ export interface paths {
         };
         /**
          * The Work Items of all repositories that need a person
-         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. Their state tells which of these it is.
+         * @description They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open. Their state tells which of these it is. The one that waits longest for a person comes first.
          */
         get: operations["getInbox"];
         put?: never;

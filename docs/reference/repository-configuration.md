@@ -485,9 +485,19 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 ### Acting in Omnigrex itself
 
-The Omnigrex UI only shows Work Items so far; in a later release, people do there what they do on GitHub today: start, answer, run actions, review, resume, and close.
+On the page of a Work Item in the [Omnigrex UI](deployment-configuration.md#the-ui-listener), people answer question rounds, comment, give instructions, and amend what they said.
+In a later release they also start Work Items, run actions, review, resume, and close there; until then they do that through GitHub.
 Where this reference speaks of a person who acts in Omnigrex, it means that UI.
-Until that release people act through GitHub, and only agents and Omnigrex itself write in Omnigrex.
+Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on GitHub.
+
+An open question round has its form where it stands in the timeline, with a button for each option and a field for words of your own.
+One submission answers the round: before it leaves a question out, the page names the unanswered ones and asks, and the agent then learns that they are open.
+A comment is accepted in every state, and an agent reads it when its next work starts.
+An instruction and an amendment, which do what [`/omnigrex steer` and `/omnigrex amend`](../users/clarification.md) do, are refused when no agent would read them.
+
+Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
+What Omnigrex refuses changes nothing, and the page says why and keeps what the person wrote.
+With a [Linked Issue](#mirroring-to-the-linked-issue), all of it appears there under the person's name.
 
 ### Reviews
 

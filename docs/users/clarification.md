@@ -2,6 +2,7 @@
 
 [User guide](README.md) · [Human Handoffs](human-handoffs.md) · [Commands and labels](commands.md)
 
+You can also answer, amend, and steer on the page of the Work Item in [Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself), to which the same rules apply, except that it needs no repository role.
 This guide explains the collaboration commands `/omnigrex answer`, `/omnigrex amend`, and `/omnigrex steer`; [Commands and labels](commands.md) lists them with every other `/omnigrex` command and Omnigrex label.
 
 A Developer, Reviewer, Planner, or Dispatcher Turn can publish a question round on the Work Item, which Omnigrex shows on its Linked Issue, and wait for the answer by declaring its Stage's `needs_human_input` outcome.

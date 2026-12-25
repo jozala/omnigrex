@@ -47,6 +47,11 @@ On a Work Item without a Linked Issue, every label and comment action is skipped
 A label, a command, or `omnigrex:run` on the pull request of such a Work Item does nothing and is logged, while pushes and reviews still count, because they belong to the Code Host.
 The Source Work Item hears of `merged` first, then of the end of an Attempt that the merge cancelled, and then of the closing.
 
+## Amendment (2026-12-25, the end of a Change Proposal)
+A Work Item records that its Change Proposal was merged or closed, from the event of the pull request, whether or not the Workflow closes the Work Item after a merge, and a reopening takes the record back.
+The Inbox needs it to tell a completed Work Item whose Change Proposal is still open, and asks the Code Host nothing.
+When that event is lost, or the pull request ended before Omnigrex recorded this, a completed Work Item stays in the Inbox until a later event of the pull request or until somebody closes the Work Item (accepted, UI-Q42).
+
 ## Rationale
 Running Workflows in parallel on one Work Item was rejected, because they would share one Change Proposal and one queue; parallel work uses separate Work Items.
 Leaving every Work Item open after its merge would fill the overview with finished work.
