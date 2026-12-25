@@ -194,6 +194,18 @@ test('what Omnigrex would refuse is disabled, with the reason', async ({ page })
   }
 });
 
+test('one reason for all amendments stands once', async ({ page }) => {
+  const nobody = 'no work is active on the Work Item.';
+  await answer(page, pageWith(...inputs.map((entry) => ({ ...entry, amendment_refusal: nobody }))));
+  await page.goto('/work-items/W-3');
+  for (const { reference } of inputs) {
+    const button = page.getByRole('button', { name: `Amend ${reference}` });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAccessibleDescription(`No amendment now: ${nobody}`);
+  }
+  await expect(page.getByText(nobody)).toHaveCount(1);
+});
+
 test('a refusal shows what is new and keeps the draft', async ({ page }) => {
   const reason = 'Newer questions replaced these. Answer those instead.';
   const replaced = { ...round, open: undefined };

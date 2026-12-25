@@ -30,6 +30,13 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
     entries.filter((entry) => entry.kind === 'question_round').map((entry) => [entry.reference, entry.questions]),
   );
 
+  // A reason that all inputs share stands once, and their buttons refer to it.
+  const inputs = entries.filter(({ kind, reference }) => amendable.includes(kind) && reference !== undefined);
+  const refusal = inputs[0]?.amendment_refusal;
+  const shared =
+    inputs.length > 1 && inputs.every((entry) => entry.amendment_refusal === refusal) ? refusal : undefined;
+  const sharedId = useId();
+
   /** What a person can do with an entry: answer it, or amend it. */
   function writing({ kind, open = false, reference, questions, amendment_refusal }: TimelineEntry): ReactNode {
     if (reference === undefined) {
@@ -46,6 +53,7 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
         <AmendButton
           target={reference}
           refusal={amendment_refusal}
+          told={shared ? sharedId : undefined}
           focused={left?.reference === reference}
           decision={left?.reference === reference ? left.decision : undefined}
           onClick={() => {
@@ -79,6 +87,7 @@ export function Timeline({ entries, workItem, steeringRefusal, onSent }: Props) 
       <section aria-labelledby="timeline" className="timeline">
         <h2 id="timeline">Timeline</h2>
         {entries.length === 0 && <p className="meaning">Nothing happened yet.</p>}
+        {shared && amended === undefined && <NoAmendment id={sharedId} refusal={shared} />}
         {entries.map((entry, index) => {
           // What a person writes to an entry stays with it when the page reads its data again. Only an entry with a
           // reference takes something.
@@ -113,16 +122,26 @@ function focus(button: HTMLButtonElement | null) {
   button?.focus();
 }
 
+function NoAmendment({ id, refusal }: { id: string; refusal: string }) {
+  return (
+    <p id={id} className="meaning">
+      No amendment now: <Words text={refusal} />
+    </p>
+  );
+}
+
 /** Opens the form for an amendment of target, unless Omnigrex refuses one now, and says why. */
 function AmendButton(props: {
   target: string;
   refusal?: string;
+  /** The ID of the element that tells the refusal already. */
+  told?: string;
   focused: boolean;
   /** What became of the last amendment. */
   decision?: Decision;
   onClick: () => void;
 }) {
-  const { target, refusal, focused, decision, onClick } = props;
+  const { target, refusal, told, focused, decision, onClick } = props;
   const id = useId();
   return (
     <div className="amend">
@@ -132,16 +151,12 @@ function AmendButton(props: {
         className="quiet"
         disabled={!!refusal}
         aria-label={`Amend ${target}`}
-        aria-describedby={refusal && id}
+        aria-describedby={refusal && (told ?? id)}
         onClick={onClick}
       >
         Amend
       </button>
-      {refusal && (
-        <p id={id} className="meaning">
-          No amendment now: <Words text={refusal} />
-        </p>
-      )}
+      {refusal && !told && <NoAmendment id={id} refusal={refusal} />}
       <Decided sending={false} decision={decision} />
     </div>
   );
