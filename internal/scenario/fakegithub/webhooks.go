@@ -89,12 +89,18 @@ func (server *Server) ProcessNext(ctx context.Context) (bool, error) {
 // sender, and installation fields. Callers hold the mutex.
 func (server *Server) emit(event, action string, sender *account, fields map[string]any) {
 	payload := maps.Clone(fields)
-	if action != "" {
-		payload["action"] = action
-	}
 	payload["repository"] = server.repositoryPayload()
 	payload["sender"] = accountPayload(sender)
 	payload["installation"] = map[string]any{"id": server.installations[0].app.InstallationID}
+	server.deliver(event, action, payload)
+}
+
+// deliver records one webhook delivery of event with payload, to which it adds
+// the action. Callers hold the mutex.
+func (server *Server) deliver(event, action string, payload map[string]any) {
+	if action != "" {
+		payload["action"] = action
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		panic(fmt.Sprintf("fakegithub: encode %s webhook: %v", event, err))

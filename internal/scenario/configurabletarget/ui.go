@@ -8,9 +8,10 @@ import (
 )
 
 // UI is a new handler of the UI's listener over the target's coordinator, as
-// cmd/omnigrex composes it, with application as the built application, or nil
-// for none (M9 slice U1). Each call builds another one, so what two of them
+// cmd/omnigrex composes it, with the log of the deployment, and with application
+// as the built application, or nil for none (M9 slice U1). Each call builds another one, so what two of them
 // share is what Omnigrex stores.
 func (operations Operations) UI(identity ui.Identity, application fs.FS) http.Handler {
-	return ui.NewHandler(ui.Config{Coordinator: operations.adapter.Coordinator(), Identity: identity, Application: application})
+	adapter := operations.adapter
+	return ui.NewHandler(ui.Config{Coordinator: adapter.Coordinator(), Identity: identity, Application: application, Logger: adapter.observed.logger()})
 }

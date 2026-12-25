@@ -57,7 +57,7 @@ func (server *Server) AddRepository(name string, id int64, files map[string]stri
 // repository name: this repository or an added one.
 func (server *Server) HasRepository(owner, name string) bool {
 	return slices.ContainsFunc(append([]*Server{server}, server.addedRepositories()...), func(candidate *Server) bool {
-		return candidate.owner == owner && candidate.repository == name
+		return candidate.owner == owner && candidate.repository == name && !candidate.uninstalled.Load()
 	})
 }
 

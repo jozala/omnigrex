@@ -53,9 +53,17 @@ func NewHandler(config Config) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/me", handler.me)
+	mux.HandleFunc("GET /api/repositories", handler.repositories)
+	mux.HandleFunc("GET /api/workflows", handler.workflows)
 	mux.HandleFunc("GET /api/work-items", handler.workItems)
+	mux.HandleFunc("POST /api/work-items", handler.createWorkItem)
 	mux.HandleFunc("GET /api/work-items/{reference}", handler.workItemPage)
 	mux.HandleFunc("GET /api/work-items/{reference}/plan-revisions/{revision}", handler.planRevision)
+	mux.HandleFunc("POST /api/work-items/{reference}/texts", handler.editTexts)
+	mux.HandleFunc("GET /api/work-items/{reference}/workflows", handler.workflowStarts)
+	mux.HandleFunc("POST /api/work-items/{reference}/start", handler.startWorkflow)
+	mux.HandleFunc("POST /api/work-items/{reference}/mirror", handler.createMirror)
+	mux.HandleFunc("POST /api/work-items/{reference}/mirror/link", handler.linkMirror)
 	mux.HandleFunc("GET /api/", func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusNotFound, "The API has no such path.")
 	})
