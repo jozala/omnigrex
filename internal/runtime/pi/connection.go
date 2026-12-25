@@ -975,7 +975,10 @@ func (c *connection) record(content []byte) error {
 		return nil
 	}
 	event := c.runtimeEvent("activity", status, "", record.Type, "", t.retryCancelled)
-	if record.Type == "tool_execution_end" {
+	switch record.Type {
+	case "tool_execution_start":
+		event.Metadata.ToolName, event.Metadata.ToolCallID = startedTool(content)
+	case "tool_execution_end":
 		event.Metadata.ToolObservation, event.Metadata.ToolCallID = terminalTool(content)
 	}
 	select {
