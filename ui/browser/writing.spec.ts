@@ -392,7 +392,9 @@ test('a link to a round leads there at once, and nobody is disturbed who answers
 });
 
 test('nobody is disturbed who chose an option or scrolled while the actions load', async ({ page }) => {
-  await answer(page, pageWith(...Array.from({ length: 30 }, () => ({ ...steered, reference: undefined })), round));
+  // With entries after the round, the page does not end there, so its length does not scroll it.
+  const others = Array.from({ length: 30 }, () => ({ ...steered, reference: undefined }));
+  await answer(page, pageWith(...others, round, ...others));
   let load = () => {};
   await page.route('**/api/work-items/W-3/actions', async (route) => {
     await new Promise<void>((resolve) => {
