@@ -206,6 +206,21 @@ test('one reason for all amendments stands once', async ({ page }) => {
   await expect(page.getByText(nobody)).toHaveCount(1);
 });
 
+test('different reasons against amendments stay at their entries', async ({ page }) => {
+  const ended = 'the work that this belongs to has ended.';
+  const gone = 'the agent never runs again on the Work Item.';
+  const reasons = [ended, ended, gone];
+  await answer(page, pageWith(...inputs.map((entry, index) => ({ ...entry, amendment_refusal: reasons[index] }))));
+  await page.goto('/work-items/W-3');
+  for (const [index, { reference }] of inputs.entries()) {
+    const button = page.getByRole('button', { name: `Amend ${reference}` });
+    const reason = `No amendment now: ${reasons[index]}`;
+    await expect(page.getByRole('article').filter({ has: button }).getByText(reason)).toBeVisible();
+    await expect(button).toHaveAccessibleDescription(reason);
+  }
+  await expect(page.getByText('No amendment now:')).toHaveCount(3);
+});
+
 test('a refusal shows what is new and keeps the draft', async ({ page }) => {
   const reason = 'Newer questions replaced these. Answer those instead.';
   const replaced = { ...round, open: undefined };
