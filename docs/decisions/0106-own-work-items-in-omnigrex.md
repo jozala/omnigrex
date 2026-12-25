@@ -91,9 +91,11 @@ A Workflow with `close_on_merge: false` that starts while it is off leaves an ol
 Omnigrex offers for new Work Items the repositories in the installations of the Developer App, and no configuration names them (UI-Q4).
 It reads the whole list at its start, every hour, and on every webhook about an installation, and replaces the stored one, instead of adding and removing what a webhook names: so neither the order of the webhooks nor a lost one matters for longer than an hour.
 A read that fails changes nothing: Omnigrex starts and works with the last list, and reads again after a minute.
+When a single installation fails, only the repositories of its account stay as they were, so that one that fails for good holds up no other.
 A repository that is no longer in the list keeps its Work Items.
-A person's creation of a Work Item is one submission with one key, from which the Work Item gets its identity.
-A repetition finds that Work Item, whatever else it says, and does what the first one could not, such as the start of the Workflow after GitHub was away.
+A person's creation of a Work Item is one submission, whose key and content give the Work Item its identity.
+A repetition finds that Work Item and does what the first one could not, such as the start of the Workflow after GitHub was away.
+The same key with other content is another submission, so nobody adds a start or an Issue to the Work Item in the name of the person who created it.
 The Work Item stays when its start or its Issue fails, and the result tells what did not happen.
 A default branch with an invalid Definition offers no Workflow and shows the reason, since one invalid Definition stops all of them.
 

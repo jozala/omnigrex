@@ -41,6 +41,7 @@ It reads the list when it starts, every hour, and when GitHub tells of a change 
 So a repository that you add or remove appears or disappears at once, and within an hour when the webhook was lost.
 The list needs no permission beyond those above; an installation that is suspended is left out, and one that still lacks a permission is offered, but its Workflows cannot be read.
 While GitHub cannot be reached, Omnigrex starts and uses the last list.
+When only the installation of one account cannot be read, the last list of that account stays, the others are up to date, and the [log](../observability/application.md) says why.
 
 Enable the webhook with:
 

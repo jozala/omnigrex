@@ -499,13 +499,16 @@ The page of a Work Item starts a Workflow on it, and says why when that is not p
 Both pages offer only the Workflows whose [`started_by`](#started-work-items) admits a person, and the one that a Dispatcher started the Work Item into, which a person may start over.
 While the Definitions of the default branch are invalid they offer none and show the reason.
 The Definitions are read from GitHub, so while GitHub cannot be reached no Workflow can be started and the page says so.
-When two people see the same Work Item and start the same Workflow, it starts once, and the second one learns who did it.
+When two people see the same Work Item and start the same Workflow, or both want its Issue, it happens once, and the second one learns who did it.
 
-An edit of the title and the description replaces both, and the last write wins.
+An edit of the title or the description replaces only what the person changed, and the last write wins.
 A credential of the deployment shows as `[REDACTED]`, so saving an edit of such a text replaces the credential.
 
 A Work Item without a Linked Issue gets a new one, or takes an open Issue of the same repository by its number, which must belong to no other Work Item; see [mirroring](#mirroring-to-the-linked-issue).
+A closed one gets none, and the page says so.
 With GitHub collaboration [off](../operators/github-collaboration.md), the UI offers nothing about Issues.
+
+A Work Item stays when Omnigrex is uninstalled from its repository, but no Workflow can be started and no Issue linked, and the page says why.
 
 ### Reviews
 
