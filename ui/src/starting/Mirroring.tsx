@@ -11,11 +11,14 @@ import './starting.css';
 /** What mirrors the Work Item on the code host, or how it gets that (UI-Q15). The API has the word for it. */
 export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain: () => void }) {
   const { reference, mirror, readAgain } = props;
-  const { sending, decision, write, submit } = useWrites();
+  const { sending, decision, write } = useWrites();
   const [number, setNumber] = useState('');
 
   async function ask(content: unknown, send: (key: string) => Promise<Answer<ActionResult>>) {
-    const decided = await (mirror.key ? write(mirror.key, send, content) : submit(content, send));
+    if (mirror.key === undefined) {
+      return;
+    }
+    const decided = await write(mirror.key, send, content);
     if (decided && decided.status !== 'failed') {
       readAgain();
     }
@@ -36,7 +39,8 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
     );
   };
 
-  const refused = mirror.reason !== undefined;
+  // The API gives the key while one can be created or linked.
+  const refused = mirror.key === undefined;
   return (
     <section aria-labelledby="mirror">
       <h2 id="mirror">{mirror.kind}</h2>
