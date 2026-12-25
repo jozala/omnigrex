@@ -90,7 +90,9 @@ func repeatOf(first, by repository.Person) ActionResult {
 
 // AvailableAction is one Human Action of a Work Item (UI-Q12): a Declared one,
 // of an omnigrex_action trigger with its Description and Input, or a built-in
-// one, of which ActionStart exists once for each Workflow. Reason is why it is
+// one, of which ActionStart exists once for each Workflow. A Declared one without a
+// Name, or an ActionStart without a Workflow, stands for all of them while nobody
+// can tell which there are, and has the Reason. Reason is why it is
 // not Admissible now, as acting would be refused. Key is the idempotency key
 // that everyone who sees the Work Item as it is now has for an action that moves
 // the Workflow, and "" for a message.
@@ -200,11 +202,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if len(item.Attempts) == 0 && event.kind != triggerBinding {
 			return ActionResult{Reason: notStarted}, nil
 		}
-		reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-		if err != nil {
-			return ActionResult{}, err
-		}
-		admitted, err := coordinator.admit(ctx, reads, event, item, nil)
+		admitted, err := coordinator.admit(ctx, coordinator.readsWhenNeeded(ctx, item), event, item, nil)
 		if err != nil {
 			return ActionResult{}, err
 		}
@@ -381,28 +379,30 @@ func (coordinator *Coordinator) openCollaboration(ctx context.Context, item repo
 // ones of the Definition that they are matched on, in Stage name order, and
 // then the built-in ones, with a start of each Workflow that the default branch
 // defines. An action that requires a text is admissible when only the text is
-// missing. The list is whole or an error, also while an Attempt runs, which does
-// not need the default branch itself: nobody could tell what a shorter list
-// leaves out (UI-Q41).
+// missing. While the Code Host cannot be read, an action that needs it is not
+// admissible and says so, and every other one is as always (UI-Q41). Nothing is
+// left out in silence, also when the Definitions of the default branch are invalid:
+// one action without a name tells why the others of its kind are missing.
 func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem string) ([]AvailableAction, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
 		return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return nil, err
-	}
+	reads := coordinator.readsWhenNeeded(ctx, item)
 	var actions []AvailableAction
-	add := func(action AvailableAction, name string, event humanEvent, on governing) error {
+	add := func(action AvailableAction, name string, event humanEvent, on *governing) error {
 		action.Key = actionKey(item, name)
 		event.delivery, event.asked = action.Key, true
-		admitted, err := coordinator.admit(ctx, reads, event, item, &on)
-		if err != nil {
+		admitted, err := coordinator.admit(ctx, reads, event, item, on)
+		reason, failed := unread(err, "which this action needs")
+		switch {
+		case failed:
+			action.Reason = reason
+		case err != nil:
 			return err
-		}
-		action.Admissible = admitted.admits()
-		if !action.Admissible {
+		case admitted.admits():
+			action.Admissible = true
+		default:
 			action.Reason = admitted.reason
 		}
 		actions = append(actions, action)
@@ -415,17 +415,21 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 		return nil, err
 	}
 	set, err := coordinator.definitions.Load(ctx, reads)
+	unknown, failed := unread(err, "so nobody can tell which Workflows could start")
 	switch {
 	case err == nil:
 		for _, name := range set.Names() {
 			loaded, _ := set.Definition(name)
 			start := AvailableAction{Name: ActionStart, Workflow: name}
-			if err := add(start, startOf(name), humanEvent{kind: triggerBinding, value: name}, governing{definition: loaded, set: set}); err != nil {
+			if err := add(start, startOf(name), humanEvent{kind: triggerBinding, value: name}, &governing{definition: loaded, set: set}); err != nil {
 				return nil, err
 			}
 		}
 	case errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA):
-		// The default branch defines no Workflow that could start.
+		actions = append(actions, AvailableAction{Name: ActionStart, Reason: definition.LoadFailure(err)})
+	case failed:
+		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so not everything that people can do with a Work Item is known", "work_item", workItem, "error", err)
+		actions = append(actions, AvailableAction{Name: ActionStart, Reason: unknown})
 	default:
 		return nil, fmt.Errorf("load the Workflow Definitions: %w", err)
 	}
@@ -436,7 +440,12 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 		return append(actions, availableInputs(item, definition.Definition{}, collaboration.State{}, coordinator.config.Now())...), nil
 	}
 	on, err := coordinator.governing(ctx, reads, item)
-	if err != nil {
+	// Without it, a resume of a closed Work Item is still refused for being closed.
+	resumed := &on
+	if missing, failed := unread(err, "so the actions of the Workflow are missing here"); failed {
+		actions = append(actions, AvailableAction{Declared: true, Reason: missing})
+		resumed = nil
+	} else if err != nil {
 		return nil, err
 	}
 	for _, name := range on.definition.StageNames() {
@@ -446,12 +455,12 @@ func (coordinator *Coordinator) AvailableActions(ctx context.Context, workItem s
 				continue
 			}
 			action := AvailableAction{Name: trigger.Value, Declared: true, Description: trigger.Description, Input: trigger.Input}
-			if err := add(action, action.Name, humanEvent{kind: trigger.Kind, value: trigger.Value}, on); err != nil {
+			if err := add(action, action.Name, humanEvent{kind: trigger.Kind, value: trigger.Value}, &on); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if err := add(AvailableAction{Name: ActionResume}, ActionResume, humanEvent{kind: triggerResume}, on); err != nil {
+	if err := add(AvailableAction{Name: ActionResume}, ActionResume, humanEvent{kind: triggerResume}, resumed); err != nil {
 		return nil, err
 	}
 	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)

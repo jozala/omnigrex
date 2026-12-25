@@ -16,18 +16,19 @@ import (
 const actionReview = "review"
 
 // ReviewCommit is the commit that a Review given now judges, the head of the Work
-// Item's Change Proposal, or "" when there is none to judge.
-func (coordinator *Coordinator) ReviewCommit(ctx context.Context, workItem string) (string, error) {
+// Item's Change Proposal, or "" when there is none to judge. While the Code Host
+// cannot be read, unknown is why nobody can tell (UI-Q41).
+func (coordinator *Coordinator) ReviewCommit(ctx context.Context, workItem string) (commit, unknown string, err error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 	if err != nil {
-		return "", fmt.Errorf("read Work Item %s: %w", workItem, err)
+		return "", "", fmt.Errorf("read Work Item %s: %w", workItem, err)
 	}
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return "", err
+	_, proposal, err := judged(ctx, coordinator.readsWhenNeeded(ctx, item), item)
+	if unknown, failed := unread(err, "so nobody can tell which commit a Review judges"); failed {
+		coordinator.config.Logger.WarnContext(ctx, "the Code Host cannot be read, so the commit that a Review judges is not known", "work_item", workItem, "error", err)
+		return "", unknown, nil
 	}
-	_, proposal, err := judged(ctx, reads, item)
-	return proposal.Head, err
+	return proposal.Head, "", err
 }
 
 // judged is the Change Proposal that a Review of item judges, with its

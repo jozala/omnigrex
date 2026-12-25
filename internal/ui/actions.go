@@ -13,6 +13,10 @@ import (
 type actionList struct {
 	Actions      []action `json:"actions"`
 	ReviewCommit string   `json:"review_commit,omitempty"`
+	// Unavailable is why the declared actions are missing, and ReviewUnavailable why
+	// ReviewCommit is not known.
+	Unavailable       string `json:"unavailable,omitempty"`
+	ReviewUnavailable string `json:"review_unavailable,omitempty"`
 }
 
 type action struct {
@@ -66,6 +70,9 @@ func (handler handler) actionList(request *http.Request) (actionList, error) {
 	for _, offered := range available {
 		shown := action{Kind: offered.Name, Admissible: offered.Admissible, Reason: handler.coordinator.Redacted(offered.Reason), Key: offered.Key}
 		switch {
+		case offered.Declared && offered.Name == "":
+			list.Unavailable = shown.Reason
+			continue
 		case offered.Declared:
 			shown.Kind, shown.Name, shown.Description, shown.Input = "declared", offered.Name, handler.coordinator.Redacted(offered.Description), offered.Input
 		case offered.Name != coordinator.ActionResume && offered.Name != coordinator.ActionClose && offered.Name != coordinator.ActionReopen:
@@ -73,7 +80,8 @@ func (handler handler) actionList(request *http.Request) (actionList, error) {
 		}
 		list.Actions = append(list.Actions, shown)
 	}
-	list.ReviewCommit, err = handler.coordinator.ReviewCommit(ctx, workItem)
+	commit, unknown, err := handler.coordinator.ReviewCommit(ctx, workItem)
+	list.ReviewCommit, list.ReviewUnavailable = commit, handler.coordinator.Redacted(unknown)
 	return list, err
 }
 

@@ -126,7 +126,8 @@ func (observed *Intake) SubmitReview(ctx context.Context, reference string, subm
 			verdict = stored
 		}
 	}
-	commit, err := adapter.Coordinator().ReviewCommit(ctx, id)
+	// Without the Code Host the submission fails for that, too.
+	commit, _, err := adapter.Coordinator().ReviewCommit(ctx, id)
 	if err != nil {
 		return Review{}, err
 	}

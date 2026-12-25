@@ -952,11 +952,7 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 	})) {
 		return "", nil
 	}
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err != nil {
-		return "", err
-	}
-	read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
+	read, err := coordinator.readsWhenNeeded(ctx, item).ChangeProposal(ctx, item.ChangeProposal)
 	if err != nil || read.State == integration.ChangeProposalReplaced {
 		return "", err
 	}
