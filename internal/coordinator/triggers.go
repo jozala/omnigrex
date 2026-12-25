@@ -898,6 +898,21 @@ func requested(item repository.WorkItem, occurrence string) bool {
 	return false
 }
 
+// waitsFor is the Stage that runs or waits for input in item while what occurrence
+// requested is queued behind it, or "".
+func waitsFor(item repository.WorkItem, occurrence string) string {
+	attempt, active := item.ActiveAttempt()
+	if !active || !queuedRequest(item, occurrence) {
+		return ""
+	}
+	for _, activation := range attempt.Activations {
+		if activation.State == repository.ActivationActive {
+			return activation.Stage
+		}
+	}
+	return ""
+}
+
 // queuedRequest reports whether the human trigger occurrence requested an
 // activation that is still queued.
 func queuedRequest(item repository.WorkItem, occurrence string) bool {

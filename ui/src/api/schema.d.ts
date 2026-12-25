@@ -644,6 +644,8 @@ export interface components {
             repeated?: "by_you" | "by_somebody_else";
             /** @description Whether the agent which the accepted answer or amendment addresses does not run now, so that it reads it when it next runs in the work that goes on. Absent when it does run or wait now. */
             delivered_later?: boolean;
+            /** @description The Stage which ran or waited for input when Omnigrex accepted an action or a Review, so that what this starts is queued until that Stage ends, absent when nothing was queued. It does not start when the Attempt ends first. */
+            waits_for?: string;
         };
         /** @description What mirrors the Work Item on the Code Host. Without a name nothing does yet. */
         Mirror: {
@@ -853,6 +855,8 @@ export interface components {
             admissible: boolean;
             /** @description Why the action is not admissible, for a person to read, absent for an admissible one. */
             reason?: string;
+            /** @description The Stage at which an admissible resume starts a new Attempt, absent for every other action. */
+            stage?: string;
             /** @description The Idempotency-Key of the action for everyone who sees the Work Item as it is now. */
             key: string;
         };

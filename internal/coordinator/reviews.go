@@ -152,7 +152,7 @@ func (coordinator *Coordinator) SubmitReview(ctx context.Context, workItem strin
 		if err := coordinator.drain(ctx, workItem); err != nil {
 			coordinator.config.Logger.WarnContext(ctx, "the effects of a Review did not all run; the effect worker runs them again", "work_item", workItem, "error", err)
 		}
-		return ActionResult{Accepted: true, By: submission.By}, nil
+		return ActionResult{Accepted: true, By: submission.By, WaitsFor: waitsFor(admitted.next, operation)}, nil
 	}
 	return ActionResult{}, fmt.Errorf("record a Review of Work Item %s: %w", workItem, repository.ErrStale)
 }

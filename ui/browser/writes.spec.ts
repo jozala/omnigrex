@@ -381,6 +381,20 @@ test('a Review that a person began is of the commit that they saw, also while no
   await expect.poll(() => writes[1]?.body).toMatchObject({ verdict: 'approved', commit: began });
 });
 
+test('an action tells what it starts, and which Stage it waits for', async ({ page }) => {
+  const offered = { actions: [{ ...resume, stage: 'development' }, polish] };
+  await answer(page, { pages: [page1('completed')], actions: { 'W-1': offered } });
+  await answerWrites(page, { ...accepted, waits_for: 'planning' });
+  await page.goto('/work-items/W-1');
+  await expect(page.getByRole('button', { name: 'Resume' })).toHaveAccessibleDescription(
+    'Starts a new Attempt at the Stage development.',
+  );
+  await page.getByRole('button', { name: 'polish' }).click();
+  await expect(page.getByRole('status')).toHaveText(
+    'Done, by Ann Nowak. The Stage planning has not ended yet, so this starts after it.',
+  );
+});
+
 test('a Review says before it is sent what each verdict starts', async ({ page }) => {
   const nothing = 'no Stage of the Workflow `delivery` starts for a Review that approves.';
   const list: Schemas['ActionList'] = {

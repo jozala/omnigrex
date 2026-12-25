@@ -55,13 +55,16 @@ type Submission struct {
 // key the person whose submission was accepted first, and Repeated tells that this
 // one did nothing. A refused action changes nothing, and its key may be submitted
 // again. DeliveredLater tells of accepted human input that the agent which it
-// addresses does not run now, so it reads the input when it next runs.
+// addresses does not run now, so it reads the input when it next runs. WaitsFor is
+// the Stage that ran or waited for input when an action or a Review was accepted,
+// whose Stage is queued behind it, or "" when nothing was queued.
 type ActionResult struct {
 	Accepted       bool
 	Reason         string
 	By             repository.Person
 	Repeated       Repeated
 	DeliveredLater bool
+	WaitsFor       string
 }
 
 // Repeated is whose submission with the same key acted before, or "" when none did.
@@ -96,7 +99,8 @@ func repeatOf(first, by repository.Person) ActionResult {
 // one, of which ActionStart exists once for each Workflow. A Declared one without a
 // Name, or an ActionStart without a Workflow, stands for all of them while nobody
 // can tell which there are, and has the Reason. Reason is why it is
-// not Admissible now, as acting would be refused. Key is the idempotency key
+// not Admissible now, as acting would be refused. Stage is the one at which an
+// Admissible ActionResume starts a new Attempt. Key is the idempotency key
 // that everyone who sees the Work Item as it is now has for an action that moves
 // the Workflow, and "" for a message.
 type AvailableAction struct {
@@ -106,6 +110,7 @@ type AvailableAction struct {
 	Workflow           string
 	Admissible         bool
 	Reason             string
+	Stage              string
 	Key                string
 }
 
@@ -230,7 +235,7 @@ func (coordinator *Coordinator) move(ctx context.Context, workItem, action strin
 		if err := coordinator.drain(ctx, workItem); err != nil {
 			coordinator.config.Logger.WarnContext(ctx, "the effects of a Human Action did not all run; the effect worker runs them again", "work_item", workItem, "error", err)
 		}
-		return ActionResult{Accepted: true, By: submission.By}, nil
+		return ActionResult{Accepted: true, By: submission.By, WaitsFor: waitsFor(admitted.next, operation)}, nil
 	}
 	return ActionResult{}, fmt.Errorf("apply the Human Action %s to Work Item %s: %w", action, workItem, repository.ErrStale)
 }
@@ -522,6 +527,9 @@ func (coordinator *Coordinator) offered(ctx context.Context, reads integration.R
 		return action, err
 	case admitted.admits():
 		action.Admissible = true
+		if event.kind == triggerResume {
+			action.Stage = admitted.stage
+		}
 	default:
 		action.Reason = admitted.reason
 	}

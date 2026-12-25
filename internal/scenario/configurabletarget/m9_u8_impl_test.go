@@ -1,6 +1,7 @@
 package configurabletarget_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"strings"
@@ -92,4 +93,82 @@ func TestAReviewTellsBeforeWhatItStarts(t *testing.T) {
 			nothing("the Stage `respond` ran as often as the Workflow allows, so a Review that requests changes moves the work to Human Handoff."),
 			nothing("no Stage of the Workflow"))
 	})
+}
+
+// An action that is accepted while the Stage of another one waits is queued, which
+// the answer tells with that Stage. One that starts at once tells of none, and nor
+// does the repetition of one, which changes nothing.
+func TestAnActionTellsWhichStageItWaitsFor(t *testing.T) {
+	t.Parallel()
+	movingScenario(t, "an-action-tells-which-stage-it-waits-for", movingFiles(actionsWorkflow), func(t *testing.T, run *movingRun) {
+		clicks := func(action offeredAction) string {
+			t.Helper()
+			path := actionsPath + "/" + action.Name
+			response := run.sends(path, withKey(actingAnn, action.Key), map[string]string{})
+			run.wantAnswer(http.MethodPost, path, response, http.StatusOK)
+			var decided struct {
+				Accepted bool   `json:"accepted"`
+				WaitsFor string `json:"waits_for"`
+			}
+			run.must(json.Unmarshal(response.Body.Bytes(), &decided))
+			if !decided.Accepted {
+				t.Errorf("the action %s was refused: %s", action.Name, response.Body)
+			}
+			return decided.WaitsFor
+		}
+		run.begins(scriptedagent.Finish(baseline.OutcomeNeedsInput, "Which language?"))
+		queued := run.sees("polish")
+		if stage := clicks(queued); stage != "look" {
+			t.Errorf("polish waits for %q while the Stage look waits for an answer, want look", stage)
+		}
+		if stage := clicks(queued); stage != "" {
+			t.Errorf("polish, clicked again, waits for %q, want nothing told of the first click", stage)
+		}
+		run.acts(configurabletarget.ActionClose, "", "")
+		run.acts(configurabletarget.ActionReopen, "", "")
+		run.looks()
+		if stage := clicks(run.sees("revisit")); stage != "" {
+			t.Errorf("revisit starts at once and waits for %q, want nothing", stage)
+		}
+	})
+}
+
+// The API tells at which Stage a resume starts a new Attempt: at the one that
+// stopped after a Human Handoff, and at the first one after a completed Attempt.
+func TestAResumeTellsItsStage(t *testing.T) {
+	t.Parallel()
+	for state, intent := range map[string]scriptedagent.Intent{
+		"human_handoff": scriptedagent.Finish(baseline.OutcomeBlocked, "The file name needs a decision."),
+		"completed":     scriptedagent.Finish("finished", "Finished the greeting."),
+	} {
+		movingScenario(t, "a-resume-tells-its-stage "+state, movingFiles(actionsWorkflow), func(t *testing.T, run *movingRun) {
+			stage := map[string]string{"human_handoff": "polish", "completed": "look"}[state]
+			if stage == "polish" {
+				run.begins(scriptedagent.Finish("looked", "Looked at the greeting."))
+				run.Script(baseline.Developer, intent)
+				run.wantAccepted("polish", run.clicks(actingAnn, run.sees("polish"), ""), actingAnn)
+			} else {
+				run.begins(intent)
+			}
+			run.inState(state)
+			var listed struct {
+				Actions []struct {
+					Kind  string `json:"kind"`
+					Stage string `json:"stage"`
+				} `json:"actions"`
+			}
+			run.read(proxied, actionsPath, annSigned, &listed)
+			for _, action := range listed.Actions {
+				if want := map[string]string{"resume": stage}[action.Kind]; action.Stage != want {
+					t.Errorf("the action %s starts the Stage %q, want %q", action.Kind, action.Stage, want)
+				}
+			}
+			run.looks()
+			run.wantAccepted("resume", run.clicks(actingAnn, run.sees("resume"), ""), actingAnn)
+			page, _ := run.page("idle")
+			if started := page.Timeline[lastOf(&wayRun{pageRun: run.pageRun}, page.Timeline, "stage_started")]; started.Stage != stage {
+				t.Errorf("the resume started the Stage %s, want %s", started.Stage, stage)
+			}
+		})
+	}
 }

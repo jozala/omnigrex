@@ -76,6 +76,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
       onText={(text) => change(action, text)}
       onRun={() => run(action)}
     >
+      {action.stage && <p className="meaning">Starts a new Attempt at the Stage {action.stage}.</p>}
       {action.kind === 'close' && active.includes(workItem.state) && (
         <p className="meaning">Closing cancels the active Attempt, and an agent that works on it stops.</p>
       )}
