@@ -1,11 +1,14 @@
 package configurabletarget_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +18,7 @@ import (
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/ui"
 )
@@ -29,14 +33,16 @@ type reviewStart struct {
 	Reason  string `json:"reason"`
 }
 
+type listedAction struct {
+	Kind, Name, Reason, Warning string
+	Admissible                  bool
+}
+
 // reads is what the API lists of W-1 beside its actions.
 func (run *movingRun) reads() (listed struct {
-	Actions []struct {
-		Kind, Name, Reason, Warning string
-		Admissible                  bool
-	} `json:"actions"`
-	ReviewStarts []reviewStart `json:"review_starts"`
-	ReviewUnread string        `json:"review_unread"`
+	Actions      []listedAction `json:"actions"`
+	ReviewStarts []reviewStart  `json:"review_starts"`
+	ReviewUnread string         `json:"review_unread"`
 }) {
 	run.t.Helper()
 	response := run.request(proxied, nil, http.MethodGet, actionsPath, annSigned)
@@ -219,13 +225,14 @@ func TestAResumeTellsItsStage(t *testing.T) {
 func TestACompletedWorkItemTellsWhatTheMergeDoes(t *testing.T) {
 	t.Parallel()
 	const merged = "Merged the Change Proposal, which closes the Work Item."
+	const finishing = "      finished:\n        kind: done\n        ends_attempt: true\n"
 	open := strings.Replace(actionsWorkflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
 	for _, tc := range []struct{ workflow, after, state, told string }{
 		{actionsWorkflow, "closes", "closed", merged},
 		{open, "stays_open", "completed", ""},
 	} {
 		movingScenario(t, "a-completed-work-item-tells-what-the-merge-does "+tc.after, map[string]string{
-			".omnigrex/workflows/delivery.yaml": strings.Replace(tc.workflow, "stages:\n", startedByHuman+"stages:\n", 1),
+			".omnigrex/workflows/delivery.yaml": strings.Replace(tc.workflow, "stages:\n", startedByHuman+"stages:\n", 1) + finishing,
 		}, func(t *testing.T, run *movingRun) {
 			wantAfterMerge := func(when, want string) {
 				t.Helper()
@@ -237,7 +244,14 @@ func TestACompletedWorkItemTellsWhatTheMergeDoes(t *testing.T) {
 				}
 			}
 			wantAfterMerge("before the start", "")
-			run.proposes()
+			run.begins(scriptedagent.OpenChangeProposal("Add the greeting", "Adds it."), scriptedagent.Finish("opened", "Added it."))
+			run.inState("idle")
+			wantAfterMerge("while the work is idle with an open Change Proposal", "")
+			run.Script(baseline.Developer, scriptedagent.Hook(func(context.Context) error {
+				wantAfterMerge("while an agent works on the open Change Proposal", "")
+				return nil
+			}), scriptedagent.Finish("finished", "Looked at it."))
+			run.acts(configurabletarget.ActionDeclared, "revisit", "")
 			run.inState("completed")
 			wantAfterMerge("once it is completed", tc.after)
 
@@ -298,10 +312,15 @@ func TestAnActionOverItsBudgetTellsWhatItDoes(t *testing.T) {
 				run.wantAnswer(http.MethodGet, actionsPath, response, http.StatusOK)
 				run.must(json.Unmarshal(response.Body.Bytes(), &listed))
 				for _, action := range listed.Actions {
-					if action.Name == name && (!action.Admissible || action.Warning != want) {
+					if action.Name != name {
+						continue
+					}
+					if !action.Admissible || action.Warning != want {
 						t.Errorf("%s the API lists %+v, want it admissible with the warning %q", when, action, want)
 					}
+					return
 				}
+				t.Errorf("%s the API does not list %s", when, name)
 			}
 			clicks := func(name, text string) {
 				t.Helper()
@@ -531,13 +550,13 @@ func TestAReviewAfterTheMergeIsReadByNobody(t *testing.T) {
 	}
 }
 
-// A warning names a Stage, and so does what a Review does in its place, so both are
-// without the credentials of the deployment.
+// A warning of an action or a Review, and why a Review starts nothing, are without the
+// credentials of the deployment.
 func TestAWarningHoldsNoCredential(t *testing.T) {
 	t.Parallel()
 	const secret, redacted = "s3cr3t", "[REDACTED]"
 	composed := &composition{repositories: repositorymemory.New(), configure: func(config *configurabletarget.Composition) {
-		config.Core.Redact = func(text string) string { return strings.ReplaceAll(text, secret, redacted) }
+		config.Core.Redact = strings.NewReplacer(secret, redacted, "that only comments", redacted).Replace
 	}}
 	workflow := strings.NewReplacer("  respond:\n", "  "+secret+":\n    max_activations_per_attempt: 1\n", "      - review: changes_requested\n",
 		"      - review: changes_requested\n      - omnigrex_action: respond\n        description: Responds again.\n",
@@ -560,5 +579,39 @@ func TestAWarningHoldsNoCredential(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if body := response.Body.String(); strings.Count(body, "the Stage `"+redacted+"` used up its runs") != 2 || strings.Contains(body, secret) {
 		t.Errorf("the API lists %s, want the warnings of the action and the Review without the credential", body)
+	} else if !strings.Contains(body, "a Review "+redacted) {
+		t.Errorf("the API lists %s, want why a Review starts nothing without the credential", body)
 	}
+}
+
+// When the Code Host refuses a read, but not that of the Change Proposal, the list has all
+// else that a person can do, and the verdicts say why nobody can tell what they start.
+func TestTheActionsStayWhenAVerdictCannotBeJudged(t *testing.T) {
+	t.Parallel()
+	workflow := v4Replace(t, actedWorkflow, "      - review: changes_requested\n", "      - review: changes_requested\n        reactivates: true\n")
+	workflow = v4Replace(t, workflow, "      published:\n        kind: change_proposal_published\n", "      published:\n        kind: change_proposal_published\n        ends_attempt: true\n")
+	movingScenario(t, "the-actions-stay-when-a-verdict-cannot-be-judged", movingFiles(workflow), func(t *testing.T, run *movingRun) {
+		run.proposes()
+		run.inState("completed")
+		pull := fmt.Sprintf("/pulls/%d", run.proposal().Number)
+		before := len(run.GitHub().Requests())
+		run.wantReviewStarts("while the Code Host answers", reviewStart{Reason: "no Stage"}, reviewStart{Stage: "respond"}, reviewStart{Reason: "no Stage"})
+		failed := map[string]bool{}
+		for _, read := range run.GitHub().Requests()[before:] {
+			if failed[read.Path] || strings.HasSuffix(read.Path, pull) {
+				continue
+			}
+			failed[read.Path] = true
+			back := run.GitHub().InjectOutage(fakegithub.Fault{Method: read.Method, Path: read.Path, Status: http.StatusForbidden, Message: "Resource not accessible by integration"})
+			listed := run.reads()
+			back()
+			closes := slices.ContainsFunc(listed.Actions, func(action listedAction) bool { return action.Kind == "close" && action.Admissible })
+			if !closes || len(listed.ReviewStarts) != 3 || !strings.HasPrefix(listed.ReviewStarts[1].Reason, "the Code Host cannot be read, so nobody can tell what a Review starts") {
+				t.Errorf("while %s cannot be read, the API lists %+v, want close, and that nobody can tell what a Review starts", read.Path, listed)
+			}
+		}
+		if len(failed) == 0 {
+			t.Error("nothing is read of the Code Host while the verdicts are judged")
+		}
+	})
 }
