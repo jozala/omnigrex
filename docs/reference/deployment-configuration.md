@@ -104,6 +104,7 @@ Its filter "Only Work Items involving me" shows those that the person created or
 It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.
 Close such a Work Item to take it out.
 A completed Work Item is missing in the inbox when the event of the reopening of its pull request is lost, or when an older closing arrives after it, until work on the Work Item goes on with that pull request.
+It is missing, too, when Omnigrex recorded no open pull request for it: when the pull request was reopened while an agent worked whose outcome did not verify it, or when an agent opened one and ended with an outcome of the kind `done`.
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
 Every text there, in the inbox, and in the overview has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the summary and the output that an agent declared, with such a credential in them, but the messages and Reviews of agents without it.

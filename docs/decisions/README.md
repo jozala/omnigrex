@@ -189,7 +189,7 @@ Do not copy an existing ADR into a second record.
 
 - [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094; amended the same day with what the implementation settled, and 2026-12-24 to let the provider alone recognize the texts that Omnigrex wrote on an Issue, and without the read after the binding of a Started Work Item.
 
-- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0021, 0079, 0087, and 0091; amended the same day with what the implementation settled.
+- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0021, 0079, 0087, and 0091; amended the same day with what the implementation settled, and 2026-12-25 with the refusal of an amendment that nobody would read.
 
 - [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0079, 0080, 0087, and 0091; amended the same day with what the implementation settled.
 

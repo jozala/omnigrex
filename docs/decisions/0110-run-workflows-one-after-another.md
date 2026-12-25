@@ -54,6 +54,7 @@ The `merged` outcome of a merge Stage records the end, too, so that one needs no
 When the event of the end is lost, or the pull request ended before Omnigrex recorded this, a completed Work Item stays in the Inbox, for a closed pull request until a later event of it or until somebody closes the Work Item, and for a merged one, of which no later event comes, until somebody closes the Work Item (accepted, UI-Q42).
 The other way around, a completed Work Item whose pull request is open is missing in the Inbox when the event of a reopening is lost, or when an older closing is processed after it, because GitHub's events carry no order that Omnigrex records (accepted, UI-Q42).
 Work that goes on with the pull request heals that: Omnigrex takes the record back whenever it reads as open the pull request with which an Attempt starts, an action runs, or an outcome is declared.
+The Inbox knows only a Change Proposal that an outcome or the start of an Attempt recorded, so a completed Work Item is missing there, too, when its pull request was reopened while an agent worked whose outcome verifies none, or when an agent opened one and ended with an outcome of the kind `done` (accepted, UI-Q42).
 
 ## Rationale
 Running Workflows in parallel on one Work Item was rejected, because they would share one Change Proposal and one queue; parallel work uses separate Work Items.

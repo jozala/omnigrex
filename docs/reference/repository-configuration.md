@@ -499,6 +499,7 @@ While no agent would read them, the page disables their buttons and says why.
 An amendment goes to the agent that the amended input was for, and an answer to the one that asked.
 When that agent does not run or wait now, Omnigrex accepts them, and the page says that the agent reads them when it next runs.
 Once the Attempt in which an answer was given has ended, an amendment of that answer is refused, as an answer to a question of that Attempt is.
+Input for an agent that never runs again on the Work Item is refused as well, such as the amendment of an instruction after another Workflow started; after a resume of the same Workflow the agent usually is the same, and reads it.
 
 Once an answer was accepted, the round has no form any more; when two people had it open and both send one, the agent gets both.
 What Omnigrex refuses changes nothing, and the page says why and shows the Work Item as it is then.
