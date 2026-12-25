@@ -212,7 +212,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if evaluation.Merged {
 				reason = reasonMerged
 			}
-			if _, err := coordinator.close(ctx, &item, false, reason); err != nil {
+			if _, err := coordinator.close(ctx, &item, engine.now, false, reason); err != nil {
 				return err
 			}
 			if evaluation.Merged {

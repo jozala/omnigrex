@@ -313,7 +313,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 				requestProjection(&item)
 			}
 			if stored.Effects[index].Kind == effectCloseWorkItem && !stored.Closed && ended(stored) {
-				if _, err := coordinator.close(ctx, &item, false, reasonMerged); err != nil {
+				if _, err := coordinator.close(ctx, &item, now, false, reasonMerged); err != nil {
 					return err
 				}
 				coordinator.requestStateWrite(&item)

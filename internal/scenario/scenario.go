@@ -102,16 +102,20 @@ func runsTurns(worker Worker) bool {
 	return marked
 }
 
-// Clock is the scenario clock. It moves only when the driver advances it.
+// Clock is the scenario clock. It moves only when the driver advances it, or
+// also with every reading (Run.ClockRuns).
 type Clock struct {
 	mutex sync.Mutex
 	now   time.Time
+	// tick is how far a reading moves it.
+	tick time.Duration
 }
 
 // Now returns the current scenario instant.
 func (clock *Clock) Now() time.Time {
 	clock.mutex.Lock()
 	defer clock.mutex.Unlock()
+	clock.now = clock.now.Add(clock.tick)
 	return clock.now
 }
 
@@ -751,6 +755,14 @@ func (run *Run) leave(index int) {
 	run.mutex.Lock()
 	defer run.mutex.Unlock()
 	delete(run.busy, index)
+}
+
+// ClockRuns lets every reading of the scenario clock find a later time, as those
+// of a real clock do, so that a play sees what reads the time twice.
+func (run *Run) ClockRuns() {
+	run.clock.mutex.Lock()
+	defer run.clock.mutex.Unlock()
+	run.clock.tick = time.Millisecond
 }
 
 // AdvanceClock moves the scenario clock forward by d.
