@@ -95,10 +95,12 @@ stages:
           - github_comment:
               text: >-
                 The milestone plan is in the description.
-                To approve it and start the delivery, comment /omnigrex
-                dispatch, with any guidance for the Dispatcher on the lines
-                after it.
-                For a new design, write your feedback and comment /omnigrex redesign.
+                To approve it and start the delivery, run the action dispatch
+                in Omnigrex, with any guidance for the Dispatcher as its text,
+                or, on the Issue, comment /omnigrex dispatch, with the
+                guidance on the lines after it.
+                For a new design, write your feedback and run the action
+                redesign or, on the Issue, comment /omnigrex redesign.
                 An edit of the description counts only after a redesign.
       needs_input:
         kind: needs_human_input

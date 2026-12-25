@@ -75,11 +75,13 @@ stages:
           - github_comment:
               text: >-
                 The plan is in the description.
-                If the implementation has not started yet, comment
-                /omnigrex implement to start it; once it has started, its
-                next Stage reads this plan, and another /omnigrex implement
-                would hand the Work Item to a human.
-                For a new plan, write your feedback and comment /omnigrex replan.
+                If the implementation has not started yet, run the action
+                implement in Omnigrex or, on the Issue, comment /omnigrex
+                implement to start it; once it has started, its next Stage
+                reads this plan, and another implement would hand the Work
+                Item to a human.
+                For a new plan, write your feedback and run the action replan
+                or, on the Issue, comment /omnigrex replan.
       needs_input:
         kind: needs_human_input
         description: Declare after you asked the humans a question with request_clarification and need their answer to continue.
