@@ -1,0 +1,42 @@
+import { useEffect, useState } from 'react';
+import type { CIOutcome, WorkItem, WorkItemState } from './api/client';
+import { elapsed } from './overview/elapsed';
+import { states } from './overview/filters';
+
+// The facts of a Work Item, as the overview and its own page show them.
+
+const outcomes: Record<CIOutcome, string> = { passed: 'Passed', failed: 'Failed', timed_out: 'Timed out' };
+
+export function State({ state }: { state: WorkItemState }) {
+  return <span className={`state ${state}`}>{states[state].label}</span>;
+}
+
+export function LastCI({ outcome }: { outcome: CIOutcome }) {
+  return <span className={`ci ${outcome}`}>{outcomes[outcome]}</span>;
+}
+
+export function ChangeProposal({ proposal }: { proposal: NonNullable<WorkItem['change_proposal']> }) {
+  return (
+    <a href={proposal.url} target="_blank" rel="noopener noreferrer">
+      {proposal.name}
+    </a>
+  );
+}
+
+export function Started({ at, now }: { at: string; now: number }) {
+  return (
+    <time dateTime={at} title={new Date(at).toLocaleString()}>
+      {elapsed(Date.parse(at), now)} ago
+    </time>
+  );
+}
+
+/** The current time, which goes on while the page is open. */
+export function useNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}

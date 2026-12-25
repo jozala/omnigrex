@@ -1,0 +1,55 @@
+import { answer, expect, type Schemas, test } from './api';
+
+const at = '2026-12-20T09:00:00Z';
+const planner: Schemas['Author'] = { kind: 'agent', name: 'planner' };
+
+const planned: Schemas['WorkItemPage'] = {
+  work_item: { reference: 'W-1', title: 'Add a logo', repository: 'acme/widgets', workflow: 'plan', state: 'idle' },
+  timeline: [
+    { kind: 'question_round', at, author: planner, reference: 'R1', questions: [{ id: 'q', text: 'Which colour?' }] },
+    {
+      kind: 'answer',
+      at,
+      author: { kind: 'user', name: 'Ann Nowak' },
+      reference: 'A1',
+      target: 'R1',
+      answers: [{ question: 'q', text: 'Blue.' }],
+    },
+    { kind: 'stage_output', at, author: planner, stage: 'planning', outcome: 'planned', plan_revision: 'P1' },
+  ],
+  plan_revisions: [{ reference: 'P1', written_at: at, published: true }],
+};
+
+test('each page has its title, and a plan leads back to its Work Item', async ({ page }) => {
+  await answer(page, { pages: [planned], plans: { P1: '# Colours' } });
+  await page.goto('/');
+  await expect(page).toHaveTitle('Work Items - Omnigrex');
+  await page.goto('/work-items/W-1');
+  await expect(page).toHaveTitle('W-1 Add a logo - Omnigrex');
+
+  await page.getByRole('article').getByRole('link', { name: 'plan P1' }).click();
+  await expect(page).toHaveURL('/work-items/W-1?plan=P1');
+  await expect(page).toHaveTitle('Plan P1 of W-1 - Omnigrex');
+  await expect(page.getByRole('heading', { name: 'Colours', level: 2 })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Back to W-1' }).click();
+  await expect(page).toHaveURL('/work-items/W-1');
+  await page.getByRole('link', { name: 'All Work Items' }).click();
+  await expect(page).toHaveURL('/');
+});
+
+test('an answer repeats its question and leads to the round', async ({ page }) => {
+  await answer(page, { pages: [planned] });
+  await page.goto('/work-items/W-1');
+
+  const given = page.getByRole('article').filter({ hasText: 'Blue.' });
+  await expect(given).toContainText('Which colour?');
+  await given.getByRole('link', { name: 'R1' }).click();
+  await expect(page.locator(':target')).toContainText('asked R1');
+});
+
+test('a plan revision that does not exist is not found', async ({ page }) => {
+  await answer(page, { pages: [planned] });
+  await page.goto('/work-items/W-1?plan=P9');
+  await expect(page.getByRole('alert')).toContainText('There is no plan revision P9.');
+});

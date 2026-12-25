@@ -1,12 +1,15 @@
-import { type ReactNode, useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { api, type WorkItem } from '../api/client';
+import { LoadingFailed, Notice } from '../Notice';
 import { useLoaded } from '../useLoaded';
+import { useTitle } from '../useTitle';
 import { choices, type Filters, narrow, readFilters, type StateFilter, states, writeFilters } from './filters';
 import { WorkItemTable } from './WorkItemTable';
 
 /** The Work Items of all repositories (UI-Q23). The filters are in the address, so that a person can keep or send it. */
 export function Overview() {
   const [filters, setFilters] = useFilters();
+  useTitle('Work Items');
   const list = useLoaded(filters.state, (signal) =>
     api.GET('/api/work-items', {
       params: { query: filters.state === 'active' ? {} : { state: filters.state } },
@@ -30,14 +33,7 @@ export function Overview() {
       <p className="meaning">
         {states[filters.state].label}: {states[filters.state].meaning}
       </p>
-      {list.status === 'failed' && (
-        <Notice role="alert" title="The Work Items could not be loaded" text={list.reason}>
-          {/* Loading the whole page again also leads through the sign-in when that is what is missing. */}
-          <button type="button" onClick={() => window.location.reload()}>
-            Try again
-          </button>
-        </Notice>
-      )}
+      {list.status === 'failed' && <LoadingFailed title="The Work Items could not be loaded" reason={list.reason} />}
       {list.status === 'loaded' && shown.length === 0 && <Empty filters={filters} onChange={setFilters} />}
       {shown.length > 0 && <WorkItemTable workItems={shown} />}
     </>
@@ -111,16 +107,6 @@ function Empty({ filters, onChange }: { filters: Filters; onChange: (filters: Fi
         Show all active Work Items
       </button>
     </Notice>
-  );
-}
-
-function Notice(props: { title: string; text?: string; role?: 'alert'; children?: ReactNode }) {
-  return (
-    <div className="notice" role={props.role}>
-      <h2>{props.title}</h2>
-      {props.text && <p>{props.text}</p>}
-      {props.children}
-    </div>
   );
 }
 

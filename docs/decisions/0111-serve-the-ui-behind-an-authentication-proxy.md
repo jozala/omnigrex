@@ -23,6 +23,8 @@ The orchestrator joins a third network, `ui`, which holds only it and the proxy,
 With the Docker backend, agent containers share the network `agent` with the orchestrator and would reach a listener on every interface.
 Docker forwards a published port to one network of a container, so the Compose files choose `ui` for it with `gw_priority`, which raised the required versions to Docker Engine 28 and Docker Compose 2.33.1.
 Traces of the listener hold neither the address nor any header of a request, and its logs name nobody, so nothing about a person leaves Omnigrex with its telemetry.
+The application renders Markdown with `react-markdown`, which builds elements instead of HTML text, so HTML in a text of an agent or a commenter stays text.
+Only links to `http`, `https`, and `mailto` addresses stay links, and an image is a link to it, so opening a page tells no other site about it.
 
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.

@@ -21,10 +21,38 @@ The v2 procedure restores the upstream yes-accepts-recommendation requirement, u
 ## Packages in the Omnigrex UI
 
 The build of the UI bundles these npm packages, whose exact versions `ui/package-lock.json` pins, and the Omnigrex binary embeds the result.
-All of them have the MIT license below.
+`@ungap/structured-clone` has the ISC license, and all others have the MIT license, both below.
 
 - `react`, `react-dom`, and `scheduler`, from https://github.com/facebook/react: Copyright (c) Meta Platforms, Inc. and affiliates.
 - `openapi-fetch` and `openapi-typescript-helpers`, from https://github.com/openapi-ts/openapi-typescript: Copyright (c) 2023 Drew Powers
+
+The following ones render Markdown.
+They are `react-markdown` and `remark-gfm`, with the packages that these depend on.
+
+- `@types/debug`, `@types/estree`, `@types/estree-jsx`, `@types/hast`, `@types/mdast`, `@types/ms`, `@types/react`, and `@types/unist`: Copyright (c) Microsoft Corporation.
+- `bail`, `ccount`, `character-entities`, `character-entities-html4`, `character-entities-legacy`, `character-reference-invalid`, `mdast-util-to-string`, `unified`, `unist-util-is`, `unist-util-position`, and `vfile`: Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
+- `comma-separated-tokens`, `hast-util-whitespace`, `is-alphabetical`, `is-alphanumerical`, `is-decimal`, `is-hexadecimal`, `space-separated-tokens`, `trough`, `unist-util-stringify-position`, and `zwitch`: Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
+- `csstype`: Copyright (c) 2017-2018 Fredrik Nicol
+- `debug`: Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca> and Copyright (c) 2018-2021 Josh Junon
+- `decode-named-character-reference`, `hast-util-to-jsx-runtime`, `markdown-table`, `mdast-util-find-and-replace`, `mdast-util-from-markdown`, `mdast-util-gfm`, `mdast-util-gfm-autolink-literal`, `mdast-util-gfm-footnote`, `mdast-util-gfm-strikethrough`, `mdast-util-gfm-table`, `mdast-util-gfm-task-list-item`, `mdast-util-mdx-jsx`, `mdast-util-to-hast`, `mdast-util-to-markdown`, `micromark`, `micromark-core-commonmark`, `micromark-extension-gfm-table`, `micromark-factory-destination`, `micromark-factory-label`, `micromark-factory-space`, `micromark-factory-title`, `micromark-factory-whitespace`, `micromark-util-character`, `micromark-util-chunked`, `micromark-util-classify-character`, `micromark-util-combine-extensions`, `micromark-util-decode-numeric-character-reference`, `micromark-util-decode-string`, `micromark-util-edit-map`, `micromark-util-encode`, `micromark-util-html-tag-name`, `micromark-util-normalize-identifier`, `micromark-util-resolve-all`, `micromark-util-sanitize-uri`, `micromark-util-subtokenize`, `micromark-util-symbol`, `micromark-util-types`, `remark-gfm`, `remark-rehype`, `unist-util-visit`, `unist-util-visit-parents`, and `vfile-message`: Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- `dequal`: Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
+- `devlop`: Copyright (c) 2023 Titus Wormer <tituswormer@gmail.com>
+- `escape-string-regexp` and `is-plain-obj`: Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
+- `estree-util-is-identifier-name`, `mdast-util-mdx-expression`, `mdast-util-mdxjs-esm`, `micromark-extension-gfm`, `micromark-extension-gfm-autolink-literal`, `micromark-extension-gfm-strikethrough`, `micromark-extension-gfm-tagfilter`, and `micromark-extension-gfm-task-list-item`: Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
+- `extend`: Copyright (c) 2014 Stefan Thomas
+- `html-url-attributes`: Copyright (c) Titus Wormer
+- `inline-style-parser`: Copyright (c) 2012 TJ Holowaychuk <tj@vision-media.ca>
+- `longest-streak` and `trim-lines`: Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
+- `mdast-util-phrasing`: Copyright (c) 2017 Titus Wormer <tituswormer@gmail.com> and Copyright (c) 2017 Victor Felder <victor@draft.li>
+- `micromark-extension-gfm-footnote`: Copyright (c) 2021 Titus Wormer <tituswormer@gmail.com>
+- `ms`: Copyright (c) 2020 Vercel, Inc.
+- `parse-entities`, `property-information`, and `stringify-entities`: Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- `react-markdown`: Copyright (c) Espen Hovlandsdal
+- `remark-parse` and `remark-stringify`: Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
+- `style-to-object`: Copyright (c) 2017 Menglin "Mark" Xu <mark@remarkablemark.org>
+- `@ungap/structured-clone`: Copyright (c) 2021, Andrea Giammarchi, @WebReflection
+
+The MIT license:
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -44,4 +72,20 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+The ISC license:
+
+```text
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
+OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 ```
