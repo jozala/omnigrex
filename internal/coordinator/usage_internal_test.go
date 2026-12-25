@@ -65,3 +65,48 @@ func TestStageUsageFollowsTheFirstStartOfEachStage(t *testing.T) {
 		t.Errorf("the Stages with usage are %v, want %v", stages, want)
 	}
 }
+
+// listedItems lists items, the newest first as the port does, and the usage of
+// each.
+type listedItems struct {
+	repository.WorkItems
+	repository.ModelCalls
+	items []repository.ListedWorkItem
+	used  []repository.ModelUsage
+}
+
+func (listed listedItems) List(context.Context, repository.ListFilter) ([]repository.ListedWorkItem, error) {
+	return listed.items, nil
+}
+
+func (listed listedItems) Sum(context.Context, []int64) ([]repository.ModelUsage, error) {
+	return listed.used, nil
+}
+
+func TestUsageOrdersTheRepositoriesByNameAndTheWorkItemsFromTheNewest(t *testing.T) {
+	in := func(name string) repository.CodeRepository {
+		return repository.CodeRepository{Owner: "acme", Name: name}
+	}
+	listed := listedItems{
+		items: []repository.ListedWorkItem{
+			{Number: 5, Repository: in("widgets")}, {Number: 4, Repository: in("gadgets")}, {Number: 3, Repository: in("widgets")},
+			{Number: 2, Repository: in("unused")}, {Number: 1, Repository: in("gadgets")},
+		},
+		used: []repository.ModelUsage{{WorkItem: 1, Model: "p/a"}, {WorkItem: 3, Model: "p/a"}, {WorkItem: 4, Model: "p/a"}, {WorkItem: 5, Model: "p/a"}},
+	}
+	coordinator := &Coordinator{config: Config{Repositories: repository.Repositories{WorkItems: listed, ModelCalls: listed}}}
+	usage, err := coordinator.Usage(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, used := range usage {
+		order = append(order, used.Repository)
+		for _, item := range used.WorkItems {
+			order = append(order, item.Reference)
+		}
+	}
+	if want := []string{"acme/gadgets", "W-4", "W-1", "acme/widgets", "W-5", "W-3"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("Usage() is ordered as %v, want %v", order, want)
+	}
+}
