@@ -189,11 +189,11 @@ Do not copy an existing ADR into a second record.
 
 - [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094; amended the same day with what the implementation settled, and 2026-12-24 to let the provider alone recognize the texts that Omnigrex wrote on an Issue, and without the read after the binding of a Started Work Item.
 
-- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0021, 0079, 0087, and 0091; amended the same day with what the implementation settled, and 2026-12-25 with the refusal of an amendment that nobody would read.
+- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0021, 0079, 0087, and 0091; amended the same day with what the implementation settled, and 2026-12-25 with the refusal of an amendment that nobody would read, closing and reopening in the query of the actions, and what a repeated key tells.
 
-- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0079, 0080, 0087, and 0091; amended the same day with what the implementation settled.
+- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0079, 0080, 0087, and 0091; amended the same day with what the implementation settled, and 2026-12-25 with the commit that a Review names.
 
-- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077, 0078, 0085, and 0099; amended 2026-12-24 with what the implementation settled, and 2026-12-25 with the recorded end of a Change Proposal.
+- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077, 0078, 0085, and 0099; amended 2026-12-24 with what the implementation settled, and 2026-12-25 with the recorded end of a Change Proposal and what is possible while GitHub cannot be read.
 
 - [0111: Serve a REST API and the UI from the orchestrator behind an authentication proxy](0111-serve-the-ui-behind-an-authentication-proxy.md) - Accepted, 2026-12-23; amended 2026-12-25 with the network of the UI, the Docker versions that it needs, what telemetry holds, the hosts of the single-user mode, and the writes.
 
