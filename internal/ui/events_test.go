@@ -110,17 +110,21 @@ func (items waitingWorkItems) Get(ctx context.Context, _ string) (repository.Wor
 	return repository.WorkItem{}, ctx.Err()
 }
 
-// numberedWorkItems are Work Items of many numbers, each read once, and none before told
-// is closed.
+// numberedWorkItems are Work Items of many numbers, each read once. The first read closes
+// asked, and each waits for told.
 type numberedWorkItems struct {
 	repository.WorkItems
-	numbers *atomic.Int64
-	told    <-chan struct{}
+	numbers     *atomic.Int64
+	asked, told chan struct{}
 }
 
 func (items numberedWorkItems) Get(_ context.Context, id string) (repository.WorkItem, error) {
+	number := items.numbers.Add(1)
+	if number == 1 {
+		close(items.asked)
+	}
 	<-items.told
-	return repository.WorkItem{ID: id, Number: 1_000_000_000 + items.numbers.Add(1)}, nil
+	return repository.WorkItem{ID: id, Number: 1_000_000_000 + number}, nil
 }
 
 // manyChanges are more changes than what a connection takes while nobody reads it.
@@ -154,8 +158,8 @@ type openedStream struct {
 }
 
 // opensStream serves the UI over repositories on a listener of its own, opens the stream
-// there, and tells of changes.
-func opensStream(t *testing.T, repositories repository.Repositories, changes int) openedStream {
+// there, and tells of a change.
+func opensStream(t *testing.T, repositories repository.Repositories) openedStream {
 	t.Helper()
 	handler, log := handlerOf(t, repositories, nil)
 	ended, fills := make(chan struct{}), make(chan struct{})
@@ -198,16 +202,31 @@ func opensStream(t *testing.T, repositories repository.Repositories, changes int
 	if _, err := reader.Read(make([]byte, 1)); err != nil {
 		t.Fatal(err)
 	}
-	for index := range changes {
-		if err := repositories.Collaboration.Retire(t.Context(), fmt.Sprint(index)); err != nil {
-			t.Fatal(err)
-		}
+	if err := repositories.Collaboration.Retire(t.Context(), "changed"); err != nil {
+		t.Fatal(err)
 	}
 	stop := func() error {
 		end()
 		return <-stopped
 	}
 	return openedStream{reader: reader, stop: stop, log: log, fills: fills, ended: ended}
+}
+
+// opensFullStream opens a stream that tells of manyChanges, which its reader does not take.
+func opensFullStream(t *testing.T) openedStream {
+	t.Helper()
+	repositories, asked, told := memory.New(), make(chan struct{}), make(chan struct{})
+	repositories.WorkItems = numberedWorkItems{repositories.WorkItems, &atomic.Int64{}, asked, told}
+	stream := opensStream(t, repositories)
+	// While the stream reads the first change, the others gather for a single write.
+	<-asked
+	for index := range manyChanges {
+		if err := repositories.Collaboration.Retire(t.Context(), fmt.Sprint(index)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(told)
+	return stream
 }
 
 // An open stream does not hold up the end of Omnigrex, whatever it waits for: the store,
@@ -225,15 +244,12 @@ func TestAStreamDoesNotHoldUpTheShutdown(t *testing.T) {
 	t.Run("while it reads the store", func(t *testing.T) {
 		repositories, asked := memory.New(), make(chan struct{})
 		repositories.WorkItems = waitingWorkItems{repositories.WorkItems, asked}
-		stream := opensStream(t, repositories, 1)
+		stream := opensStream(t, repositories)
 		<-asked
 		ends(t, stream)
 	})
 	t.Run("while its reader takes nothing", func(t *testing.T) {
-		repositories, told := memory.New(), make(chan struct{})
-		repositories.WorkItems = numberedWorkItems{repositories.WorkItems, &atomic.Int64{}, told}
-		stream := opensStream(t, repositories, manyChanges)
-		close(told)
+		stream := opensFullStream(t)
 		<-stream.fills
 		ends(t, stream)
 	})
@@ -244,10 +260,7 @@ func TestAReaderThatTakesNothingIsDisconnected(t *testing.T) {
 	usual := eventsTaken
 	defer func() { eventsTaken = usual }()
 	eventsTaken = 200 * time.Millisecond
-	repositories, told := memory.New(), make(chan struct{})
-	repositories.WorkItems = numberedWorkItems{repositories.WorkItems, &atomic.Int64{}, told}
-	stream := opensStream(t, repositories, manyChanges)
-	close(told)
+	stream := opensFullStream(t)
 	select {
 	case <-stream.ended:
 	case <-time.After(30 * time.Second):
