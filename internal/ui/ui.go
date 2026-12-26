@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/server"
 )
 
 // Identity says who makes a request (UI-Q19).
@@ -89,7 +91,7 @@ func NewHandler(config Config) http.Handler {
 	origins.SetDenyHandler(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		refuse(response, http.StatusForbidden, "Omnigrex accepts no write from another origin.")
 	}))
-	served := origins.Handler(handler.withPerson(mux))
+	served := origins.Handler(finishWrites(handler.withPerson(mux)))
 	if config.Identity.SingleUser != "" {
 		served = ownHostOnly(config.URL, served)
 	}
@@ -128,6 +130,26 @@ func deny(response http.ResponseWriter, request *http.Request, status int, reaso
 		return
 	}
 	http.Error(response, reason, status)
+}
+
+// writeLimit bounds a write, which does not end when its person leaves: a wait for the
+// database has no limit of its own. It leaves room for two whole tries of an effect.
+const writeLimit = 2 * time.Minute
+
+// finishWrites serves a write to its end, also when the person leaves the page before
+// the answer, since what they sent counts all the same. Nothing waits for a read then.
+func finishWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet || request.Method == http.MethodHead {
+			next.ServeHTTP(response, request)
+			return
+		}
+		ctx, end := server.WithoutClient(request.Context())
+		defer end()
+		ctx, cancel := context.WithTimeout(ctx, writeLimit)
+		defer cancel()
+		next.ServeHTTP(response, request.WithContext(ctx))
+	})
 }
 
 type personKey struct{}
