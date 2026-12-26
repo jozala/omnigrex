@@ -56,7 +56,7 @@ The page updates by itself.
 | Running | `ci` | Omnigrex waits for the checks of the Pull Request |
 | Running | `ci_fix` | The Developer repairs failed checks |
 | Running | `review` | The Reviewer reads the change |
-| Running | `review_fix` | The Developer works on what the Reviewer asked for |
+| Running | `review_fix` | The Developer works on what the Reviewer or a person asked for |
 
 The **Timeline** further down tells everything that people and agents said and did.
 You do not have to watch: when somebody is needed, the Work Item appears in the **Inbox**.

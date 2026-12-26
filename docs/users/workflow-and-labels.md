@@ -36,7 +36,7 @@ Nothing starts:
 - for a Workflow that only a Dispatcher may start; see [`started_by`](../reference/repository-configuration.md#started-work-items).
 
 A Workflow can also let a push, a label, a Review, or an action start work again.
-In the development Workflow, a push to the Pull Request of a completed Work Item does.
+In the shipped Workflows `development` and `planned-development`, a push to the Pull Request of a completed Work Item does, and so does a [request for changes](#new-commits-and-reviews).
 
 ### On GitHub
 
@@ -71,6 +71,9 @@ During a Human Handoff a push starts nothing, and **Resume** goes on with the ne
 
 When you request changes, in the UI or in a review on GitHub, the Developer addresses them, also after the work completed, and then the checks and the Reviewer look at the new commit.
 An approval and a mere comment of yours start nothing.
+While another Stage runs, your request waits, and it is lost when the Reviewer approves or the Pull Request gets a new commit first: look at the current commit, and request the changes again if you still need them.
+After two rounds of changes in the Attempt it does not wait, but stops the running Stage and moves the work to Human Handoff: choose **Resume**, which starts that Stage again, and then request the changes again, unless the stopped Stage was `review_fix`, which reads your request.
+The UI warns you before you send the request, and GitHub does not.
 That is so in the shipped Workflows `development` and `planned-development`; [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes) can differ.
 
 Your own Review does not withdraw the Reviewer's approval, and neither does dismissing the Reviewer's review on GitHub.
