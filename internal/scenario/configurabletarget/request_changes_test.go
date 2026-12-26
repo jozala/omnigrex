@@ -5,7 +5,10 @@ package configurabletarget_test
 // repository, not on copies of them.
 
 import (
+	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -190,5 +193,33 @@ func TestRequestsForChangesOfAgentsAndPeopleShareTheBudget(t *testing.T) {
 		if handoff := run.item(1).Attempts[1].Handoff; handoff == nil || handoff.Cause != repository.HandoffLimitExhausted {
 			t.Errorf("the Human Handoff is %+v, want the used budget as its cause", handoff)
 		}
+	})
+}
+
+// Ann requests changes while the Reviewer works. When the Reviewer requests changes,
+// too, the Developer runs once and reads both.
+func TestRequestsForChangesOfTheReviewerAndAPersonAtOnceStartTheDeveloperOnce(t *testing.T) {
+	t.Parallel()
+	const text = "Please greet them by name."
+	requestScenario(t, "requests-for-changes-at-once", func(t *testing.T, run *requestedRun) {
+		run.Script(baseline.Reviewer, scriptedagent.Hook(func(context.Context) error {
+			review := givenReview{Verdict: "changes_requested", Text: text, Commit: run.offered().ReviewCommit}
+			if decided := run.writes(actingAnn, reviewsPath, uuid.NewString(), review); !decided.Accepted {
+				return fmt.Errorf("Ann's Review was refused: %s", decided.Reason)
+			}
+			return nil
+		}), scriptedagent.Finish(baseline.OutcomeChangesRequested, "The greeting is too long."))
+		run.fixes()
+		run.SetCheckRun(run.proposal().Head.SHA, baseline.CheckName, "completed", "success")
+		run.passes(baseline.CIPollInterval)
+		run.Step()
+		run.wantStages("both requests for changes", "review", "review_fix")
+		prompt := run.latestPromptOf(baseline.Developer)
+		wantSaid(t, prompt, text, ann.Name)
+		if !strings.Contains(prompt, "The greeting is too long.") {
+			t.Errorf("the Developer's prompt does not hold the Reviewer's request:\n%s", prompt)
+		}
+		run.completes()
+		run.attemptsIn(repository.AttemptCompleted)
 	})
 }
