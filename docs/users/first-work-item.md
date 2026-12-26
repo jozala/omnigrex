@@ -96,9 +96,11 @@ Its page says what is next: a person merges the Pull Request on GitHub, and Omni
 1. Follow the link of the **Change Proposal** to read the Pull Request on GitHub.
 2. Look at the changed files, the checks, and the Review.
 
-If something is missing, write a comment that says what, under **Write**, and then choose **Resume**.
-The Developer starts again, reads your comment, and goes on with the same Pull Request; the checks and the Reviewer follow.
-A Review that you give under **Give a Review** goes to the Pull Request under your name and the agents read it, but in the development Workflow it starts no work by itself, which the form says before you send it.
+If something is missing, choose **Request changes** under **Give a Review**, say what, also on single lines, and send it.
+The form says before that this starts the Stage `review_fix`: the Developer reads your Review and goes on with the same Pull Request, and the checks and the Reviewer follow.
+Each such Review starts agents, which costs tokens.
+An approval and a Review that only comments start nothing.
+If the form says that a request for changes starts nothing either, your repository has [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes): choose **Resume** after it.
 
 ## 6. Merge on GitHub
 
@@ -123,7 +125,7 @@ The Work Item is the same: people can use the UI and the Issue side by side.
 4. **Resume**: with `omnigrex:needs-human`, read the comment that explains the cause, write what the agent should know as a comment, and add the label `omnigrex:run`.
 5. **Review and merge**: with `omnigrex:pr-ready`, read the Pull Request and merge it.
    Omnigrex then closes the Work Item and the Issue.
-   If something is missing, write it as a comment and add `omnigrex:run`.
+   If something is missing, request changes in a review of the Pull Request, which starts the Developer again.
 
 [Commands and labels](commands.md) lists every label and command.
 

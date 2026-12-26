@@ -48,9 +48,10 @@ You need write permission; a label from somebody without it is ignored and stays
 
 ## Budgets and retries
 
-One Attempt of the development Workflow allows three repairs of failed checks and two rounds of changes after a Review.
+One Attempt of the development Workflow allows three repairs of failed checks and two rounds of changes after a Review, whether the Reviewer or a person requested them.
 The next failure moves the Work Item to Human Handoff.
 Checks that pass in between do not refill the budget.
+When you request changes on a completed Work Item, a new Attempt starts with a full budget.
 
 When an Agent Turn fails for a technical reason, such as a crash, Omnigrex repeats it once by default, without using the budget.
 By default two agents work at the same time in an installation, so a Stage can wait for its turn.
@@ -67,6 +68,10 @@ The [CI gate reference](../reference/repository-configuration.md#ci-gate-github_
 An approval counts for one commit.
 When you push to the Pull Request while the Workflow runs or after it completed, the checks and the Reviewer look at the new commit.
 During a Human Handoff a push starts nothing, and **Resume** goes on with the new commit.
+
+When you request changes, in the UI or in a review on GitHub, the Developer addresses them, also after the work completed, and then the checks and the Reviewer look at the new commit.
+An approval and a mere comment of yours start nothing.
+That is so in the shipped Workflows `development` and `planned-development`; [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes) can differ.
 
 Your own Review does not withdraw the Reviewer's approval, and neither does dismissing the Reviewer's review on GitHub.
 That matters in a Workflow with a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), which merges what the Reviewer approved.
