@@ -5,6 +5,8 @@ decision-makers: [Omnigrex Developer]
 ---
 # Return definite resolution rejection as an expected result
 
+Since [decision 0114](0114-show-agents-the-refusals-of-omnigrex.md), only bridges of earlier Agent Images mask the refusals of Omnigrex; this result stays an ordinary one for all of them.
+
 ## Context
 
 Work Item 197 exposed invalid mixed-round evidence as an opaque Pi tool failure despite a sufficient current human answer.

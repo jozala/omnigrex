@@ -200,3 +200,5 @@ Do not copy an existing ADR into a second record.
 - [0112: Store model usage per Turn](0112-store-model-usage-per-turn.md) - Accepted, 2026-12-23; amends 0039; amended 2026-12-25 to keep each model call and add them up when somebody reads them.
 
 - [0113: Drop the metric reader's own shutdown cancellation](0113-drop-the-metric-readers-own-shutdown-cancellation.md) - Accepted, 2026-12-23; amends 0104.
+
+- [0114: Show agents the refusals of Omnigrex](0114-show-agents-the-refusals-of-omnigrex.md) - Accepted, 2026-12-26.

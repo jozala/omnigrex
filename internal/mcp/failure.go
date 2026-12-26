@@ -14,6 +14,13 @@ var (
 	ErrToolDependency    = errors.New("tool dependency failed")
 )
 
+// MaxToolMessageLength bounds, in bytes, a refusal that an agent can read: the MCP
+// extension of the Agent Image shows one line of up to this length, and hides
+// any other. A capability writes its messages itself, and quotes only what the
+// agent sent and numbers and identifiers that Omnigrex checked, never an error,
+// an answer, or a file of anybody else (decision 0114).
+const MaxToolMessageLength = 1024
+
 // ReadFailure is the safe log classification of one failed read call. A
 // capability authors it only from its own allowlisted vocabulary, never from
 // a dependency's error string or response body.
@@ -29,7 +36,8 @@ type ReadFailure struct {
 type ClassifiedReadFailure interface {
 	error
 	ReadFailure() ReadFailure
-	// ToolMessage is the safe agent-visible message, or empty for the generic one.
+	// ToolMessage is the safe agent-visible message (MaxToolMessageLength), or empty
+	// for the generic one.
 	ToolMessage() string
 }
 
@@ -39,7 +47,7 @@ type ClassifiedReadFailure interface {
 type MutationFailure interface {
 	error
 	FailureCode() string
-	// ToolMessage is the safe agent-visible message.
+	// ToolMessage is the safe agent-visible message (MaxToolMessageLength).
 	ToolMessage() string
 	// FailureDetails are further allowlisted log attributes, as alternating keys and values.
 	FailureDetails() []any

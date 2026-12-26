@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/repoenvironment"
@@ -611,7 +612,11 @@ func (connection *connection) call(ctx context.Context, call ToolCall) (Status, 
 		texts = append(texts, content.Text)
 	}
 	if payload.Result.IsError {
-		return ToolError, strings.Join(texts, "\n"), nil
+		// The extension of the Agent Image shows an agent only such a refusal.
+		if len(texts) != 1 || texts[0] == "" || len(texts[0]) > mcp.MaxToolMessageLength || strings.ContainsFunc(texts[0], unicode.IsControl) {
+			return "", "", fmt.Errorf("scriptedagent: %s was refused with texts that no agent can read: %q", call.Name, texts)
+		}
+		return ToolError, texts[0], nil
 	}
 	return Succeeded, strings.Join(texts, "\n"), nil
 }

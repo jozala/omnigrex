@@ -225,6 +225,7 @@ See [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered
 The generic gateway in `internal/mcp` authenticates each registration, enforces its explicit compiled tool grant, serializes mutations per Session, and reserves, completes, and replays mutations and records durable read evidence through the neutral `Ledger` port.
 An empty grant never expands to a Role's full tool set; the registering coordinator supplies an explicit grant.
 Tool meaning lives in capabilities that implement the fixed hook contract in `internal/mcp/capability.go`: scope authorization, argument preparation and signing before reservation, mutation planning, execution, replay restoration, and rejection mapping.
+An agent reads the text of a refused call, so a capability quotes no error, answer, or file of anybody else in it ([decision 0114](../decisions/0114-show-agents-the-refusals-of-omnigrex.md)).
 Capabilities are grouped by who reuses them.
 The GitHub providers and the clarification group are reusable by the configurable coordinator.
 The clarification group reaches its channel only through a bound port.

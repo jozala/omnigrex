@@ -17,7 +17,7 @@ const genericFailure = 'Omnigrex MCP operation failed or was rejected';
 // Exercise the registered owned extension over real HTTP with the pinned MCP
 // client SDK, including initialization and exact per-Turn tool discovery.
 async function registeredMCPTools(t, reply, options = {}) {
-  const names = ['get_pull_request', 'list_review_threads', ...ciTools, 'get_work_item', 'get_check_runs', 'publish_changes'];
+  const names = ['get_pull_request', 'list_review_threads', ...ciTools, 'get_work_item', 'get_check_runs', 'publish_changes', 'complete_stage'];
   const tools = new Map();
   const handlers = new Map();
   const server = http.createServer(async (request, response) => {
@@ -188,6 +188,50 @@ test('a rejected fetch with an exact CI diagnostic error.message is never promot
     }
   }
   assert.equal(failures, ciTools.length * ciCodes.length);
+});
+
+const refusal = "Human input for you arrived during this Turn and is not delivered to you yet; yield to it by declaring the Stage's needs_human_input outcome.";
+
+test('a refusal of the gateway reaches the agent as Omnigrex wrote it', async t => {
+  let result;
+  const execute = await registeredMCPTools(t, () => ({ result }));
+  // agent/pi/refusal_test.go compares this limit with that of the gateway.
+  for (const text of [refusal, 'a'.repeat(1024), 'é'.repeat(512)]) {
+    result = { isError: true, content: [{ type: 'text', text }] };
+    await assert.rejects(execute('complete_stage'), { message: text });
+    for (const tool of ciTools) await assert.rejects(execute(tool), { message: genericFailure });
+  }
+});
+
+test('anything but one bounded text without control characters remains generic', async t => {
+  const text = value => ({ type: 'text', text: value });
+  const image = { type: 'image', data: 'c2VjcmV0', mimeType: 'image/png' };
+  let result;
+  const execute = await registeredMCPTools(t, () => ({ result }));
+  for (const [name, content] of [
+    ['no content', []], ['empty text', [text('')]], ['two texts', [text(refusal), text(refusal)]],
+    ['image', [image]], ['text and image', [text(refusal), image]],
+    ['too long', [text('a'.repeat(1025))]], ['too long in UTF-8', [text('é'.repeat(513))]],
+    ['line feed', [text(`${refusal}\nupstream body`)]], ['trailing line feed', [text(`${refusal}\n`)]],
+    ['NUL', [text(`${refusal}\u0000`)]], ['escape', [text(`\u001b[2J${refusal}`)]], ['C1 control', [text(`${refusal}\u0085`)]],
+    ['the credential of the Turn', [text(`${refusal} ${token}`)]],
+    ['the credential without its scheme', [text(`${refusal} ${token.slice('Bearer '.length)}`)]],
+  ]) {
+    await t.test(name, async () => {
+      result = { isError: true, content };
+      await assert.rejects(execute('complete_stage'), { message: genericFailure });
+    });
+  }
+});
+
+test('HTTP, JSON-RPC, and fetch errors remain generic even when they repeat a refusal', async t => {
+  let envelope;
+  const execute = await registeredMCPTools(t, () => envelope);
+  for (envelope of [{ httpStatus: 500, body: refusal }, { httpStatus: 401, body: refusal }, { error: { code: -32603, message: refusal } }]) {
+    await assert.rejects(execute('complete_stage'), { message: genericFailure });
+  }
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error(refusal); });
+  await assert.rejects(execute('complete_stage'), { message: genericFailure });
 });
 
 test('successful read content preserves untrusted text and diagnostic-looking data unchanged', async t => {

@@ -8,7 +8,7 @@ import { openDurableSession } from './session-state.mjs';
 
 const gateway = spawn('/usr/local/bin/pi-mcp-fixture', [], { stdio: ['ignore', 'ignore', 'inherit'] });
 const fixturePrompts = new Set(['PRIOR_TURN_CONTEXT', 'configuration-audit', 'configuration-mcp',
-  'configuration-revoked', 'configuration-publish', 'configuration-invalid-arguments',
+  'configuration-revoked', 'configuration-publish', 'configuration-refused', 'configuration-invalid-arguments',
   'configuration-developer-only', 'configuration-write', 'configuration-edit', 'configuration-skill',
   'configuration-grep', 'configuration-find', 'configuration-ls', 'configuration-bash',
   'configuration-provider-error', 'configuration-provider-stream-error', 'configuration-provider-error-audit', 'configuration-continuation',
@@ -133,6 +133,7 @@ try {
     }
     if (prompt === 'configuration-revoked' && !toolResults.length) tool = call('omnigrex_get_work_item', {});
     if (prompt === 'configuration-publish' && !toolResults.length) tool = call('omnigrex_publish_changes', { operation_id: 'fixture-publish' });
+    if (prompt === 'configuration-refused' && !toolResults.length) tool = call('omnigrex_complete_stage', { operation_id: 'fixture-refused', outcome: 'published', summary: 'Finished.' });
     if (prompt === 'configuration-invalid-arguments' && !toolResults.length) tool = call('omnigrex_get_work_item', { unexpected: true });
     if (prompt === 'configuration-developer-only' && !toolResults.length) tool = call('omnigrex_publish_changes', { operation_id: 'fixture' });
     if (prompt === 'configuration-write' && !toolResults.length) tool = call('write', { path: '/workspace/written.txt', content: 'written\n' });
@@ -146,6 +147,7 @@ try {
       const audit = await (await fetch('http://127.0.0.1:8844/audit')).json();
       if (prompt === 'configuration-mcp' && (!finalResult?.includes('authorized') || !audit.length)) throw new Error('authorized MCP failed');
       if (prompt === 'configuration-publish' && (!finalResult?.includes('authorized') || !audit.includes('DEVELOPER:publish_changes'))) throw new Error('authorized Developer capability failed');
+      if (prompt === 'configuration-refused' && !finalResult?.includes("declaring the Stage's needs_human_input outcome")) throw new Error('the agent cannot read why Omnigrex refused');
       if (prompt === 'configuration-revoked' && (audit.length || !finalResult?.includes('rejected'))) throw new Error('revoked authority executed');
       if (prompt === 'configuration-invalid-arguments' && audit.length) throw new Error('invalid arguments executed');
       if (prompt === 'configuration-developer-only' && audit.length) throw new Error('Developer-only tool executed');
