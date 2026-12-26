@@ -330,7 +330,7 @@ const (
 )
 
 // Refusal is a refused call, which created nothing: Reason, which the agent
-// reads, says why. Its durable record carries the reason, so an identical
+// reads (mcp.MaxToolMessageLength), says why. Its durable record carries the reason, so an identical
 // retry renders the same message.
 type Refusal struct{ Reason string }
 
@@ -349,7 +349,8 @@ func (tool) FailureRecordMessage(record string) (string, bool) {
 	if record == unavailableCode {
 		return unavailableMessage, true
 	}
-	if reason, refused := strings.CutPrefix(record, refusedCode+": "); refused && reason != "" {
+	// Records of earlier releases can quote a Definition that did not load.
+	if reason, refused := strings.CutPrefix(record, refusedCode+": "); refused && reason != "" && !strings.HasPrefix(reason, "the Workflow Definitions of the default branch do not load: ") {
 		return refusalMessage(reason), true
 	}
 	return "", false

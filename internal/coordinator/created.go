@@ -230,7 +230,10 @@ func (ports turnPorts) startWorkItem(ctx context.Context, source repository.Work
 	}
 	set, err := coordinator.definitions.Load(ctx, reads)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return refuse("%s", definition.LoadFailure(err))
+		// The reason quotes the Definitions, which people wrote, so the log alone has it.
+		coordinator.config.Logger.WarnContext(ctx, "create_work_item was refused, because the Workflow Definitions of the default branch do not load",
+			"source_work_item", source.ID, "key", request.Key, "workflow", request.Workflow, "error", coordinator.redact(err.Error(), secrets...))
+		return refuse("the Workflow `%s` cannot start, because the Workflow Definitions of the default branch do not load; a person has to repair them there", request.Workflow)
 	}
 	if err != nil {
 		return none, fmt.Errorf("load the Workflow Definitions: %w", err)
