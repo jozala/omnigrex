@@ -255,7 +255,10 @@ func TestAReaderThatTakesNothingIsDisconnected(t *testing.T) {
 	if err := stream.reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	// What was on its way still arrives, and then the end.
+	// What was on its way still arrives, slowly through a small buffer, and then the end.
+	if err := stream.reader.(*net.TCPConn).SetReadBuffer(1 << 20); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := io.Copy(io.Discard, stream.reader); errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Error("the connection stays open after its stream ended, want it closed")
 	}
