@@ -197,3 +197,76 @@ func TestAShutdownLetsARequestEnd(t *testing.T) {
 		t.Errorf("the listener stopped with %v, want nil", err)
 	}
 }
+
+// What a client sent goes on when the client leaves, and the server waits for it as for
+// any request. When it hangs, it ends with the shutdown timeout and holds nothing up.
+func TestWorkWithoutItsClientEndsWithTheShutdownTimeout(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := free.Addr().String()
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const timeout = 300 * time.Millisecond
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	clientCtx, leave := context.WithCancel(t.Context())
+	defer leave()
+	hung := make(chan time.Duration, 1)
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost {
+			return
+		}
+		work, end := server.WithoutClient(request.Context())
+		defer end()
+		leave()
+		<-request.Context().Done()
+		if work.Err() != nil {
+			t.Error("the work ended when its client left")
+		}
+		asked := time.Now()
+		stop()
+		<-work.Done()
+		hung <- time.Since(asked)
+	})
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- server.RunHandlerForPeople(ctx, address, timeout, slog.New(slog.DiscardHandler), "ui", handler)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		response, err := http.Get("http://" + address)
+		if err == nil {
+			_ = response.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	request, err := http.NewRequestWithContext(clientCtx, http.MethodPost, "http://"+address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := http.DefaultClient.Do(request); err == nil {
+		_ = response.Body.Close()
+		t.Fatal("the client got an answer, want it to leave before")
+	}
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the listener stopped with %v, want that it waited no longer", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the listener still waits for the work that hangs")
+	}
+	select {
+	case after := <-hung:
+		if after < timeout {
+			t.Errorf("the work ended %s after the server was asked to stop, want it to have the %s of the shutdown", after, timeout)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the work goes on after the server stopped")
+	}
+}
