@@ -186,9 +186,9 @@ func opensStream(t *testing.T, repositories repository.Repositories, changes int
 		}
 	}
 	t.Cleanup(func() { _ = reader.Close() })
-	// Otherwise the system may let the buffers grow until they take manyChanges. Through a
-	// much smaller one, Linux would take minutes to bring what was on its way.
-	if err := reader.(*net.TCPConn).SetReadBuffer(256 << 10); err != nil {
+	// With a larger buffer, the system may take all of manyChanges. Through a much smaller
+	// one, Linux takes minutes to bring what was on its way.
+	if err := reader.(*net.TCPConn).SetReadBuffer(64 << 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := io.WriteString(reader, "GET /api/events HTTP/1.1\r\nHost: omnigrex.example\r\nRemote-User: ann\r\n\r\n"); err != nil {
