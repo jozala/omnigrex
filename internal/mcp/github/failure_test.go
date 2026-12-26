@@ -55,3 +55,41 @@ func TestReadClassificationDiscardsUntrustedDiagnosticValues(t *testing.T) {
 		t.Fatalf("untrusted diagnostic values escaped the provider allowlist: %+v", read)
 	}
 }
+
+// A call again with the same operation_id reads what the first call read, for
+// every code.
+func TestEveryMutationFailureIsReplayedWithItsFirstMessage(t *testing.T) {
+	for code := range mutationMessages {
+		failure := mutationFailure{code: code}
+		if code == failurePullRequestClosesOpenIssue {
+			failure.openIssue = 12
+		}
+		first := failure.ToolMessage()
+		if again, known := failureRecordMessage(failure.Error()); first == "" || !known || again != first {
+			t.Errorf("failureRecordMessage(%q) = %q, %t, want the first message %q", failure.Error(), again, known, first)
+		}
+	}
+}
+
+// A record without the number of the Issue is one of an earlier release.
+func TestOnlyACanonicalRecordNamesTheIssueThatStaysOpen(t *testing.T) {
+	const record = failurePullRequestClosesOpenIssue + " issue=12"
+	if message, known := failureRecordMessage(record); !known || strings.Count(message, "#12") != 3 || strings.Contains(message, "%") {
+		t.Errorf("failureRecordMessage(%q) = %q, %t, want it to name Issue #12", record, message, known)
+	}
+	for _, record := range []string{
+		failurePullRequestClosesOpenIssue,
+		failurePullRequestClosesOpenIssue + " issue=",
+		failurePullRequestClosesOpenIssue + " issue=0",
+		failurePullRequestClosesOpenIssue + " issue=-12",
+		failurePullRequestClosesOpenIssue + " issue=012",
+		failurePullRequestClosesOpenIssue + " issue=99999999999999999999",
+		failurePullRequestClosesOpenIssue + " issue=12 issue=12",
+		failurePullRequestClosesOpenIssue + " issue=12 text",
+		"publication_invalid_history issue=12",
+	} {
+		if message, known := failureRecordMessage(record); known {
+			t.Errorf("failureRecordMessage(%q) = %q, want it unknown", record, message)
+		}
+	}
+}

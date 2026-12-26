@@ -427,7 +427,7 @@ func (provider *Provider) ReleaseTurn(scope mcp.ToolScope) {
 func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
 	scope := TurnScopeOf(invocation.Scope)
 	if provider.currentPullRequest(scope) != nil {
-		return nil, mutationFailure{code: "pull_request_already_bound", message: "Pull Request is already bound to this turn"}
+		return nil, mutationFailure{code: "pull_request_already_bound"}
 	}
 	var arguments struct {
 		Title string `json:"title"`
@@ -445,8 +445,7 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	}
 	if open := scope.OpenIssue.Number; open != 0 && (githubapi.ClosesIssue(arguments.Title, scope.Repository.Owner, scope.Repository.Name, open) ||
 		githubapi.ClosesIssue(arguments.Body, scope.Repository.Owner, scope.Repository.Name, open)) {
-		return nil, mutationFailure{code: "pull_request_closes_open_issue", message: fmt.Sprintf(
-			"the title or the body closes Issue #%[1]d, which this Workflow keeps open after the merge; open the Pull Request with a text that names Issue #%[1]d without closing it, such as Part of #%[1]d", open)}
+		return nil, mutationFailure{code: failurePullRequestClosesOpenIssue, openIssue: open}
 	}
 	expectedHead := provider.currentPublishedHead(scope)
 	pullRequest, err := provider.github.OpenPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, githubapi.OpenPullRequestRequest{
@@ -1020,15 +1019,15 @@ func (provider *Provider) publishChanges(ctx context.Context, invocation mcp.Inv
 			return nil, publicationHeadFailure(err)
 		}
 		if errors.Is(err, workspace.ErrTreeMismatch) {
-			return nil, mutationFailure{code: "publication_tree_mismatch", message: "workspace and publication trees differ"}
+			return nil, mutationFailure{code: "publication_tree_mismatch"}
 		}
 		if errors.Is(err, workspace.ErrUncommittedWorkspace) {
-			return nil, mutationFailure{code: "publication_uncommitted_workspace", message: "commit staged, unstaged, and untracked changes before publishing"}
+			return nil, mutationFailure{code: "publication_uncommitted_workspace"}
 		}
 		if errors.Is(err, workspace.ErrInvalidPublicationHistory) {
-			return nil, mutationFailure{code: "publication_invalid_history", message: "commit history must descend from the scoped head and merge only the verified default branch"}
+			return nil, mutationFailure{code: "publication_invalid_history"}
 		}
-		return nil, mutationFailure{code: "publication_dependency_failed", message: "publication could not be prepared"}
+		return nil, mutationFailure{code: "publication_dependency_failed"}
 	}
 	if !validRevision(result.Head) || result.Changed && result.Head == progress.head || !result.Changed && result.Head != progress.head {
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
