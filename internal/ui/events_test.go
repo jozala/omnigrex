@@ -186,8 +186,9 @@ func opensStream(t *testing.T, repositories repository.Repositories, changes int
 		}
 	}
 	t.Cleanup(func() { _ = reader.Close() })
-	// Otherwise the system may let the buffers grow until they take manyChanges.
-	if err := reader.(*net.TCPConn).SetReadBuffer(4096); err != nil {
+	// Otherwise the system may let the buffers grow until they take manyChanges. Through a
+	// much smaller one, Linux would take minutes to bring what was on its way.
+	if err := reader.(*net.TCPConn).SetReadBuffer(256 << 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := io.WriteString(reader, "GET /api/events HTTP/1.1\r\nHost: omnigrex.example\r\nRemote-User: ann\r\n\r\n"); err != nil {
@@ -255,10 +256,7 @@ func TestAReaderThatTakesNothingIsDisconnected(t *testing.T) {
 	if err := stream.reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	// What was on its way still arrives, slowly through a small buffer, and then the end.
-	if err := stream.reader.(*net.TCPConn).SetReadBuffer(1 << 20); err != nil {
-		t.Fatal(err)
-	}
+	// What was on its way still arrives, and then the end.
 	if _, err := io.Copy(io.Discard, stream.reader); errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Error("the connection stays open after its stream ended, want it closed")
 	}
