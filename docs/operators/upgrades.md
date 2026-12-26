@@ -97,6 +97,7 @@ An Issue that you reopened in step 10, or on which somebody first started work w
 ### What to change in your Definitions, Profiles, and skills
 
 Copy the shipped files that you use again: all five Workflow Definitions of this repository's [`.omnigrex/workflows/`](../../.omnigrex/workflows/) changed, and in [`.omnigrex/team/`](../../.omnigrex/team/) the Profiles `dispatcher.md`, `planner.md`, and `integrity-reviewer.md`.
+With the shipped `development.yaml` and `planned-development.yaml`, a person's Review that requests changes [starts the Developer](../repository-owners/development-workflow.md#when-a-person-requests-changes), and each such Review starts agents, which costs tokens.
 If your repository took over the skills `omnigrex-code-review` or `omnigrex-implementation` of [`.agents/skills/`](../../.agents/skills/), copy them again too.
 In files of your own, make the following changes.
 

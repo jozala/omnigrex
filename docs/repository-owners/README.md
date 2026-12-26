@@ -42,7 +42,7 @@ A Work Item needs no Issue, so write a Definition that works without one:
 - **What people must know belongs in the Work Item**, such as in the description that a plan writes, and not only in a `github_comment`.
 - **The order of the Stages is yours**, and the UI shows a Stage under its name, so choose names that people understand.
 
-A person's Review can [start a Stage](development-workflow.md#let-a-persons-review-start-work), too, when your Workflow says so.
+A person's Review can start a Stage, too, when your Workflow says so: in the shipped `development` and `planned-development`, [a request for changes starts the Developer](development-workflow.md#when-a-person-requests-changes).
 
 ## When GitHub collaboration is off
 

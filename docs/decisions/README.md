@@ -159,7 +159,7 @@ Do not copy an existing ADR into a second record.
 
 - [0092: Build the Planner from generic Stage primitives](0092-build-the-planner-from-generic-stage-primitives.md) - Accepted, 2026-12-15; amends 0080 and 0086.
 
-- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083; amended 2026-12-24 to publish a plan on the Work Item, which its Issue follows.
+- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083; amended 2026-12-24 to publish a plan on the Work Item, which its Issue follows; amended 2026-12-26 to let a person's request for changes start the Developer in the shipped development Workflows.
 
 - [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091; amended by [0107](0107-store-the-work-item-conversation.md).
 

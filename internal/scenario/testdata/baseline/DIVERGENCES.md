@@ -148,3 +148,10 @@ A legacy Developer Turn that resumes work after a Human Handoff references the o
 The configurable coordinator resumes the interrupted activation in a new Attempt with its Stage's inputs from the Definition (Q12, Q17), and the `development` Stage started by `workflow.started` takes only the Issue.
 This is expected, because Stage inputs come from the Definition's fixed source set, and the resumed agent finds the Change Proposal through its MCP tools, while the Profile, Role, Stage, and Issue input of the resumed admission stay compared.
 It affects `handoff-and-resume`.
+
+## 19. A person's request for changes
+
+The legacy coordinator starts nothing for a review that a person gives, so whoever wants changes also has to start the work again.
+The `review_fix` Stage of the legacy-equivalent template has the trigger `review: changes_requested` with `reactivates: [completed]`, so a person's request for changes starts it in the active Attempt, or in a new one after the Attempt completed.
+This is intended, because people review mostly once the work completed; removing the trigger restores the legacy behavior.
+No baseline transcript shows it, because nobody but the Reviewer gives a review in a baseline scenario; the scenarios of `request_changes_test.go` in package `internal/scenario/configurabletarget` cover the behavior.

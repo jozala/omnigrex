@@ -55,6 +55,9 @@ When making a quote safe would hide one of the deployment's credentials from the
 A write that GitHub refuses no longer moves the Work Item to Human Handoff; the failure shows on it.
 The created Issue links back with its "Planned in #N" line below the plan, and the Issue it was planned in shows it as a sub-issue, so Omnigrex posts no linking comment.
 Because GitHub follows a moment later, a comment that points to the plan may stand on the Issue before the plan does.
+2026-12-26: Mariusz decided that a person's request for changes starts `review_fix` in `development.yaml` and `planned-development.yaml`, also after the Attempt completed, through the `review` trigger of [decision 0109](0109-own-reviews-in-omnigrex.md), so `development.yaml` differs from the legacy Workflow there.
+Whoever asks for changes then no longer has to resume the work, too, at the cost that each such Review starts agents; a repository that does not want that removes the trigger.
+The parity goldens are unchanged, because no person reviews in them.
 
 ## Links
 [M6 plan](../plans/omnigrex-2.0-m6-planner.md), [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md).

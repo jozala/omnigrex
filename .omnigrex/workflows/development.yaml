@@ -2,10 +2,11 @@
 #
 # A Developer implements the Work Item and opens a Change Proposal, a CI gate
 # waits for its checks with a repair loop, and a Reviewer approves it or
-# requests changes in a change loop. Every agent Stage can ask the humans a
-# question or declare itself blocked, a stuck Work Item moves to Human
-# Handoff, and closing the Work Item stops the work. Merging the approved
-# Change Proposal is left to a person, and closes the Work Item.
+# requests changes in a change loop. A person who requests changes starts the
+# loop, too, also after the work completed. Every agent Stage can ask the
+# humans a question or declare itself blocked, a stuck Work Item moves to
+# Human Handoff, and closing the Work Item stops the work. Merging the
+# approved Change Proposal is left to a person, and closes the Work Item.
 #
 # A person starts it on a Work Item in Omnigrex, or by adding the label
 # omnigrex:workflow:development to an Issue. The Stages run the Agent
@@ -155,21 +156,30 @@ stages:
     profile: developer
     instructions: >-
       Address the requested changes on the Change Proposal.
-      Read every substantive finding of the review that the event reports,
-      with its inline comments, and of earlier reviews before you revise the
-      Change Proposal, and address each one or explain with evidence why it
-      does not apply.
+      The review that started this Stage is an agent's, which the event
+      reports, or a person's, which the review input holds.
+      Read every substantive finding of it, with its inline comments, and of
+      earlier reviews by agents and people before you revise the Change
+      Proposal, and address each one or explain with evidence why it does not
+      apply.
       In your outcome summary, say what changed since the review and how each
       finding was addressed.
       The requirement is the description of the Work Item - also when
       Omnigrex wrote it, such as a published plan - together with what
       humans wrote in its conversation.
-    inputs: [work_item, change_proposal, event]
-    # Two fixes per Attempt: the third changes-requested review hands off.
+    # The event is an agent's review, and the review a person's.
+    inputs: [work_item, change_proposal, {event: {optional: true}}, {review: {optional: true}}]
+    # Two fixes per Attempt, whoever requested the changes: the third
+    # changes-requested review hands off.
     status: {github_label: omnigrex:developing}
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: review.changes_requested
+      # A person who requests changes, in the UI or on GitHub, starts this
+      # Stage, too, also in a new Attempt after the work completed. Remove
+      # this trigger to let a person's review start nothing.
+      - review: changes_requested
+        reactivates: [completed]
     outcomes:
       published:
         kind: change_proposal_published

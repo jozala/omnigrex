@@ -41,6 +41,8 @@ The outcome neither emits an event nor ends the Attempt, so the Attempt is idle 
 The Planner can also ask the humans a question and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
 
 `/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/repository-configuration.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them there; the buttons of the UI run the same actions for everybody who may sign in.
+A person who requests changes starts `review_fix`, as in the [development Workflow](development-workflow.md#when-a-person-requests-changes).
+
 An action waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
 Omnigrex does not enforce when a replan may run, so tell your people to replan only before `/omnigrex implement`.
 After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
