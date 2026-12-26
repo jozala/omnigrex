@@ -492,6 +492,7 @@ func Divergences() []Divergence {
 		{ID: "CI result as a Turn input", Description: "Legacy CI repair and review Turns do not reference the CI result."},
 		{ID: "CI repair budget per Attempt", Description: "Legacy resets its CI repair count when CI passes after a repair."},
 		{ID: "Change Proposal as a resumed Turn input", Description: "Legacy resumed Developer Turns reference the open Change Proposal."},
+		{ID: "A person's request for changes", Description: "Legacy starts nothing for a person's review."},
 	}
 }
 
