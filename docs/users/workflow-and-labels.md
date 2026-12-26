@@ -71,7 +71,7 @@ During a Human Handoff a push starts nothing, and **Resume** goes on with the ne
 
 When you request changes, in the UI or in a review on GitHub, the Developer addresses them, also after the work completed, and then the checks and the Reviewer look at the new commit.
 An approval and a mere comment of yours start nothing.
-While another Stage runs, your request waits, and it is lost when the Reviewer approves or the Pull Request gets a new commit first: look at the current commit, and request the changes again if you still need them.
+While another Stage runs, your request waits, and it is lost when the Reviewer approves, the work moves to Human Handoff, or the Pull Request gets a new commit first: look at the current commit, and request the changes again if you still need them.
 After two rounds of changes in the Attempt it does not wait, but stops the running Stage and moves the work to Human Handoff: choose **Resume**, which starts that Stage again, and then request the changes again, unless the stopped Stage was `review_fix`, which reads your request.
 The UI warns you before you send the request, and GitHub does not.
 That is so in the shipped Workflows `development` and `planned-development`; [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes) can differ.

@@ -77,8 +77,8 @@ Every such Review starts agents, which costs tokens.
 
 A Review that a person gives while another Stage runs waits until that Stage has ended.
 When the Reviewer requests changes meanwhile, too, the Developer runs once and addresses both.
-The Developer does not start for a waiting Review when the Reviewer approves first, which ends the Attempt, or when the pull request gets a new commit first, such as from `ci_fix` or from a `review_fix` that already runs, because the Review is of the commit before.
-The timeline tells both; the person then looks at the current commit and gives the Review again if it still applies.
+The Developer does not start for a waiting Review when the Reviewer approves first, which ends the Attempt, when the running Stage moves the work to Human Handoff first, or when the pull request gets a new commit first, such as from `ci_fix` or from a `review_fix` that already runs, because the Review is of the commit before.
+The timeline tells each of these; the person then looks at the current commit and gives the Review again if it still applies.
 
 Once `review_fix` has started twice in the Attempt, a request for changes does not wait: it stops the running Stage, also `review_fix` itself, and moves the work to Human Handoff at once.
 **Resume** starts the stopped Stage again, in a new Attempt with fresh budgets.

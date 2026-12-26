@@ -300,7 +300,7 @@ func TestARequestForChangesDuringAHumanHandoffStartsNothing(t *testing.T) {
 	t.Parallel()
 	requestScenario(t, "request-for-changes-in-human-handoff", func(t *testing.T, run *requestedRun) {
 		run.judges(baseline.OutcomeBlocked)
-		run.wantStages("the Reviewer's question", "review")
+		run.wantStages("the Reviewer that is blocked", "review")
 		run.attemptsIn(repository.AttemptHumanHandoff)
 		run.wantReviewStarts("in Human Handoff", reviewStart{Reason: "no Stage of the Workflow"},
 			reviewStart{Reason: "the work is in Human Handoff"}, reviewStart{Reason: "no Stage of the Workflow"})
