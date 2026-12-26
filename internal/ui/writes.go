@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,10 +181,11 @@ func (handler handler) refuseFailed(response http.ResponseWriter, request *http.
 	}
 }
 
-// logFailed logs with message that request failed with err. One that the person gave
-// up, such as by leaving the page, failed for that alone and is no error.
+// logFailed logs with message that request failed with err. A read that the person gave
+// up, such as by leaving the page, and a write that Omnigrex did not wait for when it
+// stopped failed for that alone, which is no error. A write that took too long is one.
 func (handler handler) logFailed(request *http.Request, message string, err error) {
-	if request.Context().Err() == nil {
+	if !errors.Is(request.Context().Err(), context.Canceled) {
 		handler.logger.ErrorContext(request.Context(), message, "route", request.Pattern, "error", err)
 	}
 }

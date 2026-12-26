@@ -89,19 +89,37 @@ func instrumentAnonymously(name string, handler http.Handler) http.Handler {
 	})
 }
 
-type stoppingKey struct{}
+type lifetimeKey struct{}
+
+// lifetime tells the requests of a server that it stops, and later that it stopped
+// waiting for them.
+type lifetime struct{ stopping, stopped context.Context }
 
 // UntilStopping returns a copy of ctx, the context of a request, that also ends once
 // the server of the request stops. The server waits for its requests to end, so one
 // without an end of its own, such as an event stream, has to do its work under it. The
 // caller calls the function when that work is done.
 func UntilStopping(ctx context.Context) (context.Context, context.CancelFunc) {
-	stopping, served := ctx.Value(stoppingKey{}).(context.Context)
+	server, _ := ctx.Value(lifetimeKey{}).(lifetime)
+	return endingWith(ctx, server.stopping)
+}
+
+// WithoutClient returns a copy of ctx, the context of a request, that does not end when
+// the client leaves, but once the server of the request stopped, for which it waits no
+// longer than its shutdown timeout. The caller calls the function when the work under it
+// is done.
+func WithoutClient(ctx context.Context) (context.Context, context.CancelFunc) {
+	server, _ := ctx.Value(lifetimeKey{}).(lifetime)
+	return endingWith(context.WithoutCancel(ctx), server.stopped)
+}
+
+// endingWith returns a copy of ctx that also ends with other, or nil for nothing.
+func endingWith(ctx, other context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
-	if !served {
+	if other == nil {
 		return ctx, cancel
 	}
-	forget := context.AfterFunc(stopping, cancel)
+	forget := context.AfterFunc(other, cancel)
 	return ctx, func() {
 		forget()
 		cancel()
@@ -112,6 +130,8 @@ func UntilStopping(ctx context.Context) (context.Context, context.CancelFunc) {
 func serve(ctx context.Context, addr string, shutdownTimeout time.Duration, logger *slog.Logger, name string, handler http.Handler) error {
 	stopping, stop := context.WithCancel(context.Background())
 	defer stop()
+	stopped, end := context.WithCancel(context.Background())
+	defer end()
 	httpServer := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
@@ -119,7 +139,7 @@ func serve(ctx context.Context, addr string, shutdownTimeout time.Duration, logg
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		BaseContext: func(net.Listener) context.Context {
-			return context.WithValue(context.Background(), stoppingKey{}, stopping)
+			return context.WithValue(context.Background(), lifetimeKey{}, lifetime{stopping: stopping, stopped: stopped})
 		},
 	}
 	httpServer.RegisterOnShutdown(stop)
