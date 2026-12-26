@@ -330,8 +330,8 @@ const (
 )
 
 // Refusal is a refused call, which created nothing: Reason, which the agent
-// reads (mcp.MaxToolMessageLength), says why. Its durable record carries the reason, so an identical
-// retry renders the same message.
+// reads (mcp.MaxToolMessageLength), says why. Its durable record carries the
+// reason, so an identical retry renders the same message.
 type Refusal struct{ Reason string }
 
 func (refusal Refusal) Error() string       { return refusedCode + ": " + refusal.Reason }
