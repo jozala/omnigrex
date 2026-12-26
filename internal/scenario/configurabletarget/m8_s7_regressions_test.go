@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -124,6 +126,36 @@ func TestCreateWorkItemGoesByTheDefaultBranchAtTheCall(t *testing.T) {
 			t.Errorf("the description is by %+v, want %+v", created.Texts[0].Author, want)
 		}
 	})
+}
+
+// The agent does not read why the Definitions do not load, so the log tells the
+// operator, without a credential that somebody committed to them.
+func TestTheLogSaysWhyTheDefinitionsDoNotLoad(t *testing.T) {
+	t.Parallel()
+	logged := &recordedLog{}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
+	}}
+	run, maintainer, source := composedRun(t, composed, m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher,
+		hooked(func() {
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/slice.yaml": "version: 1\n" + scenario.ProviderAPIKey + ": leaked\n"})
+		}),
+		createWorkItem("S1", "slice", "S1: Add the greeting", sliceBody),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	startMilestone(t, run, maintainer, source)
+
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, doNotLoad)
+	logged.mutex.Lock()
+	defer logged.mutex.Unlock()
+	lines := logged.buffer.String()
+	if !regexp.MustCompile(`create_work_item was refused.* key=S1 workflow=slice error=.*slice\.yaml.*\[REDACTED\]`).MatchString(lines) {
+		t.Errorf("the log does not say why the Definitions do not load:\n%s", lines)
+	}
+	if strings.Contains(lines, scenario.ProviderAPIKey) {
+		t.Errorf("the log carries the credential:\n%s", lines)
+	}
 }
 
 // A call that fails before the creation, on a read of the default branch,
