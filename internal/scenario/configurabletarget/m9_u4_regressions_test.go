@@ -82,7 +82,8 @@ func TestAFailedWriteIsLoggedWithoutItsKey(t *testing.T) {
 }
 
 // A person who leaves the page while Omnigrex waits for the Code Host makes no
-// failure of it, neither in the log of the UI nor in that of the core.
+// failure of it, neither in the log of the UI nor in that of the core. A write goes on
+// without the person, so an outage that it meets then is a failure like any other.
 func TestLeavingThePageIsNoFailureOfTheCodeHost(t *testing.T) {
 	t.Parallel()
 	log := &bytes.Buffer{}
@@ -112,13 +113,18 @@ func TestLeavingThePageIsNoFailureOfTheCodeHost(t *testing.T) {
 		}
 		log.Reset()
 		send(left, request[0], request[1], request[2])
-		if log.String() != "" {
-			t.Errorf("the log of %s %s by a person who left is %q, want nothing", request[0], request[1], log)
+		if goesOn := request[0] == http.MethodPost; strings.Contains(log.String(), "Code Host") != goesOn || !goesOn && log.String() != "" {
+			t.Errorf("the log of %s %s during an outage by a person who left is %q, want the failure: %t", request[0], request[1], log, goesOn)
 		}
+		log.Reset()
 	}
 	// The person may also leave during any read of the list, of which there are the most
 	// for a new commit.
 	back()
+	send(left, http.MethodPost, reviewsPath, `{"verdict": "approved"}`)
+	if log.String() != "" {
+		t.Errorf("the log of a write by a person who left is %q, want nothing", log)
+	}
 	run.CommitDefaultBranch(maintainer, map[string]string{"README.md": "A new commit."})
 	before := len(run.GitHub().Requests())
 	send(t.Context(), http.MethodGet, actionsPath, "")

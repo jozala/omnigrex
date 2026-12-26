@@ -82,7 +82,9 @@ func TestAWriteRequiresItsMembers(t *testing.T) {
 	}
 }
 
-// A person who leaves the page while it waits for Omnigrex makes no error.
+// A person who leaves the page while it waits for Omnigrex makes no error: a read that
+// they gave up is not logged. A write goes on without them, so one that fails did not
+// fail for that, and nobody else tells of it.
 func TestARequestThatThePersonGaveUpIsNotLogged(t *testing.T) {
 	repositories := memory.New()
 	repositories.WorkItems = failingWorkItems{repositories.WorkItems}
@@ -97,9 +99,30 @@ func TestARequestThatThePersonGaveUpIsNotLogged(t *testing.T) {
 	}
 	log.Reset()
 	leave()
-	post(ctx, handler, "/comments", `{"text": "Yes."}`)
+	read := httptest.NewRequestWithContext(ctx, http.MethodGet, "https://omnigrex.example/api/work-items/W-1", nil)
+	read.Header.Set("Remote-User", "ann")
+	handler.ServeHTTP(httptest.NewRecorder(), read)
 	if log.Len() != 0 {
-		t.Errorf("the log of a write that was given up is %q, want nothing", log)
+		t.Errorf("the log of a read that was given up is %q, want nothing", log)
+	}
+	post(ctx, handler, "/comments", `{"text": "Yes."}`)
+	if !strings.Contains(log.String(), "a UI request failed") {
+		t.Errorf("the log of a write that failed after the person left is %q, want why it failed", log)
+	}
+}
+
+// Only a write goes on when the person leaves, and not without a limit.
+func TestOnlyAWriteGoesOnWithoutThePerson(t *testing.T) {
+	for method, goesOn := range map[string]bool{http.MethodPost: true, http.MethodGet: false, http.MethodHead: false} {
+		ctx, leave := context.WithCancel(t.Context())
+		served := finishWrites(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+			leave()
+			_, limited := request.Context().Deadline()
+			if left := request.Context().Err() == nil; left != goesOn || limited != goesOn {
+				t.Errorf("a %s goes on when the person leaves: %t, with a limit: %t, want both %t", method, left, limited, goesOn)
+			}
+		}))
+		served.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, method, "/api/work-items", nil))
 	}
 }
 
