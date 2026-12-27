@@ -46,5 +46,5 @@ Those interim defaults and the settings file came from delivery slices V1 and V2
 
 ## Links
 - [Phase-two plan, section 3.10](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#310-human-interaction) and [section 3.11](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#311-presentation)
-- [State indicators](../reference/repository-configuration.md#state-indicators)
+- [State indicators](../reference/workflow-definitions.md#state-indicators)
 - [Adopt the development Workflow](../repository-owners/development-workflow.md)

@@ -9,7 +9,7 @@ PostgreSQL holds the only complete record of Work Items and their conversations,
 It also contains canonical Runtime Profile contracts and immutable backend/image ownership.
 Runtime state contains Pi Session data and sealed Workspace Captures under `workspace-captures`, mounted only into the orchestrator at `/var/lib/omnigrex/runtime-state/workspace-captures`.
 Captures preserve publication and terminal evidence after the original execution and live workspace disappear.
-Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) are optional diagnostic evidence under Participant `runtime-logs` siblings.
+Host-local [Microsandbox native log archives](microsandbox-logs.md) are optional diagnostic evidence under Participant `runtime-logs` siblings.
 The complete-volume backup below includes them automatically; supplemental Session exports exclude them.
 They can contain sensitive unredacted output and must receive the same access protection as other private retained data.
 They are protected Participant data, not disposable workspace cache.
@@ -17,6 +17,26 @@ They are protected Participant data, not disposable workspace cache.
 Use the exact deployment `COMPOSE_FILE` and matching storage names throughout this procedure.
 Do not copy state while an Agent Turn is active.
 Supplemental Session exports alone are not a complete recovery set.
+
+## Plan your backups
+
+Omnigrex makes no backups by itself.
+A backup needs the orchestrator stopped, because the database and the Agent Sessions have to be from the same moment, so plan a short interruption.
+
+- **How often**: as often as you can afford to lose the work in between; a restore brings back the last backup and nothing after it.
+  Every night is a good start for a team that works daily.
+- **Also before** every [update](upgrades.md) and before you change the storage or the host.
+- **When**: at a time when no agent works.
+  The overview of the UI shows which Work Items are **Running**.
+  A stop interrupts their agents, as [Maintain the host](host-maintenance.md#before-you-stop-anything) describes.
+- **Where**: copy each set to another machine, encrypted, because it holds your code and what people and agents wrote.
+- **How long**: keep several sets, so that you can go back behind a problem that you notice late.
+- **Whether it works**: [restore](restore.md) one on a host for tests, at first and after every larger change.
+
+GitHub does not repeat by itself the webhooks that it could not deliver meanwhile, so [redeliver](upgrades.md#reopen-ingress) them afterwards.
+
+You can run the procedure below from a scheduler, such as a systemd timer, once it has worked by hand.
+Let your script stop, and tell you, when a check finds a running process or a command fails, and let it start the orchestrator again in any case.
 
 ## Stop writers
 

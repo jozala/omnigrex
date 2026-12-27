@@ -4,14 +4,14 @@
 
 Omnigrex works with GitHub in two ways.
 It always needs the repository with its pull requests, checks, and merges.
-With GitHub collaboration it also mirrors Work Items on [Linked Issues](../reference/repository-configuration.md#mirroring-to-the-linked-issue), shows states as labels, and takes labels and `/omnigrex` commands; `OMNIGREX_GITHUB_COLLABORATION` turns that off for the whole installation.
+With GitHub collaboration it also mirrors Work Items on [Linked Issues](../reference/work-item-conversation.md#mirroring-to-the-linked-issue), shows states as labels, and takes labels and `/omnigrex` commands; `OMNIGREX_GITHUB_COLLABORATION` turns that off for the whole installation.
 It is `on` by default.
 
 Leave it `on` when people want to use Issues, also beside the [Omnigrex UI](omnigrex-ui.md).
 Turn it `off` when everybody works in the UI and Omnigrex should not touch Issues at all.
 Turn the UI on before you turn this off: without both, only a push or a Review still moves work on.
 
-In the [UI](../reference/repository-configuration.md#acting-in-omnigrex-itself) people create Work Items, start Workflows, answer questions, comment, give instructions, run declared actions, resume, close, reopen, and give Reviews with either value; with `off` the UI offers nothing about Issues.
+In the [UI](../reference/acting-in-omnigrex.md) people create Work Items, start Workflows, answer questions, comment, give instructions, run declared actions, resume, close, reopen, and give Reviews with either value; with `off` the UI offers nothing about Issues.
 
 ## Turn it off
 
@@ -25,7 +25,7 @@ Every Work Item then goes on as one without a Linked Issue:
 
 - Omnigrex reads and writes no Issue, Issue comment, or label, and nothing that people do there changes a Work Item.
 - Nobody can create an Issue for a Work Item in Omnigrex or link one; the refusal says why.
-- Labels and `/omnigrex` commands on a pull request do nothing, which the [log](../observability/application.md) tells.
+- Labels and `/omnigrex` commands on a pull request do nothing, which the [log](../reference/log-events.md#skipped-github-actions) tells.
 - Pushes, reviews, checks, and merges count as before, a plain comment on a pull request reaches the agents, and a person's Review in Omnigrex is still posted on the pull request.
 - The labels, comments, and indicators in Workflow Definitions have no effect; the Definitions stay valid, and `doctor` passes and names each Definition with those kinds.
 
@@ -52,7 +52,7 @@ The next edit of the title or the description in Omnigrex writes both to the Iss
 An edit on the Issue brings over only the text that was edited, and makes Omnigrex write too when the Work Item has a text that the Issue lacks.
 When Omnigrex writes, the Work Item first takes over a text that was changed only on the Issue, by an unknown author.
 When both sides changed the same text, the later one wins, so the text of the Work Item can lose; the other one stays in the Work Item's history.
-[Mirroring to the Linked Issue](../reference/repository-configuration.md#mirroring-to-the-linked-issue) says which time counts for the Issue.
+[Mirroring to the Linked Issue](../reference/work-item-conversation.md#mirroring-to-the-linked-issue) says which time counts for the Issue.
 
 ### One closed, the other open
 

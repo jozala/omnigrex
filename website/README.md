@@ -83,3 +83,9 @@ Publication is one direct `rsync --delete` upload into the existing Apache docum
 The SSH key is restricted server-side to a dedicated account and fixed website directory through `rrsync`; the client destination is always `:./`.
 There are no staging releases, rollback system, backups, or post-deployment checks.
 Configure the GitHub environment and required check before merging; see the [website publication procedure](DEPLOYMENT.md).
+
+## Diagrams
+
+Write a diagram as a fenced `mermaid` block in the Markdown file, which GitHub draws, too.
+The site draws it in the browser with the Mermaid version of `package.json`, which it serves itself and loads only on pages with a diagram.
+The build does not check the syntax of a diagram, so look at the page before you publish it.

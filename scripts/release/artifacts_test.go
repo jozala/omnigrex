@@ -187,7 +187,7 @@ func TestPackVerifyNoCheckoutCompose(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(files) != 8 || len(m.Images) != 3 || m.Images["development"] != "" {
+	if len(files) != 9 || len(m.Images) != 3 || m.Images["development"] != "" {
 		t.Fatal("unexpected product artifact set")
 	}
 	root := t.TempDir()

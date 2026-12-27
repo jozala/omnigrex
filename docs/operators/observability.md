@@ -50,7 +50,7 @@ In Grafana/Loki, select the orchestrator stream and filter parsed fields, for ex
 Do not make Turn IDs, attempt UUIDs, fingerprints, or other correlation values stream/metric labels.
 Recovery-owned interruptions may have no provider request observation, so follow their Turn and recovery logs instead of expecting a provider ID.
 A Turn that fails for an infrastructure cause is retried in the same Stage activation up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times, 1 by default and at most 10, before its Work Item moves to Human Handoff with cause `TURN_FAILED`; a retry uses no Stage activation budget.
-Each retry logs the [coordinator warning](../observability/application.md) that names the retried Turn request, and its new Turn request records the one it retries, so the retried Turn's admitted mutations stay one operation lineage.
+Each retry logs the [coordinator warning](../reference/log-events.md#retried-turns) that names the retried Turn request, and its new Turn request records the one it retries, so the retried Turn's admitted mutations stay one operation lineage.
 A retry receives again all the human input that the Turns it retries received, such as the answers that continued a wait or a steering message.
 Set the limit to 0 to hand off at the first infrastructure failure; prompt failures, subscription quota, authentication, and configuration failures, prerequisite conflicts, and exhausted step budgets are never retried.
 Use the [authentication recovery procedure](provider-authentication.md#recover-access) for credential problems.
@@ -72,7 +72,7 @@ Failed-exec and stdin-error events are logged even when the SDK receive call ret
 SDK error text is intentionally **not redacted** and can contain sensitive data, guest output, or configuration.
 Restrict access to these operator logs and inspect them before sharing.
 These JSON records reach Loki/Grafana through the Docker log collector, not an exporter.
-Complete [native runtime log files](troubleshooting.md#retained-microsandbox-native-logs) remain host-local and are not forwarded to Grafana.
+Complete [native runtime log files](microsandbox-logs.md) remain host-local and are not forwarded to Grafana.
 
 ## Tracing
 
@@ -215,13 +215,13 @@ Application instrumentation tests do not establish successful live collector del
 
 Use the correlated per-Turn observations and settlement outcome described in the [step-budget contract](../reference/agent-step-budgets.md#per-turn-diagnostics).
 Summary-only entry is pressure, not a failure verdict.
-Use the [step-budget instruments](../observability/application.md#agent-turn-step-budget-metrics) to compare effective ceilings, complete usage distributions, and summary pressure.
+Use the [step-budget instruments](../reference/agent-metrics.md#agent-turn-step-budget-metrics) to compare effective ceilings, complete usage distributions, and summary pressure.
 Keep partial/unknown usage separate and distinguish infrastructure endings from ordinary early completion.
 Delivery is best-effort live telemetry, not a ledger of usage.
 
 ## Prompt, tool, and mounted-storage observations
 
-Use the [extended application contract](../observability/application.md#prompt-tool-and-storage-observations) for prompt-call boundaries, safe provenance, fixed tool layers, units, storage distributions, and the 2150-series target.
+Use the [extended application contract](../reference/agent-metrics.md#prompt-tool-and-storage-observations) for prompt-call boundaries, safe provenance, fixed tool layers, units, storage distributions, and the 2150-series target.
 `caller_return` prompt samples do not confirm that guest execution stopped; `agent_turn.execute` still includes launch and finalization.
 Search correlated execution/launch completion logs for original Profile source identity, exact Runtime Profile/image, and configured versus effective model fields; do not promote these to stream/metric labels.
 
@@ -238,7 +238,7 @@ Temporary `/tmp` and `/run/pi-agent` observations require the runtime companion;
 After deployment configuration changes, use authorized backend inspection to confirm expected sample arrival and no-data handling; absence of telemetry warnings does not prove delivery.
 Client/native and server MCP counts have different boundaries and should not be merged as one population.
 
-The [live runtime producer contract](../observability/application.md#live-runtime-producers) supplies best-effort terminal native/client tool samples and periodic temporary-filesystem statistics.
+The [live runtime producer contract](../reference/agent-metrics.md#live-runtime-producers) supplies best-effort terminal native/client tool samples and periodic temporary-filesystem statistics.
 Retained Participants keep their exact images: absent native duration or temporary samples mean unavailable coverage, not zero usage.
 Tool failure flags do not identify cancellation or validation causes, and client/native duration excludes preflight, post-hooks and delivery.
 Keep these populations separate from admitted MCP server work, which may outlive client waiting.
@@ -248,3 +248,28 @@ Observe no-data with allowance for the approximately 60-second sampling and expo
 Optional filesystem delivery is also best-effort at the downstream sink boundary: rejection cannot fail the Turn, and a stalled callback does not delay settlement, cancellation or cleanup.
 At most one filesystem delivery is outstanding per connection; further samples are dropped until it returns, including across later Turns if a sink ignores its cancelled context.
 This holds only for filesystem samples, and not for critical or budget events.
+
+## Set up a backend
+
+Do the following in your observability backend, and keep its configuration outside this repository.
+
+1. Preserve stdout JSON fields through the Docker log collection path of the host.
+   Configure log-to-trace linking using `trace_id` and trace-to-log lookup scoped to the orchestrator and exact trace ID.
+   Confirm no second log-ingestion route and no high-cardinality stream labels.
+2. Discover actual exported names, units, resource labels, histogram translation, and metadata.
+   Create one application health dashboard with active turns, Attempts by state, Human Handoffs by cause and Role, queue count/age, unresolved mutation count/age, operation outcome rates/increases, duration distributions, and domain-ID log/trace links.
+   Keep infrastructure panels in the infrastructure dashboards.
+3. Configure three alerts with deployment-specific thresholds and sustained observation windows.
+   Alert on eligible pending age beyond the category's waiting threshold, unresolved mutations beyond the recovery window adjusted for the conservative age definition, and repeated launch/cleanup/reconciliation failures.
+   Unrelated operation successes must not suppress queue alerts.
+   Include `failure` and relevant `timeout` outcomes, not ordinary `domain_outcome` or one expected retry.
+4. Treat missing durable gauges as unavailable observations, never zero backlog or successful recovery.
+   A positive increase in `omnigrex.observation.failures` distinguishes exported database-observation failures from total application/export/collector outage.
+   Use continuously emitted expected gauges and existing infrastructure health signals to detect total absence after an interval allowing collection and ingestion delay.
+   Configure explicit unknown/no-data handling for each application alert; never silently resolve an alert because collection stopped.
+   Set notification destinations only with deployment authorization.
+5. Run one operator-approved real Agent Turn plus a failure/retry example.
+   Confirm build/resource identity, parent relationships, detached mutation lifetime, domain-ID searches across independent traces, bidirectional navigation, dashboard values, and alert behavior.
+   Verify idle and busy ingestion, actual added series, and the churn of an update, allowing for reporting delay rather than using month-to-date cost as an immediate signal.
+
+Record dashboard and alert identifiers, thresholds and their rationale, observed series/ingestion, tested workloads, and any remaining live verification in the deployment's own records.

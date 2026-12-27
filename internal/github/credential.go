@@ -24,6 +24,11 @@ func DeveloperAppPermissions() InstallationPermissions {
 	}
 }
 
+// DeveloperAppEvents returns the exact webhook events to which the Developer App subscribes.
+func DeveloperAppEvents() []string {
+	return []string{"issues", "issue_comment", "pull_request", "pull_request_review", "push", "repository"}
+}
+
 // ReviewerAppPermissions returns the exact least-privilege repository permissions required by the Reviewer App.
 func ReviewerAppPermissions() InstallationPermissions {
 	return InstallationPermissions{

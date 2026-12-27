@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Troubleshooting](troubleshooting.md)
 
-Use the selected deployment `COMPOSE_FILE` in every diagnostic shell.
+Run the commands in the `deploy` directory of the installation.
 Check health after installation, configuration changes, an update, a restore, or credential rotation.
 
 ## Liveness and readiness
@@ -34,7 +34,7 @@ docker compose exec orchestrator \
 
 Require every result to be `PASS` and exit code 0.
 A check that passes with a notice prints `PASS <check>: <notice>`, such as `agent-profiles` for a repository without Workflow Definitions, whose binding labels will be rejected.
-`agent-profiles` also passes with a notice when a Workflow Definition has a `github_merge` Stage, or a `repository_publish` Stage with `merge`, and the default branch requires approving reviews, by count or from a code owner, that the Developer App cannot bypass, one for each such rule, or when doctor cannot read whether it can; those merges would hand off until the repository owner adds the bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes.
+`agent-profiles` also passes with a notice when a Workflow Definition has a `github_merge` Stage, or a `repository_publish` Stage with `merge`, and the default branch requires approving reviews, by count or from a code owner, that the Developer App cannot bypass, one for each such rule, or when doctor cannot read whether it can; those merges would hand off until the repository owner adds the bypass that the [Merge Stage reference](../reference/merge-stage.md) describes.
 With [`OMNIGREX_GITHUB_COLLABORATION=off`](github-collaboration.md), it also names in a notice each Workflow Definition that uses `github_label`, `github_comment`, `github_label_add`, or `github_label_remove`, with those of them that it uses, since they have no effect then.
 `ui` passes with a notice when the settings of the UI and of GitHub collaboration do not fit together, as [the UI listener](../reference/deployment-configuration.md#the-ui-listener) says.
 Exit code 1 means a prerequisite failed; 2 means invalid command arguments.
@@ -63,6 +63,7 @@ Verify actual repository build/tests in controlled work and real ingress through
 
 Ingress rejects bodies over 25 MiB with HTTP 413 before authentication or recording; GitHub also omits deliveries beyond its own cap.
 The orchestrator persists each verified delivery before it answers with HTTP 202 and handles it afterwards.
+A delivery of an account that [`OMNIGREX_GITHUB_ACCOUNTS`](github-apps.md#public-apps-for-several-accounts) leaves out gets the same answer, but Omnigrex drops it without a log entry; preflight of the repository names the setting.
 GitHub sends the Developer App an event when it is installed, removed, suspended, or given other repositories, without a subscription.
 Omnigrex then reads again [which repositories it offers for new Work Items](github-apps.md#developer-app).
 

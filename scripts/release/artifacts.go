@@ -20,7 +20,7 @@ import (
 const repository = "jozala/omnigrex"
 
 var products = []string{"orchestrator", "orchestrator-microsandbox", "pi"}
-var deploymentFiles = []string{"compose.pi.yaml", "compose.pi-docker.yaml", "compose.pi-microsandbox.yaml", ".env.pi.example"}
+var deploymentFiles = []string{"compose.pi.yaml", "compose.pi-docker.yaml", "compose.pi-microsandbox.yaml", ".env.pi.example", "setup.sh"}
 var licenseFiles = []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE"}
 var requiredJobs = []string{"docker-check", "development-qualification", "microsandbox", "check", "publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}
 var candidateAssets = []string{"payload.tar.gz", "candidate.json", "SHA256SUMS"}

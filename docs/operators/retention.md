@@ -2,9 +2,27 @@
 
 [Operator guide](README.md) · [Documentation hub](../README.md)
 
+Omnigrex keeps the Agent Sessions of a closed Work Item for 30 days, and then removes them with their storage.
+The history in PostgreSQL stays.
+
+```mermaid
+stateDiagram-v2
+  state "Retention scheduled" as scheduled
+  [*] --> Open
+  Open --> scheduled: closed
+  scheduled --> Open: reopened, and work starts again
+  scheduled --> Collected: 30 days after the closure
+```
+
+| What | How long it stays |
+| --- | --- |
+| Agent Sessions, workspaces, caches, and native logs of a Work Item | Until the retention after its closure ends |
+| Work Items, conversations, plans, and usage | Forever |
+| Agent Images in the backend's cache | Omnigrex never removes them; [the image inventory](storage-maintenance.md#native-image-maintenance-inventory) lists those that are still needed |
+
 ## Session retention
 
-Closing a Work Item, which people do in the UI or by closing its Linked Issue, and Omnigrex [after a merge](../reference/repository-configuration.md#closing-after-a-merge), ends it: Omnigrex cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
+Closing a Work Item, which people do in the UI or by closing its Linked Issue, and Omnigrex [after a merge](../reference/merge-stage.md#closing-after-a-merge), ends it: Omnigrex cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
 Reopening the Work Item leaves it dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
@@ -24,10 +42,10 @@ Physical collection is irrevocable once started.
 Once collection has been authorized, the cancellation is retried with backoff until the collection finished, and the next Attempt then runs each collected Participant's Agent Profile as a new Participant with a fresh Agent Session.
 A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and a person resumes it once the collection finished.
 Prior operational history remains in PostgreSQL.
-Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/repository-configuration.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
-The [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) of a Work Item is kept forever.
+Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/started-work-items.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
+The [conversation](../reference/work-item-conversation.md) of a Work Item is kept forever.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
-Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
+Host-local [Microsandbox native log archives](microsandbox-logs.md) follow this same Participant retention authorization and are collected with Session data.
 Their retention countdown starts when the Work Item is closed, not after an individual Turn finishes or a Change Proposal becomes ready.
 There is no separate log retention setting or size quota; monitor disk capacity because complete logs can contain substantial primary-execution output.
 
@@ -75,54 +93,3 @@ At most four active scans retain 32 directory handles and 8192 hardlink identiti
 Collection, cache replacement, fatal error, completion, and shutdown release handles.
 Unreadable/unsafe entries and depth or hardlink limits produce partial measurements, which cannot clear warnings based on a below-threshold partial sum.
 Use the warning to investigate growth rather than deleting active cache directories manually.
-
-## Complete Participant storage collection
-
-Collection covers Participant-local mise installations, dependency and build caches, orphan Turn scratch, and workspace and publication copies, in addition to protected Sessions, restore staging, native logs, and captures.
-It runs automatically after the retention's deadline, and cannot be revoked once it is authorized.
-Missing paths succeed, but unknown ownership, aliases, unexpected mounts, foreign owners, cancellation, inaccessible paths and resource-budget exhaustion prevent completion.
-Collection uses bounded no-follow traversal and repairs only owned directory permissions.
-Host preparation, publication and initialization writers share physical exclusion with collection, including inherited locks in trusted Git subprocesses.
-Never run two orchestrator versions on the same volumes.
-The backing filesystem must provide shared advisory file locks, Linux mount-identity reporting and atomic no-replace directory renames, and the orchestrator must own the configured directories.
-The installation-owned `.participant-storage-locks` control files intentionally remain; never delete or replace them while an orchestrator or Git child might be using them.
-Do not manually recreate old-Participant directories after collection begins.
-New Participants use different identities.
-
-Look for `Participant storage collection` records with `agent_participant_id`, `category`, `status`, `reason`, `allocated_bytes_observed_removed` and `measurement`, and the separate retained-state outcome.
-Allocated bytes are observations of deleted directory blocks and last file links, not apparent sparse sizes or a guarantee of physical release.
-Shared extents, external hardlinks and open handles can delay or prevent physical reclamation; retained-state byte measurement is explicitly unavailable.
-A partial result is never proof of full collection.
-Transient failures use existing collection retries; an authorized collection continues after its retries are exhausted without a Human Handoff of its own, and only a new Attempt that waits for it moves to Human Handoff, as described above.
-After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and let collection continue, rather than editing SQL or marking the generation collected.
-Deep owned trees make restart-safe progress by atomically moving a validated subtree to a collision-protected `.collection-<random ID>` name inside the same authorized category before returning a retryable incomplete result.
-These checkpoints need no special operator action or in-memory cursor; retries validate and remove them as ordinary category contents.
-A checkpoint does not itself reclaim bytes, and collection remains incomplete until every category is absent.
-Unknown entries outside authorized categories, ownership/mount failures and unsupported filesystem operations require investigation; do not rename them into a recognized category to bypass ownership validation.
-
-Removed toolchains/caches regenerate only for fresh Participants or during their normal working-revision tool provisioning, potentially requiring registry/package-network access.
-Do not prune exact images required by retained Sessions to make space.
-Workflow, Participant, Session and collection history remains intentionally retained in PostgreSQL.
-
-## Native image maintenance inventory
-
-Run on the orchestrator with the same deployment configuration and database permissions as normal operation:
-
-```sh
-omnigrex image-maintenance --limit 1000
-omnigrex image-maintenance --json --limit 1000 --pin registry.example/environment@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-```
-
-Supply each explicitly provisioned or pinned image with another `--pin`; the current deployment image is included automatically.
-The command validates the existing backend/namespace binding and reports bounded uncollected Participant image roots, including COLLECTING generations.
-It does not open the native image cache, contact a registry, or mutate runtime artifacts.
-Normal database initialization/migration prerequisites still apply.
-Exit 0 means the inventory command ran, **not** complete native provenance or reclamation.
-Read `complete: false`, `apply_supported: false` and every unsupported/incomplete dimension in JSON, or the equivalent text output.
-No resource is classified as safe to delete from absence in this inventory.
-A limit-exhausted report remains incomplete and all omitted roots remain protected.
-
-`omnigrex image-maintenance --apply` always exits nonzero before resource access with the missing capability reason.
-Do not substitute `msb image prune`, force removal, or direct cache-file deletion for that refusal.
-The [tracked native GC dependency](../dependencies/microsandbox-safe-image-gc.md) describes the pinned API evidence, required concurrency contract and exact-commit Linux/KVM qualification matrix.
-So unused image data in the native cache is not reclaimed automatically.

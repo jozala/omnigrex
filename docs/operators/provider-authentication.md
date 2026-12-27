@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Secret handling](secrets.md)
 
-Start in the private deployment directory with the installation's exact `COMPOSE_FILE` exported.
+Work in the `deploy` directory of the installation.
 Use matching orchestrator and Pi images qualified for subscription inference and tool use on the selected backend.
 
 ## Choose the authentication mode

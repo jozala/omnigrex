@@ -38,7 +38,7 @@ Automated backend qualification and separately authorized live acceptance remain
 - [Work Item 184](https://github.com/jozala/omnigrex/issues/184)
 - [Existing live boundary](0053-export-live-budget-observations-in-the-orchestrator.md)
 - [Shared storage/tool policy](0062-sample-mounted-storage-without-fleet-accounting.md)
-- [Runtime producer contract](../observability/application.md#live-runtime-producers)
+- [Runtime producer contract](../reference/agent-metrics.md#live-runtime-producers)
 
 ## Later changes
 Noted on 2026-12-12.

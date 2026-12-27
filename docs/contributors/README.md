@@ -8,6 +8,9 @@ These guides concern Omnigrex's implementation rather than configuring another r
 - [Runtime qualification](runtime-qualification.md): protocol diagnostics, controlled Workflows, release images, and state recovery.
 - [Development image](development-image.md): build and promote Omnigrex's own agent environment.
 - [Architecture](architecture.md): components, boundaries, and design records.
+- [CI evidence](ci-evidence.md): how Omnigrex reads and judges checks for the agents.
+- [Default-branch snapshots](default-branch-snapshots.md): how an agent gets the latest default branch during a Turn.
+- [Step budget internals](step-budget-internals.md): how the runtime enforces a step budget, and what it reports.
 - [Publish a product release](releases.md): select qualified candidates, publish alphas, and promote without rebuilding.
 
 For deployment maintenance, use the authoritative [operator procedures](../operators/README.md).

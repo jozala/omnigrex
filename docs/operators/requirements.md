@@ -16,10 +16,10 @@ A source build or synthetic fixture alone does not establish release qualificati
 
 - Docker Engine 28 (API 1.48) or newer and Docker Compose 2.33.1 or newer, because the Compose files choose the network to which Docker forwards published ports.
 - Public DNS and publicly trusted HTTPS ingress for GitHub webhooks.
-- `curl` for pinned deployment files, `openssl` for secret generation, `jq` for inspection, `tar` for archives, and `sha256sum` and `shasum` for checksums.
+- `curl`, `tar`, and `sha256sum` for the installation, and `jq`, `openssl`, and `shasum` for some of the maintenance procedures.
 - Capacity for the orchestrator, PostgreSQL, admitted Agent Turns, tool compilation, storage growth, and any native VMM overhead.
 - For Microsandbox: Linux/amd64, usable `/dev/kvm`, the native control-plane image, and its device group.
-- A host clock synchronized with NTP, because a [`github_checks` Stage on the default branch](../reference/repository-configuration.md#checks-on-the-default-branch) compares it with the times that GitHub records and otherwise can evaluate the wrong commit.
+- A host clock synchronized with NTP, because a [`github_checks` Stage on the default branch](../reference/ci-gate.md#checks-on-the-default-branch) compares it with the times that GitHub records and otherwise can evaluate the wrong commit.
 
 Git and mise are not required on the no-clone deployment host.
 Runtime Profile qualification uses a separate source checkout.

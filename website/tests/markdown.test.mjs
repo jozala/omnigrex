@@ -49,6 +49,13 @@ test('published links and their fragments resolve; excluded history is labeled G
   assert.equal(nodes.find(node => node.type === 'linkReference').children.at(-1).value, ' (GitHub)');
 });
 
+test('a Mermaid block becomes a diagram element with escaped source, and other code stays code', () => {
+  const nodes = adapt('# Example\n\n```mermaid\nflowchart LR\n  a["<b>&"] --> b\n```\n\n```sh\nls\n```\n');
+  assert.equal(nodes.find(node => node.type === 'html' && node.value.includes('mermaid')).value,
+    '<pre class="mermaid">flowchart LR\n  a["&lt;b&gt;&amp;"] --&gt; b</pre>');
+  assert.equal(nodes.find(node => node.type === 'code').lang, 'sh');
+});
+
 test('heading IDs match GitHub including duplicates after the removed page heading', () => {
   const headings = adapt('# Example\n\n## Example\n\n## 2. Prepare a repository\n\n## Example\n').filter(node => node.type === 'heading');
   assert.deepEqual(headings.map(node => node.data.hProperties.id), ['example-1', '2-prepare-a-repository', 'example-2']);

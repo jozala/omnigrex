@@ -185,7 +185,7 @@ If your first proxy serves other sites, too, keep it instead, and extend it as [
    ```
 
    Until the next step is done, GitHub cannot deliver webhooks, and it does not repeat them by itself.
-   [Redeliver](installation.md#7-verify-and-hand-over) those that failed.
+   [Redeliver](installation.md#7-connect-a-repository) those that failed.
 
 8. Start the new one, after Omnigrex, whose network it joins:
 
@@ -213,9 +213,32 @@ If your first proxy serves other sites, too, keep it instead, and extend it as [
    docker compose exec authelia rm /config/ann.png
    ```
 
-Authelia makes `root` the owner of its directory, so you need `sudo` to add a person to `users.yml` later.
-
 Then [check it](#check-it).
+
+### Add and remove people
+
+Omnigrex has no list of people, so you manage them in the proxy alone.
+These steps are for the example above, in the directory of the proxy.
+Authelia makes `root` the owner of its directory, so you need `sudo` to change `users.yml`.
+
+**To add a person**, create a hash for their password as in step 5, add their entry to `authelia/users.yml`, restart Authelia, and give them their second factor as in step 9:
+
+```sh
+docker compose restart authelia
+```
+
+**To remove a person**, delete their entry from `authelia/users.yml`, restart Authelia with the same command, and delete their second factor:
+
+```sh
+docker compose exec authelia authelia storage user totp delete ann
+```
+
+Do not forget the restart: until then, a removed person stays signed in and can even sign in again.
+It signs everybody out, so the others sign in again.
+A page that the removed person has open may go on naming the Work Items that change, until its connection breaks off; restart Caddy, too, to end it at once.
+
+What the person did stays in Omnigrex under their name.
+Omnigrex knows a person by the user name, here `ann`: you can change `displayname` and `email`, but with another user name they are somebody new for the inbox filter "Only Work Items involving me".
 
 ### What was tested
 
@@ -237,7 +260,7 @@ Any proxy works that does the following:
 - It lets nobody through who did not sign in, except on the path `/webhooks/github` if it serves that, too.
 - It replaces the three headers on every request, also when the browser sent them itself.
 - It passes on the original `Host` header, because Omnigrex compares it with the origin of a write.
-- It does not buffer `GET /api/events`, the [event stream](../reference/deployment-configuration.md#live-updates) with which pages update by themselves.
+- It does not buffer `GET /api/events`, the [event stream](../reference/omnigrex-ui.md#the-event-stream) with which pages update by themselves.
 - It lets that response go on for as long as it takes, and does not cut a connection that is silent for 15 seconds.
 - It speaks HTTP/2 or HTTP/3 to the browser, because a browser opens only six connections over HTTP/1.1, and each visible window takes one.
 
@@ -267,7 +290,7 @@ services:
     ports: ["127.0.0.1:8082:8082"]
 ```
 
-Append the file to `COMPOSE_FILE`, recreate the orchestrator, and open `http://localhost:8082`.
+Append the file to `COMPOSE_FILE` in `.env`, recreate the orchestrator, and open `http://localhost:8082`.
 Everyone who reaches that address is you.
 From another computer, use a tunnel, such as `ssh -L 8082:127.0.0.1:8082 HOST`, and open the same address.
 
@@ -302,7 +325,7 @@ Only `POST /webhooks/github` on port 8080 has to be public.
    ```
 
 4. From another computer, make sure that the host does not answer on port 8082.
-5. [Redeliver a webhook](installation.md#7-verify-and-hand-over), which must return HTTP 202.
+5. [Redeliver a webhook](installation.md#7-connect-a-repository), which must return HTTP 202.
 6. Give people the address and [their guide](../users/README.md).
 
 When a page says that Omnigrex did not answer although it runs, the sign-in has probably ended, and loading the page again leads to it.

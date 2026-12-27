@@ -22,9 +22,9 @@ type UnreadInstallation struct {
 }
 
 // InstalledRepositories lists the repositories that the App of appJWT is
-// installed on, over all its installations. One that its owner suspended serves
-// the App nothing, so its repositories are left out.
-func (client *APIClient) InstalledRepositories(ctx context.Context, appJWT string) (InstalledRepositories, error) {
+// installed on, over its installations on accounts. One that its owner suspended
+// serves the App nothing, so its repositories are left out.
+func (client *APIClient) InstalledRepositories(ctx context.Context, appJWT string, accounts Accounts) (InstalledRepositories, error) {
 	type installation struct {
 		ID      int64 `json:"id"`
 		Account struct {
@@ -40,7 +40,7 @@ func (client *APIClient) InstalledRepositories(ctx context.Context, appJWT strin
 	}
 	var installed InstalledRepositories
 	for _, installation := range installations {
-		if installation.SuspendedAt != nil {
+		if installation.SuspendedAt != nil || !accounts.Allow(installation.Account.Login) {
 			continue
 		}
 		reached, err := client.installationRepositories(ctx, appJWT, installation.ID)
