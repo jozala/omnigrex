@@ -59,6 +59,7 @@ See [provider authentication](../operators/provider-authentication.md) for login
 | `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` | 1; decimal integer 0..10; how many times the coordinator retries a Turn that failed for an infrastructure cause before the `TURN_FAILED` Human Handoff, 0 retries nothing; a prompt failure, including a subscription quota, authentication, or configuration failure, a prerequisite conflict, and an exhausted step budget are never retried; [observability](../observability/application.md) |
 | `OMNIGREX_PARTICIPANT_RETENTION_DURATION` | `720h`; how long the Participants of a closed Work Item are retained before their collection; [retention](../operators/retention.md) |
 | `OMNIGREX_AGENT_TURN_MEMORY_MIB` | Compose 1024 MiB; unset binary 512 MiB |
+| `OMNIGREX_CONTROL_PLANE_MEMORY` | Compose `6g`; memory limit of the orchestrator container, read by Compose alone; with Microsandbox the virtual machines of the agents run inside this limit, so raise it when you raise the memory of a Turn or the number of concurrent Turns |
 | `OMNIGREX_AGENT_TURN_EXECUTION_TURN_TIMEOUT` | `2h` |
 | `OMNIGREX_PI_STARTUP_TIMEOUT` | `10m` |
 | `OMNIGREX_AGENT_TURN_EXECUTION_CLEANUP_TIMEOUT` | `10s` |
@@ -99,66 +100,31 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
-The UI shows the overview of the Work Items of all repositories, the inbox, a page for each Work Item, and the page "Usage" at `/usage`.
-People [create Work Items, start Workflows on them, move them forward, and write to their agents](acting-in-omnigrex.md) in it.
-The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
-Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
-It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.
-Close such a Work Item to take it out.
-A completed Work Item is missing in the inbox when the event of the reopening of its pull request is lost, or when an older closing arrives after it, until work on the Work Item goes on with that pull request.
-It is missing, too, when Omnigrex recorded no open pull request for it: when the pull request was reopened while an agent worked whose outcome did not verify it, or when an agent opened one and ended with an outcome of the kind `done`.
-The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
-Every text there, in the inbox, in the overview, and on the page "Usage" has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
-The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
-The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
-The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
-Calls can be missing from these figures, and the log then says so: Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
-Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
-The figures stay empty with an Agent Image that does not [report usage](../operators/omnigrex-ui.md#usage-and-cost).
-An open page [updates by itself](#live-updates).
-The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
-Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.
+[The Omnigrex UI](../operators/omnigrex-ui.md) says how to turn it on, with a complete example of a proxy, and [What the UI shows](omnigrex-ui.md) what people find there.
+
+Omnigrex has no accounts: an authentication proxy signs people in and passes who they are in the three headers above.
 A request without the user header is refused with status 401.
 **Anyone who reaches the listener around the proxy can claim to be anyone, because Omnigrex believes the headers.**
 Let only the proxy reach it, and have the proxy replace these headers on every request, also when a client sent them itself.
-With the supplied Compose files, set `OMNIGREX_UI_ADDR=omnigrex-ui:8082`: the name is the orchestrator's on the network `ui`, which is there for the UI alone.
-Do not listen on every interface, as `:8082` does: with the Docker backend, agent containers share the `agent` network with the orchestrator and would reach the listener, too.
 Everyone who passes the proxy may do everything that the UI offers, whatever their role in a repository is.
-[Doctor](../operators/health-and-diagnostics.md#repository-preflight) passes its check `ui` with a notice when the UI is on without `OMNIGREX_UI_URL`, when `OMNIGREX_UI_URL` is set while the UI is off, so that links on GitHub lead nowhere, and when the UI and GitHub collaboration are both off, so that nobody can use Omnigrex.
-It cannot see whether a proxy sets the headers.
 
-The supplied Compose files publish no port for the listener.
-Attach a proxy that runs in a container to the `ui` network, `omnigrex-ui` by default, and let it forward to `omnigrex-ui:8082`.
-Do not attach it to `backend`, which holds PostgreSQL, or to `agent`.
-For a proxy on the host, publish the port on the host's loopback alone, with the override below, and let it forward to `127.0.0.1:8082`.
+| Address or network | Rule |
+| --- | --- |
+| `OMNIGREX_UI_ADDR=omnigrex-ui:8082` | The value for the supplied Compose files: the name is the orchestrator's on the network `ui`, which is there for the UI alone |
+| `OMNIGREX_UI_ADDR=:8082` | Do not use it: with the Docker backend, agent containers share the `agent` network with the orchestrator and would reach the listener, too |
+| A proxy in a container | Attach it to the `ui` network, `omnigrex-ui` by default, and let it forward to `omnigrex-ui:8082`; never attach it to `backend`, which holds PostgreSQL, or to `agent` |
+| A proxy on the host | The Compose files publish no port for the listener, so publish it on the host's loopback alone, with the override below, and let the proxy forward to `127.0.0.1:8082` |
+
 The proxy must pass on the original `Host` header, because Omnigrex compares it with the origin of a write when a browser does not say where the write comes from.
+It must also let the [event stream](omnigrex-ui.md#the-event-stream) through; [Another proxy](../operators/omnigrex-ui.md#another-proxy) lists everything that a proxy has to do.
 
-Omnigrex stores the user, the name, and the email address of everyone who opened the UI, and takes over a name or an address that changed.
-It writes none of them to its logs or telemetry, and the traces of the UI hold neither the address nor any header of a request.
+[Doctor](../operators/health-and-diagnostics.md#repository-preflight) passes its check `ui` with a notice in these cases:
 
-### Live updates
+- the UI is on without `OMNIGREX_UI_URL`,
+- `OMNIGREX_UI_URL` is set while the UI is off, so that links on GitHub lead nowhere, or
+- the UI and GitHub collaboration are both off, so that nobody can use Omnigrex.
 
-The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds, and show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
-What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
-An open page has one event stream, `GET /api/events`, which names the Work Items that changed; the page then reads them again.
-When a page opens, it reads what it shows at once, and once more when its stream is there, so that it does not wait for the stream and misses nothing that changed in between.
-Several changes in a short time are one read, and between two reads of its own accord a page waits 2 seconds, or 3 seconds in the overview.
-Each model call that is stored is such a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
-The page "Usage" adds up every call that there ever was, so it reads again at most every 30 seconds, and when its tab is shown again.
-What a person can do is read again only when a Stage or an Attempt started or ended, when the state changed, when somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again, because that asks GitHub; when it is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
-A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
-After a refusal for any reason, the page reads the Change Proposal again, and when that is at another commit, the form says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
-Until the page knows the new commit, the button stays as it was, and Omnigrex refuses the next click again.
-When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.
-Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory; whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
-
-Each visible window or tab holds one connection for its stream; a tab that is not visible closes it, and reads once when it is shown again.
-A browser opens at most six connections to one host over HTTP/1.1, so with six or more visible windows of Omnigrex the pages would wait for each other; a proxy that serves the UI over HTTP/2 or HTTP/3 has no such limit.
-The stream sends a line at least every 15 seconds, also when nothing happens, so a proxy may cut connections that are silent for longer, but not sooner.
-Omnigrex disconnects a reader that takes nothing for 10 seconds, and ends every stream when it stops.
-A page whose stream ends, or cannot be opened, works on, tries again after a second at first and after about a minute in the end, and reads everything again once the stream is there; after 30 seconds without one it says that it does not update by itself now.
-Omnigrex checks who a person is when the stream opens, so a stream that is open stays open after their sign-in ended, until it breaks off; it names Work Items, Stages, and tools, and no text.
-See [a proxy for the UI](../operators/installation.md#a-proxy-for-the-ui) for what the proxy needs.
+It cannot see whether a proxy sets the headers.
 
 ### One person without a proxy
 
@@ -174,8 +140,6 @@ services:
 
 Docker Desktop lets every container reach what the host publishes on its loopback, through `host.docker.internal`, so agents of the Docker backend can reach a published listener there, and such an agent can claim to be anyone.
 With Docker Desktop, run the proxy in a container on the `ui` network instead, and publish no port for the listener.
-
-The API under `/api` serves the UI, follows [its OpenAPI contract](../../api/openapi.yaml), and is unstable: it can change with every release.
 
 ## Telemetry and qualification
 

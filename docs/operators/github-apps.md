@@ -71,7 +71,7 @@ Administration read is needed for complete classic branch-protection reads; no a
 App configuration and installation tokens must match the exact permission tables, so updating only the App or only its installation is insufficient.
 Doctor rejects missing permissions and broader permissions such as Administration write.
 Required-policy permission failures remain explicit unavailable/partial evidence, never an empty requirement set.
-See [CI evidence](../reference/ci-evidence.md) for the read contract and recovery guidance.
+See [CI evidence](../contributors/ci-evidence.md) for the read contract and recovery guidance.
 
 ## Keys and installation
 

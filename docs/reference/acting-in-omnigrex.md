@@ -2,7 +2,7 @@
 
 [Reference](README.md) · [Repository-owner guide](../repository-owners/README.md)
 
-In the [Omnigrex UI](deployment-configuration.md#the-ui-listener) people create Work Items, start Workflows on them, edit their title and description, and create or link their Issue.
+In the [Omnigrex UI](omnigrex-ui.md) people create Work Items, start Workflows on them, edit their title and description, and create or link their Issue.
 On the page of a Work Item they also run the [actions that its Workflow declares](workflow-triggers.md#declared-actions), resume, close, reopen, and give [Reviews](work-item-conversation.md#reviews), and they answer question rounds, comment, give instructions, and amend what they said.
 Where the reference speaks of a person who acts in Omnigrex, it means that UI.
 [The Omnigrex UI](../users/omnigrex-ui.md) shows people where they find all this.

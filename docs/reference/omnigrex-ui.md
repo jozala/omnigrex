@@ -1,0 +1,102 @@
+# What the Omnigrex UI shows
+
+[Reference](README.md) · [How to use the UI](../users/omnigrex-ui.md) · [How to run it](../operators/omnigrex-ui.md)
+
+This page has the exact rules behind the pages of the UI.
+[Acting in Omnigrex itself](acting-in-omnigrex.md) has those of what people can do there.
+
+| Page | Address | What it shows |
+| --- | --- | --- |
+| Overview | `/` | The Work Items of all repositories, with their state, running Stage, and estimated cost |
+| Inbox | `/inbox` | The Work Items that need a person |
+| Work Item | `/work-items/W-12` for W-12 | Its state, Change Proposal, last CI outcome, description, plan revisions, tokens and cost by Stage, and its timeline |
+| Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
+
+The timeline holds what people and agents said, and the starts and ends of the Attempts and Stages.
+
+## The inbox
+
+The inbox lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open.
+Each entry says what it needs, and the one that waits longest comes first.
+The filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
+
+The inbox reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request.
+So an entry can be wrong when GitHub's event is lost or late:
+
+- A completed Work Item stays in the inbox after its pull request was merged or closed when that event was lost.
+  Close the Work Item to take it out.
+- A completed Work Item is missing when the event of the reopening of its pull request was lost, or an older closing arrived after it, until work on the Work Item goes on with that pull request.
+- It is missing, too, when Omnigrex recorded no open pull request for it: when the pull request was reopened while an agent worked whose outcome did not verify it, or when an agent opened one and ended with an outcome of the kind `done`.
+
+## Tokens and cost
+
+The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription.
+A model without a price has tokens and no cost.
+The figures stay empty with an Agent Image that does not [report usage](../operators/omnigrex-ui.md#usage-and-cost).
+
+Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
+Calls can therefore be missing from the figures, and the log then says so.
+Omnigrex keeps the figures forever, also after the retention removed the Agent Session.
+
+## Texts and credentials
+
+Every text in the UI has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
+The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
+
+The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
+
+## What Omnigrex keeps about people
+
+Omnigrex stores the user, the name, and the email address of everyone who opened the UI, and takes over a name or an address that changed.
+It writes none of them to its logs or telemetry, and the traces of the UI hold neither the address nor any header of a request.
+
+## Live updates
+
+The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds.
+They also show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
+What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
+
+| What | When an open page reads it again |
+| --- | --- |
+| The page of a Work Item, the inbox | After a change, at most every 2 seconds |
+| The overview | After a change, at most every 3 seconds |
+| Usage, which adds up every call that there ever was | At most every 30 seconds, and when its tab is shown again |
+| What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
+
+Each model call that is stored is a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+When what a person can do is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
+
+### Reviews and new commits
+
+A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
+After a refusal for any reason, the page reads the Change Proposal again.
+When that is at another commit, the form says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
+Until the page knows the new commit, the button stays as it was, and Omnigrex refuses the next click again.
+
+When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.
+
+### What is read from GitHub
+
+Workflow Definitions, Agent Profiles, and the lists of their files at a commit are read from GitHub once and then kept in at most 16 MiB of memory.
+Whether Omnigrex still has access, the head of the default branch, the Change Proposal, and its checks are read each time.
+
+### The event stream
+
+An open page has one event stream, `GET /api/events`, which names the Work Items that changed; the page then reads them again.
+When a page opens, it reads what it shows at once, and once more when its stream is there, so it misses nothing that changed in between.
+
+- **Connections.**
+  Each visible window or tab holds one connection for its stream; a tab that is not visible closes it, and reads once when it is shown again.
+  A browser opens at most six connections to one host over HTTP/1.1, so with six or more visible windows the pages would wait for each other; a proxy that serves the UI over HTTP/2 or HTTP/3 has no such limit.
+- **Silence.**
+  The stream sends a line at least every 15 seconds, also when nothing happens, so a proxy may cut connections that are silent for longer, but not sooner.
+- **Disconnects.**
+  Omnigrex disconnects a reader that takes nothing for 10 seconds, and ends every stream when it stops.
+  A page whose stream ends, or cannot be opened, works on, tries again after a second at first and after about a minute in the end, and reads everything again once the stream is there; after 30 seconds without one it says that it does not update by itself now.
+- **Sign-in.**
+  Omnigrex checks who a person is when the stream opens, so an open stream stays open after their sign-in ended, until it breaks off.
+  It names Work Items, Stages, and tools, and no text.
+
+## The API
+
+The API under `/api` serves the UI, follows [its OpenAPI contract](../../api/openapi.yaml), and is unstable: it can change with every release.
