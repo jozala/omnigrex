@@ -37,8 +37,8 @@ Design acceptance is not deployment or qualification evidence; delivery and obse
 - [ADR 0001](../adr/0001-separate-visible-workflow-and-execution-state.md), [ADR 0003](../adr/0003-orchestrator-owns-session-control.md), and [ADR 0004](../adr/0004-mediate-agent-capabilities-through-mcp.md).
 - [Operator upgrade precondition](../operators/upgrades.md#publication-association-upgrade-precondition).
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 Omnigrex 2.0 keeps the rule of this decision: a Change Proposal opened in a Turn that blocks, fails, or is interrupted stays the Work Item's Change Proposal as tracking metadata, never as readiness or permission to resume work.
 It replaces the mechanism.
 Instead of deriving the association in the reducer inside the fenced settlement transaction, Omnigrex associates the Change Proposal when it accepts a `change_proposal_published` declaration, whose evidence [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) verifies (plan Q20).

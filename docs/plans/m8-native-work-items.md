@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: delivered on the integration branch `native-work-items` and qualified there at 058c9a0b on 2026-12-24; not yet on `main`, which it reaches together with M9 (UI-Q54).**
+**Status: delivered on the integration branch `native-work-items` and qualified there at 058c9a0b on 2026-12-24; merged to `main` together with M9 in #363 on 2026-12-27 (UI-Q54).**
 Implementation was authorized on 2026-12-23.
 The slices were merged as S1 (#332), S2 (#334), S3 (#338), S4 (#337), S5 (#340), S6 (#341), S7 (#342), S8 (#339), S9 (#343), and S10 (#344).
 CI passed on every slice pull request, and the last one had the same tree as 058c9a0b.

@@ -40,8 +40,8 @@ A second watcher or idle agent would duplicate existing durable coordination and
 - [Code-defined Workflow, ADR 0007](../adr/0007-use-code-defined-workflow-definitions-and-durable-attempt-stages.md).
 - [Operator scheduling and rollout](../operators/review-scheduling.md).
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 A `github_checks` Stage replaces review admission (plan Q10, [section 3.3](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#33-stages)), and the legacy-equivalent template's `ci` Stage gates its review Stage, as entry 9 of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md) records.
 It keeps the admission rule of this decision: selected success, neutral, and skipped checks pass, a failure ends the wait at once, and incomplete evidence waits until the deadline and then hands off unless the Stage defines a `timed_out` outcome.
 It replaces these clauses.

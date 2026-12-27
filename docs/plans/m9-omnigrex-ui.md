@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: delivered on the integration branch `native-work-items` and qualified there at 41d5dbf8 on 2026-12-27; not yet on `main`, which it reaches together with M8 (UI-Q54).**
+**Status: delivered on the integration branch `native-work-items` and qualified there at 41d5dbf8 on 2026-12-27; merged to `main` together with M8 in #363 on 2026-12-27 (UI-Q54).**
 Implementation was authorized on 2026-12-24.
 The slices were merged as U1 (#347), U2 (#348), U3 (#350), U4 (#349), U5 (#351), U6 (#353), U7 (#352), and U8 (#354).
 The qualification brought five corrections: a request for changes starts the Developer in the shipped Workflows (#355), a write finishes after the person leaves the page (#356), agents read why Omnigrex refused a call (#357), an earlier publication counts until an outcome reported it (#358), and recording a workspace capture locks in the same order as everything else (#360).

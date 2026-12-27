@@ -7,7 +7,7 @@ Step 16's source implementation and isolated rehearsals are complete, while its 
 An operator's live candidate deployment exposed the startup failure described below.
 This document proposes a fix; it does not claim implementation or qualification.
 
-Relevant delivery records are [Step 15 operational integration](2026-10-11-pi-operational-integration.md) and [Step 16 operator documentation and cutover rehearsal](2026-10-11-pi-operator-documentation-and-cutover.md).
+Relevant delivery records are Step 15 operational integration and Step 16 operator documentation and cutover rehearsal.
 The [operator guides](../operators/README.md) remain authoritative for deployment and recovery procedures.
 
 ## Problem and observed evidence

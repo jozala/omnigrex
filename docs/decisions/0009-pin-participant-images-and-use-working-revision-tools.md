@@ -42,8 +42,8 @@ Unsupported configuration fails explicitly instead of silently upgrading an imag
 - [Participant identity](../adr/0008-separate-stage-assignments-from-agent-participants.md)
 - [Agent Profile provenance](../adr/0011-discover-repository-agent-profiles-and-select-separately.md)
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 Omnigrex 2.0 keeps per-Participant pinning and working-revision tools, but it has no Assignment Generations ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)).
 Instead of "a newer image than an existing Developer in the same Generation", a Reviewer Participant created later in a Work Item's Workflow may use a newer image than its existing Developer Participant.
 [Decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md) adds one case: when the Agent Profile's runtime binding, its image, model, or repository environment, differs at the commit that a new Attempt loads, that Attempt runs the Profile as a new Participant, while a running Attempt never switches runtime and an existing Participant is never rebound.

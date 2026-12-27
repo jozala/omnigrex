@@ -43,8 +43,8 @@ The four PR collaboration reads return successful `{"status":"no_pr_target"}` on
 - [MCP capability boundary](../adr/0004-mediate-agent-capabilities-through-mcp.md).
 - [Scoped CI diagnostics](0023-scoped-ci-failure-diagnostics.md).
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 Omnigrex 2.0 keeps the publication-derived read targets of this decision.
 The Work Item 168 revision no longer applies: [decision 0086](0086-hand-off-between-stages-only-through-stage-outcomes.md) removed `get_handoff`, so there is no handoff lookup.
 The settlement association boundary of [decision 0042](0042-associate-publication-at-turn-settlement.md) that the last Consequence names is replaced as the 2.0 section of that decision states.

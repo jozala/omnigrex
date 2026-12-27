@@ -2,7 +2,7 @@
 
 ## Scope and prerequisite
 
-This records Step 05 of the [combined runtime plan](2026-10-05-pi-and-pluggable-execution-backends.md), following the [Docker execution boundary](2026-10-07-docker-execution-boundary.md).
+This records Step 05 of the [combined runtime plan](2026-10-05-pi-and-pluggable-execution-backends.md), following the Docker execution boundary.
 OpenCode remains the production agent runtime.
 Decision [0010](../decisions/0010-seal-portable-workspace-evidence-before-publication.md) fixes the initial capture encoding and retention policy under decision 0008.
 

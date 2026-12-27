@@ -4,7 +4,7 @@
 
 **Status: implemented on main through delivery slices S1 to S11, and qualified on main on 2026-12-07 (CI run 47725125901 on 85f0311).**
 Phase one is qualified, and phase two may start, only when every gate in section 11.6 passes on main, including the Microsandbox gates on the authorized Linux/KVM qualification host.
-The delivery record and lifecycle acknowledgment audit are in the [phase-one inventory](omnigrex-2.0-phase-1-inventory.md); the remaining Option B debt is listed in section 13.
+The delivery record and lifecycle acknowledgment audit are in the phase-one inventory; the remaining Option B debt is listed in section 13.
 Deployment requires the manual [execution platform cutover](../operators/upgrades.md#execution-platform-cutover-precondition).
 
 This document remains the authoritative plan for the extraction, not a description of current behavior; use the [architecture overview](../contributors/architecture.md) and the decision log for that.
@@ -1124,7 +1124,7 @@ It starts only after phase one passes all of its gates on main; a production rel
 The Q numbers refer to the decision index in the phase-two plan.
 
 Explicit phase-two debt from Option B, as delivered on main through slice S11.
-Each item names where the debt lives; the [phase-one inventory](omnigrex-2.0-phase-1-inventory.md) sections 3, 4, and 6 list the individual legacy call sites.
+Each item names where the debt lives; the phase-one inventory sections 3, 4, and 6 list the individual legacy call sites.
 
 Persistence and schema:
 
