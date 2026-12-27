@@ -27,7 +27,7 @@ package definition_test
 // The projected-label conflict rules are Definition validation of the
 // declared indicators, which binding and omnigrex doctor share through the
 // Definition loader: no indicator is a label that Omnigrex owns (a binding
-// label, omnigrex:run, or omnigrex:plan), no indicator is used by two states
+// label or omnigrex:run), no indicator is used by two states
 // or Stages, and no label action or github_label trigger names an
 // indicator, in any case, since GitHub compares label names without regard
 // to case.
@@ -204,7 +204,7 @@ func TestIndicatorConflictsInvalidateTheDefinition(t *testing.T) {
 			"status: {github_label: omnigrex:reviewing}", "status: {github_label: Work:Stuck}",
 		).Replace(presentedChain), "work:stuck"},
 	}
-	for _, owned := range []string{"omnigrex:workflow:x", "Omnigrex:Workflow:y", "omnigrex:run", "OMNIGREX:PLAN"} {
+	for _, owned := range []string{"omnigrex:workflow:x", "Omnigrex:Workflow:y", "omnigrex:run", "OMNIGREX:RUN"} {
 		cases["the Omnigrex label "+owned+" as a state indicator"] = conflict{withPresented(t, "  completed: {github_label: work:done}\n", "  completed: {github_label: "+owned+"}\n"), owned}
 		cases["the Omnigrex label "+owned+" as a Stage status"] = conflict{withPresented(t, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: "+owned+"}\n"), owned}
 	}

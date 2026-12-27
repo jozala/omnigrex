@@ -2,8 +2,8 @@
 
 [Operator guide](README.md) · [Troubleshooting](troubleshooting.md)
 
-Use the selected deployment `COMPOSE_FILE` in every diagnostic shell.
-Check health after installation, configuration changes, upgrade, restore, or credential rotation.
+Run the commands in the `deploy` directory of the installation.
+Check health after installation, configuration changes, an update, a restore, or credential rotation.
 
 ## Liveness and readiness
 
@@ -34,14 +34,14 @@ docker compose exec orchestrator \
 
 Require every result to be `PASS` and exit code 0.
 A check that passes with a notice prints `PASS <check>: <notice>`, such as `agent-profiles` for a repository without Workflow Definitions, whose binding labels will be rejected.
-`agent-profiles` also passes with a notice when a Workflow Definition has a `github_merge` Stage, or a `repository_publish` Stage with `merge`, and the default branch requires approving reviews, by count or from a code owner, that the Developer App cannot bypass, one for each such rule, or when doctor cannot read whether it can; those merges would hand off until the repository owner adds the bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes.
+`agent-profiles` also passes with a notice when a Workflow Definition has a `github_merge` Stage, or a `repository_publish` Stage with `merge`, and the default branch requires approving reviews, by count or from a code owner, that the Developer App cannot bypass, one for each such rule, or when doctor cannot read whether it can; those merges would hand off until the repository owner adds the bypass that the [Merge Stage reference](../reference/merge-stage.md) describes.
 With [`OMNIGREX_GITHUB_COLLABORATION=off`](github-collaboration.md), it also names in a notice each Workflow Definition that uses `github_label`, `github_comment`, `github_label_add`, or `github_label_remove`, with those of them that it uses, since they have no effect then.
 `ui` passes with a notice when the settings of the UI and of GitHub collaboration do not fit together, as [the UI listener](../reference/deployment-configuration.md#the-ui-listener) says.
 Exit code 1 means a prerequisite failed; 2 means invalid command arguments.
 Configuration errors are reported together before external checks, and independent checks continue after failures.
 
 Checks cover configuration/secrets, PostgreSQL, backend resources, exact configured/protected images and state, GitHub Apps/installations, repository environments, Workflow Definitions, Profiles, effective instructions/permissions, and authenticated runtime-to-MCP compatibility.
-The optional compatibility-artifact check accepts an unset file; when configured, evidence must match the exact target/backend contract as described in [upgrades](upgrades.md#runtime-profile-image-change).
+The optional compatibility-artifact check accepts an unset file; when configured, evidence must match the exact target/backend contract as described in [imported compatibility results](upgrades.md#imported-compatibility-results).
 It does not require cross-image Session migration evidence for fresh Participants or waive protected-image/resource checks.
 The PostgreSQL check is read-only and applies no migrations.
 Resource inspection does not write named volumes.

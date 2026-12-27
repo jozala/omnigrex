@@ -29,19 +29,19 @@ When implementation begins, update their descriptions to link this plan and iden
 | 01 | Linux execution topology proved | [Microsandbox feasibility evidence](../experiments/microsandbox.md) |
 | 02 | Required Pi RPC, MCP, session, and API-key gates passed on both backends | [Pi feasibility evidence](../experiments/pi.md) |
 | 03 | Contracts and migration ownership defined; production implementation follows | [Execution and agent boundary contracts](2026-10-07-runtime-boundary-contracts.md) |
-| 04 | Docker launch and recovery use neutral contracts; OpenCode remains operational | [Docker execution boundary implementation and evidence](2026-10-07-docker-execution-boundary.md) |
+| 04 | Docker launch and recovery use neutral contracts; OpenCode remains operational | Docker execution boundary implementation and evidence |
 | 05 | Logical workspace preparation, sealed publication evidence, and retained terminal corroboration | [Location-independent workspace implementation and evidence](2026-10-08-location-independent-workspaces.md) |
 | 06 | Logical retained-state bindings, protected collection, and validated offline Session archives | [Retained-state implementation and evidence](2026-10-08-retained-state-bindings.md) |
 | 07 | Digest-pinned repository environments, persisted contracts, and working-revision guest tooling | [Repository environment implementation and evidence](2026-10-08-repository-environments.md) |
 | 08 | SDK-backed Linux/KVM execution, shared protocol conformance, capture/state bindings, and nested-container qualification | [Microsandbox backend implementation and evidence](2026-10-09-microsandbox-backend.md) |
-| 09 | Correlated Pi RPC, admission/settlement outcomes, bounded cancellation, and disposable both-backend diagnostics | [Pi protocol adapter implementation and evidence](2026-10-09-pi-protocol-adapter.md) |
+| 09 | Correlated Pi RPC, admission/settlement outcomes, bounded cancellation, and disposable both-backend diagnostics | Pi protocol adapter implementation and evidence |
 | 10 | Checked Pi configuration, owned authenticated MCP, current instructions, authorized checkout-local skills, and ephemeral API keys | [Pi configuration and MCP implementation and evidence](2026-10-09-pi-configuration-and-mcp.md) |
 | 11 | Reserved exact Pi identity, fenced durable preparation, fresh-environment continuation, and bounded append-order History Replay | [Durable Pi Session implementation and evidence](2026-10-09-durable-pi-sessions.md) |
-| 12 | Candidate Pi Runtime Profile, common complete Agent Turns, and controlled Developer-to-Reviewer Workflows on both backends | [Complete Pi Agent Turn implementation and evidence](2026-10-09-complete-pi-agent-turns.md) |
-| 13 | Shared eleven-scenario Pi recovery qualification and cross-target production dependency enforcement | [Pi failure recovery and boundary independence](2026-10-10-pi-failure-recovery.md) |
+| 12 | Candidate Pi Runtime Profile, common complete Agent Turns, and controlled Developer-to-Reviewer Workflows on both backends | Complete Pi Agent Turn implementation and evidence |
+| 13 | Shared eleven-scenario Pi recovery qualification and cross-target production dependency enforcement | Pi failure recovery and boundary independence |
 | 14 | Backend-scoped Pi qualification artifacts, isolated source-to-candidate continuation/replay, and protected-state recovery | [Pi upgrades and state recovery](2026-10-10-pi-upgrades-and-state-recovery.md) |
-| 15 | Backend-selected Pi diagnostics/readiness, image-only bundles, required KVM CI, published images, and exact-digest smoke passed on both backends | [Pi operational integration and backend CI](2026-10-11-pi-operational-integration.md) |
-| 16 | Pi operator procedures and both-backend source-fixture reset/recovery complete; operator skipped the published-release reset/recovery rehearsal | [Pi operator documentation and cutover rehearsal](2026-10-11-pi-operator-documentation-and-cutover.md) |
+| 15 | Backend-selected Pi diagnostics/readiness, image-only bundles, required KVM CI, published images, and exact-digest smoke passed on both backends | Pi operational integration and backend CI |
+| 16 | Pi operator procedures and both-backend source-fixture reset/recovery complete; operator skipped the published-release reset/recovery rehearsal | Pi operator documentation and cutover rehearsal |
 | 17 | Pi-only source, both-backend CI, publication, and deployment smoke complete; operator-confirmed Microsandbox cutover and live Compose-backed Work Item recorded; full reset/recovery gate remains unverified | [Pi-only implementation and final qualification](2026-10-13-pi-only-final-qualification.md) |
 
 The contract document and its linked decisions refine this plan's architectural outline for Steps 04 onward.
@@ -50,13 +50,13 @@ The contract document and its linked decisions refine this plan's architectural 
 
 Commit `3125265f30f5cbc97096babde01cbd8dae7388e5` passed Docker and Linux/KVM CI, published the Pi golden image and both control planes, and passed both published-image deployment smokes.
 The [release qualification record](2026-10-13-pi-only-final-qualification.md#published-release-and-operator-cutover) identifies the public artifacts and evidence boundaries.
-The operator confirmed a fresh Pi/Microsandbox replacement and guest Docker Compose use in [Work Item 19 and Change Proposal 20](runtime-history/2026-10-15-pi-dogfooding.md#pi-on-microsandbox-with-compose-backed-integration-tests).
+The operator confirmed a fresh Pi/Microsandbox replacement and guest Docker Compose use in Work Item 19 and Change Proposal 20.
 That Workflow reached an approved head and subsequently exercised human-requested corrections with the same Developer and Reviewer Participants.
 
 The operator chose to skip the historical-release reset/recovery rehearsal because preserving the old installation and avoiding downtime were unnecessary for this installation.
 No completed published-release reset/recovery rehearsal or production backup/restore drill is claimed.
 The full operational qualification gate remains unverified in that respect; this installation's successful cutover does not change the documented recovery contract.
-The separate [Omnigrex repository dogfooding gate](../dogfooding.md#omnigrex-repository-gate) is not established by the disposable-repository exercise.
+The separate Omnigrex repository dogfooding gate is not established by the disposable-repository exercise.
 
 ## 1. Agreed scope
 
@@ -304,7 +304,7 @@ Keep any unresolved choice explicitly proposed rather than claiming agreement.
 
 ### Step 04: Adapt Docker to the neutral execution and recovery contracts
 
-**Deliverable:** [Docker execution boundary implementation](2026-10-07-docker-execution-boundary.md), including creation reservations, diagnostic identities, conformance evidence, and transitional ownership.
+**Deliverable:** Docker execution boundary implementation, including creation reservations, diagnostic identities, conformance evidence, and transitional ownership.
 
 **Goal:** Obtain the first real implementation without changing agent behavior.
 
@@ -418,7 +418,7 @@ Adding this implementation requires no backend branches in Workflow or Agent Tur
 
 ### Step 09: Implement the Pi protocol adapter
 
-**Deliverable:** [Pi protocol adapter implementation and evidence](2026-10-09-pi-protocol-adapter.md), including credential-safe operational events and the shared controlled-provider diagnostic suite.
+**Deliverable:** Pi protocol adapter implementation and evidence, including credential-safe operational events and the shared controlled-provider diagnostic suite.
 
 **Goal:** Replace protocol coupling with tested Pi-specific mechanics.
 
@@ -492,7 +492,7 @@ Concurrent Turns cannot share session state, credentials, or authority.
 
 ### Step 12: Connect Pi to complete Agent Turns on both backends
 
-**Deliverable:** [Complete Pi Agent Turn implementation and evidence](2026-10-09-complete-pi-agent-turns.md), including candidate configuration, shared launch/settlement ownership, and controlled both-backend Workflows.
+**Deliverable:** Complete Pi Agent Turn implementation and evidence, including candidate configuration, shared launch/settlement ownership, and controlled both-backend Workflows.
 
 **Goal:** Prove the full vertical integration.
 
@@ -512,7 +512,7 @@ Backend selection changes execution infrastructure, not Workflow decisions.
 
 ### Step 13: Qualify failure recovery and boundary independence
 
-**Deliverable:** [Pi failure recovery and boundary independence](2026-10-10-pi-failure-recovery.md), including the shared fault matrix, durable replacement barriers, mutation reconciliation, and dependency checks.
+**Deliverable:** Pi failure recovery and boundary independence, including the shared fault matrix, durable replacement barriers, mutation reconciliation, and dependency checks.
 
 **Goal:** Prove the architecture beyond happy-path execution.
 
@@ -563,7 +563,7 @@ Restored state remains bound to the correct Participant and backend.
 
 ### Step 15: Complete operational integration and CI
 
-**Deliverable:** [Pi operational integration and backend CI](2026-10-11-pi-operational-integration.md), including backend-selected diagnostics, image-only deployment qualification, required KVM gates, and the remaining merged-release publication boundary.
+**Deliverable:** Pi operational integration and backend CI, including backend-selected diagnostics, image-only deployment qualification, required KVM gates, and the remaining merged-release publication boundary.
 
 **Goal:** Make both supported backends deployable and diagnosable.
 
@@ -586,7 +586,7 @@ Diagnostic sessions leave no retained runtime state.
 
 ### Step 16: Complete operator documentation and cutover rehearsal
 
-**Deliverable:** [Pi operator documentation and cutover rehearsal](2026-10-11-pi-operator-documentation-and-cutover.md), including observed both-backend source evidence and the outstanding published-release gate.
+**Deliverable:** Pi operator documentation and cutover rehearsal, including observed both-backend source evidence and the outstanding published-release gate.
 
 **Goal:** Make the final transition reproducible.
 

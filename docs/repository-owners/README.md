@@ -8,7 +8,7 @@ You may perform both responsibilities yourself.
 
 1. [Connect a repository](connect-a-repository.md).
 2. [Configure its agents](configure-agents.md).
-3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow, and optionally a planning template, as [planning and implementation consent](#planning-and-implementation-consent) describes, or the milestone templates, as [deliver a milestone](deliver-a-milestone.md) describes.
+3. [Adopt the development Workflow](development-workflow.md), in which agents implement, check, and review a Work Item, and optionally a planning template, as [planning and implementation consent](#planning-and-implementation-consent) describes, or the milestone templates, as [deliver a milestone](deliver-a-milestone.md) describes.
 4. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
 
 ## Customize the project
@@ -16,12 +16,13 @@ You may perform both responsibilities yourself.
 - [Repository skills](repository-skills.md): engineering procedures loaded from the working checkout.
 - [Development environments](development-environments.md): prebuilt images, required capabilities, and tool installation.
 - [Tool paths and caches](tool-paths-and-caches.md): disk-backed scratch and reusable caches.
-- [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages): a `github_checks` Stage that waits for the Change Proposal's checks before review.
-- [Started Work Items](../reference/repository-configuration.md#started-work-items): a `DISPATCHER` Stage that creates Work Items and starts a Workflow on each, admitted by the started Workflow's `started_by`.
-- [Events to the Source Work Item](../reference/repository-configuration.md#events-to-the-source-work-item): `to: source` events and `work_item.closed`, which wake a Dispatcher Stage that subscribes with `from: started`.
-- [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews, which [Deliver a milestone](deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) sets up step by step.
-- [Publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages): a `repository_publish` Stage that writes an Omnigrex-held plan into the repository through a Side Pull Request.
-- [Repository configuration reference](../reference/repository-configuration.md): supported files, schemas, and provenance.
+- [CI gate](../reference/ci-gate.md): a `github_checks` Stage that waits for the Change Proposal's checks before review.
+- [Started Work Items](../reference/started-work-items.md): a `DISPATCHER` Stage that creates Work Items and starts a Workflow on each, admitted by the started Workflow's `started_by`.
+- [Events to the Source Work Item](../reference/started-work-items.md#events-to-the-source-work-item): `to: source` events and `work_item.closed`, which wake a Dispatcher Stage that subscribes with `from: started`.
+- [Merge Stage](../reference/merge-stage.md): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews, which [Deliver a milestone](deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) sets up step by step.
+- [Publish Stage](../reference/publish-stage.md): a `repository_publish` Stage that writes an Omnigrex-held plan into the repository through a Side Pull Request.
+- [Repository configuration reference](../reference/repository-configuration.md): supported files, Agent Profiles, and provenance.
+- [Workflow reference](../reference/README.md#workflows): triggers, inputs, outcomes, and every kind of Stage.
 - [Troubleshooting](troubleshooting.md): configuration and onboarding failures.
 
 Several Profiles may share a Role, and each agent Stage names the one it runs.
@@ -33,7 +34,7 @@ People work with your Workflow in the [Omnigrex UI](../users/omnigrex-ui.md), on
 A Work Item needs no Issue, so write a Definition that works without one:
 
 - **Actions are buttons.**
-  Each [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) of the Workflow is a button on the page of the Work Item, with its name on the button and its `description` above it.
+  Each [`omnigrex_action`](../reference/workflow-triggers.md#declared-actions) of the Workflow is a button on the page of the Work Item, with its name on the button and its `description` above it.
   Write the description for the person who decides, in one sentence that says what happens then.
   With `input: required` the button needs a text, and with `input: none` it takes none.
 - **Labels and comments need an Issue.**
@@ -48,16 +49,16 @@ A person's Review can start a Stage, too, when your Workflow says so: in the shi
 
 The operator can [turn GitHub collaboration off](../operators/github-collaboration.md) for the whole installation.
 Your Workflow Definitions stay valid, and every Work Item then runs like one without an Issue.
-So give each Stage that a person starts an [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) trigger beside its `github_label`, so that people can run the action [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself).
-Leave out a Stage whose label only a maintainer may use, by its `actor`: an action takes no `actor`, so with one everybody who may act could start the Stage, as [Declared actions](../reference/repository-configuration.md#declared-actions) says.
-The `actor` of a `review` trigger is no such gate either: it counts for reviews on GitHub, and a [Review given in Omnigrex](../reference/repository-configuration.md#reviews) needs no role, so everybody whom the authentication proxy lets in can approve there.
-A `github_push` trigger, a `review` trigger, and the CI, merge, and publish Stages work as before.
+So give each Stage that a person starts an [`omnigrex_action`](../reference/workflow-triggers.md#declared-actions) trigger beside its `github_label`, so that people can run the action [in Omnigrex itself](../reference/acting-in-omnigrex.md).
+Leave out a Stage whose label only a maintainer may use, by its `actor`: an action takes no `actor`, so with one everybody who may act could start the Stage, as [Declared actions](../reference/workflow-triggers.md#declared-actions) says.
+The `actor` of a `review` trigger is no such gate either: it counts for reviews on GitHub, and a [Review given in Omnigrex](../reference/work-item-conversation.md#reviews) needs no role, so everybody whom the authentication proxy lets in can approve there.
+A `github_push` trigger, a `review` trigger, and the CI, merge, and publish Stages work without it.
 
 ## Planning and implementation consent
 
 [Adopt the planned-development Workflow](planning-workflow.md) to let a Planner write a plan into the Work Item's description before a human authorizes the implementation with the action `implement`.
 [Adopt new-Issue planning](new-issue-planning.md) to let a Planner publish its plan as a new Work Item instead, on which a human then starts the development Workflow, so implementation waits for a human's consent there too.
-A `PLANNER` Profile can also serve a planning Stage of your own Workflow Definition, as the [repository configuration reference](../reference/repository-configuration.md#other-definition-rules) describes.
+A `PLANNER` Profile can also serve a planning Stage of your own Workflow Definition, as the [Definition rules](../reference/workflow-definitions.md#other-definition-rules) describes.
 
 ## Milestone delivery
 

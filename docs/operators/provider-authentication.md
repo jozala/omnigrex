@@ -2,16 +2,15 @@
 
 [Operator guide](README.md) · [Secret handling](secrets.md)
 
-Start in the private deployment directory with the installation's exact `COMPOSE_FILE` exported.
+Work in the `deploy` directory of the installation.
 Use matching orchestrator and Pi images qualified for subscription inference and tool use on the selected backend.
-The [implementation evidence](../plans/2026-10-20-chatgpt-subscription.md#evidence) distinguishes implemented behavior from completed live qualification.
 
 ## Choose the authentication mode
 
 Set `OMNIGREX_OPENAI_AUTH_MODE=api_key` or `OMNIGREX_OPENAI_AUTH_MODE=subscription` in the deployment `.env`.
-The default is `api_key` and preserves the existing [literal API-key bundle](secrets.md#create-secret-files).
+The default is `api_key`, which uses the [API-key bundle](secrets.md#create-secret-files).
 Agent Profiles keep selecting `openai/model`; the selected model must exist in the pinned Pi catalog and be available to the signed-in account.
-The direct subscription flow uses OpenAI's public Responses endpoint, not the legacy `openai-codex` provider.
+The subscription flow uses OpenAI's public Responses endpoint.
 
 Subscription mode uses one operator-managed ChatGPT account across the installation.
 Concurrent Developer and Reviewer agents share its usage limits.
@@ -24,8 +23,6 @@ Apply a mode change with the same Compose selection:
 ```sh
 docker compose up -d --force-recreate orchestrator
 ```
-
-Do not change an immutable Participant image to enable the feature; follow [Runtime Profile upgrades](upgrades.md) when a retained image lacks the subscription adapter.
 
 ## Sign in
 

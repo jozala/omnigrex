@@ -20,7 +20,7 @@ A GitHub Issue is an option: a Work Item can have one, and people who prefer Iss
 - **The [Omnigrex UI](docs/users/omnigrex-ui.md)** has an overview of all Work Items, an inbox of those that need a person, a page for each Work Item with everything that people and agents said, and the usage and estimated cost.
   It updates by itself, and works on a phone.
 - **[Work through GitHub](docs/users/first-work-item.md#the-same-way-through-a-github-issue)** with labels and `/omnigrex` commands on an Issue, beside the UI or instead of it.
-- **Workflows of your own**: each repository commits its [Workflow Definitions](docs/reference/repository-configuration.md#workflow-definition-files), and can start from these:
+- **Workflows of your own**: each repository commits its [Workflow Definitions](docs/reference/workflow-definitions.md#workflow-definition-files), and can start from these:
   - [Development](docs/repository-owners/development-workflow.md): implementation, checks with repairs, and a review with fixes.
   - [Planned development](docs/repository-owners/planning-workflow.md): a Planner first writes a plan, and a person decides when to implement it.
   - [New-Issue planning](docs/repository-owners/new-issue-planning.md): the plan becomes a Work Item of its own.
@@ -34,12 +34,12 @@ The platform underneath:
 - A generic MCP gateway with explicit grants, reusable GitHub and clarification capabilities, and `complete_stage`.
 - Repository-owned Agent Profiles, model selection, skills, and development environments.
 - Separate GitHub Apps for development and independent reviews.
-- Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger built from one clean schema baseline.
+- Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger.
 
-Omnigrex is in active early development toward its first dogfooding iteration.
-The current runtime is Pi, and only trusted repositories are supported.
+Omnigrex is in active early development, before its first stable release.
+The agents run on Pi, and only trusted repositories are supported.
 Docker provides container isolation; Microsandbox adds hardware isolation and supports guest Docker, Compose, and Testcontainers.
-The [operator requirements](docs/operators/requirements.md) explain credentials, host authority, supported platforms, and the fresh-installation baseline.
+The [operator requirements](docs/operators/requirements.md) explain credentials, host authority, and supported platforms.
 
 The broader [project vision](project-concept.md) includes capabilities beyond this implementation, such as additional agent Roles and adaptive Workflows.
 It is not a list of shipped features.
@@ -53,8 +53,40 @@ It is not a list of shipped features.
 | Deploy and maintain an Omnigrex installation | [Operator guide](docs/operators/README.md) |
 | Build, test, or contribute to Omnigrex | [Contributing](CONTRIBUTING.md) |
 
-If you are self-hosting for your own project, first deploy an installation, then connect the repository, then create your first Work Item.
-The UI is part of the installation; an operator [turns it on](docs/operators/omnigrex-ui.md) behind a proxy that signs people in, or for one person without a proxy.
+## Install
+
+You need a Linux host on amd64 with Docker, a public host name for the webhook of GitHub, and an API key of a model provider or a ChatGPT subscription.
+Agents run code from your repositories, so read the [trust model](docs/operators/requirements.md#trust-and-credentials) first.
+
+1. Download a [release](https://github.com/jozala/omnigrex/releases), with its version in place of `X.Y.Z`, and run the setup script:
+
+   ```sh
+   VERSION=X.Y.Z
+   mkdir omnigrex && cd omnigrex
+   curl -fSL "https://github.com/jozala/omnigrex/releases/download/v${VERSION}/payload.tar.gz" | tar -xz
+   cd deploy
+   sh setup.sh
+   ```
+
+2. Open the two links that the script prints, and create the GitHub Apps with them.
+   Save their private keys in `secrets/`, and install both Apps on your repository.
+3. With an API key, write it to [`secrets/provider-credentials.json`](docs/operators/installation.md#4-give-agents-access-to-models).
+4. Forward `https://YOUR_HOST/webhooks/github` to `127.0.0.1:8080`, for example [with Caddy](docs/operators/installation.md#5-route-https-to-omnigrex).
+5. Run `sh setup.sh` again.
+   It asks for the IDs of the Apps, says what is still missing, and then prints the command that starts Omnigrex:
+
+   ```sh
+   docker compose up -d --no-build --wait
+   ```
+
+6. [Connect your repository](docs/repository-owners/connect-a-repository.md), and check everything together:
+
+   ```sh
+   docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWNER/REPOSITORY
+   ```
+
+Then [turn the UI on](docs/operators/omnigrex-ui.md) and create [your first Work Item](docs/users/first-work-item.md).
+The [installation guide](docs/operators/installation.md) explains each step, the ChatGPT sign-in, and the Microsandbox backend.
 
 ## Documentation
 
@@ -62,7 +94,7 @@ The [documentation hub](docs/README.md) provides audience-specific reading paths
 
 - [Users](docs/users/README.md): create work, follow it, answer agents, and handle human handoffs.
 - [Repository owners](docs/repository-owners/README.md): connect repositories and configure Agent Profiles, skills, and environments.
-- [Operators](docs/operators/README.md): install, monitor, back up, restore, and upgrade.
+- [Operators](docs/operators/README.md): install, monitor, back up, restore, and update.
 - [Contributors](docs/contributors/README.md): development, architecture, testing, and runtime qualification.
 - [Reference](docs/reference/README.md): repository configuration, deployment settings, and commands.
 

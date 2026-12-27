@@ -4,7 +4,7 @@
 
 ## Session retention
 
-Closing a Work Item, which people do in the UI or by closing its Linked Issue, and Omnigrex [after a merge](../reference/repository-configuration.md#closing-after-a-merge), ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
+Closing a Work Item, which people do in the UI or by closing its Linked Issue, and Omnigrex [after a merge](../reference/merge-stage.md#closing-after-a-merge), ends it: Omnigrex cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
 Reopening the Work Item leaves it dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
@@ -14,7 +14,6 @@ Once the cancellation was tried, it may have taken effect, so it runs to its end
 A retention is scheduled only while the Work Item has a live Participant and no retention is live: after a cancellation that failed for good, the first retention stays in place, and after collection removed every Participant, nothing is left to retain.
 A live Participant is one that the platform holds: a Turn of it was submitted, and collection has not removed it.
 A Participant that the next Attempt starts in place of a collected one is not live until its first Turn is submitted, so closing the Work Item before then schedules no retention.
-The `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
 
 A cancellation that failed for good is taken to have left the first retention in place, because the coordinator cannot read the platform's retention state.
 If that cancellation in fact took effect and only its response was lost, the Work Item has no retention: its Participants and Sessions are never collected, and their storage leaks, though nothing is ever collected early.
@@ -25,8 +24,8 @@ Physical collection is irrevocable once started.
 Once collection has been authorized, the cancellation is retried with backoff until the collection finished, and the next Attempt then runs each collected Participant's Agent Profile as a new Participant with a fresh Agent Session.
 A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and a person resumes it once the collection finished.
 Prior operational history remains in PostgreSQL.
-Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/repository-configuration.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
-The [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) of a Work Item is kept forever.
+Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/started-work-items.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
+The [conversation](../reference/work-item-conversation.md) of a Work Item is kept forever.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
 Their retention countdown starts when the Work Item is closed, not after an individual Turn finishes or a Change Proposal becomes ready.
@@ -64,7 +63,7 @@ At concurrency two, the bundle default permits up to 2 GiB across execution envi
 
 Repository [tool paths](../repository-owners/tool-paths-and-caches.md) have no per-Participant disk quota, like workspace storage.
 Monitor backing storage separately from memory capacity.
-The background cache monitor measures only Participant assignment-lifecycle caches, stored under historical `assignment-<ID>` prefixes.
+The background cache monitor measures only Participant assignment-lifecycle caches, stored under `assignment-<ID>` prefixes.
 
 `OMNIGREX_ASSIGNMENT_TOOL_CACHE_POLL_INTERVAL` defaults to `5m`.
 `OMNIGREX_ASSIGNMENT_TOOL_CACHE_WARNING_MIB` defaults to `1024` MiB.
@@ -77,26 +76,14 @@ Collection, cache replacement, fatal error, completion, and shutdown release han
 Unreadable/unsafe entries and depth or hardlink limits produce partial measurements, which cannot clear warnings based on a below-threshold partial sum.
 Use the warning to investigate growth rather than deleting active cache directories manually.
 
-## Release evidence
-
-Unreleased CI candidate artifacts expire after 14 days and then cannot be directly designated as an alpha.
-Published alpha and stable assets retain the exact deployment payload and evidence needed for promotion, independent of Actions retention.
-There is no automatic Release/asset or runtime-image deletion; preserve exact images required by retained Participants.
-See [release operations](../contributors/releases.md).
-
 ## Complete Participant storage collection
 
-Future collection covers Participant-local mise installations, dependency/build caches, orphan Turn scratch, workspace/publication copies and owned staged/retired copies, in addition to protected Sessions, restore staging, native logs and captures.
-See the [storage ownership map](../plans/2026-11-27-participant-storage.md#ownership-map) for configured roots and exclusions.
-Already-completed collections are not replayed: historical leftovers remain operator-managed, with no backfill command or startup sweep.
-Existing scheduled deadlines, including older 30-day deadlines, are unchanged.
-
-Collection runs automatically after its original deadline under the existing irrevocable authorization.
+Collection covers Participant-local mise installations, dependency and build caches, orphan Turn scratch, and workspace and publication copies, in addition to protected Sessions, restore staging, native logs, and captures.
+It runs automatically after the retention's deadline, and cannot be revoked once it is authorized.
 Missing paths succeed, but unknown ownership, aliases, unexpected mounts, foreign owners, cancellation, inaccessible paths and resource-budget exhaustion prevent completion.
-New filesystem categories use bounded no-follow traversal and repair only owned directory permissions.
+Collection uses bounded no-follow traversal and repairs only owned directory permissions.
 Host preparation, publication and initialization writers share physical exclusion with collection, including inherited locks in trusted Git subprocesses.
-Before enabling this collector, drain and stop every prior-version orchestrator and confirm its host-side Git children have exited.
-Deploy the writer and collector changes together on all orchestrators sharing these volumes; do not run mixed versions.
+Never run two orchestrator versions on the same volumes.
 The backing filesystem must provide shared advisory file locks, Linux mount-identity reporting and atomic no-replace directory renames, and the orchestrator must own the configured directories.
 The installation-owned `.participant-storage-locks` control files intentionally remain; never delete or replace them while an orchestrator or Git child might be using them.
 Do not manually recreate old-Participant directories after collection begins.
@@ -138,4 +125,4 @@ A limit-exhausted report remains incomplete and all omitted roots remain protect
 `omnigrex image-maintenance --apply` always exits nonzero before resource access with the missing capability reason.
 Do not substitute `msb image prune`, force removal, or direct cache-file deletion for that refusal.
 The [tracked native GC dependency](../dependencies/microsandbox-safe-image-gc.md) describes the pinned API evidence, required concurrency contract and exact-commit Linux/KVM qualification matrix.
-This fallback deliberately does not reclaim the observed orphan flattened blobs.
+So unused image data in the native cache is not reclaimed automatically.

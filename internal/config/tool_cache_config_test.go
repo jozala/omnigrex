@@ -1,6 +1,9 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,5 +58,21 @@ func TestToolCacheRejectsInvalidValues(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation error")
 			}
 		})
+	}
+}
+
+// The settings are documented and reach the control plane in both Compose
+// deployments.
+func TestToolCacheSettingsAreDocumentedAndDeployed(t *testing.T) {
+	for _, name := range []string{"docs/reference/deployment-configuration.md", ".env.example", "compose.yaml", "deploy/compose.pi.yaml"} {
+		content, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"OMNIGREX_ASSIGNMENT_TOOL_CACHE_WARNING_MIB", "OMNIGREX_ASSIGNMENT_TOOL_CACHE_POLL_INTERVAL"} {
+			if !strings.Contains(string(content), setting) {
+				t.Errorf("%s does not name %s", name, setting)
+			}
+		}
 	}
 }

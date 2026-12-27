@@ -2,175 +2,100 @@
 
 [Operator guide](README.md) · [Documentation hub](../README.md)
 
-This procedure deploys published images without a source checkout.
-First read [requirements and the trust model](requirements.md) and choose one [backend](backends.md).
-Use a fresh installation for the supported baseline.
-Connect each repository to one installation only, and if an earlier installation worked on it, first close the pull requests of and delete its [leftover branches](upgrades.md#leftover-branches).
+You install Omnigrex from a release, without a source checkout.
+The steps lead from an empty directory to a repository that agents can work on.
 
-## 1. Select a qualified commit
+## Before you start
 
-Select a stable [GitHub Release](https://github.com/jozala/omnigrex/releases) recommended for users, or explicitly opt into an alpha prerelease.
-Both are pre-1.0: stable does not promise production readiness or permanent backward compatibility.
-Read its human notes, breaking-change declaration, upgrade requirements, and `release.json` before proceeding.
-Use a fresh installation unless a compatible upgrade path and its manual prerequisites have been established.
-See [release publication](../contributors/releases.md) for candidate selection and retained qualification evidence.
+You need:
 
-## 2. Stage deployment files
+- A Linux host on amd64 with Docker Engine 28 or newer and Docker Compose 2.33.1 or newer.
+- A public host name that leads to this host, because GitHub has to reach it over HTTPS.
+- The right to create GitHub Apps for the account or organization that owns your repositories.
+- An API key of a model provider, or a ChatGPT subscription.
 
-Download `payload.tar.gz`, `candidate.json`, `SHA256SUMS`, and `release.json` from the **same Release** into an empty directory; no checkout is needed.
-For example, after replacing `VERSION` with the selected version:
+Agents run code from your repositories, and Omnigrex controls Docker on the host.
+So read [requirements and the trust model](requirements.md) first, and connect only repositories that you trust.
+
+Agents run on Docker unless you choose Microsandbox, which isolates them in virtual machines and needs `/dev/kvm`.
+[Backends](backends.md) compares them, and you cannot change the backend later without [starting over](start-over.md).
+
+Connect each repository to one installation only.
+If another installation worked on it before, first [remove its leftover branches](start-over.md#leftover-branches).
+
+## 1. Download a release
+
+Choose a version from the [releases](https://github.com/jozala/omnigrex/releases), read its notes, and put it in place of `X.Y.Z`:
 
 ```sh
-VERSION=0.1.0
-mkdir omnigrex-pi-deploy
-cd omnigrex-pi-deploy
+VERSION=X.Y.Z
+mkdir omnigrex
+cd omnigrex
 for asset in payload.tar.gz candidate.json SHA256SUMS release.json; do
   curl -fSLO "https://github.com/jozala/omnigrex/releases/download/v${VERSION}/${asset}"
 done
 sha256sum -c SHA256SUMS
 tar -xzf payload.tar.gz
-cat build.json
 cd deploy
-cp .env.pi.example .env
-chmod 0600 .env
-install -m 0700 -d secrets
-export COMPOSE_FILE=compose.pi.yaml:compose.pi-docker.yaml
 ```
 
-For Microsandbox export `COMPOSE_FILE=compose.pi.yaml:compose.pi-microsandbox.yaml` instead.
-The archive contains both overlays, the common Compose file, environment example, and channel-independent build identity/product digests.
-It contains no secrets, installation `.env`, private compatibility evidence, or backups.
-`candidate.json` records the exact source commit, CI run/attempt and qualification job IDs; `release.json` records alpha/stable identity separately.
-Checksums detect corruption, not an independent signature; trust GitHub repository access controls and the selected Release.
+Run every later command in this `deploy` directory.
+It will hold your settings in `.env` and your secrets in `secrets/`, so keep it private.
 
-Keep this exact `COMPOSE_FILE` exported in every deployment, diagnostic, rotation, backup, and restore shell.
-Append storage or instruction overrides to the same file set.
-Leaving it unset can omit the overlay or select a source-built developer stack in a checkout.
-The default volume/network names are fixed: another project name alone does not isolate another installation.
-Parallel installations must override every storage and network name, including `omnigrex-backend`, `omnigrex-agent`, and `omnigrex-ui`, and matching volume, agent-network, and native namespace setting.
-
-## 3. Resolve and provision images
-
-For runs that provide it, open the exact source run/attempt recorded in `candidate.json` from the selected Release in [Actions CI](https://github.com/jozala/omnigrex/actions/workflows/ci.yaml).
-The `release-candidate` job's **Qualified main CI candidate — deployment configuration** summary provides copyable Docker and Microsandbox snippets; the same Markdown is downloadable as `deployment-guidance-RUN-ATTEMPT` while its 14-day artifact retention lasts.
-No clone, Go, or mise is needed to read it.
-Choose one backend and copy only its three image/platform settings into your private `.env`; do not replace your installation configuration or credentials.
-This is qualification of a main CI candidate, not manual alpha/stable designation or deployment approval: use the source run/attempt of your chosen Release, never the latest green run.
-Do not use the early publication table or its unselected Pi candidate as an installation recommendation.
-If guidance is absent or expired, the retained Release assets remain authoritative; read the exact product digest references from `../build.json` (`images.orchestrator`, `images.orchestrator-microsandbox`, and `images.pi`).
-Set `OMNIGREX_ORCHESTRATOR_IMAGE` to the selected backend orchestrator, `OMNIGREX_PI_IMAGE` to the packaged selected Pi, and `OMNIGREX_PI_PLATFORM` to the packaged `platform` (`linux/amd64`) in the private `.env`.
-Pull those **exact digest references**, not the mutable commit tags:
+## 2. Run the setup script
 
 ```sh
-docker pull --platform=linux/amd64 'ghcr.io/jozala/omnigrex/orchestrator@sha256:REPLACE_FROM_BUILD_JSON'
-docker pull --platform=linux/amd64 'ghcr.io/jozala/omnigrex/pi@sha256:REPLACE_FROM_BUILD_JSON'
+sh setup.sh
 ```
 
-For Microsandbox use the `orchestrator-microsandbox` digest and also provision its native cache in step 6.
-No `latest` image tag is published.
-All product images are Linux/amd64.
-Package visibility must support anonymous pulls; contact the package administrator if a no-login pull fails, rather than inserting registry credentials in the bundle.
-The `development` image is Omnigrex's own repository environment, **not a product release artifact** or a general environment required by other repositories.
-Its adoption through `.omnigrex/environment.yaml` is independent of product release publication and does not change retained Participant bindings.
+The script asks for the backend, for how agents reach their models, and for your host name and GitHub organization.
+It then:
 
-## 4. Configure Apps, secrets, and ingress
+- writes `.env`, with the exact images of the release,
+- creates the database password and the webhook secret,
+- gives the containers, but not other users of the host, access to `secrets/`, and
+- prints links with which you create the GitHub Apps in the next step.
 
-Complete these focused procedures before startup:
+It ends with a list of what is still missing.
+Run it again whenever you added something: it keeps what there is, and asks only for the rest.
 
-1. [Create the GitHub Apps](github-apps.md) and install both on the managed repositories.
-2. [Place secrets and set file groups](secrets.md), and select [API-key or ChatGPT subscription authentication](provider-authentication.md).
-3. [Configure HTTPS ingress](#https-ingress), and choose [how people work with Omnigrex](omnigrex-ui.md#choose-how-people-work): the UI is off until you turn it on.
-4. If required, add [operator agent guidance](agent-policy.md) and storage overrides to the selected Compose file set.
-5. Coordinate [repository configuration](../repository-owners/connect-a-repository.md) with each owner.
+## 3. Create the GitHub Apps
 
-Exported shell variables override `.env` values.
-Inspect the effective images, platform, and backend without printing secrets, and compare them with the selected Release:
+Omnigrex needs two Apps, so that the Reviewer can approve what the Developer wrote.
+Each link opens GitHub's form with the permissions and events filled in.
 
-```sh
-docker compose config --format json |
-  jq '.services.orchestrator | {image} + (.environment | {OMNIGREX_PI_IMAGE, OMNIGREX_PI_PLATFORM, OMNIGREX_EXECUTION_BACKEND})'
-docker compose config --quiet
+1. Open the link for the **Developer App**, and give the App a name.
+2. Paste the content of `secrets/github-webhook-secret` into **Webhook secret**, and create the App.
+3. On the page of the App, note the **App ID**.
+   Choose **Generate a private key**, and save the file as `secrets/github-developer-private-key.pem`.
+4. Do the same with the link for the **Reviewer App**, which has no webhook, and save its key as `secrets/github-reviewer-private-key.pem`.
+5. Choose **Install App** on both pages, and give both Apps access to every repository that agents shall work on.
+6. Run `sh setup.sh` again, and enter the two App IDs.
+
+[GitHub Apps](github-apps.md) lists every permission and event with its reason.
+
+## 4. Give agents access to models
+
+With **API keys**, write `secrets/provider-credentials.json`, with one entry for each provider that your agents use:
+
+```json
+{
+  "openai": {
+    "type": "api_key",
+    "key": "REPLACE_WITH_YOUR_KEY"
+  }
+}
 ```
 
-## 5. Size the installation
+Then run `sh setup.sh` again, which sets the access to the file.
 
-The bundles default to two concurrent Agent Turns with 1 GiB per execution environment.
-Allow additional capacity for the orchestrator, PostgreSQL, repository tool compilation, and native VMM overhead.
-The Microsandbox example uses a 6 GiB control-plane limit for two 1 GiB Turns.
-Set VM root capacity and CPU settings for the repository workloads rather than treating example values as capacity guarantees.
+With a **ChatGPT subscription**, there is nothing to do yet: you sign in after the start.
+See [provider authentication](provider-authentication.md) for both.
 
-`OMNIGREX_PI_STARTUP_TIMEOUT` defaults to `10m` and bounds repository bootstrap, initial Pi configuration, and initial RPC readiness from Runtime Process attachment.
-A shorter Turn or diagnostic deadline wins.
-After the first validated `get_state`, subsequent configuration RPCs use ordinary 30-second deadlines while preparation remains bounded by the overall startup budget.
-The overall Turn timeout defaults to `2h`, begins before Runtime Process launch, and includes startup and execution.
-Increasing it alone does not extend startup readiness; stop/capture cleanup has a separate budget.
-See [deployment settings](../reference/deployment-configuration.md) for configuration layers.
+## 5. Route HTTPS to Omnigrex
 
-## 6. Start the selected bundle
-
-### Docker bundle
-
-Set the socket and secret groups using [secret file groups](secrets.md#secret-file-group), then start:
-
-```sh
-docker compose up -d --no-build --wait
-docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWNER/REPOSITORY
-```
-
-The orchestrator alone receives the host Docker socket.
-The bundle needs no KVM device or SDK libraries.
-For Docker-backed local macOS development, see [source development](../contributors/development.md).
-
-### Microsandbox bundle
-
-Set `OMNIGREX_MICROSANDBOX_KVM_GID` to the numeric group of `/dev/kvm` and use a distinct secret-file group.
-The native overlay grants KVM access without mounting the host Docker socket, privileged mode, or extra Linux capabilities.
-Replace the image placeholder below with the same exact Pi digest configured in `.env`:
-
-```sh
-docker compose run --rm --no-deps -T --entrypoint /usr/local/bin/msb orchestrator image pull 'REGISTRY/PI@sha256:DIGEST'
-docker compose up -d --no-build --wait
-docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWNER/REPOSITORY
-```
-
-The native backend rejects missing KVM and incompatible exact image/resources before serving webhooks or admitting Turns.
-Protected native home holds the cache and dispatch journal; disk-backed `TMPDIR` there supports image preparation without overflowing tmpfs.
-Preserve its protected journal in [backups](backup.md), not disposable cached images or VM disks.
-
-## 7. Verify and hand over
-
-For subscription authentication, complete [ChatGPT login](provider-authentication.md#sign-in) before requiring repository doctor to pass.
-Subscription access is an execution prerequisite; a missing login does not prevent starting the orchestrator to perform authentication.
-
-Check local health and dependency readiness, using the configured HTTP port if it differs:
-
-```sh
-curl --fail http://127.0.0.1:8080/healthz
-curl --fail http://127.0.0.1:8080/readyz
-```
-
-Run repository doctor for every managed repository and require every line to report `PASS` with exit status 0.
-Use the Developer App's Advanced page to inspect or redeliver a real webhook and require HTTP `202 Accepted`.
-Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
-Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
-Then give people the address of [the UI](omnigrex-ui.md), if you turned it on, and [Your first Work Item](../users/first-work-item.md).
-To replace an installation with an earlier schema baseline, follow [Installations that need a fresh database](upgrades.md#installations-that-need-a-fresh-database) instead.
-
-## HTTPS ingress
-
-The Compose stack publishes its HTTP server on `${OMNIGREX_HTTP_PORT:-8080}` and keeps MCP private.
-For a host-level reverse proxy, bind the backend to loopback in `.env`:
-
-```dotenv
-OMNIGREX_HTTP_PORT=127.0.0.1:8080
-```
-
-The proxy must terminate publicly trusted TLS, preserve the raw body and `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event` headers, and forward `POST /webhooks/github` without changing its path.
-Allow bodies up to 25 MiB and complete request headers within five seconds and the request within fifteen seconds.
-Keep port 8081 and the agent network private.
-The UI has a listener of its own, which is off by default and needs a proxy that signs people in; see [The Omnigrex UI](omnigrex-ui.md).
-
-A minimal host-level Caddy configuration is:
+Omnigrex listens on `127.0.0.1:8080`, and a proxy on the same host has to forward the webhook of GitHub to it.
+With [Caddy](https://caddyserver.com/docs/), which also gets the certificate, this is the whole configuration:
 
 ```caddyfile
 omnigrex.example.com {
@@ -182,14 +107,138 @@ omnigrex.example.com {
 }
 ```
 
-A proxy that runs in a container joins the Compose network `ui`, `omnigrex-ui` by default, and forwards the webhook to `omnigrex-ui:8080` instead of the loopback address of the example.
+For another proxy, see [what it has to do](#https-ingress).
+
+## 6. Start Omnigrex
+
+When nothing is missing, `sh setup.sh` prints the commands for your installation.
+
+### Docker bundle
+
+```sh
+docker compose up -d --no-build --wait
+```
+
+### Microsandbox bundle
+
+Microsandbox has an image cache of its own, so load the Pi image into it first:
+
+```sh
+docker compose run --rm --no-deps -T --entrypoint /usr/local/bin/msb orchestrator image pull "$(sed -n 's/^OMNIGREX_PI_IMAGE=//p' .env)"
+docker compose up -d --no-build --wait
+```
+
+### Sign in to ChatGPT
+
+Only with a ChatGPT subscription, [sign in](provider-authentication.md#sign-in) now:
+
+```sh
+docker compose exec orchestrator /usr/local/bin/omnigrex auth login
+```
+
+## 7. Connect a repository
+
+1. Commit a Workflow and its agents to the default branch, as [Connect a repository](../repository-owners/connect-a-repository.md) describes.
+   The [development Workflow](../repository-owners/development-workflow.md) is a good first one.
+2. Check the installation together with this repository:
+
+   ```sh
+   docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWNER/REPOSITORY
+   ```
+
+   Every line has to say `PASS`.
+   A line that fails says what is wrong, and [troubleshooting](troubleshooting.md) helps with the rest.
+3. Check that GitHub reaches Omnigrex, which `doctor` cannot see.
+   On the page of the Developer App, open **Advanced**, and require that a recent delivery got the response `202`.
+   You can redeliver one there after you corrected the proxy.
+
+Do this for every repository that you add later, too.
+
+## After the installation
+
+1. [Turn the UI on](omnigrex-ui.md).
+   Without it, people work through GitHub Issues only.
+2. Let one small [first Work Item](../users/first-work-item.md) run.
+3. Set up [backups](backup.md) and [monitoring](observability.md).
+
+The rest of this page is for looking things up.
+
+## HTTPS ingress
+
+Only `POST /webhooks/github` has to be public.
+The proxy has to:
+
+- use a certificate that GitHub trusts,
+- forward the path, the body, and the headers `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event` unchanged,
+- accept bodies of up to 25 MiB, and
+- send the headers of a request within five seconds and the whole request within fifteen.
+
+`OMNIGREX_HTTP_PORT` in `.env` is the address on which Omnigrex listens, `127.0.0.1:8080` as the setup script writes it.
+For a proxy on another host, change it to an address that this proxy reaches, and let a firewall keep others away.
+
+A proxy that runs in a container joins the Compose network `ui`, named `omnigrex-ui` by default, and forwards to `omnigrex-ui:8080` instead.
 Do not attach it to `backend`, which holds PostgreSQL, or to `agent`.
-Restrict direct HTTP-port access with a host firewall when loopback binding is unavailable.
-Omnigrex does not consume forwarded-client headers or require the proxy to supply them.
+Keep port 8081, with which agents call Omnigrex, private.
 
 ### A proxy for the UI
 
 The UI needs a proxy that signs people in, unless only you use it.
 [The Omnigrex UI](omnigrex-ui.md#turn-it-on-behind-a-proxy) has a complete example that takes the place of the proxy above and serves the webhook as well, and [lists what another proxy has to do](omnigrex-ui.md#another-proxy).
 
-Next: [Health and diagnostics](health-and-diagnostics.md), then [backup](backup.md).
+## Size the installation
+
+Two Agent Turns run at the same time, with 1 GiB of memory each.
+Leave room for the orchestrator, PostgreSQL, and what your repositories compile, and for Microsandbox also for its virtual machines.
+
+| Setting in `.env` | Meaning |
+| --- | --- |
+| `OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT` | How many Agent Turns run at the same time |
+| `OMNIGREX_AGENT_TURN_MEMORY_MIB` | Memory of each |
+| `OMNIGREX_CONTROL_PLANE_MEMORY` | Memory limit of the orchestrator; with Microsandbox it includes the virtual machines, so raise it with the two above |
+| `OMNIGREX_MICROSANDBOX_CPUS`, `OMNIGREX_MICROSANDBOX_ROOT_DISK_MIB` | CPUs and disk of each virtual machine |
+
+A Turn that prepares a large repository can need more than the ten minutes of `OMNIGREX_PI_STARTUP_TIMEOUT`.
+[Deployment settings](../reference/deployment-configuration.md) has all settings.
+
+## Compose files
+
+`COMPOSE_FILE` in `.env` names the common Compose file and the one of your backend.
+Append files of your own to it, such as for [agent guidance](agent-policy.md) or [the UI](omnigrex-ui.md#one-person-without-a-proxy).
+
+Values that you export in a shell win over `.env`.
+To see what Compose really uses, without the secrets:
+
+```sh
+docker compose config --format json |
+  jq '.services.orchestrator | {image} + (.environment | {OMNIGREX_PI_IMAGE, OMNIGREX_PI_PLATFORM, OMNIGREX_EXECUTION_BACKEND})'
+```
+
+## Parallel installations
+
+The names of the volumes and networks are fixed, so another Compose project name alone does not separate two installations on one host.
+Give the second one other names for every volume and for the networks `omnigrex-backend`, `omnigrex-agent`, and `omnigrex-ui`, and change the settings that name them, with the Microsandbox namespace.
+
+## Without the setup script
+
+The script only writes files, and you can do the same by hand:
+
+1. Copy `.env.pi.example` to `.env` with mode 0600, and create `secrets/` with mode 0700.
+2. Take the images for `OMNIGREX_ORCHESTRATOR_IMAGE` and `OMNIGREX_PI_IMAGE` from `images` in `../build.json`, with their digests.
+   Microsandbox has an orchestrator image of its own, `orchestrator-microsandbox`, and its own file in `COMPOSE_FILE`, `compose.pi-microsandbox.yaml`.
+3. Create the secrets and set the groups, as [Secrets](secrets.md) describes.
+4. Create the Apps, as [GitHub Apps](github-apps.md) describes.
+
+## What a release contains
+
+| File | Content |
+| --- | --- |
+| `payload.tar.gz` | The Compose files, `setup.sh`, the example of `.env`, `build.json` with the exact images, and the licenses |
+| `candidate.json` | The source commit and the CI run that tested it |
+| `release.json` | The version, whether it is an alpha or stable, and its breaking changes |
+| `SHA256SUMS` | Checksums, which detect a damaged download but are not a signature |
+
+Omnigrex is before version 1.0: a stable release is the recommended one, but it does not promise production readiness or lasting compatibility.
+The images are for Linux on amd64, public, and named by digest; there is no `latest`.
+[Publish a product release](../contributors/releases.md) says how a release is tested.
+
+Next: [The Omnigrex UI](omnigrex-ui.md), then [backup](backup.md).

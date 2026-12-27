@@ -33,7 +33,7 @@ The [testing guide](docs/contributors/testing.md) explains fixtures, backend req
 Document current supported behavior in the relevant audience guide or reference page.
 Link to authoritative operator procedures instead of copying secret, deployment, or recovery commands.
 Update navigation and incoming links when moving a page.
-Keep historical plans and evidence labeled as such; an accepted decision is not evidence that delivery is complete.
+Describe only the current behavior, without earlier versions or what changed ([decision 0115](docs/decisions/0115-document-current-behavior-only.md)); an accepted decision is not evidence that delivery is complete.
 
 Use descriptive task titles, explain prerequisites and success conditions, and introduce terminology before relying on it.
 Put each full sentence on one physical line when writing or substantially editing long Markdown files.

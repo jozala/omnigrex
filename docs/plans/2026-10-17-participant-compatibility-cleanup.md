@@ -1,6 +1,6 @@
 # Consolidate Participant identity and current Docker ownership
 
-This completes the compatibility and domain consistency pass requested after [retiring the runtime experiments](2026-10-17-retire-runtime-experiments.md).
+This completes the compatibility and domain consistency pass requested after retiring the runtime experiments.
 The fresh, unpublished schema baseline follows [decision 0024](../decisions/0024-establish-a-clean-supported-release-baseline.md).
 
 ## Required outcomes

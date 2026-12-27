@@ -110,7 +110,7 @@ docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWN
 ```
 
 Do not reuse a downloaded no-clone bundle's Compose selection by accident.
-Default named resources are fixed; parallel setups need complete storage/network/namespace overrides as described in [installation](../operators/installation.md#2-stage-deployment-files).
+Default named resources are fixed; parallel setups need complete storage/network/namespace overrides as described in [installation](../operators/installation.md#parallel-installations).
 Require all-pass preflight and real webhook verification before a test Work Item.
 
 ## Develop through Omnigrex

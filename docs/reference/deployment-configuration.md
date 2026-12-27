@@ -8,7 +8,7 @@ The no-clone stack uses [deploy/.env.pi.example](../../deploy/.env.pi.example), 
 The source-built stack uses [.env.example](../../.env.example) and root [compose.yaml](../../compose.yaml).
 Exported shell variables take precedence over `.env` during Compose interpolation.
 An `.env` value reaches the process only when the Compose service forwards it; add an explicit service environment override for a binary setting not forwarded by the selected bundle.
-Keep the exact `COMPOSE_FILE` exported for every operational shell.
+`COMPOSE_FILE` in `.env` selects the Compose files, so run every command in the directory of that `.env`.
 
 The binary validates settings in [internal/config/config.go](../../internal/config/config.go).
 Compose-only image, port, secret-source, group, and healthcheck settings are interpreted by the bundle rather than that loader.
@@ -27,11 +27,11 @@ Do not assume an unset binary default equals the value supplied by Compose.
 | `OMNIGREX_GITHUB_DEVELOPER_APP_ID`, `OMNIGREX_GITHUB_REVIEWER_APP_ID` | Distinct numeric App identities |
 | `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` | Optional private absolute host path mounted for exact backend-scoped qualification results |
 
-A normal supported Pi image rollout without Session migration does not require `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE`.
+A change of the Pi image does not need `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE`.
 When configured, the artifact must match the exact target image/platform, Runtime Profile contract, and backend family/contract version; startup and doctor reject stale evidence.
-Clear an obsolete optional import setting or replace it with separately qualified matching results while preserving historical private artifacts and ledger evidence.
+Leave the setting empty when you update, or replace it with separately qualified matching results.
 Import records compatibility only, not Session migration or Participant rebinding authority.
-See [normal rollout and optional qualification](../operators/upgrades.md#runtime-profile-image-change).
+See [imported compatibility results](../operators/upgrades.md#imported-compatibility-results).
 
 See [release/image selection](../operators/installation.md), [App permissions](../operators/github-apps.md), and [secret placement](../operators/secrets.md).
 `OMNIGREX_DATABASE_PASSWORD_FILE`, App private-key files, webhook-secret file, and provider-credentials file identify Compose host secret sources.
@@ -70,7 +70,7 @@ See [provider authentication](../operators/provider-authentication.md) for login
 | `OMNIGREX_STOP_GRACE_PERIOD` | Compose `1m`; must cover draining/cleanup plus final telemetry shutdown |
 
 Startup and whole-Turn deadlines overlap; increasing one does not automatically increase the other.
-See [installation sizing](../operators/installation.md#5-size-the-installation), [health](../operators/health-and-diagnostics.md), and [retention](../operators/retention.md).
+See [installation sizing](../operators/installation.md#size-the-installation), [health](../operators/health-and-diagnostics.md), and [retention](../operators/retention.md).
 
 ## Policy, networking, and storage
 
@@ -93,13 +93,13 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 Some advanced settings require Compose environment/mount overrides; use the loader and selected bundle together as the exact contract.
 Backend and namespace bindings are immutable after initialization.
 Changing only a Compose project name is insufficient to isolate a second installation.
-See [agent policy](../operators/agent-policy.md), [native backend settings](../operators/backends.md#native-configuration-and-storage), and [installation](../operators/installation.md#2-stage-deployment-files).
+See [agent policy](../operators/agent-policy.md), [native backend settings](../operators/backends.md#native-configuration-and-storage), and [installation](../operators/installation.md#parallel-installations).
 
 ## The UI listener
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
 The UI shows the overview of the Work Items of all repositories, the inbox, a page for each Work Item, and the page "Usage" at `/usage`.
-People [create Work Items, start Workflows on them, move them forward, and write to their agents](repository-configuration.md#acting-in-omnigrex-itself) in it.
+People [create Work Items, start Workflows on them, move them forward, and write to their agents](acting-in-omnigrex.md) in it.
 The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
 Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
 It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.
@@ -109,12 +109,11 @@ It is missing, too, when Omnigrex recorded no open pull request for it: when the
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
 Every text there, in the inbox, in the overview, and on the page "Usage" has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
-The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
 The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
 The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
 Calls can be missing from these figures, and the log then says so: Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
 Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
-An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
+The figures stay empty with an Agent Image that does not [report usage](../operators/omnigrex-ui.md#usage-and-cost).
 An open page [updates by itself](#live-updates).
 The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.

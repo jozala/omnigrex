@@ -1,17 +1,17 @@
-# Application Observability Contract and Deployment Handoff
+# Application observability
 
 ## Application Contract
 
 Use the [operator observability guide](../operators/observability.md#application-metrics) for configuration and lifecycle behavior.
 The application uses OpenTelemetry and OTLP/HTTP; backend-specific configuration belongs outside this repository.
-Logs remain JSON on stdout and use the existing Docker collection route.
+Logs remain JSON on stdout and use the Docker log collection route of the host.
 
 Operation instrumentation scope is `github.com/jozala/omnigrex/operations`.
 Fixed operation names are `agent_turn.execute`, `runtime_process.launch`, `mcp.tool.execute`, `webhook.process`, `mutation.recover`, `runtime_process.cleanup`, `coordinator.submit_turn`, `coordinator.consume_result`, and `coordinator.process_effect`.
-Other operation names, including the operations of the legacy coordinator that the [legacy series mapping](#legacy-coordinator-series) lists, export nothing.
+Other operation names export nothing.
 Only claimed/admitted work creates these spans; idle claims, readiness checks, heartbeats, and individual Agent Events do not.
 
-The configurable coordinator reports its operations through a neutral telemetry port of its core, which imports no telemetry provider.
+The coordinator reports its operations through a neutral telemetry port of its core, which imports no telemetry provider.
 `coordinator.process_effect` is one run of one claimed effect, whichever worker runs it, the drain after a binding or a consumed result included; a failed try ends with its error, so every try of a retried effect counts.
 `coordinator.submit_turn` is one run of a Turn submission, nested in the `coordinator.process_effect` of its `submit_turn` effect; a submission refused because the Session is still busy is a failure that the effect retries.
 `coordinator.consume_result` is one consumption of one claimed Turn result, up to its acknowledgement; a consumption whose write fails, so that the result is released for a retry, ends with its error.
@@ -36,8 +36,7 @@ In an active Attempt it moves the Attempt to Human Handoff; in an Attempt that i
 The effect worker takes the Work Items whose next effects are due first, and among those due at the same time, the one whose next effect `coordinator_effects` recorded first, by its `recorded` identity, so the Work Items that one Dispatcher Turn starts are submitted in the order it started them, unless a failure delays one; a Work Item due only for its projection or a checks poll comes after them.
 The log also carries `ignore_failure`: the effect of an action that a Workflow Definition marks `ignore_failure: true` fails for good without a Human Handoff and blocks no effect queued after it.
 A Participant retention that the store cannot schedule yet, because a Turn of the Work Item has not finished, is retried every minute and never fails for good.
-An emitted event whose Stage used up its activation budget in the Attempt, or that an outcome completing the Attempt emits, logs a warning `an emitted event activated no Stage` with `work_item`, `event`, `name`, `refusal` (`BUDGET_EXHAUSTED` or `ATTEMPT_COMPLETED`), and `sender`, and its `coordinator_events` row records the refusal.
-`ATTEMPT_COMPLETED` comes only from a Definition snapshot stored before validation refused an event in an ending outcome.
+An emitted event whose Stage used up its activation budget in the Attempt logs a warning `an emitted event activated no Stage` with `work_item`, `event`, `name`, `refusal` (`BUDGET_EXHAUSTED`), and `sender`, and its `coordinator_events` row records the refusal.
 An event that a Started Work Item sends to its Source Work Item, through an `omnigrex_event` action with `to: source` or as the built-in `work_item.closed`, is recorded on the Started Work Item with `to_source` true, activates nothing there, and queues a `deliver_event` effect in `coordinator_effects` whose value is the event's ID.
 The effect records the event on the Source Work Item's latest Attempt once, with `sender_work_item_id` naming the Started Work Item and no `source_activation_id`, and `source_stage` is the sender's Stage, or empty for `work_item.closed`.
 There, an event that a Stage's `from: started` trigger names and admits logs `an event from a Started Work Item activated a Stage of its Source Work Item` with `work_item`, `event`, `name`, `sender`, and `activation`.
@@ -46,7 +45,7 @@ One that arrives while the latest Attempt is in Human Handoff, completed, comple
 A Work Item that no Dispatcher started has no source: its delivery logs `an event sent to the Source Work Item starts nothing: no Dispatcher started this Work Item` with `work_item`, `event`, and `name`, and ends `DONE`.
 A delivery that fails, such as on a failed write of the source, is retried like any effect.
 An Attempt that moves to Human Handoff logs a warning `a Work Item moved to Human Handoff; no Stage runs until a human resumes it` with `work_item`, `attempt`, `cause`, `activation`, `event`, `effect`, and `detail`, and its `coordinator_attempts` row records the same Handoff.
-The cause is `LIMIT_EXHAUSTED`, `EFFECT_FAILED`, `NO_OUTCOME`, `STEP_BUDGET_EXHAUSTED`, `PROMPT_FAILED`, `TURN_FAILED`, `MUTATIONS_UNRECONCILED`, `BLOCKED`, `CHECKS_TIMED_OUT`, `CHANGE_PROPOSAL_CHANGED`, `CHECKS_UNREADABLE`, `MERGE_REFUSED`, `MERGE_TIMED_OUT`, `PUBLISH_REFUSED`, or `PUBLISH_TIMED_OUT`; for a Turn that ended without a declared outcome it is classified from the Turn's technical result, which replaces the earlier no-outcome warning.
+The cause is `LIMIT_EXHAUSTED`, `EFFECT_FAILED`, `NO_OUTCOME`, `STEP_BUDGET_EXHAUSTED`, `PROMPT_FAILED`, `TURN_FAILED`, `MUTATIONS_UNRECONCILED`, `BLOCKED`, `CHECKS_TIMED_OUT`, `CHANGE_PROPOSAL_CHANGED`, `CHECKS_UNREADABLE`, `MERGE_REFUSED`, `MERGE_TIMED_OUT`, `PUBLISH_REFUSED`, or `PUBLISH_TIMED_OUT`; for a Turn that ended without a declared outcome it is classified from the Turn's technical result.
 `BLOCKED` names the activation whose Turn declared an outcome of kind `blocked`, and its `detail` names the Stage, the outcome, and the declared reason.
 A Turn that ended without a declared outcome for an infrastructure cause (`TURN_FAILED`) is first retried in the same activation, up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times, and each retry logs a warning `a Turn failed for an infrastructure cause; its Turn request is retried` with `work_item`, `activation`, `turn_request`, `retry`, `limit`, and `cause`.
 The retry's Turn request is `<request>.r<n>` and records the Turn request it retries, so its operation lineage continues the failed Turn's; only the Human Handoff after the last retry carries `TURN_FAILED`.
@@ -104,7 +103,7 @@ A queued activation that ends without running logs `a queued activation ended wi
 When the coordinator records a declaration of kind `plan_published`, it logs `the coordinator recorded a plan revision of a Work Item` with `work_item`, `attempt`, `activation`, `stage`, `outcome`, `plan_revision` (`P1`, `P2`, and so on), and `investigated_commit`, the default-branch commit the Planner's Turn investigated.
 The activation's `coordinator_activations` row records the same values in `plan_revision`, as a number, and `investigated_commit`.
 No action shows the investigated commit on GitHub, and only a `repository_publish` Stage shows a plan revision there, in its Side Pull Request's body ("revision P2") and wherever its path or message uses `{revision}`: besides an agent's `get_plan` answer, they appear in this log and these columns, and a plan revision also in the `plan_pins` of the Work Items that pin it, described below.
-When a Dispatcher's `create_work_item` creates a Started Work Item, the coordinator logs `the coordinator started a Work Item from its Source Work Item` with `work_item`, `source_work_item`, `key`, `workflow`, and `plan_pins`, its [Pinned plans](../reference/repository-configuration.md#pinned-plans-and-get_plan), nearest source first, such as `P2 of <work item>, P1 of <work item>`, or `none`.
+When a Dispatcher's `create_work_item` creates a Started Work Item, the coordinator logs `the coordinator started a Work Item from its Source Work Item` with `work_item`, `source_work_item`, `key`, `workflow`, and `plan_pins`, its [Pinned plans](../reference/started-work-items.md#pinned-plans-and-get_plan), nearest source first, such as `P2 of <work item>, P1 of <work item>`, or `none`.
 When a `work_item_create` action creates a Work Item, it logs `a Workflow created a Work Item` with `work_item` and `source_work_item` instead.
 The `coordinator_started_work_items` table holds one row per Source Work Item and key, with the Workflow, the SHA-256 of the call's content, the keys that the call's `depends_on` named, in its order, and the Started Work Item, `work_item_id`.
 Its `plan_pins` column holds the Pinned plans as a JSON array, nearest source first, each with the pinned Work Item's ID, `work_item`, and the number of its plan revision, `revision`, the `plan_revision` of that Work Item's activation.
@@ -115,7 +114,7 @@ A call that is refused because the Workflow Definitions of the default branch do
 The row of a created Work Item in `work_item_issue_parents`, if any, holds the Issue of the Work Item it comes from, where mirroring, described below, adds its own Issue as a sub-issue, and that Issue's labels; `mirror_nest_waits` in `coordinator_work_items` tells that it is not a sub-issue yet.
 A `list_work_items` call that cannot read the Started Work Items, such as when GitHub fails a Change Proposal read, logs a warning `list_work_items could not read the Started Work Items of a Work Item` with `work_item` and `error`.
 The closure of a Work Item on which a Workflow ran queues a `report_started` effect, which comments on its Issue with its open Started Work Items and does nothing without any; its failure for good logs `an effect of a Work Item failed for good` as for any effect, and it ignores its failure, so it moves nothing to Human Handoff.
-The mirroring of Work Items to GitHub runs beside the effects, and its lanes are the rows of `coordinator_mirroring`: `CONVERSATION` posts entries on the Linked Issue, with `handled` the position of the last one; `ISSUE` creates the Issue that a Work Item asks for, adds the Issue of a Work Item that a Workflow created as a sub-issue, and writes the title, description, and state, with `handled` the number of the last change (`mirror_changes` of `coordinator_work_items`); and `REVIEWS` posts the Reviews that people give [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself) on the pull request, with `handled` the position of the last one.
+The mirroring of Work Items to GitHub runs beside the effects, and its lanes are the rows of `coordinator_mirroring`: `CONVERSATION` posts entries on the Linked Issue, with `handled` the position of the last one; `ISSUE` creates the Issue that a Work Item asks for, adds the Issue of a Work Item that a Workflow created as a sub-issue, and writes the title, description, and state, with `handled` the number of the last change (`mirror_changes` of `coordinator_work_items`); and `REVIEWS` posts the Reviews that people give [in Omnigrex itself](../reference/acting-in-omnigrex.md) on the pull request, with `handled` the position of the last one.
 A Work Item without a Linked Issue has only the lane `REVIEWS`.
 A row with `tries` above 0 waits for its retry at `not_before`; a failed try is not logged.
 When Omnigrex gives an entry or a write up, after eight tries or at once when GitHub refuses it for good, it logs an error `the mirroring of a Work Item gave something up; the Workflow goes on` with `work_item`, `lane`, `number`, `tries`, and `error`, and keeps the cause and the time in `failure` and `failed_at` until the lane works again.
@@ -151,7 +150,7 @@ Each instrument exports its declared unit, such as `s` or `{attempt}`, which bac
 | `omnigrex.operation.attempts` | Counter / attempts | `operation`, `outcome` | Completed observed logical attempts, independent of trace sampling. |
 | `omnigrex.operation.duration` | Histogram / seconds | `operation` | Wall-clock duration including internal retry waits and finalization. |
 | `omnigrex.observation.failures` | Counter / collections | None | One increment per failed durable snapshot or collection-gate timeout. |
-| `omnigrex.coordinator.attempts` | Observable gauge / attempts | `state` | The latest Attempt of each configurable coordinator Work Item by its state: `ACTIVE`, `COMPLETED`, `HUMAN_HANDOFF`, or `CANCELLED`; closed Work Items count, earlier Attempts and Work Items without an Attempt do not. |
+| `omnigrex.coordinator.attempts` | Observable gauge / attempts | `state` | The latest Attempt of each Work Item by its state: `ACTIVE`, `COMPLETED`, `HUMAN_HANDOFF`, or `CANCELLED`; closed Work Items count, earlier Attempts and Work Items without an Attempt do not. |
 | `omnigrex.coordinator.handoffs` | Counter / handoffs | `cause`, `role` | Human Handoffs the coordinator recorded, counted once each after the write that recorded it is durable. |
 
 The Human Handoff `cause` is one of the causes the coordinator records on the Attempt, listed in the [application contract](#application-contract); the step budget is `STEP_BUDGET_EXHAUSTED`.
@@ -177,9 +176,8 @@ Expected domain results, such as an ignored webhook delivery or a Turn's own rep
 
 ### Queue Categories
 
-This release observes the following explicit allowlist, not every internal job kind.
-Participant retention and collection jobs are outside these pending gauges; use their existing diagnostics when investigating those actions.
-The legacy coordinator's categories were removed with it; the [legacy series mapping](#legacy-coordinator-series) names their replacements.
+Omnigrex observes the following explicit allowlist, not every internal job kind.
+Participant retention and collection jobs are outside these pending gauges; use their own logs to investigate them.
 
 | Category | Source and eligibility | Age origin | Threshold guidance |
 | --- | --- | --- | --- |
@@ -187,47 +185,34 @@ The legacy coordinator's categories were removed with it; the [legacy series map
 | `runtime_cleanup` | Due `AVAILABLE` registered stop jobs for the matching inactive interrupted/reconciling Turn epoch with unsettled recovery. | `available_at` | Stop timeout, cleanup retries, and recovery polling. |
 | `mutation_recovery` | Due `AVAILABLE` registered reconciliation jobs for the matching inactive interrupted/reconciling Turn epoch with unsettled recovery, a recorded runtime stop, and successful stop job. | `available_at` | External-read timeout and recovery retry configuration, accounting for time previously spent awaiting cleanup. |
 | `webhooks` | Due `PENDING` deliveries with remaining attempts. | `retry_at`, falling back to `received_at` | Ingress volume, processing time, and retry backoff. |
-| `coordinator_results` | Due `AVAILABLE` result-ready jobs of the configurable coordinator's result route with remaining attempts: published Turn results awaiting their consumption. | `available_at` | Result consumption polling and its 30-second retry delay after a released consumption. |
+| `coordinator_results` | Due `AVAILABLE` result-ready jobs of the coordinator's result route with remaining attempts: published Turn results awaiting their consumption. | `available_at` | Result consumption polling and its 30-second retry delay after a released consumption. |
 | `coordinator_effects` | Due, unclaimed `PENDING` coordinator effects that the effect worker would run now: the next effect of its Work Item's queue, never one queued behind a `PENDING` effect or behind a `FAILED` effect that blocks its active Attempt, and never a Turn stop while the Turn's submission is claimed. | `not_before`, falling back to `queued_at` | Effect worker polling, GitHub latency, and effect retry backoff, which doubles from one minute. |
 
-Claimed rows are excluded even after lease expiry until existing recovery reclaims them; telemetry never reclaims leases.
+Claimed rows are excluded even after lease expiry until recovery reclaims them; telemetry never reclaims leases.
 Availability-age timestamps do not persist when a separate domain prerequisite became eligible, so ages can include time spent behind that prerequisite.
 Counts and ages use one database snapshot and one statement timestamp, with negative ages clamped to zero.
 Successful snapshots emit stable zero-valued categories; failed snapshots emit no durable gauges.
 The aggregate query is tested with 20,000 retained rows in each of the job, mutation, and webhook-delivery history tables and 20,000 closed coordinator Work Items with their Attempts, activations, and effects, without a new index; production growth remains subject to the observation deadline.
 
-### Legacy coordinator series
+### Names after translation
 
-The configurable coordinator replaced the legacy coordinator without backward compatibility, so dashboards and alerts built on the legacy series need these replacements.
+Every instrument exports its declared unit.
+A backend that adds unit suffixes when it translates OTLP into Prometheus-style names, as the Prometheus and Mimir OTLP receivers do by default, gives these series, with their `_bucket`, `_sum`, and `_count` series, the following names:
 
-| Removed series, operation, or category | Replacement | Notes |
-| --- | --- | --- |
-| `omnigrex.workflow.count` | `omnigrex.coordinator.attempts` | Counts the latest Attempt of each Work Item by `state`; a Human Handoff is `HUMAN_HANDOFF`. |
-| `omnigrex.agent_turn.budget_handoffs` | `omnigrex.coordinator.handoffs` | Filter `cause="STEP_BUDGET_EXHAUSTED"`; the counter also counts every other Human Handoff cause. |
-| `agent_turn.prepare` | `coordinator.submit_turn` | The coordinator submits a Turn request; the platform prepares the Turn at launch within `agent_turn.execute`. |
-| `agent_turn.reconcile_outcome` | `coordinator.consume_result` | The coordinator settles a Turn's outcome when it consumes the Turn's result. |
-| `preparation` | `coordinator_effects` | A Turn submission is a `submit_turn` effect of the Work Item's queue. |
-| `historical_events` | none | Webhook deliveries are processed directly from the inbox; their backlog is the `webhooks` category. |
-| `corroboration` | none | The configurable coordinator corroborates nothing in the background. |
-| `label_provisioning` | none | The coordinator provisions no labels in the background; the projection of a Work Item on its Issue is a retried job that logs its exhaustion. |
-
-Every instrument now exports its declared unit; earlier releases exported none.
-A backend that adds unit suffixes when it translates OTLP into Prometheus-style names, as the Prometheus and Mimir OTLP receivers do by default, renames these series, including their `_bucket`, `_sum`, and `_count` series:
-
-| Earlier exported name | Exported name with its unit |
+| Instrument | Name with its unit |
 | --- | --- |
-| `omnigrex_operation_duration` | `omnigrex_operation_duration_seconds` |
-| `omnigrex_work_oldest_pending_age` | `omnigrex_work_oldest_pending_age_seconds` |
-| `omnigrex_mutation_oldest_unresolved_age` | `omnigrex_mutation_oldest_unresolved_age_seconds` |
-| `omnigrex_agent_turn_prompt_duration` | `omnigrex_agent_turn_prompt_duration_seconds` |
-| `omnigrex_tool_duration` | `omnigrex_tool_duration_seconds` |
-| `omnigrex_storage_allocated` | `omnigrex_storage_allocated_bytes` |
-| `omnigrex_storage_filesystem_capacity` | `omnigrex_storage_filesystem_capacity_bytes` |
-| `omnigrex_storage_filesystem_used` | `omnigrex_storage_filesystem_used_bytes` |
-| `omnigrex_storage_filesystem_free` | `omnigrex_storage_filesystem_free_bytes` |
-| `omnigrex_storage_filesystem_available` | `omnigrex_storage_filesystem_available_bytes` |
+| `omnigrex.operation.duration` | `omnigrex_operation_duration_seconds` |
+| `omnigrex.work.oldest_pending_age` | `omnigrex_work_oldest_pending_age_seconds` |
+| `omnigrex.mutation.oldest_unresolved_age` | `omnigrex_mutation_oldest_unresolved_age_seconds` |
+| `omnigrex.agent_turn.prompt_duration` | `omnigrex_agent_turn_prompt_duration_seconds` |
+| `omnigrex.tool.duration` | `omnigrex_tool_duration_seconds` |
+| `omnigrex.storage.allocated` | `omnigrex_storage_allocated_bytes` |
+| `omnigrex.storage.filesystem.capacity` | `omnigrex_storage_filesystem_capacity_bytes` |
+| `omnigrex.storage.filesystem.used` | `omnigrex_storage_filesystem_used_bytes` |
+| `omnigrex.storage.filesystem.free` | `omnigrex_storage_filesystem_free_bytes` |
+| `omnigrex.storage.filesystem.available` | `omnigrex_storage_filesystem_available_bytes` |
 
-Annotation units such as `{turn}` or `{inode}`, and the unit `1` of the `omnigrex.agent_turn.budget_utilization` histogram, add no suffix, so the other series keep their names; counters keep their `_total` suffix.
+Annotation units such as `{turn}` or `{inode}`, and the unit `1` of the `omnigrex.agent_turn.budget_utilization` histogram, add no suffix; counters keep their `_total` suffix.
 
 ### Series Budget
 
@@ -247,22 +232,21 @@ For one resource identity and classic histogram translation:
 
 The calculation includes all possible outcome combinations even though attempt series appear only after observation.
 Durable categories and the observation-failure counter emit zeros when healthy and empty.
-This baseline originally targeted 200 series including backend metadata, with 120 series before the configurable coordinator's series; the [step-budget extension](#extended-series-budget) defines the current combined target.
+The [step-budget extension](#extended-series-budget) and the [prompt, tool, and storage extension](#bounded-series-budget) add to this subtotal.
 Inspect actual translation, histogram format, and metadata before accepting deployment.
-Resource-label changes, including build versions, can temporarily retain multiple sets of series across upgrades.
+Resource-label changes, including build versions, can temporarily retain multiple sets of series across updates of Omnigrex.
 The 60-second interval reduces sample volume, not cardinality.
 
-## Deployment Handoff
+## Set up a backend
 
-Status: application configuration and tests are local; backend configuration and live acceptance remain pending.
-Use an authorized deployment agent to perform and record the following work outside this repository.
+Do the following in your observability backend, and keep its configuration outside this repository.
 
-1. Preserve stdout JSON fields through the existing Docker log collection path.
+1. Preserve stdout JSON fields through the Docker log collection path of the host.
    Configure log-to-trace linking using `trace_id` and trace-to-log lookup scoped to the orchestrator and exact trace ID.
    Confirm no second log-ingestion route and no high-cardinality stream labels.
 2. Discover actual exported names, units, resource labels, histogram translation, and metadata.
    Create one application health dashboard with active turns, Attempts by state, Human Handoffs by cause and Role, queue count/age, unresolved mutation count/age, operation outcome rates/increases, duration distributions, and domain-ID log/trace links.
-   Keep infrastructure panels in the existing infrastructure dashboards.
+   Keep infrastructure panels in the infrastructure dashboards.
 3. Configure three alerts with deployment-specific thresholds and sustained observation windows.
    Alert on eligible pending age beyond the category's waiting threshold, unresolved mutations beyond the recovery window adjusted for the conservative age definition, and repeated launch/cleanup/reconciliation failures.
    Unrelated operation successes must not suppress queue alerts.
@@ -270,17 +254,17 @@ Use an authorized deployment agent to perform and record the following work outs
 4. Treat missing durable gauges as unavailable observations, never zero backlog or successful recovery.
    A positive increase in `omnigrex.observation.failures` distinguishes exported database-observation failures from total application/export/collector outage.
    Use continuously emitted expected gauges and existing infrastructure health signals to detect total absence after an interval allowing collection and ingestion delay.
-   Configure explicit unknown/no-data handling for each application alert; never silently resolve an existing alert because collection stopped.
+   Configure explicit unknown/no-data handling for each application alert; never silently resolve an alert because collection stopped.
    Set notification destinations only with deployment authorization.
 5. Run one operator-approved real Agent Turn plus a failure/retry example.
    Confirm build/resource identity, parent relationships, detached mutation lifetime, domain-ID searches across independent traces, bidirectional navigation, dashboard values, and alert behavior.
-   Verify idle and busy ingestion, actual added series, and upgrade churn, allowing for reporting delay rather than using month-to-date cost as an immediate signal.
+   Verify idle and busy ingestion, actual added series, and the churn of an update, allowing for reporting delay rather than using month-to-date cost as an immediate signal.
 
 Record dashboard and alert identifiers, thresholds and their rationale, observed series/ingestion, tested workloads, and any remaining live verification in the deployment's own records.
 
 ## Agent Turn step-budget metrics
 
-The orchestrator consumes runtime-neutral Agent Events from the existing live Pi RPC path through the same optional OpenTelemetry provider.
+The orchestrator consumes runtime-neutral Agent Events from the live Pi RPC path through the same optional OpenTelemetry provider.
 Pi contains no exporter or telemetry credentials.
 The owned budget module remains the only iteration counter; failed/cancelled requests and the reserved summary iteration retain the [step-budget accounting semantics](../reference/agent-step-budgets.md).
 
@@ -312,38 +296,37 @@ No raw provider/tool content, arbitrary metadata, credentials, summaries, Profil
 ### Delivery and retention
 
 Delivery is best-effort live observation, not durable or exactly-once accounting.
-The adapter validates the existing six-field schema (1024-byte data bound, closed fields, safe integer ranges and monotonic lifecycle); the full control-frame bound remains 1 MiB.
-Critical completion/exhaustion evidence remains independent in the adapter's outcome snapshot and existing settlement evidence.
+The adapter validates the six-field schema (1024-byte data bound, closed fields, safe integer ranges and monotonic lifecycle); the full control-frame bound remains 1 MiB.
+Critical completion/exhaustion evidence remains independent in the adapter's outcome snapshot and in the settlement evidence.
 A separate one-slot coalescing observation queue cannot displace critical events; consumers may lose intermediate observations without changing enforcement.
 The orchestrator uses the final critical snapshot to recover missed summary pressure and usage.
 Each per-prompt consumer retains only two flags, deduplicates summary and final usage within that lifetime, and records SDK aggregates without network export waits.
 Disabled or failing export does not change settlement or enforcement.
-Ordinary downstream event-sink failures retain their existing behavior; the metric consumer introduces no exporter into that critical path.
+The metric consumer adds no exporter to the critical path of event delivery.
 History Replay emits separate `history_*` events, never live budget observations; it neither reconstructs the counter nor duplicates metrics.
 No observations are appended to Pi Session history, avoiding per-iteration persistence and additional retained volume.
-Future observation kinds can use the same transport-to-neutral-event boundary and orchestrator consumers without another service.
 Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledgement can lose samples, including summary counts.
 
 ### Extended series budget
 
-The 272-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series, 237 before the `github_merge` Stage's two Human Handoff causes, 247 before the `DISPATCHER` role, and 260 before the `repository_publish` Stage's two Human Handoff causes.
+The 272-series subtotal is the baseline without the step budget.
 This extension adds at most 595 classic series per resource: 175 coverage categories (5 Role categories × 7 mode/completeness combinations × 5 terminations), 260 usage series (20 combinations × 13), 65 finite-ceiling series (5 × 13), 90 ratio series (10 × 9), and 5 summary counters.
 The seven coverage combinations are finite/unlimited with complete/partial/unknown usage, plus unknown mode and unknown usage.
-The step-budget subtotal is **867** (272 + 595); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target and then the 2150 target below.
-The [prompt/tool/storage extension](#revised-bounded-series-budget) defines the current combined target.
+The step-budget subtotal is **867** (272 + 595).
+The [prompt, tool, and storage extension](#bounded-series-budget) defines the combined target.
 Termination is deliberately excluded from histogram dimensions; compare ending-category counts and correlated logs rather than individually joining aggregate histogram samples.
 Resource identity churn still multiplies retained backend series.
 
 ## Prompt, tool, and storage observations
 
-These extend the existing exporter; recording is synchronous SDK aggregation, independent of trace sampling and without network waits in prompt processing, lease handling, settlement, or cleanup.
+They use the same exporter; recording is synchronous SDK aggregation, independent of trace sampling and without network waits in prompt processing, lease handling, settlement, or cleanup.
 No Pi exporter, credentials, public scrape endpoint, OTel log route, or new service identity is added.
 Like budget observations, these are best-effort samples, not durable accounting; process death and failed export lose observations without recovery or replay-derived metrics.
 
 ### Prompt boundary and provenance
 
 `omnigrex.agent_turn.prompt_duration` is a histogram in seconds with the operation duration buckets.
-It surrounds only the existing `Prompt` call: submission through the returned terminal outcome includes model work, tools, compaction, and internal waits, but excludes launch and subsequent finalization/cleanup.
+It surrounds only the `Prompt` call: submission through the returned terminal outcome includes model work, tools, compaction, and internal waits, but excludes launch and subsequent finalization/cleanup.
 Its only dimension is `boundary`: `runtime_terminal` when a terminal outcome is returned without a transport/caller error, otherwise `caller_return`.
 A cancellation/error return does **not** establish when guest execution stopped.
 This does not change durable `started_at` or `agent_turn.execute`, which still measures the acquired execution attempt including launch, cleanup, and finalization.
@@ -351,12 +334,11 @@ These nested/overlapping durations are not additive.
 
 Execution traces and correlated completion logs include the Turn's original Profile source commit and retained source SHA-256, exact Participant Runtime Profile name/version/content hash/image, Role, Stage, and purpose.
 The original source hash is **not** recalculated from decoded snapshot JSON.
-Pi preparation adds `configured_model` and `configured_thinking`; successful existing model validation adds `effective_model` and allowlisted `effective_thinking` without an extra runtime request.
+Pi preparation adds `configured_model` and `configured_thinking`; successful model validation adds `effective_model` and allowlisted `effective_thinking` without an extra runtime request.
 Prompt processing also records the retained configured step-budget value when available, not as a metric label.
 Runtime launch adds backend family, configured memory bytes and PID limit; these are configuration, not observed usage or proof of enforced effective resources.
-There is no instruction-read manifest, payload inspection, historical instruction authority, or hash of credential-bearing launch configuration.
+There is no instruction-read manifest, payload inspection, or hash of credential-bearing launch configuration.
 These allowlisted fields and identities belong only in correlated traces/logs, never metric or Loki stream labels.
-The existing typed failure diagnostics from decision 0046 remain unchanged.
 
 ### Shared tool producer contract
 
@@ -369,16 +351,15 @@ The existing typed failure diagnostics from decision 0046 remain unchanged.
 `duration` is an optional `*time.Duration`; nil or negative omits the duration sample, never substitutes zero.
 Observed interrupted calls can contribute cancelled/timeout counts with missing duration; do not fabricate success for calls without terminal evidence.
 The producer owns event validation and when it has enough evidence to record; there are no per-call pairing maps or recovery of missed events.
-Outcomes use the existing five bounded operation values.
-Duration uses the existing ten finite operation buckets and omits outcome to avoid the histogram cross-product.
+Outcomes use the same five bounded operation values.
+Duration uses the same ten finite operation buckets and omits outcome to avoid the histogram cross-product.
 
 Layers are `mcp_server` (orchestrator admitted execution including gate waits and durable finalization), `mcp_client` (runtime-observed client waiting), and `native` (runtime native tools).
 They are independent populations: server execution may outlive client waiting, and neither counts nor durations should be summed/merged across layers as one population.
 Server recording reuses `mcp.tool.execute` completion without changing admission, authorization, validation, cancellation, detached mutation lifetime, or finalization; pre-admission rejections remain excluded.
-Existing aggregate operation instruments remain intact.
-`KnownMCPToolName(name)` checks the fixed 24-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
+`KnownMCPToolName(name)` checks the fixed 25-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
 Unknown external/model-supplied names, layers, or outcomes are discarded, not normalized into new series.
-The [live runtime producers](#live-runtime-producers) supply client/native events through the existing live boundary.
+The [live runtime producers](#live-runtime-producers) supply client/native events through the same live boundary.
 
 ### Mounted-storage sampling and runtime seam
 
@@ -410,10 +391,10 @@ Backend capacity is sampled from safely opened descriptors, once per device per 
 A failed statfs omits capacity samples; it does not become zero free space.
 
 The scanner reuses metadata-only descriptor-relative no-follow traversal, ownership/device checks, bounded depth/hardlink tracking, 500,000-entry steps, 30-second per-Participant budgets, and at most four retained mounted-tree scans in addition to the independent four cache-warning scans.
-Discovery retains the existing 2,000-Participant rotating poll budget.
+Discovery has a 2,000-Participant rotating poll budget.
 It never reads file contents or exports filenames, repairs permissions, pauses agents, captures workspaces, reclaims leases, or performs retention/eviction.
 Filesystem syscalls cannot be preempted by context cancellation; observations remain off the Agent Turn critical path.
-Existing retained tool-cache threshold/suppression semantics and scratch/retention cleanup remain independent and unchanged.
+The threshold of the tool-cache warning and the retention cleanup are independent of these samples.
 
 Statuses are `complete`, `partial`, `missing`, or `unavailable` (including inaccessible/unsafe roots and exhausted concurrent-scan capacity).
 A completed empty tree contributes an actual allocation sample (directory metadata may use blocks); missing/unavailable observations contribute **no usage sample**.
@@ -428,22 +409,16 @@ Nil allocation is required when unavailable/missing; only observed complete/part
 The live runtime producer uses small typed neutral observations, not a universal telemetry abstraction.
 VM-root space including `/var/tmp`, host-only Workspace Captures/native log archives, and whole-host monitoring are excluded.
 
-### Revised bounded series budget
+### Bounded series budget
 
-The existing 867 application series remain compatible.
 This extension adds at most **1274** classic series: 57 authorized layer/tool pairs (at most 25 MCP tools on the `mcp_server` and `mcp_client` layers, of which the current vocabulary has 25, `complete_stage`, `create_work_item`, `get_plan`, and `list_work_items` included, and 7 native tools) × (5 counters + 13 histogram series) = 1026; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **2141** (867 + 1274), with the reviewed **2150 total target** of [decision 0103](../decisions/0103-count-the-dispatcher-role-in-a-2150-series-target.md) allowing 9 backend metadata series, as its amendments for `get_plan`, `list_work_items`, and the `repository_publish` Stage record; it replaced the 2050 target, which replaced the preceding 750 target.
-The current vocabulary of 25 MCP tools makes the enumerated total 2141 (867 + 1274), the ceiling.
+The combined application ceiling is **2141** (867 + 1274), and the target of [decision 0103](../decisions/0103-count-the-dispatcher-role-in-a-2150-series-target.md) is **2150**, which leaves 9 series for backend metadata.
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 
-Deployment dashboards and authorized live verification remain #185, after runtime producer qualification in #184.
-Inspect actual units/names/buckets/metadata, distinguish layers and partial/missing storage, and verify stdout log/trace navigation without adding labels or another logging route.
-Local code tests and any existing received signals do not establish live backend acceptance, dashboard correctness, or notification activation.
-
 ### Live runtime producers
 
-The owned Pi runner preserves each observed `tool_execution_end` as bounded native/client evidence in the existing activity Agent Event.
+The owned Pi runner preserves each observed `tool_execution_end` as bounded native/client evidence in the activity Agent Event.
 The orchestrator's per-prompt observer calls the shared tool recorder; no start/end pairing, deduplication, new open spans, or trace-header propagation is introduced.
 Native tools are the seven fixed names above; registered `omnigrex_` MCP wrappers map to the same fixed MCP vocabulary with `layer=mcp_client`.
 Unknown names or missing/non-boolean final error flags omit the observation.
@@ -452,11 +427,10 @@ Bounded call IDs (ASCII alphanumeric, underscore or hyphen, at most 128 bytes) a
 Duplicate endings can count twice, unmatched endings count independently, and missing endings count nothing; none require a recovery ledger.
 Each prompt has its own consumer and queues; History Replay does not emit live tool/storage observations.
 
-The inspected pinned Pi 1.4.0 SDK supplies optional monotonic `durationMs` around `tool.execute()`.
+The pinned Pi SDK supplies optional monotonic `durationMs` around `tool.execute()`.
 This excludes preflight/validation, waiting before execute, post-hooks, and transport delivery.
 Only finite numeric values from zero through 86,400,000 ms are accepted, independently of the final error flag.
 Missing, null, negative, oversized or malformed timing omits the duration sample, never supplies a zero or uses `AgentEvent.ObservedAt` as execution timing.
-Older 1.0.4 images lack native durations, and older projections may omit them even with a newer package; exact retained resources, not package version alone, determine coverage.
 Native/client measurements and admitted MCP server measurements are separate populations and must not be summed; detached server work can outlive client waiting.
 
 One asynchronous sampler calls Node's `statfs` for `/tmp` and `/run/pi-agent` sequentially, at startup and approximately every 60 seconds while the owned RPC process lives.
@@ -474,7 +448,7 @@ Critical and budget events still use their original serial emitter and rejection
 
 Temporary samples record fixed `tmp`/`run-pi-agent` collection statuses through `RecordStorage`, **without** directory allocation values.
 Filesystem histograms receive actual block capacity, used (`blocks - bfree`), free, available, inode capacity and free inode values, where supported.
-`omnigrex.storage.filesystem.used` is an additional byte histogram with the same storage buckets and no dimensions, adding 11 classic series, which the revised bounded series budget above includes.
+`omnigrex.storage.filesystem.used` is an additional byte histogram with the same storage buckets and no dimensions, adding 11 classic series, which the bounded series budget above includes.
 Like the prerequisite's capacity histograms, these distributions have no mount/Participant labels and cannot be interpreted as current per-mount gauges or added across collections.
 The two temporary mounts are separate filesystems in the owned Docker and Microsandbox contracts; the runtime never samples host backing directories or configured mount sizes as substitutes.
 Open-but-unlinked allocations remain visible in filesystem usage even though directory listings would miss them.
@@ -485,8 +459,3 @@ There is no retained last-value gauge to leave looking current after process ter
 Treat collection/export silence as unavailable coverage after allowing for the sampling/export cadence and ingestion delay, not as zero use/free space.
 No inactive environment is launched to collect temporary statistics, and no Session capability or immutable image/resource binding is changed to obtain coverage.
 Token/provider usage, first-token timing, VM-root `/var/tmp`, per-file measurement, and live deployment acceptance remain excluded.
-
-The selected production bundle is Pi 1.10.0; retained Participants continue using their original exact images and resource inventories.
-Using the new selection requires coordinated provisioning of the new Pi and matching repository images, not merely an orchestrator restart.
-The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
-See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).

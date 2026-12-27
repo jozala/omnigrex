@@ -30,8 +30,8 @@ Historical rejected events and completed Turns are unchanged and deployment alon
 ## Links
 Work Item [issue 71](https://github.com/jozala/omnigrex/issues/71); extends [decision 0021](0021-activate-from-current-change-proposal.md) and [ADR 0001](../adr/0001-separate-visible-workflow-and-execution-state.md).
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 Omnigrex 2.0 provides this decision in the configurable coordinator, and `TestTemplatePushDuringHumanHandoffOnlyTracksTheHead` tests it on the legacy-equivalent template.
 A push to the current Change Proposal during a Human Handoff activates no Stage, because the template's `github_push` trigger reactivates only a completed Attempt ([decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md)): the Work Item stays in Human Handoff with its indicator, and Omnigrex starts no Turn or Attempt and writes nothing to GitHub.
 `omnigrex:run` then resumes the interrupted activation in a new Attempt, and Omnigrex reads the Change Proposal from GitHub when it prepares the Turn, so the Turn works on the pushed head without another push.
