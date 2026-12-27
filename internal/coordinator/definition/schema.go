@@ -280,11 +280,13 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		}
 	case "uniqueItems":
 		if array, ok := value.([]any); ok && schema["uniqueItems"].(bool) {
-			for i := range array {
-				for j := i + 1; j < len(array); j++ {
-					if sameJSON(array[i], array[j]) {
-						return violated(at, "duplicate item %v", array[i])
-					}
+			canonical := make([]string, len(array))
+			for i, item := range array {
+				canonical[i] = canonicalValue(item)
+			}
+			for i, item := range canonical {
+				if slices.Contains(canonical[i+1:], item) {
+					return violated(at, "duplicate item %v", array[i])
 				}
 			}
 		}
@@ -499,6 +501,13 @@ func hasType(value any, kind string) bool {
 // sameJSON reports whether two JSON values are equal as JSON data, numbers
 // compared by value.
 func sameJSON(left, right any) bool {
+	// Names and kinds are most of what a Definition compares, and encoding
+	// them took half of the time of restoring one.
+	if text, ok := left.(string); ok {
+		if other, ok := right.(string); ok {
+			return text == other
+		}
+	}
 	return canonicalValue(left) == canonicalValue(right)
 }
 

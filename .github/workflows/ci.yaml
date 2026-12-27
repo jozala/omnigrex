@@ -125,7 +125,7 @@ jobs:
         run: |
           docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/pi:1.10.0 .
           docker build --file agent/pi/diagnostic/Dockerfile --tag omnigrex/pi-diagnostic:step09 .
-          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./internal/scenario/configurabletarget ./cmd/omnigrex
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex
           OMNIGREX_PI_PROTOCOL_INTEGRATION=1 OMNIGREX_PI_BACKEND=docker "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" pi-protocol -- go test -race -tags=integration -timeout 15m -count=1 -json ./internal/runtime/pi
           OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap)$' sh scripts/test-pi-workflow.sh
           OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^TestPiFailureRecovery$' sh scripts/test-pi-workflow.sh
@@ -145,6 +145,43 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
           name: check-test-timings
+          path: ${{ runner.temp }}/test-timings/
+          if-no-files-found: warn
+          retention-days: 7
+
+  postgres-scenarios:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'required'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [first, rest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run the scenarios on PostgreSQL
+        run: |
+          go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" scenarios -- sh scripts/test-postgres-scenarios.sh ${{ matrix.half }} -count=1 -json
+
+      - name: Summarize scenario timings
+        if: always()
+        run: go run ./scripts/test-timings report "$RUNNER_TEMP/test-timings" scenarios >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload scenario timings
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: scenario-test-timings-${{ matrix.half }}
           path: ${{ runner.temp }}/test-timings/
           if-no-files-found: warn
           retention-days: 7
@@ -228,7 +265,7 @@ jobs:
   # Keep the existing required check context while the qualifications run independently.
   check:
     if: always()
-    needs: [changes, docker-check, development-qualification, microsandbox, non-code-qualification]
+    needs: [changes, docker-check, postgres-scenarios, development-qualification, microsandbox, non-code-qualification]
     runs-on: ubuntu-latest
     steps:
       - name: Require every applicable qualification to pass
@@ -237,6 +274,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE_QUALIFICATION: ${{ needs.changes.outputs.code_qualification }}
           DOCKER_CHECK: ${{ needs.docker-check.result }}
+          POSTGRES_SCENARIOS: ${{ needs.postgres-scenarios.result }}
           DEVELOPMENT_QUALIFICATION: ${{ needs.development-qualification.result }}
           MICROSANDBOX: ${{ needs.microsandbox.result }}
           NON_CODE_QUALIFICATION: ${{ needs.non-code-qualification.result }}
@@ -245,6 +283,7 @@ jobs:
           case "$CODE_QUALIFICATION" in
             required)
               test "$DOCKER_CHECK" = success
+              test "$POSTGRES_SCENARIOS" = success
               test "$DEVELOPMENT_QUALIFICATION" = success
               test "$MICROSANDBOX" = success
               test "$NON_CODE_QUALIFICATION" = skipped
@@ -254,6 +293,7 @@ jobs:
               test "$EVENT_NAME" = pull_request
               test "$NON_CODE_QUALIFICATION" = success
               test "$DOCKER_CHECK" = skipped
+              test "$POSTGRES_SCENARIOS" = skipped
               test "$DEVELOPMENT_QUALIFICATION" = skipped
               test "$MICROSANDBOX" = skipped
               ;;
