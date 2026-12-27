@@ -206,7 +206,7 @@ The development image has additional exact-digest native qualification before re
 Only after release readiness succeeds does `release-candidate` render backend-specific deployment guidance from verified packaged metadata and the qualified `development-environment` artifact.
 The early publication summary is unqualified build information, not a deployment recommendation.
 Passing unit tests or fixture aliases alone does not establish a deployable release.
-See [runtime qualification](runtime-qualification.md) and [release selection](../operators/installation.md#1-select-a-qualified-commit).
+See [runtime qualification](runtime-qualification.md) and [release publication](releases.md#select-an-exact-candidate).
 
 ## Manual release designation
 

@@ -8,7 +8,7 @@ The no-clone stack uses [deploy/.env.pi.example](../../deploy/.env.pi.example), 
 The source-built stack uses [.env.example](../../.env.example) and root [compose.yaml](../../compose.yaml).
 Exported shell variables take precedence over `.env` during Compose interpolation.
 An `.env` value reaches the process only when the Compose service forwards it; add an explicit service environment override for a binary setting not forwarded by the selected bundle.
-Keep the exact `COMPOSE_FILE` exported for every operational shell.
+`COMPOSE_FILE` in `.env` selects the Compose files, so run every command in the directory of that `.env`.
 
 The binary validates settings in [internal/config/config.go](../../internal/config/config.go).
 Compose-only image, port, secret-source, group, and healthcheck settings are interpreted by the bundle rather than that loader.
@@ -70,7 +70,7 @@ See [provider authentication](../operators/provider-authentication.md) for login
 | `OMNIGREX_STOP_GRACE_PERIOD` | Compose `1m`; must cover draining/cleanup plus final telemetry shutdown |
 
 Startup and whole-Turn deadlines overlap; increasing one does not automatically increase the other.
-See [installation sizing](../operators/installation.md#5-size-the-installation), [health](../operators/health-and-diagnostics.md), and [retention](../operators/retention.md).
+See [installation sizing](../operators/installation.md#size-the-installation), [health](../operators/health-and-diagnostics.md), and [retention](../operators/retention.md).
 
 ## Policy, networking, and storage
 
@@ -93,7 +93,7 @@ See [installation sizing](../operators/installation.md#5-size-the-installation),
 Some advanced settings require Compose environment/mount overrides; use the loader and selected bundle together as the exact contract.
 Backend and namespace bindings are immutable after initialization.
 Changing only a Compose project name is insufficient to isolate a second installation.
-See [agent policy](../operators/agent-policy.md), [native backend settings](../operators/backends.md#native-configuration-and-storage), and [installation](../operators/installation.md#2-stage-deployment-files).
+See [agent policy](../operators/agent-policy.md), [native backend settings](../operators/backends.md#native-configuration-and-storage), and [installation](../operators/installation.md#parallel-installations).
 
 ## The UI listener
 
