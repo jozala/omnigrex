@@ -115,7 +115,7 @@ func TestCIQualificationDependencies(t *testing.T) {
 	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {
 		t.Errorf("change detection must run on every CI event, got needs %v, if %q", ciNeeds(t, job), job.If)
 	}
-	qualifications := []string{"docker-check", "development-qualification", "microsandbox"}
+	qualifications := []string{"docker-check", "postgres-scenarios", "development-qualification", "microsandbox"}
 	for _, name := range qualifications {
 		job, ok := jobs[name]
 		if !ok {
@@ -211,6 +211,7 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 		"${{ needs.changes.result }}",
 		"${{ needs.changes.outputs.code_qualification }}",
 		"${{ needs.docker-check.result }}",
+		"${{ needs.postgres-scenarios.result }}",
 		"${{ needs.development-qualification.result }}",
 		"${{ needs.microsandbox.result }}",
 		"${{ needs.non-code-qualification.result }}",
@@ -226,7 +227,7 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 		}
 	}
 	results := []string{"success", "failure", "cancelled", "skipped", ""}
-	jobResults := cartesianProduct(results, results, results, results)
+	jobResults := cartesianProduct(results, []string{"success", "failure", "skipped"}, results, results, results)
 	for _, outer := range cartesianProduct([]string{"pull_request", "push"}, results, []string{"required", "not-required", ""}) {
 		event, changes, code := outer[0], outer[1], outer[2]
 		t.Run(fmt.Sprintf("event=%s/changes=%s/code_qualification=%s", event, changes, code), func(t *testing.T) {
@@ -253,15 +254,61 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 				t.Fatalf("got %d aggregate results, want %d", len(exits), len(jobResults))
 			}
 			for index, jobs := range jobResults {
-				docker, development, microsandbox, nonCode := jobs[0], jobs[1], jobs[2], jobs[3]
-				full := code == "required" && docker == "success" && development == "success" && microsandbox == "success" && nonCode == "skipped"
-				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && development == "skipped" && microsandbox == "skipped"
+				docker, scenarios, development, microsandbox, nonCode := jobs[0], jobs[1], jobs[2], jobs[3], jobs[4]
+				full := code == "required" && docker == "success" && scenarios == "success" && development == "success" && microsandbox == "success" && nonCode == "skipped"
+				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && scenarios == "skipped" && development == "skipped" && microsandbox == "skipped"
 				wantSuccess := changes == "success" && (full || light)
 				if (exits[index] == "0") != wantSuccess {
-					t.Errorf("docker=%q development=%q microsandbox=%q non-code=%q: exit %s, want success %t", docker, development, microsandbox, nonCode, exits[index], wantSuccess)
+					t.Errorf("docker=%q scenarios=%q development=%q microsandbox=%q non-code=%q: exit %s, want success %t", docker, scenarios, development, microsandbox, nonCode, exits[index], wantSuccess)
 				}
 			}
 		})
+	}
+}
+
+// TestCIRunsEveryPostgresScenario keeps the two halves of the scenarios
+// complements: one runs a pattern, and the other skips that pattern alone
+// beside the in-memory subtests, which both skip.
+func TestCIRunsEveryPostgresScenario(t *testing.T) {
+	root := repositoryRoot(t)
+	workflow, err := os.ReadFile(filepath.Join(root, ".github/workflows/ci.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workflow), "half: [first, rest]") || !strings.Contains(string(workflow), "sh scripts/test-postgres-scenarios.sh ${{ matrix.half }} ") {
+		t.Fatal("CI must run both halves of the PostgreSQL scenarios")
+	}
+	stub := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stub, "go"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	flags := func(half string) (run, skip string) {
+		cmd := exec.Command("sh", "scripts/test-postgres-scenarios.sh", half, "-json")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "PATH="+stub+":"+os.Getenv("PATH"))
+		output, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		arguments := strings.Split(strings.TrimSpace(string(output)), "\n")
+		if !slices.Contains(arguments, "-json") || !slices.Contains(arguments, "-tags=integration") || arguments[len(arguments)-1] != "./internal/scenario/configurabletarget" {
+			t.Errorf("%s runs go with %q", half, arguments)
+		}
+		for index, argument := range arguments[:len(arguments)-1] {
+			switch argument {
+			case "-run":
+				run = arguments[index+1]
+			case "-skip":
+				skip = arguments[index+1]
+			}
+		}
+		return run, skip
+	}
+	allRun, memory := flags("all")
+	firstRun, firstSkip := flags("first")
+	restRun, restSkip := flags("rest")
+	if allRun != "" || restRun != "" || firstRun == "" || firstSkip != memory || restSkip != firstRun+"|"+memory {
+		t.Errorf("the halves do not add up to all scenarios: first runs %q and skips %q, rest runs %q and skips %q, all skips %q", firstRun, firstSkip, restRun, restSkip, memory)
 	}
 }
 

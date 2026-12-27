@@ -89,7 +89,10 @@ The scenario driver in `internal/scenario` plays scenarios against a target and 
 It is test support; production code never imports it, which `scripts/deadcode.sh` and the package's guard test enforce.
 Its `memory` target runs in `mise run check` without Docker or PostgreSQL.
 Every top-level test in `internal/scenario/configurabletarget` runs in parallel, which `TestEveryTestRunsInParallel` enforces, because each test owns its fake GitHub, scripted agent, and PostgreSQL database.
-The PostgreSQL target waits on database round trips far more than it uses CPU, so `mise run test-integration` passes `-parallel 8` to keep the suite short on two-CPU development environments.
+`scripts/test-postgres-scenarios.sh` runs the scenarios on PostgreSQL, for `mise run test-integration` and for CI.
+It skips the in-memory runs, because the unit tests run all of them, which `TestIntegrationFilesRunOnPostgresAlone` ensures.
+CI runs it on two machines: `first` runs the tests that match a pattern, and `rest` runs all others.
+When one half gets much slower than the other, change the pattern in the script.
 The goldens in `internal/scenario/testdata/baseline/` are a recorded reference of the development Workflow, and `DIVERGENCES.md` there lists the reviewed differences that the coordinator may show against them.
 Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -scenario.update`.
 
@@ -97,6 +100,7 @@ Golden transcripts live in each scenario package's `testdata/baseline/`; after r
 
 The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.
 It preserves readable test progress and test failures, publishes a job summary, and uploads the `check-test-timings` artifact for seven days, including available evidence after failure.
+The two `postgres-scenarios` jobs do the same for the scenarios, in the `scenario-test-timings-first` and `scenario-test-timings-rest` artifacts.
 An interrupted or unstarted command is reported as incomplete, not as zero time.
 Missing, null, or negative terminal-event durations also make the capture incomplete; their costs are `null` in JSON and unavailable in Markdown, while an explicit zero remains a valid measurement.
 An unfinished command's wall time is likewise `null`, and a measured wall time remains available even when test-event data is incomplete.
@@ -190,11 +194,11 @@ Never substitute real credentials into ordinary fixture gates.
 
 ## Release evidence
 
-CI runs `docker-check`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
 `docker-check` also runs the checks and the browser suite of the UI.
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
-It succeeds only when all three pass, except as described next.
-A Pull Request that changes only documentation or website sources skips those three jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
+It succeeds only when all four pass, except as described next.
+A Pull Request that changes only documentation or website sources skips those four jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
 Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
 A new integration test that reads `docs/` or `website/` must run in `non-code-qualification` or the Website workflow.
 The development job pulls the exact selected golden digest, verifies the cold/offline module source, and runs the real development-container unit suite with its resource limits.
