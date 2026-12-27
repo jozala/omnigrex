@@ -21,7 +21,7 @@ Profile integers are YAML integers, not quoted numeric strings; `unlimited` is t
 The finite implementation bound is 2147483647, representable on 32-bit Go and exactly in JavaScript.
 
 Selecting the Profile and resolving its budget against the operator fallback belong to the coordinator that admits a Turn.
-The configurable coordinator resolves the budget of the Stage's Agent Profile, at the Attempt's commit, when it requests the Turn, and fixes it in the Turn request.
+Omnigrex resolves the budget of the Stage's Agent Profile, at the Attempt's commit, when it requests the Turn, and fixes it in the Turn request.
 The execution platform launches a Turn with the budget fixed in its Turn configuration; a queued or running Turn never rereads checkout configuration or recomputes against a changed fallback.
 Session Continuation receives a fresh counter at the next admitted prompt, regardless of prior history.
 History Replay is metadata presentation and never reconstructs a live budget.
@@ -54,7 +54,7 @@ When the budget stopped a Turn before it declared an outcome, the coordinator mo
 A new Turn has a fresh allowance, not proof that prior work was complete.
 
 Provider errors, explicit cancellation, transport loss, and token-length limits are not positive step exhaustion.
-They retain existing failure/recovery policies even when summary-only mode was entered.
+They follow the ordinary failure and recovery policies even when summary-only mode was entered.
 A request admitted at the SDK request-preparation boundary consumes an iteration even if routing/provider transport fails or cancellation prevents a successful response.
 Finalized error/cancelled responses increment the response count; missing responses never count as successful work.
 
@@ -64,7 +64,7 @@ Finalized error/cancelled responses increment the response count; missing respon
 `agent.OutcomeEvidence` is the durable settlement schema.
 `internal/stepbudget.Observation` is the enforcement counter's bounded source of truth, translated by the Pi adapter into `agent.Outcome.StepBudget` and `agentevent.OperationalMetadata.StepBudget`.
 The neutral event contract exposes the same schema as `agentevent.StepBudgetObservation`, reused by terminal outcomes without coupling the agent interface directly to configuration packages.
-Consumers, including #112, must reuse this evidence rather than parse log text or maintain another counter.
+Consumers must reuse this evidence rather than parse log text or maintain another counter.
 The owned runner captures its framed writer before Pi installs the extension stdout guard, keeping budget evidence on the orchestrator transport rather than stderr.
 Queue cleanup and tool restoration run before the externally visible settlement receipt, so an immediate next prompt cannot race late queue events.
 The owned JSONL record `omnigrex_step_budget` carries a `data` object:
@@ -85,10 +85,9 @@ The optional `summary` record field accepts at most 2048 UTF-8 bytes of untruste
 Oversized summaries are omitted wholesale; runtime truncation or normalization before orchestrator credential redaction could leak a credential fragment.
 The orchestrator redacts full accepted text before control-character normalization and final diagnostic truncation.
 No metric export or provider/tool payload is required for enforcement or settlement.
-For an admitted terminal response the existing Turn outcome retains the minimal budget observation alongside admission/status evidence.
+For an admitted terminal response the Turn outcome retains the minimal budget observation alongside admission/status evidence.
 Failed or uncertain transport outcomes report the last observation through correlated usage diagnostics, without inventing complete durable prompt evidence.
 A Turn that its step budget stopped moves the Work Item to Human Handoff with the cause `STEP_BUDGET_EXHAUSTED`; the settlement evidence carries no separate exhaustion flag.
-No new usage-history database, in-Pi exporter, or backend credentials are introduced.
 
 ## Per-Turn diagnostics
 
@@ -101,19 +100,12 @@ See the [aggregate telemetry contract](../observability/application.md#agent-tur
 
 ## Runtime compatibility and qualification
 
-New qualified Runtime Profiles inventory the owned `step-budget.mjs` alongside the pinned runner and packages.
-Existing Participants retain their immutable image/resource contracts.
-Finite budgets against a historical inventory without budget support fail preparation as a prerequisite, rather than silently rebinding an image or running unbounded.
-Newly prepared historical unlimited Turns still record their effective unlimited configuration, but their runtime cannot supply usage observations; absence remains explicitly unknown.
-Already prepared historical Turns without a resolved snapshot are not retroactively assigned the new operator fallback.
-Select a newly qualified Participant binding through the existing reassignment lifecycle to enable the feature for such history.
+Runtime Profiles inventory the owned `step-budget.mjs` alongside the pinned runner and packages.
+A finite budget on an image without budget support fails preparation instead of running unbounded.
 
 The shared protocol configuration gate executes durable controlled-provider SDK regression tests and production bootstrap tests on Docker and Microsandbox.
-The existing `TestPiControlledWorkflow` CI selection also includes bounded step-budget subtests that verify the summary boundary and that the platform launches no unrequested Turn afterwards.
+`TestPiControlledWorkflow` also includes bounded step-budget subtests that verify the summary boundary and that the platform launches no unrequested Turn afterwards.
 Run local Docker gates; executable Microsandbox qualification belongs to the PR's Linux/KVM CI job, not nested virtualization inside an Agent Turn.
 Passing local Docker tests alone does not prove native startup, packaging, transport, cancellation, or lifecycle compatibility.
 
-The selected production bundle is Pi 1.10.0; retained Participants continue using their original exact images and resource inventories.
-Using the new selection requires coordinated provisioning of the new Pi and matching repository images, not merely an orchestrator restart.
-The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
-See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).
+See [runtime qualification](../contributors/runtime-qualification.md) for the gates of a Pi image.

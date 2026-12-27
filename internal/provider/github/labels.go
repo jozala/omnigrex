@@ -10,27 +10,23 @@ import (
 )
 
 // resumeLabel is the label whose addition resumes a Work Item in Human
-// Handoff in a new Attempt (Q12), as the legacy coordinator's run label did.
+// Handoff in a new Attempt (Q12).
 const resumeLabel = "omnigrex:run"
-
-// legacyLabels are the labels of the legacy coordinator that the webhook
-// intake still recognizes.
-var legacyLabels = []string{resumeLabel, "omnigrex:plan"}
 
 // sameLabel reports whether two label names name one GitHub label: GitHub
 // compares label names without regard to case.
 func sameLabel(left, right string) bool { return strings.EqualFold(left, right) }
 
 // owned reports whether label names a label that Omnigrex itself owns in
-// every repository: a binding label omnigrex:workflow:<name> (Q9), or a
-// legacy label omnigrex:run or omnigrex:plan. A Definition never names one
-// of them for another purpose.
+// every repository: a binding label omnigrex:workflow:<name> (Q9), or
+// the resume label omnigrex:run. A Definition never names one of them for
+// another purpose.
 func owned(label string) bool {
 	prefix := webhook.WorkflowBindingLabelPrefix
 	if len(label) >= len(prefix) && sameLabel(label[:len(prefix)], prefix) {
 		return true
 	}
-	return slices.ContainsFunc(legacyLabels, func(legacy string) bool { return sameLabel(label, legacy) })
+	return sameLabel(label, resumeLabel)
 }
 
 // The label rules of a Definition, the GitHub provider's rule of every

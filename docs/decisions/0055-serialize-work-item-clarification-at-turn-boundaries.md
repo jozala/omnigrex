@@ -60,8 +60,8 @@ A round with an Omnigrex marker in a label is refused before it is recorded, lik
 The comment that mirrors answers to single questions names each question by its number in the comment with the round, because that comment does not show the IDs, and shows a chosen option by its label in a code span.
 A credential of the Turn in the ID of a question, in the ID that it replaces, or in the label or the ID of an option refuses the round like one in the text of the question ([decision 0106](0106-own-work-items-in-omnigrex.md)).
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 Omnigrex 2.0 keeps the collaboration aggregate, its rounds and reservations, the frozen input batch, and the input fence.
 It replaces two clauses.
 Instead of persisting the aggregate under the Workflow row lock, Omnigrex locks the Work Item's collaboration row, and the Work Item with it where admission reads the Work Item's state; the legacy Workflow table is gone ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).

@@ -6,17 +6,18 @@
 
 | Path | Source revision | Purpose |
 | --- | --- | --- |
-| `.omnigrex/team/*.md` | One pinned latest default-branch commit before each Turn | Required Agent Profiles |
+| `.omnigrex/team/*.md` | The default-branch commit that the Attempt started with | Required Agent Profiles |
 | `.omnigrex/workflows/<name>.yaml` | The latest default-branch commit when a Workflow starts on the Work Item, and again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
-| `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
-| `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
+| `.omnigrex/environment.yaml` | The same commit | Optional image/platform/capability request for new Participants |
+| `.omnigrex/turn-configuration.yaml` | The same commit | Optional disk-backed tool-path requests for configured Roles |
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
 | `mise.toml` and its scripts/hooks | Actual working checkout | Repository tool installation and activation |
 
+A change to these files on the default branch counts from the next Attempt.
 Default-branch configuration authority does not imply default-branch skills or tool installation during Change Proposal review.
 Unknown configuration is rejected rather than silently ignored.
 
-The legacy-equivalent template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
+The `development` template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
 The `milestone` and `slice` templates, [`.omnigrex/workflows/milestone.yaml`](../../.omnigrex/workflows/milestone.yaml) and [`.omnigrex/workflows/slice.yaml`](../../.omnigrex/workflows/slice.yaml), deliver a milestone in slices with the primitives below; [Deliver a milestone](../repository-owners/deliver-a-milestone.md) explains them.
 
 ## Agent Profiles
@@ -51,7 +52,6 @@ Doctor also qualifies each Profile's runtime and the repository's development en
 Every Definition must have a Stage that `workflow.started` activates, since it could never start otherwise.
 A Definition without one makes the whole set of Definitions invalid, as any invalid Definition does: doctor fails, the binding of every Workflow of the repository is rejected, and a resume or reactivating trigger of any Work Item of the repository is refused.
 A repository without Workflow Definitions passes the check with a notice, since its binding labels will be rejected.
-A repository that still holds `.omnigrex/github.yaml`, the GitHub settings file that Omnigrex read before the Definitions declared their state indicators, passes with a notice that the file is ignored; binding ignores it too, whatever it holds.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.
 A valid vocabulary value passes discovery, but the selected model must also advertise it through `get_available_thinking_levels`.
@@ -113,7 +113,7 @@ When a later Attempt's Definition renames an indicator, Omnigrex removes the lab
 The Change Proposal carries no indicator.
 A Work Item without a Linked Issue shows none anywhere, which Omnigrex only logs; when it gets its Issue, the Issue shows the states that hold then.
 
-No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, in a `github_label_add` or `github_label_remove` action, or in the `labels` of a `work_item_create` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
+No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, in a `github_label_add` or `github_label_remove` action, or in the `labels` of a `work_item_create` action, hooks included: a binding label `omnigrex:workflow:<name>` or `omnigrex:run`.
 Omnigrex never binds an Issue through a label event, since it ignores the events that it causes: a human adds a binding label, or a Dispatcher's `create_work_item` starts the Work Item it creates directly.
 A state's indicator belongs to that state only: it is neither another state's indicator nor a Stage status.
 Several Stages may share one status, such as the Developer Stages of the development Workflow, since one Work Item has at most one active Stage.
@@ -233,7 +233,7 @@ An `omnigrex_event` action with `to: source` sends its event to the Source Work 
             to: source
 ```
 
-`source` is the only value of `to`, and an action without it emits the event within its Work Item, as before.
+`source` is the only value of `to`, and an action without it emits the event within its Work Item.
 An agent Stage's outcome, including a `needs_human_input` outcome, a `github_checks`, `github_merge`, or `repository_publish` outcome, `on_handoff`, and `on_cancel` may send events; `on_start` and `on_limit_exhausted` may not.
 An event sent by an outcome carries the outcome, its summary, and its Stage output, redacted unless the action sets `redact: false`; an event sent by `on_handoff` carries the Human Handoff's cause and its detail, redacted, and one sent by `on_cancel` says why the Attempt was cancelled: because the Issue or the Work Item was closed, or because the Change Proposal was merged.
 Every event names the sender's Stage: the Stage of the outcome, or of the activation that the hook ran on.
@@ -284,7 +284,7 @@ Each listed Work Item shows:
 | `workflow` | Its Workflow, the latest that was started on it |
 | `depends_on` | The names of the Work Items it depends on, an empty list for none |
 | `state` | `open` or `closed` |
-| `attempt` | Its latest Attempt: `state` is `active`, `idle`, `waiting_for_input`, `human_handoff`, `completed`, or `cancelled`; `active_stage` is the Stage that runs, waits for an answer, or is queued first, and in Human Handoff the Stage that a resume restarts; `handoff_cause` is the cause of a Human Handoff, such as `BLOCKED`; `state_since` is the RFC 3339 time since when it waits for an answer, is in Human Handoff, or is idle, absent for any other state and for a time Omnigrex did not record, such as one from before this member existed |
+| `attempt` | Its latest Attempt: `state` is `active`, `idle`, `waiting_for_input`, `human_handoff`, `completed`, or `cancelled`; `active_stage` is the Stage that runs, waits for an answer, or is queued first, and in Human Handoff the Stage that a resume restarts; `handoff_cause` is the cause of a Human Handoff, such as `BLOCKED`; `state_since` is the RFC 3339 time since when it waits for an answer, is in Human Handoff, or is idle, absent for any other state |
 | `change_proposal` | Its Change Proposal, if it has one: `number`, `head` and `head_branch`, and `state`, which GitHub reads now as `open`, `merged`, `closed`, or `replaced` when its number names another Pull Request |
 
 It shows no comments, descriptions, summaries, or Stage outputs, so a Dispatcher reads the state here each time it wakes, and an event only wakes it.
@@ -911,7 +911,7 @@ merge:
 | `outcomes` | `merged` and `conflicted`, each with optional `actions` and `ends_attempt` and no `kind` |
 
 A `github_merge` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
-The Stage has no activation budget, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
+The Stage has no activation budget, so, as for a CI gate, only the events of agent Stages and human triggers may activate it.
 
 The coordinator decides the outcome from its own read of GitHub, never from an agent.
 The Stage merges only the head that the Work Item's latest `review_approved` declaration verified, in the current Attempt or an earlier one, unless a later `review_changes_requested` declaration superseded it, and passes that head to GitHub as the expected head, so GitHub refuses the merge if the head moved.
@@ -1032,7 +1032,7 @@ publish_plan:
 Quote a `message` that contains ` #`, since YAML ends a plain value at ` #`.
 A placeholder outside these three, a path that leaves the repository, such as an absolute path, one with an empty, `.`, `..`, or `.git` segment, a backslash, or a control character, and a blank message reject the Definition.
 A message with a GitHub closing keyword, such as `Fixes`, `Closes`, or `Resolves`, followed by an Issue reference, `#N`, `owner/repository#N`, or an Issue URL, rejects the Definition too, since that commit would close the Issue once it reaches the default branch; write `Add the plan for {work_item}` instead of `Fix #12`.
-A `repository_publish` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`, so, as for a CI gate, only the events of agent Stages may activate it, and human triggers may too.
+A `repository_publish` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`, so, as for a CI gate, only the events of agent Stages and human triggers may activate it.
 Its `published` outcome may emit an event within its Work Item or, in a Started Work Item, send one to its Source Work Item with `to: source`, as [Events to the Source Work Item](#events-to-the-source-work-item) describes.
 
 The Stage writes the plan text exactly as Omnigrex holds it, without the deployment's credentials, as Omnigrex publishes Stage outputs by default.
@@ -1111,5 +1111,5 @@ See [tool-path examples and lifecycle](../repository-owners/tool-paths-and-cache
 Workspace preparation sets repository-local `user.name=Omnigrex` and `user.email=agent@omnigrex.invalid` without changing global configuration or existing commits.
 New Participant comments, reviews, and inline findings receive the visible Profile/Role signature; the hidden idempotency marker follows it.
 
-A Turn ends its Stage by declaring an outcome through `complete_stage` with a summary; Omnigrex offers no separate handoff tool and posts no handoff summary on the Pull Request unless an outcome action of the Workflow does ([decision 0086](../decisions/0086-hand-off-between-stages-only-through-stage-outcomes.md)).
+A Turn ends its Stage only by declaring an outcome through `complete_stage` with a summary, and the summary appears on the Pull Request only when an outcome action of the Workflow posts it ([decision 0086](../decisions/0086-hand-off-between-stages-only-through-stage-outcomes.md)).
 Inline findings use `submit_review.comments`, and review bodies hold findings without valid diff locations.

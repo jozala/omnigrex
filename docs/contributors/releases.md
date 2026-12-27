@@ -31,12 +31,10 @@ Schema-2 payloads capture the complete selected `pi_bundle` with its original so
 Packaging resolves Pi from the checked-in selection, not a mutable tag or the newly published Pi candidate.
 Both exact-digest product smokes qualify the current orchestrator with that selected Pi.
 Original Pi qualification provenance is also checked independently when marking a candidate ready and designating an alpha.
-Schema-1 assets remain verifiable and promotable without changing their bytes or inventing missing provenance.
 
-New deployment payloads include `LICENSE`, `THIRD_PARTY_NOTICES.md`, and the explicitly allowlisted third-party license files from `scripts/release/artifacts.go`.
+Deployment payloads include `LICENSE`, `THIRD_PARTY_NOTICES.md`, and the explicitly allowlisted third-party license files from `scripts/release/artifacts.go`.
 Both orchestrator images carry the same notices and license tree under `/usr/share/licenses/omnigrex/`.
 Keep these files with redistributed artifacts; see [Third-party notices](../../THIRD_PARTY_NOTICES.md) for attribution and affected files.
-Previously qualified payloads without separate notices remain verifiable and promotable without repacking.
 
 The release workflow verifies the run's repository, workflow ID/path, push event, main branch ancestry, exact commit, latest attempt, successful conclusion, and required job IDs against the manifest.
 Required artifacts have 14-day retention; unavailable, expired, skipped, failed, cancelled, or incomplete evidence is not eligible.
@@ -52,11 +50,11 @@ In Actions, select **Publish alpha**, **Run workflow**, and branch **main**.
 Supply:
 
 - `source_run`: the exact selected CI run ID.
-- `version`: full version without `v`, initially `0.1.0-alpha.1`.
+- `version`: full version without `v`, such as `0.3.0-alpha.1`.
 - `notes`: human-written release notes.
 - `breaking`: explicit breaking changes, or `None`.
 - `upgrades`: manual prerequisites, a fresh-install requirement, or explicit `None`.
-  State untested historical upgrade paths and compatibility unknowns honestly.
+  State untested update paths and unknown compatibility honestly.
   Fresh-install smoke does not establish every upgrade path.
 
 The workflow adds the `v` tag prefix and creates a public GitHub prerelease, explicitly not GitHub's recommended latest stable release.
@@ -71,7 +69,7 @@ A Pi/development-image update alone is not a breaking change.
 Declare coordinated selection/repository-image migration in upgrade prerequisites, and assess actual Session, protocol, API, configuration and other incompatibilities independently.
 Ordinary runtime updates retain existing Participants and do not inherently require them to finish first.
 An ordinary orchestrator-only upgrade keeps the selection, installation Pi digest and repository pins unchanged.
-See the [operator cutover](../operators/upgrades.md#runtime-profile-image-change).
+See the [operator procedure](../operators/upgrades.md#runtime-profile-image-change).
 
 Alpha sequence numbers must increase within a stable target.
 Judge compatibility against the previous **stable**, not the previous alpha.
@@ -90,15 +88,12 @@ It creates a separate normal Release/tag at the same commit, retaining the alpha
 No expensive backend suite or image build is repeated.
 Releases and their assets are retained indefinitely; never prune exact images merely because a newer release exists.
 
-## One-time dedicated release App setup
+## The dedicated release App
 
-Mariusz approved this authorization amendment in [Issue #160](https://github.com/jozala/omnigrex/issues/160#issuecomment-6550576581).
-His supplied live probe found that the ordinary workflow token could create a current-tip ref but received HTTP 403 for an unreferenced older main ancestor with different workflow contents.
-The failed response advertised Contents/Workflows write as an accepted permission combination.
-This is maintainer-supplied evidence for that tested historical case, not a claim that every older commit fails or that the App path has already been live-verified.
-Adding `workflows: write` to `GITHUB_TOKEN` YAML permissions cannot grant this authority.
+The workflow token cannot create every release tag: GitHub can refuse one of an older `main` commit with other workflow contents with HTTP 403, and `workflows: write` in the YAML permissions cannot grant that authority.
+So a dedicated App creates the release tags ([Issue #160](https://github.com/jozala/omnigrex/issues/160)).
 
-Before the first live release, Mariusz or an administrator must:
+To set it up, an administrator must:
 
 1. Create a **dedicated release GitHub App** owned by the repository owner, separate from the orchestrator's Developer and Reviewer Apps.
    Give it repository **Contents: read and write**, **Workflows: read and write**, and GitHub's mandatory **Metadata: read** permissions only.
@@ -121,13 +116,12 @@ Missing configuration, permission rejection, or a scope mismatch fails clearly; 
 
 Both release workflows are manual and main-only; CI push events select only the main branch.
 Unlike `GITHUB_TOKEN`, App-created tags can trigger Actions, so do not add tag-triggered build/release jobs without reviewing this boundary.
-App provisioning and actual historical-tag permission verification are external acceptance, not prerequisites for implementing fixture tests.
 
 ## Failure and manual retry
 
 Both entry points serialize through one concurrency group and never cancel an in-progress publication.
 They use the Actions token with job-scoped `contents: write` and `actions: read` for evidence, Release/assets, and tag reads.
-Only exact tag creation uses a short-lived, repository-scoped token from the dedicated release GitHub App described below.
+Only exact tag creation uses a short-lived, repository-scoped token from the [dedicated release App](#the-dedicated-release-app).
 No PAT or approval environment is required.
 A duplicate version, draft, or existing tag fails rather than being overwritten or moved.
 If upload/verification fails, inspect the incomplete draft and any associated tag manually.
@@ -135,25 +129,18 @@ Delete only the unpublished draft and its unused tag after confirming no publish
 Never delete or retarget published versions to make a retry pass.
 There is no automatic resume, cleanup, deployment, or package-visibility administration.
 
-## Verification and first live acceptance
+## Verification
 
 The release command and ordinary Go behavior tests live under `scripts/release/` and run through `go test ./...` / `mise run check`.
 Focused verification is `mise exec -- go test -race ./scripts/release`.
-Fixtures cover qualification/provenance failures, versions, archive validation, no-checkout Compose, redesignation, byte-preserving promotion with expired CI artifacts, and rejection/successful routing of historical tag authorization.
+Fixtures cover qualification/provenance failures, versions, archive validation, no-checkout Compose, redesignation, byte-preserving promotion with expired CI artifacts, and rejection/successful routing of the tag authorization.
 They are not independent proof of live GitHub permission behavior.
 Run `mise exec -- go test -race ./.github/workflows` explicitly (hidden directories are excluded by `go test ./...`).
 Use `mise run check` and `mise run test-integration`; KVM qualification remains in CI.
 
-After merge and a new main candidate qualifies, **Mariusz or an explicitly authorized external agent** must:
-
-1. Provision and approve the dedicated release App, confirm both manual workflows appear, and verify actual historical tag creation for a qualified older main commit whose workflows differ from current main and which has no direct branch/tag reference.
-   This requires explicit authorization for a live tag; fixture tests alone do not establish that the App permissions work.
-2. Intentionally publish `v0.1.0-alpha.1` from an explicitly selected qualified run.
-3. Download and checksum the assets without a checkout, configure both overlays, and verify anonymous pulls of all product images.
-   Existing post-publication smoke logs into GHCR and does not prove anonymous availability; package visibility is an administrator responsibility.
-4. When intentionally approved, promote to `v0.1.0` and compare payload checksums and exact image digests to prove no rebuild.
-
-These are pending live acceptance steps, not actions authorized by implementing the release tooling.
+After a publication, download and checksum the assets without a checkout, and check that all product images can be pulled anonymously.
+The post-publication smoke logs in to GHCR, so it does not prove anonymous availability; package visibility is an administrator's responsibility.
+After a promotion, compare the payload checksums and image digests with those of the alpha.
 
 Runtime build source and runtime qualification source are distinct identities.
 For a new bundle, follow [pre-adoption qualification](runtime-qualification.md#qualify-an-unselected-bundle-before-adoption): capture C's complete immutable candidate, qualify it at D without changing production admission, then review selection with the actual tested receipt and job IDs.

@@ -41,3 +41,7 @@ The GitHub provider normalizes `issues.unlabeled` deliveries, and only a GitHub 
 - [Decision 0083](0083-own-workflow-states-and-project-them-on-github.md)
 - [Decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md)
 - [State indicators](../reference/repository-configuration.md#state-indicators)
+
+## Later changes
+Noted on 2026-12-27.
+Doctor no longer reports a notice while a repository holds `.omnigrex/github.yaml`; Omnigrex still ignores the file.

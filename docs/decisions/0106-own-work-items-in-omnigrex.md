@@ -89,7 +89,7 @@ A Workflow with `close_on_merge: false` that starts while it is off leaves an ol
 
 ## Amendment (2026-12-25)
 Omnigrex offers for new Work Items the repositories in the installations of the Developer App, and no configuration names them (UI-Q4).
-[Record 0115](0115-limit-the-github-accounts-of-an-installation.md) amends this with a setting that limits the accounts.
+[Record 0116](0116-limit-the-github-accounts-of-an-installation.md) amends this with a setting that limits the accounts.
 It reads the whole list at its start, every hour, and on every webhook about an installation, and replaces the stored one, instead of adding and removing what a webhook names: so neither the order of the webhooks nor a lost one matters for longer than an hour.
 A read that fails changes nothing: Omnigrex starts and works with the last list, and reads again after a minute.
 When a single installation fails, only the repositories of its account stay as they were, so that one that fails for good holds up no other.

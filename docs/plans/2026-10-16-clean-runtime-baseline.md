@@ -68,7 +68,7 @@ That rerun completed in 835.15 seconds, with Store passing in 797.268 seconds an
 The backend execution and recovery implementations were unchanged by that fix.
 
 The deployment diagnostics intentionally use disposable GitHub App credentials, so their expected GitHub-installation failures do not establish live GitHub validation.
-These results establish source qualification; publication, exact published-digest smoke, operator deployment, and live Work Item validation remain tracked by the [dogfooding record](../dogfooding.md#current-baseline-validation).
+These results establish source qualification; publication, exact published-digest smoke, operator deployment, and live Work Item validation remain tracked by the dogfooding record.
 
 ## Review evidence
 

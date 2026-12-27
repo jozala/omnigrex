@@ -13,7 +13,6 @@ Host-local [Microsandbox native log archives](troubleshooting.md#retained-micros
 The complete-volume backup below includes them automatically; supplemental Session exports exclude them.
 They can contain sensitive unredacted output and must receive the same access protection as other private retained data.
 They are protected Participant data, not disposable workspace cache.
-See the [workspace evidence contract](../plans/2026-10-08-location-independent-workspaces.md).
 
 Use the exact deployment `COMPOSE_FILE` and matching storage names throughout this procedure.
 Do not copy state while an Agent Turn is active.
@@ -121,7 +120,7 @@ Include the orchestrator-only subscription credential directory using [its stopp
 Include the directory of the [proxy of the UI](omnigrex-ui.md#turn-it-on-behind-a-proxy), with its configuration, users, and secrets; with Authelia stopped, its `db.sqlite3`, which holds the second factors, is copied whole.
 Do not put them in the same unencrypted directory as operational exports.
 
-When a procedure that replaces the installation sent you here, go back to it now and do not restart.
+When you came here to [update](upgrades.md), or to [start over](start-over.md), go back to that page now and do not restart.
 Otherwise restart the unchanged deployment, run repository preflight, then reopen ingress and human-trigger admission:
 
 ```sh

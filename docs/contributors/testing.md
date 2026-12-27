@@ -76,8 +76,8 @@ The Docker-backed gate exercises the orchestrator image check described in [sour
 
 The [execution platform and generic MCP gateway](architecture.md#execution-platform-and-workflow-coordination) are specified by suites that run in the existing gates; no extra command is needed.
 `mise run check` runs the import-graph dependency rules in `internal/runtime/execution/*dependencies_test.go`, the memory test coordinator in `internal/turnexecution`, which drives the real platform and gateway over the memory bindings, and the memory runs of the shared conformance suites in `internal/store/turn_platform_conformance_test.go` and `internal/store/mcp_ledger_conformance_test.go`.
-`mise run test-integration` runs the same conformance suites against the PostgreSQL bindings (`*_conformance_integration_test.go`) and the result protocol boundary scenarios in `internal/store/live_result_*`, `recovery_result_*`, `closure_*`, and `turn_requests_integration_test.go`.
-The Pi gates drive the real platform and Pi runtime on PostgreSQL through the configurable coordinator, composed as `cmd/omnigrex` composes it: the same MCP tool set (`githubprovider.Capabilities`), the production execution binding (`store.CoordinatorExecutions`), and its one result route.
+`mise run test-integration` runs the same conformance suites against the PostgreSQL bindings (`*_conformance_integration_test.go`) and the result protocol boundary scenarios in `internal/store/live_result_*`, `recovery_result_*`, and `turn_requests_integration_test.go`.
+The Pi gates drive the real platform and Pi runtime on PostgreSQL through the coordinator, composed as `cmd/omnigrex` composes it: the same MCP tool set (`githubprovider.Capabilities`), the production execution binding (`store.CoordinatorExecutions`), and its one result route.
 `internal/store/testdata/pi-gate-assertion-map.md` records where each gate assertion lives.
 `internal/store/migrations` pins the clean schema baseline and verifies that startup refuses a database with the migration history of an earlier baseline.
 Conformance proves matching port behavior, not PostgreSQL isolation, which stays covered by the store integration suites.
@@ -85,12 +85,12 @@ When a dependency rule fails, move the dependency behind a port bound by composi
 
 ## Scenario driver
 
-The phase-two scenario driver in `internal/scenario` plays scenarios against a target and asserts only their effects: the fake GitHub projection, its ordered mutation log, and Turn admissions.
+The scenario driver in `internal/scenario` plays scenarios against a target and asserts only their effects: the fake GitHub projection, its ordered mutation log, and Turn admissions.
 It is test support; production code never imports it, which `scripts/deadcode.sh` and the package's guard test enforce.
 Its `memory` target runs in `mise run check` without Docker or PostgreSQL.
 Every top-level test in `internal/scenario/configurabletarget` runs in parallel, which `TestEveryTestRunsInParallel` enforces, because each test owns its fake GitHub, scripted agent, and PostgreSQL database.
 The PostgreSQL target waits on database round trips far more than it uses CPU, so `mise run test-integration` passes `-parallel 8` to keep the suite short on two-CPU development environments.
-The goldens in `internal/scenario/testdata/baseline/` were recorded from the removed legacy coordinator, and `DIVERGENCES.md` there lists the reviewed differences a later coordinator may show against them.
+The goldens in `internal/scenario/testdata/baseline/` are a recorded reference of the development Workflow, and `DIVERGENCES.md` there lists the reviewed differences that the coordinator may show against them.
 Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -scenario.update`.
 
 ## Investigate test duration
@@ -155,7 +155,7 @@ Image-only deployment smoke must run on the daemon host because Compose secrets 
 | --- | --- | --- |
 | Runtime/storage/resources | `test-integration` | `test-microsandbox-integration` |
 | Pi protocol/configuration/Sessions | `test-pi-integration` | `test-pi-microsandbox-integration` |
-| Controlled Turns through the configurable coordinator | `test-pi-workflow` | `test-pi-microsandbox-workflow` |
+| Controlled Turns through the coordinator | `test-pi-workflow` | `test-pi-microsandbox-workflow` |
 | Failure recovery | `test-pi-recovery` | `test-pi-microsandbox-recovery` |
 | Upgrade and retained state | `test-pi-upgrade` | `test-pi-microsandbox-upgrade` |
 | Image-only deployment | `test-pi-deployment` | `test-pi-microsandbox-deployment` |
@@ -165,7 +165,14 @@ Its fixtures use isolated names and remove their own resources; inspect the task
 The production Compose files retain fixed defaults and are not isolated merely by changing the project name.
 
 The native integration gate also runs the bounded catalog longevity/multi-process, coordinated payload, and v0.7.6-to-v0.7.11 catalog migration/backup-recovery regressions.
-See [Microsandbox upgrade evidence](../operators/microsandbox-upgrade.md#ci-evidence-boundary) for their assertions and limits.
+The gate covers the following:
+
+- `TestNativeCatalogLongevity` runs 16 microVM cycles with idle gaps, 32 independent SDK processes that share the catalog, durable cleanup replay and fencing, and catalog integrity checks.
+- `TestNativeCatalogUpgradeAndBackupRecovery` migrates and recovers disposable copies of a catalog.
+- `TestNativeCoordinatedReleasePayload` checks the actual CLI, firmware, loaded FFI hashes, runtime paths, and the provenance of the patched guest agent.
+
+These are bounded regressions, not a guarantee that they cover every production schedule or outage.
+Agents that Omnigrex runs do the non-KVM checks locally and take native evidence from the CI of the pull request; a `/dev/kvm` in the guest is no permission to run these gates there.
 
 ## Live external gates
 
@@ -205,11 +212,9 @@ See [runtime qualification](runtime-qualification.md) and [release selection](..
 
 See [release publication](releases.md) for candidate evidence, finite artifact retention, manual alpha publication, and no-rebuild stable promotion.
 Run `mise exec -- go test -race ./.github/workflows` explicitly: the hidden-directory suite validates workflow boundaries; ordinary Go release behavior tests live in `scripts/release/` and are included in the normal unit gate.
-Product post-publication smoke now verifies and extracts the CI deployment archive before testing its Compose files with captured exact digests.
-Dedicated release App setup and live historical-tag authorization, first publication, anonymous GHCR access, and first promotion remain separately authorized post-merge acceptance.
+Product post-publication smoke verifies and extracts the CI deployment archive before testing its Compose files with captured exact digests.
 
 ## Clarification and collaboration regressions
 
 The reusable clarification capability and the Work Item collaboration model keep their regressions beside their code in `internal/mcp/clarification`, `internal/collaboration`, and the GitHub conversation renderer in `internal/github`.
-Regressions of legacy Workflow policy, such as CI-qualified review admission, planning, terminal corroboration, and Human Handoff presentation, were removed with the legacy coordinator; the configurable coordinator's slices restore the behavior they keep with new acceptance tests.
-Planning returned in milestone M6 as a configured Stage, with scenario tests of the two planning templates and the Pi gate case `planning-publishes-plan` of `test-pi-workflow`.
+Scenario tests cover the two planning templates, and the case `planning-publishes-plan` of `test-pi-workflow` covers a Planner Turn on Pi.

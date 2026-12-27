@@ -39,6 +39,6 @@ Operational procedures remain in the operator guide.
 ## Links
 
 - [Contract design](../plans/2026-10-07-runtime-boundary-contracts.md)
-- [Superseded ADR 0010](../plans/runtime-history/adr-0010.md)
+- [Superseded ADR 0010](../adr/0010-use-one-provider-credential-bundle-before-proxy-mediation.md)
 - [Pi credential-path evidence](../experiments/pi.md)
 - [Operator secret handling](../operators/secrets.md)

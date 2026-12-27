@@ -3,7 +3,7 @@
 [Operator guide](README.md) · [Troubleshooting](troubleshooting.md)
 
 Use the selected deployment `COMPOSE_FILE` in every diagnostic shell.
-Check health after installation, configuration changes, upgrade, restore, or credential rotation.
+Check health after installation, configuration changes, an update, a restore, or credential rotation.
 
 ## Liveness and readiness
 
@@ -41,7 +41,7 @@ Exit code 1 means a prerequisite failed; 2 means invalid command arguments.
 Configuration errors are reported together before external checks, and independent checks continue after failures.
 
 Checks cover configuration/secrets, PostgreSQL, backend resources, exact configured/protected images and state, GitHub Apps/installations, repository environments, Workflow Definitions, Profiles, effective instructions/permissions, and authenticated runtime-to-MCP compatibility.
-The optional compatibility-artifact check accepts an unset file; when configured, evidence must match the exact target/backend contract as described in [upgrades](upgrades.md#runtime-profile-image-change).
+The optional compatibility-artifact check accepts an unset file; when configured, evidence must match the exact target/backend contract as described in [imported compatibility results](upgrades.md#imported-compatibility-results).
 It does not require cross-image Session migration evidence for fresh Participants or waive protected-image/resource checks.
 The PostgreSQL check is read-only and applies no migrations.
 Resource inspection does not write named volumes.

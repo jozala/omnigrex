@@ -2,7 +2,7 @@
 
 ## Prerequisite and scope
 
-This implements Step 14 of the [combined plan](2026-10-05-pi-and-pluggable-execution-backends.md), following [Pi failure recovery](2026-10-10-pi-failure-recovery.md).
+This implements Step 14 of the [combined plan](2026-10-05-pi-and-pluggable-execution-backends.md), following Pi failure recovery.
 It applies [backend-scoped qualification](../decisions/0017-bind-pi-qualification-to-backend-contracts.md), [immutable Participant images](../decisions/0009-pin-participant-images-and-use-working-revision-tools.md), and [offline Session archives](../decisions/0011-bind-retained-state-and-validate-offline-session-archives.md).
 
 ## Qualification artifacts

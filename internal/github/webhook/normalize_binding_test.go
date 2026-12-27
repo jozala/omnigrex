@@ -26,8 +26,8 @@ package webhook_test
 // binding delivery without its sender, repository, or Issue identity is
 // ErrMalformedPayload, which the Processor records as a permanent failure
 // (C6). A binding label on a Pull Request binds nothing in V1 and is
-// ignored. The legacy omnigrex:run and omnigrex:plan events keep their
-// normalization and carry no binding.
+// ignored. The resume label omnigrex:run is a supported event without a
+// binding.
 
 import (
 	"errors"
@@ -91,15 +91,13 @@ func TestNormalizeIssuesLabeledWorkflowBinding(t *testing.T) {
 	}
 }
 
-func TestNormalizeLegacyLabelsCarryNoWorkflowBinding(t *testing.T) {
-	for _, label := range []string{"omnigrex:run", "omnigrex:plan"} {
-		result, err := webhook.Normalize(bindingDelivery(bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"` + label + `"}`))
-		if err != nil || result.Outcome != webhook.NormalizationSupported || result.Event == nil {
-			t.Fatalf("Normalize(%s) = %#v, %v, want the supported legacy event", label, result, err)
-		}
-		if result.Event.WorkflowBinding != nil {
-			t.Errorf("Normalize(%s) workflow binding = %#v, want none", label, result.Event.WorkflowBinding)
-		}
+func TestNormalizeResumeLabelCarriesNoWorkflowBinding(t *testing.T) {
+	result, err := webhook.Normalize(bindingDelivery(bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"omnigrex:run"}`))
+	if err != nil || result.Outcome != webhook.NormalizationSupported || result.Event == nil {
+		t.Fatalf("Normalize(omnigrex:run) = %#v, %v, want a supported event", result, err)
+	}
+	if result.Event.WorkflowBinding != nil {
+		t.Errorf("Normalize(omnigrex:run) workflow binding = %#v, want none", result.Event.WorkflowBinding)
 	}
 }
 

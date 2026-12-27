@@ -1,58 +1,34 @@
-# Native context compaction
+# How agents compact a long context
 
 [Operator guide](README.md) · [Agent policy](agent-policy.md)
 
-The selected Pi 1.10.0 bundle uses native automatic context compaction and bounded overflow recovery; historical Pi 1.4.0 images retain their qualified behavior.
-Pi estimates context, generates a checkpoint summary, and projects that summary plus retained recent messages into subsequent model requests.
-Successful recovery continues the authorized assignment without a new Session, a workspace reset, or human permission.
-Compaction is maintenance within the same Agent Turn, not a completion receipt or a new retry allowance.
-Ordinary automatic provider retries remain disabled; compaction does not change coordinator retry or Human Handoff policy.
+A long Agent Session can outgrow the context of its model.
+Pi then summarizes the earlier part and goes on with that summary and the recent messages, in the same Agent Turn and the same Agent Session.
+Nobody has to act, and no setting of the deployment or the repository changes this.
 
-## Thresholds and capacity
+## When it happens
 
-The controlled in-memory settings enable compaction without overriding Pi's defaults: 16,384 reserved tokens and 20,000 recent tokens to retain in the qualified Pi 1.10.0 bundle.
-Pi decides when to compact using these settings and the selected model's pinned catalog capacity metadata.
-Repository settings cannot supply thresholds, capacity overrides, extensions, or replacement summary logic.
-There is no new deployment setting or recovery-budget knob.
-Summary requests use the selected provider and consume provider tokens even though they are not conversational steps.
+Pi keeps 16,384 tokens of the context free and the last 20,000 tokens as they are.
+It compacts when the model's capacity, which the pinned Pi catalog states, requires it, and once more when the provider rejects a request as too long.
+Account quota, rate-limit, and authentication failures never cause a compaction.
 
-Explicit context/input-overflow errors retain only a fixed safe marker through the pre-persistence sanitization boundary so Pi can compact and retry natively.
-Ambiguous token-limit messages and account quota, rate-limit, or authentication failures are not promoted to overflow.
-Pi makes at most one compact-and-retry attempt for an overflowing response before reporting unsuccessful recovery.
-Compaction cannot guarantee indefinite execution, recovery from every oversized tool result, or recovery when a single request cannot be reduced sufficiently.
-It does not change existing execution deadlines, mutation fences, publication safeguards, or tool permissions.
-Where conversational step budgets are available, summary maintenance does not replenish them; dedicated combined qualification is tracked in [#130](https://github.com/jozala/omnigrex/issues/130).
+- A summary is a request to the selected provider and consumes tokens.
+- It uses no step of the [step budget](../reference/agent-step-budgets.md) and refills none.
+- It does not extend the Turn's deadline.
 
-## State, diagnostics, and failure handling
+Compaction does not rescue every Turn: a single tool result or request can still be too large.
 
-Summary bodies and transcripts remain in protected Session storage with the same identity and retained append-order history.
-History Replay still reports prior entries rather than only the compacted model-visible projection.
-Reopening uses current-deployment instructions; summaries and older instruction records are not a new source of authority.
-Apply the existing [retention](retention.md), [backup](backup.md), and [restore](restore.md) procedures to this protected state.
+## What is kept
 
-Safe runtime activity identifies `compaction_start` and `compaction_end`.
-A failed end reports `compaction_failed`, without summary bodies, prompts, tool contents, secrets, or provider error text.
-An unresolved compaction failure at settlement uses existing bounded provider-failure handling rather than reporting completion; cancellation is not completion either.
-If native pre-prompt compaction fails but Pi subsequently completes a conversational request successfully, that later result remains authoritative and the failed compaction activity is still visible.
-Only `agent_settled` settles the prompt; a compaction event or `agent_end` alone does not.
-If cancellation is requested after a summary succeeds, the native settlement receipt can still confirm an abort; successful compaction does not override that confirmed cancellation.
-Pre-prompt compaction can legitimately delay prompt admission beyond the ordinary RPC timeout, but remains bounded by the existing Agent Turn deadline and cancellation/cleanup budgets.
+The full history stays in the protected Agent Session, and [retention](retention.md), [backup](backup.md), and [restore](restore.md) treat it as before the compaction.
+Agents always follow the instructions of the running deployment, not those in a summary.
 
-For repeated failures, inspect safe [diagnostics](health-and-diagnostics.md), the selected model, and the Participant's retained runtime image before using normal [troubleshooting](troubleshooting.md) and Human Handoff procedures.
-Do not copy protected summaries or raw provider errors into public Issue comments, raise execution limits merely to hide a failure, or repeatedly rerun work without addressing its cause.
-Historical Human Handoffs, including #116, have not been established as context-exhaustion incidents.
+## When it fails
 
-## Runtime-image compatibility
+A Turn that cannot go on because its compaction failed ends like after any other provider failure, and its messages contain no prompt, summary, or provider error text.
+If the same Work Item fails repeatedly:
 
-Use the selected qualified Pi 1.10.0 image with its complete owned runner/resource inventory for fresh Participants.
-Pi 1.4.0 fixes cancellation during pre-prompt compaction; the integration must not be transplanted onto the older 1.0.4 runtime.
-New resource hashes are included through the existing owned-resource inventory and image qualification mechanisms.
-The selected bundle retains the deployment-owned compatibility hook introduced for Pi 1.4.0's same-millisecond compaction/retry timestamp collision; it does not add another recovery attempt or change settlement policy.
-Existing Participants keep their exact pinned runtime images and do not automatically acquire this capability when the orchestrator is upgraded.
-Do not rebind existing Participants or migrate historical failed Sessions as an upgrade shortcut.
-Follow [upgrades](upgrades.md) and select only images with passing [both-backend qualification](../contributors/runtime-qualification.md).
+1. Check the selected model and [the health of the deployment](health-and-diagnostics.md).
+2. Follow [troubleshooting](troubleshooting.md), and split the work into smaller Work Items if one Turn has to read too much.
 
-The selected production bundle is Pi 1.10.0; retained Participants continue using their original exact images and resource inventories.
-Using the new selection requires coordinated provisioning of the new Pi and matching repository images, not merely an orchestrator restart.
-The existing compaction/timestamp, subscription-auth, step-budget, and event-projection boundaries remain in place.
-See [runtime qualification](../contributors/runtime-qualification.md#source-upgrade-and-production-selection) and [operator upgrades](../operators/upgrades.md).
+Do not raise execution limits only to hide the failure.

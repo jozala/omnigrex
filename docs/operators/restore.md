@@ -99,9 +99,8 @@ Only PostgreSQL runs now; before you start the orchestrator, read the highest nu
 docker compose exec -T postgres psql --username=omnigrex --dbname=omnigrex -Atc 'SELECT COALESCE(max(number), 0) FROM coordinator_work_items'
 ```
 
-Then close the pull requests of and delete the [leftover branches](upgrades.md#leftover-branches), those of Work Items with a higher number, in every managed repository.
+Then close the pull requests of and delete the [leftover branches](start-over.md#leftover-branches), those of Work Items with a higher number, in every managed repository.
 Leave the pull requests and branches of all other Work Items as they are.
-Skip this step when you roll back to a release whose database has no `coordinator_work_items.number`: its Work Items have no such reference, and the query above fails there.
 
 ## Verify the replacement
 

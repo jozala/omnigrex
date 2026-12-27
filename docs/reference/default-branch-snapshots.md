@@ -23,7 +23,7 @@ A Developer can subsequently merge it under existing permissions; a Reviewer mus
 A snapshot is not a promise that the branch cannot move after observation.
 Stage guidance requires a fresh observation before Developer handoff or Reviewer approval, repeating local verification whenever either the checked head or base SHA changes.
 Replay of the same operation returns its original recorded result and timestamps, not a new observation.
-Use a new operation ID when freshness is needed; there is no fixed Stage call-count limit beyond the existing Turn budget.
+Use a new operation ID when freshness is needed; there is no fixed Stage call-count limit beyond the budget of the Turn.
 
 ## Limits, failures, and recovery
 
@@ -38,7 +38,7 @@ Only the ordinary files reference backend is supported.
 Reftable storage and Git configuration includes/extensions are rejected before any files are installed rather than advertising an unusable loose ref.
 It rejects symlinked or hardlinked Git metadata, alternate/common object stores, replacement refs, grafts, shallow history, active Git lock files, corrupt payloads, and conflicting destinations.
 Do not bypass a rejection with credentialed Git in the active checkout or rerun workspace preparation.
-Let an ordinary concurrent local Git command finish before making a new call; unsupported or unsafe metadata requires existing blocker handling, not destructive repair by the tool.
+Let an ordinary concurrent local Git command finish before making a new call; unsupported or unsafe metadata is a blocker that the agent reports, not something the tool repairs destructively.
 
 The backend acquires its execution lock before the orchestrator guards its exact execution reservation against cleanup/revocation.
 Live Turn authority is checked before and after installation without holding lease rows, allowing execution heartbeats and MCP authority renewal to continue during delivery.
@@ -48,11 +48,11 @@ See [installation fencing](../decisions/0051-exclude-execution-cleanup-without-l
 The mutation ledger pins replay to its original execution identity and prevents an uncertain operation from fetching a newer base.
 Lost HTTP responses can replay a completed result without reinstallation.
 Interrupted acquisition/installation or failed resumption is not successful verification, even if some additive bytes are visible.
-An ambiguous installation remains unresolved through existing mutation recovery until reconciled; partial files are never treated as a successful receipt or silently overwritten.
+An ambiguous installation remains unresolved through mutation recovery until reconciled; partial files are never treated as a successful receipt or silently overwritten.
 Restart does not reinterpret a local ref as durable capture evidence or rebind publication, CI read targets, or Reviewer authority.
-See [operator troubleshooting](../operators/troubleshooting.md) for existing execution/storage recovery procedures.
+See [operator troubleshooting](../operators/troubleshooting.md) for the execution and storage recovery procedures.
 
-The new capability is discovered from the current orchestrator catalog through the existing Pi MCP extension; compatible retained Sessions keep their original Runtime Profile binding.
-Native Docker and Microsandbox qualification, including controlled-provider Pi discovery, runs in the existing backend gates described in [testing](../contributors/testing.md).
+Agents discover the capability in the orchestrator's tool catalog through the Pi MCP extension.
+Native Docker and Microsandbox qualification, including controlled-provider Pi discovery, runs in the backend gates described in [testing](../contributors/testing.md).
 
 [Reference index](README.md) · [Decision](../decisions/0050-deliver-default-branch-snapshots-as-additive-git-data.md)
