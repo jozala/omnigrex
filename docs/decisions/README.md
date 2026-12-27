@@ -185,7 +185,7 @@ Do not copy an existing ADR into a second record.
 
 - [0105: Skip code qualification for documentation and website Pull Requests](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) - Accepted, 2026-12-22; amends 0036.
 
-- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0083 and 0087 and supersedes ADR 0001 in part; amended the same day with how mirroring works; amended 2026-12-24 with the Issues of Work Items that Workflows create, and with what turning GitHub collaboration off means; amended 2026-12-25 with the repositories that Omnigrex offers and with the creation of Work Items by people.
+- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0083 and 0087 and supersedes ADR 0001 in part; amended the same day with how mirroring works; amended 2026-12-24 with the Issues of Work Items that Workflows create, and with what turning GitHub collaboration off means; amended 2026-12-25 with the repositories that Omnigrex offers and with the creation of Work Items by people; the accounts of the offered repositories amended by [0115](0115-limit-the-github-accounts-of-an-installation.md).
 
 - [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094; amended the same day with what the implementation settled, and 2026-12-24 to let the provider alone recognize the texts that Omnigrex wrote on an Issue, and without the read after the binding of a Started Work Item.
 
@@ -202,3 +202,5 @@ Do not copy an existing ADR into a second record.
 - [0113: Drop the metric reader's own shutdown cancellation](0113-drop-the-metric-readers-own-shutdown-cancellation.md) - Accepted, 2026-12-23; amends 0104.
 
 - [0114: Show agents the refusals of Omnigrex](0114-show-agents-the-refusals-of-omnigrex.md) - Accepted, 2026-12-26.
+
+- [0115: Limit the GitHub accounts of an installation](0115-limit-the-github-accounts-of-an-installation.md) - Accepted, 2026-12-27; amends 0106.

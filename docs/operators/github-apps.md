@@ -36,7 +36,7 @@ The **Push** event delivers the branch pushes that a `github_push` Workflow trig
 After upgrading to human clarification support, add **Issue comment** to the Developer App subscriptions and rerun preflight.
 Doctor requires the **Repository** subscription too, although Omnigrex does nothing with its events.
 
-Omnigrex offers the repositories where the Developer App is installed for [new Work Items](../reference/repository-configuration.md#acting-in-omnigrex-itself), without any configuration.
+Omnigrex offers the repositories where the Developer App is installed for [new Work Items](../reference/repository-configuration.md#acting-in-omnigrex-itself); only [public Apps](#public-apps-for-several-accounts) need a setting for that.
 It reads the list when it starts, every hour, and when GitHub tells of a change with an installation event, which GitHub sends to every App without a subscription.
 So a repository that you add or remove appears or disappears at once, and within an hour when the webhook was lost.
 The list needs no permission beyond those above; an installation that is suspended is left out, and one that still lacks a permission is offered, but its Workflows cannot be read.
@@ -89,6 +89,7 @@ OMNIGREX_GITHUB_REVIEWER_APP_ID=67890
 ```
 
 Install both Apps on the owning account or organization and grant each access to every managed repository.
+A private App can only be installed on the account that owns it; see [public Apps for several accounts](#public-apps-for-several-accounts).
 For selected-repository installations, add new repositories to both Apps before preflight.
 Coordinate access approvals with repository owners and organization administrators.
 Omnigrex creates short-lived installation tokens; no personal access token is required.
@@ -99,6 +100,21 @@ Follow [secret placement and groups](secrets.md) before starting the orchestrato
 Verify an actual Developer App delivery receives HTTP 202 as described in [installation](installation.md#7-verify-and-hand-over).
 
 See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) and [ADR 0009](../adr/0009-select-github-app-credentials-by-operation.md) for identity and credential selection.
+
+## Public Apps for several accounts
+
+To use one installation of Omnigrex for repositories of several accounts, make both Apps public in their settings on GitHub.
+Anybody can then install them on repositories of their own, and Omnigrex would run agents there at your cost.
+So name your accounts, users and organizations, in the private deployment `.env` before you make the Apps public:
+
+```dotenv
+OMNIGREX_GITHUB_ACCOUNTS=your-user,your-organization
+```
+
+Recreate the orchestrator afterwards; a mere restart keeps the old value.
+Omnigrex then drops the webhook deliveries of every other account and does not offer its repositories, and preflight fails for a repository of an account that is missing here.
+Change the setting too when an account changes its name.
+Without the setting Omnigrex works for every account that the Apps are installed on.
 
 ## Clarification command delivery
 

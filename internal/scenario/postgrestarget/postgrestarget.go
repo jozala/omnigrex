@@ -496,7 +496,7 @@ func (apps appCredentials) token(ctx context.Context, slug string, repositoryID 
 }
 
 func (apps appCredentials) installed(ctx context.Context) (githubapi.InstalledRepositories, error) {
-	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp))
+	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp), nil)
 }
 
 func (apps appCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
