@@ -5,7 +5,7 @@ package definition_test
 //
 // T-C2: a Definition never names a label that Omnigrex itself owns. The
 // built-in labels are the binding labels omnigrex:workflow:<name> (Q9) and
-// the legacy labels omnigrex:run and omnigrex:plan; V12 removed the default
+// the resume label omnigrex:run; V12 removed the default
 // COMPLETED label with the GitHub settings file (Q31, Q32). A Stage status
 // indicator (V12 replaced status_label), and the label of a
 // github_label_add or github_label_remove action of an outcome or an
@@ -31,8 +31,8 @@ import (
 // builtinLabels are the labels Omnigrex owns, in the spelling Omnigrex uses
 // and in other cases.
 var builtinLabels = []string{
-	"omnigrex:workflow:x", "omnigrex:workflow:y", "omnigrex:run", "omnigrex:plan",
-	"Omnigrex:Workflow:x", "omnigrex:Run", "Omnigrex:plan",
+	"omnigrex:workflow:x", "omnigrex:workflow:y", "omnigrex:run",
+	"Omnigrex:Workflow:x", "omnigrex:Run",
 }
 
 // withLabel replaces the label old of reviewChain with label, once.
@@ -69,7 +69,7 @@ func TestParseRejectsBuiltinLabels(t *testing.T) {
 // since V3 a label action never names a Stage status label
 // (v3_test.go).
 func TestParseAcceptsLabelsThatOnlyResembleBuiltinLabels(t *testing.T) {
-	for _, label := range []string{"omnigrex:reviewer", "omnigrex:completed-review", "work:completed", "omnigrex:runner", "omnigrex:planning"} {
+	for _, label := range []string{"omnigrex:reviewer", "omnigrex:completed-review", "work:completed", "omnigrex:runner", "omnigrex:plan", "omnigrex:planning"} {
 		for name, content := range map[string]string{
 			"a Stage status label": withLabel(t, "status: {github_label: omnigrex:reviewing}", "status: {github_label: "+label+"}"),
 			"an outcome label addition": withLabel(t, "          - github_label_remove: work:started\n",

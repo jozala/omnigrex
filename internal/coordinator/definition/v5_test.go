@@ -19,7 +19,7 @@ package definition_test
 //     to the Issue (edge-triggered, never by the label's presence); the
 //     coordinator removes the label once the activation is requested
 //     (consumed). The label follows the label rules of V2: no label that
-//     Omnigrex owns (omnigrex:run, omnigrex:plan, and the binding labels)
+//     Omnigrex owns (omnigrex:run and the binding labels)
 //     and no indicator the Definition declares (V12), in any case.
 //   - omnigrex_action: <name>, with its description, activates the Stage when
 //     a person runs the action, on GitHub with a new comment whose first
