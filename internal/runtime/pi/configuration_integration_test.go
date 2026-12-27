@@ -32,6 +32,7 @@ func TestPiConfigurationAndRoleAuthority(t *testing.T) {
 		{"Developer", role.Developer, "", ""}, {"Reviewer", role.Reviewer, "", ""},
 		{"Reviewer developer-only MCP", role.Reviewer, "configuration-developer-only", ""},
 		{"Developer publication authority", role.Developer, "configuration-publish", ""},
+		{"refusal while human input waits", role.Developer, "configuration-refused", ""},
 		{"revoked Turn fence", role.Developer, "configuration-revoked", ""},
 		{"exact MCP schema rejection", role.Developer, "configuration-invalid-arguments", ""},
 		{"unsupported model", role.Developer, "", "model"}, {"unsupported thinking", role.Developer, "", "thinking"},

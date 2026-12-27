@@ -96,7 +96,8 @@ type ReplayReservationPorts interface {
 	ReplayReservation(id string) (MutationReservation, bool)
 }
 
-// CallRejection rejects a call before admission with a safe, agent-visible message.
+// CallRejection rejects a call before admission with a safe, agent-visible message
+// (MaxToolMessageLength).
 type CallRejection struct{ Message string }
 
 func (rejection *CallRejection) Error() string { return rejection.Message }

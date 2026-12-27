@@ -147,6 +147,15 @@ func TestExecuteClassifiesTheCoordinatorsFailures(t *testing.T) {
 	}
 }
 
+// An earlier release recorded why the Definitions of the default branch did not
+// load, which quotes them. A retry of such a call does not show that.
+func TestARecordThatQuotesADefinitionIsNotReplayed(t *testing.T) {
+	record := createworkitem.Refusal{Reason: "the Workflow Definitions of the default branch do not load: invalid Workflow Definition x.yaml: SENTINEL"}.Error()
+	if message, known := capability(t).(mcp.FailureRecordRenderer).FailureRecordMessage(record); known {
+		t.Errorf("FailureRecordMessage(%q) = %q, want it unknown", record, message)
+	}
+}
+
 // A reconciled call is FOUND only for a Started Work Item of its content; a key
 // that names other content reconciles as the refusal, and any other key, whose
 // creation left nothing, as the unavailable call that tells the agent to call

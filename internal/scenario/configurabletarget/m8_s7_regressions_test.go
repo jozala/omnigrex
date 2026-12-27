@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -78,9 +80,15 @@ func TestAnEndedTurnCreatesNoWorkItem(t *testing.T) {
 	}
 }
 
+// doNotLoad matches the whole refusal of a call while the Definitions of the
+// default branch do not load.
+var doNotLoad = regexp.MustCompile("^" + regexp.QuoteMeta("Omnigrex created no Work Item: the Workflow `slice` cannot start, "+
+	"because the Workflow Definitions of the default branch do not load; a person has to repair them there.") + "$")
+
 // create_work_item goes by the default branch as it stands at the call, and not
 // by the Definition that W-1 runs (M7 plan section 3.2; M7-Q22, Q23, Q49). A
-// slice that no longer admits milestone, or is no Definition, starts nothing.
+// slice that no longer admits milestone, or is no Definition, starts nothing, and
+// the refusal of the latter quotes nothing of the file (decision 0114).
 // Once it admits milestone again, the same key starts the Work Item, at that
 // commit, and the description is the agent's. After that the key names it,
 // whatever the default branch says (M7-Q6).
@@ -106,7 +114,7 @@ func TestCreateWorkItemGoesByTheDefaultBranchAtTheCall(t *testing.T) {
 		run.Script(baseline.Developer, scriptedagent.Finish("implemented", implementedSum))
 		run.begin(milestoneFlow, false)
 
-		answers := wantToolAnswers(t, run.Run, dispatcher, toolCreateWorkItem, notAdmitted, regexp.MustCompile(`(?is)created no Work Item.*slice`), nil, nil)
+		answers := wantToolAnswers(t, run.Run, dispatcher, toolCreateWorkItem, notAdmitted, doNotLoad, nil, nil)
 		if answers[2].Text != answers[3].Text {
 			t.Errorf("the call again = %q, want the Work Item of the first, %q", answers[3].Text, answers[2].Text)
 		}
@@ -118,6 +126,36 @@ func TestCreateWorkItemGoesByTheDefaultBranchAtTheCall(t *testing.T) {
 			t.Errorf("the description is by %+v, want %+v", created.Texts[0].Author, want)
 		}
 	})
+}
+
+// The agent does not read why the Definitions do not load, so the log tells the
+// operator, without a credential that somebody committed to them.
+func TestTheLogSaysWhyTheDefinitionsDoNotLoad(t *testing.T) {
+	t.Parallel()
+	logged := &recordedLog{}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
+	}}
+	run, maintainer, source := composedRun(t, composed, m7Files(startedBy(byMilestone), nil))
+	run.Script(dispatcher,
+		hooked(func() {
+			run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/slice.yaml": "version: 1\n" + scenario.ProviderAPIKey + ": leaked\n"})
+		}),
+		createWorkItem("S1", "slice", "S1: Add the greeting", sliceBody),
+		scriptedagent.Finish("dispatched", dispatchedSum),
+	)
+	startMilestone(t, run, maintainer, source)
+
+	wantToolAnswers(t, run, dispatcher, toolCreateWorkItem, doNotLoad)
+	logged.mutex.Lock()
+	defer logged.mutex.Unlock()
+	lines := logged.buffer.String()
+	if !regexp.MustCompile(`create_work_item was refused.* key=S1 workflow=slice error=.*slice\.yaml.*\[REDACTED\]`).MatchString(lines) {
+		t.Errorf("the log does not say why the Definitions do not load:\n%s", lines)
+	}
+	if strings.Contains(lines, scenario.ProviderAPIKey) {
+		t.Errorf("the log carries the credential:\n%s", lines)
+	}
 }
 
 // A call that fails before the creation, on a read of the default branch,

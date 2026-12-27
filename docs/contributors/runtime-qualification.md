@@ -71,6 +71,13 @@ mise run test-pi-integration
 OMNIGREX_MICROSANDBOX_KVM_GID=<host-kvm-group> mise run test-pi-microsandbox-integration
 ```
 
+## Failed Omnigrex tools
+
+An agent reads why Omnigrex refused a tool call: `mcp-extension.mjs` passes on the error text with which the MCP gateway answered the call, when it is one text of at most 1,024 bytes without control characters and without the credential of the Turn ([decision 0114](../decisions/0114-show-agents-the-refusals-of-omnigrex.md)).
+Every other failure, such as an HTTP or JSON-RPC error, reads `Omnigrex MCP operation failed or was rejected`, and a CI tool shows only its known codes.
+The extension is part of the Pi bundle, so agents read refusals once a bundle that was built with it is [qualified](#qualify-an-unselected-bundle-before-adoption) and selected; an agent on an earlier Agent Image sees only the fixed text.
+`mcp-boundary.test.mjs` tests this rule, and the configuration gate also has an agent read a refusal of the real gateway.
+
 ## Owned RPC event projection
 
 The owned runner qualifies Pi 1.10.0's public runtime/Session subscription boundary, not a replacement RPC implementation.

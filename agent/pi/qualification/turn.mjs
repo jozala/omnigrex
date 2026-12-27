@@ -72,7 +72,12 @@ try {
     if (role === 'REVIEWER' && (names.includes('write') || names.includes('edit') || names.includes('omnigrex_publish_changes'))) throw new Error('Reviewer authority expanded');
     if (role === 'PLANNER' && names.length && (!names.includes('omnigrex_complete_stage') || ['omnigrex_publish_changes', 'omnigrex_open_pr', 'omnigrex_submit_review'].some(n => names.includes(n)))) throw new Error('Planner authority mismatch');
     const result = index => JSON.parse(text(results[index].content));
-    const failedResult = results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'));
+    // An Omnigrex tool answers with JSON, and a failed or refused call with a sentence.
+    const omnigrexCalls = new Set(data.messages.slice(userIndex + 1).flatMap(m => m.tool_calls ?? []).filter(call => call.function.name.startsWith('omnigrex_')).map(call => call.id));
+    const failedResult = results.some(m => {
+      if (!omnigrexCalls.has(m.tool_call_id)) return false;
+      try { JSON.parse(text(m.content)); return false; } catch { return true; }
+    });
     const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
       .flatMap(m => m.tool_calls ?? []).filter(t => t.function.name === 'read' && JSON.parse(t.function.arguments).path === longFile);
     let name, args;

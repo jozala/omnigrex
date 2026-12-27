@@ -2,7 +2,8 @@
 // authority bound to the in-memory ledger. It advertises the platform GitHub,
 // clarification, and Work Item tool definitions, plus a stand-in for every other tool
 // that a fixture Role's policy grants, but executes every tool as a recording
-// no-op, so it has no GitHub credentials or external mutations.
+// no-op, so it has no GitHub credentials or external mutations. Only
+// complete_stage runs as in production, and is refused as while human input waits.
 package main
 
 import (
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
@@ -63,6 +66,32 @@ func (context turnContext) GitHubScope() mcpgithub.Scope { return context.github
 
 func (context turnContext) ClarificationScope() clarification.Scope {
 	return clarification.Scope{WorkflowID: context.github.WorkflowID, HeadSHA: context.github.HeadSHA}
+}
+
+// stageProvider is the Provider of complete_stage. The refused declaration
+// observes no Change Proposal.
+type stageProvider struct{ *mcpgithub.Provider }
+
+func (stageProvider) WorkItem(scope mcp.ToolScope) string {
+	return mcpgithub.TurnScopeOf(scope).WorkflowID
+}
+
+func (stageProvider) ObserveChangeProposal(context.Context, mcp.Invocation) (definition.ChangeProposalEvidence, error) {
+	return definition.ChangeProposalEvidence{}, mcp.ErrToolDependency
+}
+
+// turnPorts refuses each declaration of its Turn, as the coordinator does while
+// human input for the Turn waits.
+type turnPorts struct{ authority execution.TurnAuthority }
+
+func (ports turnPorts) Authority() execution.TurnAuthority { return ports.authority }
+
+func (turnPorts) CompleteStage(context.Context, completestage.Request, definition.Evidence) (definition.Declaration, error) {
+	return definition.Declaration{}, definition.ErrHumanInputPending
+}
+
+func (turnPorts) Recorded(context.Context) (completestage.Recorded, bool, error) {
+	return completestage.Recorded{}, false, nil
 }
 
 // standInTool advertises a granted tool that no platform capability defines.
@@ -161,8 +190,16 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	completeStage, err := completestage.New(stageProvider{provider})
+	if err != nil {
+		panic(err)
+	}
 	capabilities := make([]mcp.Capability, len(composed))
 	for index, capability := range composed {
+		if capability.Definition().Name == completestage.ToolName {
+			capabilities[index] = completeStage
+			continue
+		}
 		capabilities[index] = recordingTool{capability: capability, fixture: f}
 	}
 	random := append(bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)...)
@@ -178,7 +215,8 @@ func main() {
 			AssignmentID: "fixture-participant-" + string(id), AgentSessionID: "fixture-session-" + string(id),
 			AgentTurnID: "fixture-turn-" + string(id), ExecutionEpoch: 1, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",
 		}
-		ledger, err := ledgers.Admit(memoryledger.Turn{Authority: execution.TurnAuthority{Key: key, ControlRevision: 1}})
+		authority := execution.TurnAuthority{Key: key, ControlRevision: 1}
+		ledger, err := ledgers.Admit(memoryledger.Turn{Authority: authority})
 		if err != nil {
 			panic(err)
 		}
@@ -192,7 +230,7 @@ func main() {
 		if id == role.Reviewer {
 			scope.PullRequest = &mcpgithub.PullRequestScope{ID: 2, Number: 2}
 		}
-		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute),
+		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute), Ports: turnPorts{authority},
 			Correlation: mcp.Correlation{
 				Owner:  mcp.Label{Key: "workflow_id", Value: scope.WorkflowID},
 				Labels: []mcp.Label{{Key: "role", Value: string(id)}, {Key: "stage", Value: ""}},

@@ -138,10 +138,10 @@ Authenticated gateway rejections emit `MCP request rejected` for envelope, initi
 Pre-dispatch failures can lack a tool name, and arbitrary submitted names are never logged.
 Join repeated calls by Turn and `diagnostic_call_id`.
 One rejection emits one entry; a failed read emits one execution entry and, if recording fails too, a `read_recording` entry sharing the ID.
-The generic tool error adds no duplicate rejection entry.
+The tool error that the agent gets adds no duplicate rejection entry.
 `duration_ms` measures from authentication to each event, so the later entry can be larger.
 
-Agent-facing read errors and `tool_invocations.last_error` remain generic for reads.
+`tool_invocations.last_error` is generic for every read, and so is what the agent sees of a failed GitHub read, except a CI diagnostic; `get_plan` and `list_work_items` tell the agent what to do ([decision 0114](../decisions/0114-show-agents-the-refusals-of-omnigrex.md)).
 Diagnostics exclude arguments, response bodies, review text, and raw dependency errors.
 Runtime-local calls and gateway diagnostic IDs have no guaranteed mapping.
 Calls never reaching the gateway and authentication failures without trusted registration scope remain blind spots.

@@ -278,6 +278,16 @@ func TestReconcileProvesNothingWithoutTheRecord(t *testing.T) {
 	}
 }
 
+// The longest refusal of complete_stage: an action of the longest name, and
+// sizes of the most digits. An agent has to be able to read it.
+func TestTheLongestRefusalIsShortEnoughForAnAgent(t *testing.T) {
+	record := "stage_output_too_large:" + strings.Repeat("a", 64) + ":999999999:100000000"
+	message, known := capability(t).(mcp.FailureRecordRenderer).FailureRecordMessage(record)
+	if !known || len(message) > mcp.MaxToolMessageLength {
+		t.Errorf("FailureRecordMessage(%q) = %d bytes, %t, want at most %d: %s", record, len(message), known, mcp.MaxToolMessageLength, message)
+	}
+}
+
 func jsonEqual(got, want any) bool {
 	left, _ := json.Marshal(got)
 	right, _ := json.Marshal(want)
