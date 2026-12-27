@@ -27,11 +27,14 @@ For a personal installation you may have all three responsibilities.
 | Verify readiness and diagnose onboarding | [Health and diagnostics](health-and-diagnostics.md) |
 | Collect logs, traces, and application metrics | [Observability](observability.md) |
 | Manage retained Sessions, images, and cache storage | [Retention](retention.md) |
+| Check what a collection removed, and list the images that are still needed | [Storage and images](storage-maintenance.md) |
 | Create a coordinated recovery set | [Backup](backup.md) |
 | Recover a compatible installation | [Restore](restore.md) |
 | Update to a newer release, with its Pi image, or go back | [Updates](upgrades.md) |
 | Replace an installation with an empty one | [Start over](start-over.md) |
 | Investigate a failed or stuck deployment | [Troubleshooting](troubleshooting.md) |
+| Read the logs and records of a single Agent Turn | [Agent Turn diagnostics](agent-turn-diagnostics.md) |
+| Read the logs of a removed Microsandbox environment | [Native logs](microsandbox-logs.md) |
 
 Use [deployment configuration](../reference/deployment-configuration.md) and [commands](../reference/commands.md) for lookup.
 Source-checkout diagnostics and release qualification belong in the [contributor guide](../contributors/runtime-qualification.md).

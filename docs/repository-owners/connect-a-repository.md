@@ -43,7 +43,7 @@ Work starts when a person starts a Workflow of the default branch [in the UI](..
 
 A Workflow can [wait for the required checks](../reference/ci-gate.md) before a review or a merge.
 Only GitHub branch protection keeps a person from merging without them, so configure it if checks must be mandatory.
-A Workflow with a [merge Stage](../reference/merge-stage.md), or a [publish Stage](../reference/publish-stage.md) with `merge`, merges with the Developer App, so on a default branch that requires approving reviews, give the Developer App the approvals bypass that [Deliver a milestone](deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) sets up, or its merges hand off; doctor reports a missing bypass as a notice.
+A Workflow with a [merge Stage](../reference/merge-stage.md), or a [publish Stage](../reference/publish-stage.md) with `merge`, merges with the Developer App, so on a default branch that requires approving reviews, give the Developer App the approvals bypass that [Merge past required approvals](merge-past-required-approvals.md) sets up, or its merges hand off; doctor reports a missing bypass as a notice.
 
 Setup is complete when access, default-branch configuration, preflight, and webhook delivery are ready.
 Next: [Your first Work Item](../users/first-work-item.md).

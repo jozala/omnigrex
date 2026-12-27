@@ -96,7 +96,7 @@ They report finite/unlimited configuration, requests, responses, summary pressur
 A crash or transport failure can leave only a partial lower bound; `complete=false` must not be interpreted as an exact total, even when the observed lower bound is zero.
 No observation means usage is unknown, not zero.
 Do not classify every summary entry as a failed Turn or an exhausted-work handoff.
-See the [aggregate telemetry contract](../observability/application.md#agent-turn-step-budget-metrics) for orchestrator-side instruments, bounded labels, and partial/unknown usage.
+See the [aggregate telemetry contract](agent-metrics.md#agent-turn-step-budget-metrics) for orchestrator-side instruments, bounded labels, and partial/unknown usage.
 
 ## Runtime compatibility and qualification
 

@@ -32,7 +32,7 @@ Before it merges, it reads the comparison of the base branch with the approved h
 When GitHub refuses one of those reads for good, such as for a denied permission, the Stage merges nothing and hands off with `MERGE_REFUSED`, and a read that fails for now waits for the next poll; when a refused policy read meets another that may still pass, the Stage waits, and a deadline handoff names the refusal.
 A Workflow's [publish Stage](../reference/publish-stage.md) creates the plan's commit through the git data API, creates or moves its own branch to it without force, opens its Side Pull Request, and, with `merge`, merges it and deletes the branch, all with the Developer App's Contents and Pull requests write permissions.
 A [`github_checks` Stage on the default branch](../reference/ci-gate.md#checks-on-the-default-branch) reads the default branch's head and its repository activity, which tells the head when the activation started, with Contents read and, with `checks: all`, the check suites of that head with Checks read.
-On a default branch that requires approving reviews, the repository owner must also let the Developer App bypass that requirement, or its merges hand off; the reference describes the recommended bypass and its accepted risk, [Deliver a milestone](../repository-owners/deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) shows how to set it up, and doctor reports a missing bypass as a notice.
+On a default branch that requires approving reviews, the repository owner must also let the Developer App bypass that requirement, or its merges hand off; the reference describes the recommended bypass and its accepted risk, [Merge past required approvals](../repository-owners/merge-past-required-approvals.md) shows how to set it up, and doctor reports a missing bypass as a notice.
 
 Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
 The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on.
@@ -43,7 +43,7 @@ It reads the list when it starts, every hour, and when GitHub tells of a change 
 So a repository that you add or remove appears or disappears at once, and within an hour when the webhook was lost.
 The list needs no permission beyond those above; an installation that is suspended is left out, and one that still lacks a permission is offered, but its Workflows cannot be read.
 While GitHub cannot be reached, Omnigrex starts and uses the last list.
-When only the installation of one account cannot be read, the last list of that account stays, the others are up to date, and the [log](../observability/application.md) says why.
+When only the installation of one account cannot be read, the last list of that account stays, the others are up to date, and the [log](../reference/log-events.md#mirroring-to-github) says why.
 
 Enable the webhook with:
 

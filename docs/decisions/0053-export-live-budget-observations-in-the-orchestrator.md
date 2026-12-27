@@ -38,4 +38,4 @@ Orchestrator death, export failure and uncertain settlement acknowledgement can 
 History Replay never re-emits live metrics or resets the budget.
 No owned runtime resources or immutable Participant bindings change.
 Future observation types can reuse this boundary; unrelated Pi metrics remain out of scope.
-See the [instrument and delivery contract](../observability/application.md#agent-turn-step-budget-metrics).
+See the [instrument and delivery contract](../reference/agent-metrics.md#agent-turn-step-budget-metrics).

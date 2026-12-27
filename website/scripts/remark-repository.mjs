@@ -7,6 +7,8 @@ import { repositoryTarget, resolveLink } from './publication.mjs';
 
 const content = fileURLToPath(new URL('../src/content/docs/', import.meta.url));
 
+const escapeHTML = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
 export function adaptTree(tree, entry, pages) {
   const slugger = new GithubSlugger();
   if (entry.removedHeading) slugger.slug(entry.removedHeading);
@@ -17,6 +19,10 @@ export function adaptTree(tree, entry, pages) {
     if (node.type === 'definition') definitions.set(node.identifier, node);
   });
   walk(tree, node => {
+    if (node.type === 'code' && node.lang === 'mermaid') {
+      node.type = 'html';
+      node.value = `<pre class="mermaid">${escapeHTML(node.value)}</pre>`;
+    }
     if (node.type === 'heading') {
       node.data ??= {};
       node.data.hProperties ??= {};
