@@ -50,7 +50,7 @@ Lost HTTP responses can replay a completed result without reinstallation.
 Interrupted acquisition/installation or failed resumption is not successful verification, even if some additive bytes are visible.
 An ambiguous installation remains unresolved through mutation recovery until reconciled; partial files are never treated as a successful receipt or silently overwritten.
 Restart does not reinterpret a local ref as durable capture evidence or rebind publication, CI read targets, or Reviewer authority.
-See [operator troubleshooting](../operators/troubleshooting.md) for the execution and storage recovery procedures.
+See [operator troubleshooting](../operators/agent-turn-diagnostics.md#default-branch-snapshot-acquisition) for the execution and storage recovery procedures.
 
 Agents discover the capability in the orchestrator's tool catalog through the Pi MCP extension.
 Native Docker and Microsandbox qualification, including controlled-provider Pi discovery, runs in the backend gates described in [testing](../contributors/testing.md).

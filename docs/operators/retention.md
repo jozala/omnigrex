@@ -27,7 +27,7 @@ Prior operational history remains in PostgreSQL.
 Session retention never removes a Work Item's coordinator records: its plan revisions and the [Pinned plans](../reference/started-work-items.md#pinned-plans-and-get_plan) of its Started Work Items stay as long as those records, and Omnigrex has no plan-specific retention.
 The [conversation](../reference/work-item-conversation.md) of a Work Item is kept forever.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
-Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
+Host-local [Microsandbox native log archives](microsandbox-logs.md) follow this same Participant retention authorization and are collected with Session data.
 Their retention countdown starts when the Work Item is closed, not after an individual Turn finishes or a Change Proposal becomes ready.
 There is no separate log retention setting or size quota; monitor disk capacity because complete logs can contain substantial primary-execution output.
 

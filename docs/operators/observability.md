@@ -72,7 +72,7 @@ Failed-exec and stdin-error events are logged even when the SDK receive call ret
 SDK error text is intentionally **not redacted** and can contain sensitive data, guest output, or configuration.
 Restrict access to these operator logs and inspect them before sharing.
 These JSON records reach Loki/Grafana through the Docker log collector, not an exporter.
-Complete [native runtime log files](troubleshooting.md#retained-microsandbox-native-logs) remain host-local and are not forwarded to Grafana.
+Complete [native runtime log files](microsandbox-logs.md) remain host-local and are not forwarded to Grafana.
 
 ## Tracing
 
