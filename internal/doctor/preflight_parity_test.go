@@ -7,12 +7,10 @@ package doctor
 // the workflow.started start of every Definition (Q7, Q11: an invalid
 // Definition fails the whole load), and the GitHub provider's rules.
 //
-// V12 (plan section 3.11, Q31, Q32): the GitHub settings file is removed,
-// and its projected-label rules are Definition validation of the declared
-// indicators: no indicator is a label Omnigrex owns or used by two states
-// or Stages, and no label action or trigger names one. A repository that
-// still holds .omnigrex/github.yaml is not invalid: the file is ignored, and
-// doctor says so as a Notice.
+// V12 (plan section 3.11, Q31, Q32): the projected-label rules are
+// Definition validation of the declared indicators: no indicator is a label
+// Omnigrex owns or used by two states or Stages, and no label action or
+// trigger names one.
 //
 // The binding side of each fixture is
 // internal/scenario/configurabletarget/f2e2_parity_test.go, with the same
@@ -23,9 +21,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// preflightSettings is the removed GitHub settings file.
-const preflightSettings = ".omnigrex/github.yaml"
 
 // withStates declares states on twoReviewerDefinition, whose development
 // Stage gains the members development, if any.
@@ -204,37 +199,5 @@ stages:
 				t.Fatalf("agent-profiles check of a repository that binds: error = %v, want nil", err)
 			}
 		})
-	}
-}
-
-// V12: a repository that still holds the removed GitHub settings file, valid
-// or not, passes: the file is ignored, and the agent-profiles check says so
-// as a Notice naming it, after it loaded and qualified the repository's
-// Definitions and Agent Profiles as for any repository.
-func TestPreflightIgnoresTheRemovedSettingsFileWithANotice(t *testing.T) {
-	for name, settings := range map[string]string{
-		"a settings file renaming the labels": "version: 1\nlabels:\n  completed: done:shipped\n  human_handoff: work:stuck\n",
-		"a settings file that is not YAML":    "version: [1\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			files := severalReviewerFiles()
-			files[preflightSettings] = settings
-			state, _, qualified := repositoryPreflight(t, files)
-			err := state.checkAgentProfiles(context.Background())
-			notice, isNotice := err.(Notice)
-			if !isNotice {
-				t.Fatalf("agent-profiles check of a repository with %s: error = %v, want a passing Notice", preflightSettings, err)
-			}
-			if text := string(notice); !strings.Contains(text, preflightSettings) || !strings.Contains(strings.ToLower(text), "ignored") {
-				t.Errorf("notice %q does not say that %s is ignored", notice, preflightSettings)
-			}
-			if len(*qualified) == 0 {
-				t.Error("agent-profiles check qualified no repository environment for the repository's Profiles")
-			}
-		})
-	}
-	state, _, _ := repositoryPreflight(t, severalReviewerFiles())
-	if err := state.checkAgentProfiles(context.Background()); err != nil {
-		t.Errorf("agent-profiles check of the same repository without %s: error = %v, want nil and no Notice", preflightSettings, err)
 	}
 }

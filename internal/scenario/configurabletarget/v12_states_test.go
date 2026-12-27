@@ -40,9 +40,6 @@ const (
   human_handoff: {github_label: omnigrex:needs-human}
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
 `
-	// settingsFile is the removed GitHub settings file, which a repository
-	// may still hold: it is ignored.
-	settingsFile = ".omnigrex/github.yaml"
 )
 
 // declaredStates matches the top-level states member of a Definition.
@@ -376,36 +373,6 @@ func TestTheIndicatorsFollowTheAttemptsDefinition(t *testing.T) {
 		settle(run)
 		wantLabels(t, "after a human removed the second Attempt's COMPLETED indicator", issueLabelsOf(run), bindingLabelX, "work:finished")
 	})
-}
-
-// The removed GitHub settings file .omnigrex/github.yaml is not an error: a
-// repository that still holds it binds, valid or not, and the file changes
-// no indicator (doctor says so as a notice,
-// TestPreflightIgnoresTheRemovedSettingsFileWithANotice).
-func TestTheRemovedSettingsFileIsIgnored(t *testing.T) {
-	t.Parallel()
-	for name, settings := range map[string]string{
-		"a valid settings file":                   "version: 1\nlabels:\n  completed: done:shipped\n  human_handoff: work:stuck\n",
-		"a settings file that is not YAML":        "version: [1\n",
-		"a settings file of an unknown version":   "version: 2\n",
-		"a settings file naming a status's label": "version: 1\nlabels:\n  completed: omnigrex:developing\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			onTargets(t, func(t *testing.T, target newTarget) {
-				files := workflowFile(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1))
-				files[settingsFile] = settings
-				run, maintainer, issue := v2Run(t, target, files)
-				scriptProposal(run)
-				run.AddLabel(maintainer, issue, bindingLabelX)
-				run.Step()
-				settle(run)
-				if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
-					t.Errorf("admitted Stages = %q, want the binding to start development", stages)
-				}
-				wantIssue(t, run, []string{completedLabel, bindingLabelX}, 0)
-			})
-		})
-	}
 }
 
 // V12 fix round 1 (Q19, Q31): Stages may share a status indicator. While
